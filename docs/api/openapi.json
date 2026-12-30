@@ -8548,7 +8548,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,\n`app_secret`, `app_role`, `access`, `front_check` or `proxy_key`.",
+            "description": "What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,\n`app_secret`, `app_role`, `access`, `front_check`, `proxy_key` or `outside_login`.",
             "example": "group",
             "type": "string"
           },

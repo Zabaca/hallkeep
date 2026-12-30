@@ -1,6 +1,6 @@
 # Configuration files
 
-An organization's setup in one file: sign-in rules, roles, groups, apps, who can open them, front checks. You change the file, `hallkeep plan` says what that would do and to whom, and `hallkeep apply` does just that, or nothing.
+An organization's setup in one file: sign-in rules, outside logins, roles, groups, apps, who can open them, front checks. You change the file, `hallkeep plan` says what that would do and to whom, and `hallkeep apply` does just that, or nothing.
 
 ```sh
 hallkeep export hallkeep.toml     # what is there now, as a file
@@ -63,6 +63,22 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
 
   When another app has the same id, the two count as one: whoever has a name at one of them is the same person at the other. If they are two accounts at the service, say `another_account = true`. It is a word about that moment, so it counts only in a plan that makes the app or changes its id or an address. Of two that the plan makes, either can say it. Two apps with one id or one address are one place, and a name that two people have in one place takes a role that reaches both, for whoever applies the plan too. An export has it in a comment at the one that said it, and says at the other that it was said. The plan says for which apps this matters, and how many people would wait or be called something else.
 - **Who can sign up to an app by themselves** is `[apps.wiki.sign_up]`: `open`, `domains` (only addresses at these; an empty list takes every address) and `waits` (nobody opens the app before somebody says yes). The first time it is turned on by hand, since somebody has to own the organization that is made for them, and until then a file with `open = true` is refused as `sign_up_by_hand`. So write `open = false` with the other two and apply the file, turn it on once with `hallkeep app sign-up wiki --owner ops@example.com` or in the console, and then write `open = true`. In the other order the app can be open to every address for a while. A file can turn it off, and on again into the same organization. An agent's plan that lets more people in waits for a person's yes, whatever else agents may do.
+- **A login of another server** (Google, GitHub, any that speaks OpenID Connect or SAML) is a table by its title:
+
+  ```toml
+  [outside_logins."Google"]
+  kind = "google"
+  client_id = "123.apps.googleusercontent.com"
+  only_domain = "example.com"
+  lets_in = "here_or_invited"
+  ```
+
+  - **Its secret never stands in a file, and in no variable that a file names.** Whoever has the file could take it out again, and Hallkeep has to keep it whole. A file with one is refused before anything is sent, without showing it again. Give it once: `hallkeep outside-login set ID --secret-file FILE`.
+  - **No file turns one on.** Apply the file, give the secret, have somebody try it, and then an owner turns it on, in the console or with `hallkeep outside-login turn-on ID`. `enabled = true` for one that is off is refused with that page (`outside_login_by_owner`). For one that is on it changes nothing, so an export can be put in again. Without the line it stays as it is.
+  - **`enabled = false` turns one off at once**, and whoever has no other way in is out. An agent's plan waits for a person's yes, whatever else agents may do. When it was the last one, `outside_login` leaves the ways to sign in, and the plan says so. A file whose `[rules]` have `outside_login` in `methods` after that is refused, and so is one without it, or with a second step, while a login is on.
+  - **One that is on is not changed**, but for its title: it counts as tried only as it is. The same file can turn it off and change it. Then it is tried again, and an owner turns it on.
+  - **`kind` and `issuer` never change.** For another server, add another login. The certificates of one by SAML are whole, in PEM, and are no secret. While somebody is connected to it, neither they nor the address of its sign-in page change by a file (`outside_login_was_used`).
+  - Another title is `renamed_from`, with the title or the id that it has now. Of two with one title, each is named by its id, and an export does that.
 - **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
 - **People are named and not added.** They are in the organization already, and a file names them by their address. Where two people have one address, use the id from `hallkeep person list`. When an admin changes somebody's address, change it in the files too: the next plan refuses the old one as `person_not_found`. A domain in another alphabet can be written as people type it, and an exported file has it in its plain form (`xn--`).
 - **A new owner is named by their id**, not by their address (`owner_by_address`). An admin can change with which address somebody is shown, and may not make an owner. `hallkeep person show` says who changed the name or the address of somebody last. For whoever is an owner already the address will do, since only an owner changes that one. An admin can still give the same address to somebody else, and then the file is refused (`several_people`) until it has the id.
@@ -74,7 +90,7 @@ For an editor that knows JSON Schema, put this first in the file: `#:schema http
 
 ## Removing
 
-Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set. A group that goes is also taken out of the invitations that are still open, and the plan does not say so: `hallkeep invitation list --state open` shows them. Whoever moves or removes many people at once needs several plans: one takes away at most 1000 grants and places in groups (see "What a plan is worth").
+Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set. An outside login that goes is turned off by the same plan if it is on, nobody who was connected to it is any more, and an agent's plan waits for a yes. A group that goes is also taken out of the invitations that are still open, and the plan does not say so: `hallkeep invitation list --state open` shows them. Whoever moves or removes many people at once needs several plans: one takes away at most 1000 grants and places in groups (see "What a plan is worth").
 
 To keep it without the file, plan with `--let-go` and apply that: it stays as it is, and no file sets it from then on. The rules, the roles inside Hallkeep, the organization and the access to an app of another organization cannot be removed, so leaving them out always lets go of them.
 
@@ -110,7 +126,7 @@ Each change has its own entry in the audit log, by whoever applied it and with t
 
 ## More than one file
 
-Each group, each app with its access, each front check, each role inside Hallkeep, the rules and the organization itself is set by one file at most. So one file can have the groups and another an app, and the second can give access to the groups of the first. A second file that sets the same thing is refused, and the message names the first. When a file is called something else now, plan it once with `--takes-over OLD-NAME`. Files are known by their names without the folder; `--name` gives another.
+Each group, each app with its access, each front check, each outside login, each role inside Hallkeep, the rules and the organization itself is set by one file at most. So one file can have the groups and another an app, and the second can give access to the groups of the first. A second file that sets the same thing is refused, and the message names the first. When a file is called something else now, plan it once with `--takes-over OLD-NAME`. Files are known by their names without the folder; `--name` gives another.
 
 To move something from one file to another, take it out of the first, plan that with `--let-go` and apply it, and then plan the second. Every file can begin with `[organization]` and its `name`, so that it is never applied to another organization. The name alone sets nothing.
 
@@ -139,6 +155,8 @@ People and their invitations, keys and agents, and what one organization offers 
 The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`.
 
 Whether each who signs up to an app makes an organization of their own is not in one, and neither is who owns the organization that is made for them. An export says the first in a comment.
+
+Of an outside login, the secret is not in one, nor that somebody tried it, nor who is connected to it. An export says which are on, and says in a comment where a secret is needed.
 
 An organization's own mail server is not in one either. Only a letter shows whether a server, its login and its password work together, so they are set with `hallkeep mail change` and tried with `hallkeep mail test`. No plan changes or removes them.
 
