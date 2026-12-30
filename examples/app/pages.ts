@@ -62,9 +62,25 @@ export function page(issuer: string, title: string, body: Html, status = 200): R
 }
 
 /** For whoever is not signed in. */
-export function front(signIn: string): Html {
+export function front(signIn: string, signUp: string): Html {
   return html`<main><h1>Notes</h1><p>What everybody at your place should know, on one page.</p>
-<p><a class="button go" href="${signIn}">Sign in</a></p></main>`;
+<p><a class="button go" href="${signIn}">Sign in</a> <a class="button" href="${signUp}">Sign up</a></p>
+<p class="soft">Whoever signs up starts with an organization of their own. If a colleague invited you, open the link in that letter instead.</p></main>`;
+}
+
+/** The way to the role, for whoever only reads. */
+interface ToRole {
+  notes: string;
+  roles: string;
+  again: string;
+}
+
+/** Whoever has just signed up reads this first: they own their organization, and Notes gives nobody a role. */
+const toRole = ({ roles, again }: ToRole) =>
+  html`Writing, removing and inviting take the role Editor. Whoever looks after your organization gives it <a href="${roles}">in its pages at Hallkeep</a>, under Notes. If that is you, give it to yourself. Then <a href="${again}">open Notes again</a>, which counts it at once.`;
+
+export function mayNot(paths: ToRole): Html {
+  return html`<main><h1>You read the notes here</h1><p>Nothing was changed. ${toRole(paths)}</p><p><a class="button" href="${paths.notes}">Back to the notes</a></p></main>`;
 }
 
 interface Shown {
@@ -72,7 +88,7 @@ interface Shown {
   notes: readonly Note[];
   /** How many there are, by Notes' own API. */
   counted: number;
-  paths: { notes: string; search: string; colleagues: string; admins: string; change: string; signOut: string };
+  paths: ToRole & { search: string; colleagues: string; admins: string; change: string; signOut: string };
   /** What was wrong with the form that was sent, and what was typed into it: a note, or an address. */
   wrong?: string | undefined;
   typed?: string;
@@ -91,6 +107,7 @@ export function board({ session, notes, counted, paths, wrong, typed = "", addre
 <form method="post" action="${paths.signOut}"><button>Sign out</button></form></header>
 <main><h1>Notes of ${organization.title}</h1>
 ${wrong && html`<p role="alert">${wrong}</p>`}
+${!mayWrite && html`<p>${toRole(paths)}</p>`}
 ${mayWrite && html`<form method="post" action="${paths.notes}"><label for="text">A new note</label><textarea id="text" name="text" required maxlength="1000">${typed}</textarea><button class="go">Keep it</button></form>`}
 ${notes.length === 0 ? html`<p class="soft">There are no notes here yet.</p>` : html`<ul>${notes.map(one)}</ul>`}
 <p class="soft">Notes has an API too, and it counts ${counted} here. <a href="${paths.search}">Search them</a></p>

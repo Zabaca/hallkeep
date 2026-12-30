@@ -34,7 +34,7 @@ if (exec 3<>"/dev/tcp/127.0.0.1/${notes##*:}") 2>/dev/null; then
   fail "Notes runs already, or something else listens on port ${notes##*:}. NOTES_PORT sets another, after scripts/demo end."
 fi
 if [ -z "$mail" ]; then
-  echo "scripts/demo was started by itself, without a mail server, so Notes can invite nobody. After scripts/demo end it can." >&2
+  echo "scripts/demo was started by itself, without a mail server, so Notes can invite nobody, and nobody can sign up. After scripts/demo end they can." >&2
 elif (exec 3<>"/dev/tcp/127.0.0.1/$mail") 2>/dev/null; then
   fail "something else listens on port $mail, where letters are taken. MAIL_PORT sets another, after scripts/demo end."
 fi
@@ -53,8 +53,8 @@ if [ ! -f "$demo/notes.said" ]; then
   mv "$demo/notes.part" "$demo/notes.said"
 fi
 
-invites="Nobody can be invited from Notes: this demo has no mail server."
-if [ -n "$mail" ]; then invites="Whoever writes notes can invite a colleague there. The letter's link is printed here."; fi
+invites="Nobody can be invited from Notes, or sign up to it: this demo has no mail server."
+if [ -n "$mail" ]; then invites="Whoever writes notes can invite a colleague there, and whoever is new can sign up. What is in their letters is printed here."; fi
 cat <<SAID
 
 Northwind Dental makes Notes, and two organizations use it. Each link lets one person in, once.

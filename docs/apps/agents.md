@@ -65,6 +65,8 @@ hallkeep access grant --app tasks-dev --person robin@example.com --role editor
 
 **Inviting a colleague from the app,** when your person wants it ("An invitation from the app", in 3), takes one more key, of the app alone: `hallkeep key create tasks-dev --role admin --app tasks-dev`. It waits for a person too. It is a secret of the app's server and not yours to use.
 
+**Customers who sign up by themselves,** when your person wants it, take `hallkeep app sign-up tasks-dev --own --keeps-apart` and a link to `hallkeep.signUpPath()` on the app's first page, where no organization is named. It always waits for a person, because `--keeps-apart` is their word that nobody sees another customer's data: ask for it only once the tests of step 4 say so. Whoever signs up owns an organization of their own and has the app without a role, so tell them where they give themselves one. [The example](../../examples/app/pages.ts) does, in `toRole`. It takes a mail server as well.
+
 ## 3. Change the app
 
 In this order. Each step leaves an app that runs.
