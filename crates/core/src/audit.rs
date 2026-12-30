@@ -866,6 +866,12 @@ pub enum Event {
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
     },
+    /// The app has taken what Hallkeep sent about somebody's account.
+    AccountWritten {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        did: AccountDid,
+    },
     /// Somebody should have no account in an app any more, and theirs is left as it is, since they still have the app
     /// without this organization. It says no more than that.
     AccountStays {
@@ -931,6 +937,17 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         brought_by_browser: bool,
     },
+}
+
+/// What was done with an account in an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountDid {
+    Made,
+    /// Also one that has become somebody's, or is open again.
+    Changed,
+    TurnedOff,
+    Deleted,
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -1232,6 +1249,7 @@ impl Event {
             | Self::AccountAnswered { .. }
             | Self::AccountDeletionSent { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWritten { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginChanged { .. }
@@ -1355,6 +1373,7 @@ impl Event {
         "account_answered",
         "account_deletion_sent",
         "account_stays",
+        "account_written",
         // 40
         "signed_up",
         "joined_by_outside_login",
@@ -2424,6 +2443,14 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "account_stays", "app": wiki, "member": robin }),
+            ),
+            (
+                Event::AccountWritten {
+                    app: app.clone(),
+                    member: member.clone(),
+                    did: AccountDid::TurnedOff,
+                },
+                json!({ "kind": "account_written", "app": wiki, "member": robin, "did": "turned_off" }),
             ),
             // 40
             (

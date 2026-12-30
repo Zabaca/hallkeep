@@ -198,3 +198,38 @@ async fn two_accounts_of_one_person_are_said_after_one_is_dealt_with() {
     assert_eq!(app.accounts_then, 2, "{:?}", app.account);
     assert_eq!((state(&app), needs), (AccountState::Closed, true));
 }
+
+impl World {
+    /// What the log has of accounts that a job wrote, in order, with whose each is.
+    async fn written(&self) -> String {
+        let log = "SELECT coalesce(string_agg(concat_ws(' ', details ->> 'did', details #>> '{member,name}'),
+            ', ' ORDER BY details ->> 'did', details #>> '{member,name}'), '')
+            FROM audit_log WHERE kind = 'account_written'";
+        self.value(log).await
+    }
+}
+
+#[tokio::test]
+async fn the_log_has_what_the_app_took_and_nothing_that_it_did_not() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let refuses = Way::new(&peer, async |_, method| {
+        if method == Method::Get {
+            None
+        } else {
+            says(400)
+        }
+    });
+    world.works(&refuses).await;
+    assert_eq!(world.written().await, "");
+    world.anew().await;
+    world.wants().await;
+    world.hours(&peer).await;
+    let made = world.written().await;
+    assert_eq!(made.matches("made ").count(), 3, "{made}");
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    world.wants().await;
+    world.hours(&peer).await;
+    assert_eq!(world.written().await, format!("{made}, turned_off member"));
+}

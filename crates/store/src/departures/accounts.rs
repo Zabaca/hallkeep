@@ -4,16 +4,22 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{AccountNow, AccountState, AppLeft, MembershipId, Part};
-use sqlx::Row;
-use sqlx::postgres::PgRow;
+use sqlx::AssertSqlSafe;
+use sqlx::types::Json;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{READS_ONE_FOR, Reading};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
 
-/// One row for each app of these that was or is looked after.
-const ACCOUNTS: &str = "SELECT a.id AS app_id,
+/// One row for each of these apps that was or is looked after, as one value. `$1` is the organization and `$2` the
+/// membership.
+pub(super) fn accounts_sql(apps: &str) -> String {
+    format!(
+        "SELECT coalesce(jsonb_agg(one), '[]') FROM ({}) one",
+        format_args!(
+            "SELECT a.id AS app_id,
     p.app_id IS NOT NULL AS is_connected,
     p.agreed_at IS NOT NULL AS is_agreed,
     p.stopped IS NOT NULL AS is_stopped,
@@ -25,23 +31,67 @@ const ACCOUNTS: &str = "SELECT a.id AS app_id,
     k.seen ->> 'should' AS should,
     coalesce((k.seen ->> 'wanted')::bigint = k.wanted, false) AS is_current,
     coalesce(jsonb_typeof(k.seen -> 'account') = 'object', false) AS is_there,
-    coalesce((k.seen #>> '{account,is_open}')::boolean, false) AS is_open,
+    coalesce((k.seen #>> '{{account,is_open}}')::boolean, false) AS is_open,
     -- One that is known by its number was looked for there: nothing open is found of it.
     coalesce((k.seen ->> 'closed')::boolean, false) OR k.account_id IS NOT NULL AS was_closed,
     k.seen_at,
     k.waits::text AS waits,
     coalesce(k.waits ? 'agreed', false) AS is_said,
-    coalesce(k.waits #> '{step,close}' IS NOT NULL OR coalesce(k.waits #>> '{refused,step,close,how}',
-        k.waits #>> '{given_up,step,close,how}') = 'delete', false) AS takes_a_yes,
+    coalesce(k.waits #> '{{step,close}}' IS NOT NULL OR coalesce(k.waits #>> '{{refused,step,close,how}}',
+        k.waits #>> '{{given_up,step,close,how}}') = 'delete', false) AS takes_a_yes,
     k.unsure_since IS NOT NULL AS is_unsure,
     coalesce(k.only_off, false) AS said_off,
-    coalesce(jsonb_array_length(coalesce(k.waits #> '{step,unclear,several_accounts}',
-        k.waits #> '{refused,step,unclear,several_accounts}',
-        k.waits #> '{given_up,step,unclear,several_accounts}')), 0) AS several
-FROM unnest($3::uuid[]) a (id)
+    coalesce(jsonb_array_length(coalesce(k.waits #> '{{step,unclear,several_accounts}}',
+        k.waits #> '{{refused,step,unclear,several_accounts}}',
+        k.waits #> '{{given_up,step,unclear,several_accounts}}')), 0) AS several
+FROM unnest({apps}) a (id)
 LEFT JOIN provisioning p ON p.organization_id = $1 AND p.app_id = a.id
 LEFT JOIN app_accounts k
-    ON k.organization_id = $1 AND k.app_id = a.id AND k.membership_id = $2";
+    ON k.organization_id = $1 AND k.app_id = a.id AND k.membership_id = $2
+WHERE p.app_id IS NOT NULL OR EXISTS (SELECT FROM accounts_once_known o
+    WHERE o.organization_id = $1 AND o.app_id = a.id AND o.membership_id = $2)"
+        )
+    )
+}
+
+/// What is kept of somebody's account in one app, as far as the report goes by it.
+#[derive(Default, serde::Deserialize)]
+pub(super) struct AccountRow {
+    app_id: Uuid,
+    is_connected: bool,
+    is_agreed: bool,
+    is_stopped: bool,
+    deletes: bool,
+    keeps_no_id: bool,
+    was_known: bool,
+    has_row: bool,
+    should: Option<String>,
+    is_current: bool,
+    is_there: bool,
+    is_open: bool,
+    was_closed: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    seen_at: Option<OffsetDateTime>,
+    waits: Option<String>,
+    is_said: bool,
+    takes_a_yes: bool,
+    is_unsure: bool,
+    said_off: bool,
+    several: u32,
+}
+
+/// Says of each app what these rows say of the account there.
+pub(super) fn say<'a>(rows: Vec<AccountRow>, apps: impl Iterator<Item = &'a mut AppLeft>) {
+    let read = rows.into_iter().map(|row| (row.app_id, row));
+    let mut read: HashMap<_, _> = read.collect();
+    for app in apps {
+        let row = read.remove(&app.app.id.as_uuid());
+        app.account = row.as_ref().and_then(account);
+        // What was so as they left stays in the report.
+        let several = row.map(|row| row.several).filter(|many| *many > 1);
+        app.accounts_then = app.accounts_then.max(several.unwrap_or_default());
+    }
+}
 
 impl Tx<InOrganization> {
     /// Says of each app what has become of the member's account there. It is a part of the report of its own.
@@ -57,37 +107,21 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         let ids: Vec<Uuid> = apps.iter().map(|app| app.app.id.as_uuid()).collect();
-        let read = sqlx::query(ACCOUNTS)
+        let sql = accounts_sql("$3::uuid[]");
+        let read = sqlx::query_scalar::<_, Json<Vec<AccountRow>>>(AssertSqlSafe(sql))
             .bind(self.organization())
             .bind(member.as_uuid())
             .bind(ids)
-            .fetch_all(self.connection())
-            .await
-            .map_err(Error::from)
-            .and_then(|rows| rows.iter().map(account).collect::<Result<Vec<_>>>());
-        let read: Vec<_> = self.ends(on, &PARTS, read, "").await?;
-        let mut read: HashMap<_, _> = read.into_iter().collect();
-        for app in apps {
-            let (account, several) = read.remove(&app.app.id.as_uuid()).unwrap_or_default();
-            app.account = account;
-            // What was so as they left stays in the report.
-            app.accounts_then = app.accounts_then.max(several);
-        }
+            .fetch_one(self.connection())
+            .await;
+        let read = self.ends(on, &PARTS, read.map_err(Into::into), "").await?;
+        say(read.0, apps.into_iter());
         Ok(())
     }
 }
 
-/// The app, what became of the account there, and how many were theirs where that was more than one.
-fn account(row: &PgRow) -> Result<(Uuid, (Option<AccountNow>, u32))> {
-    let flag = |column: &str| row.try_get::<bool, _>(column);
-    let several: i32 = row.try_get("several")?;
-    let app: Uuid = row.try_get("app_id")?;
-    let several = u32::try_from(several)
-        .ok()
-        .filter(|many| *many > 1)
-        .unwrap_or_default();
-    let was_known = flag("was_known")?;
-    let is_looked_after = flag("is_connected")? && flag("is_agreed")?;
+/// What became of the account there. None where nothing is done in the app by Hallkeep, and nothing was.
+fn account(row: &AccountRow) -> Option<AccountNow> {
     let now = |state| AccountNow {
         state,
         at: None,
@@ -97,57 +131,56 @@ fn account(row: &PgRow) -> Result<(Uuid, (Option<AccountNow>, u32))> {
         is_stopped: false,
         was_looked_after: false,
     };
-    if !is_looked_after {
-        let by_hand = (was_known && !flag("is_connected")?).then(|| AccountNow {
+    if !(row.is_connected && row.is_agreed) {
+        return (row.was_known && !row.is_connected).then(|| AccountNow {
             was_looked_after: true,
             ..now(AccountState::ByHand)
         });
-        return Ok((app, (by_hand, several)));
     }
-    let should: Option<&str> = row.try_get("should")?;
-    let waits: Option<String> = row.try_get("waits")?;
-    let is_stopped = flag("is_stopped")?;
+    let should = row.should.as_deref();
     let state = if should == Some("stays") {
         AccountState::Stays
-    } else if !flag("has_row")? {
-        if was_known {
+    } else if !row.has_row {
+        if row.was_known {
             AccountState::NotSure
         } else {
             AccountState::NoneKnown
         }
-    } else if should == Some("have_none") && waits.is_some() && !flag("is_said")? {
-        if flag("takes_a_yes")? {
+    } else if should == Some("have_none") && row.waits.is_some() && !row.is_said {
+        if row.takes_a_yes {
             AccountState::Waits
         } else {
             AccountState::NotSure
         }
-    } else if should == Some("have_none") && waits.is_none() && flag("is_current")? {
-        if flag("is_unsure")? || flag("is_open")? {
+    } else if should == Some("have_none") && row.waits.is_none() && row.is_current {
+        if row.is_unsure || row.is_open {
             AccountState::NotSure
-        } else if flag("is_there")? || flag("was_closed")? {
+        } else if row.is_there || row.was_closed {
             AccountState::Closed
         } else {
             AccountState::NoneKnown
         }
-    } else if is_stopped {
+    } else if row.is_stopped {
         AccountState::NotSure
     } else {
         AccountState::BeingClosed
     };
-    let account = AccountNow {
-        at: (state == AccountState::Closed)
-            .then(|| row.try_get("seen_at"))
-            .transpose()?,
-        waits: waits.filter(|_| matches!(state, AccountState::Waits | AccountState::NotSure)),
-        // A yes to turning it off and no more says so however the account is by now.
-        is_only_off: flag("deletes")?
-            && should == Some("have_none")
-            && matches!(state, AccountState::Closed | AccountState::Waits)
-            && (flag("said_off")? || flag("is_there")? && !flag("is_open")?),
-        keeps_no_id: flag("keeps_no_id")?,
-        is_stopped,
-        was_looked_after: was_known && !flag("has_row")?,
+    // A yes to turning it off and no more says so however the account is by now.
+    let is_only_off = row.deletes
+        && should == Some("have_none")
+        && matches!(state, AccountState::Closed | AccountState::Waits)
+        && (row.said_off || row.is_there && !row.is_open);
+    let waits = row
+        .waits
+        .clone()
+        .filter(|_| matches!(state, AccountState::Waits | AccountState::NotSure));
+    Some(AccountNow {
+        at: row.seen_at.filter(|_| state == AccountState::Closed),
+        waits,
+        is_only_off,
+        keeps_no_id: row.keeps_no_id,
+        is_stopped: row.is_stopped,
+        was_looked_after: row.was_known && !row.has_row,
         ..now(state)
-    };
-    Ok((app, (Some(account), several)))
+    })
 }

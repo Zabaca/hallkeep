@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 mod accounts;
 
+use self::accounts::{AccountRow, accounts_sql};
 use crate::Store;
 use crate::called::{Called, written};
 use crate::error::{Error, Result};
@@ -410,7 +411,7 @@ impl Tx<InOrganization> {
             .collect();
         self.read_customers(on, whom.person.as_uuid(), apps.values_mut())
             .await?;
-        self.read_accounts(on, id, apps.values_mut()).await?;
+        accounts::say(ends.accounts.0, apps.values_mut());
         let (mut telling, mut missed) = (BTreeMap::new(), BTreeMap::new());
         let is_all_told = ends.is_all_told.unwrap_or_default();
         let now = sign_ins_of(
@@ -544,7 +545,7 @@ impl Tx<InOrganization> {
         opened: &[Uuid],
         done: Done,
     ) -> Result<Ending> {
-        const PARTS: [Part; 3] = [Part::Keys, Part::Access, Part::SignIns];
+        const PARTS: [Part; 4] = [Part::Keys, Part::Access, Part::SignIns, Part::Accounts];
         // From here on nothing that is told is missed: see `note_told`. It is asked before the half, in a
         // statement of its own, so that what was told while it waited is seen. When the half goes wrong the lock
         // goes with it: then nothing is said of the sign-ins, and nothing of telling is written with the report.
@@ -582,6 +583,7 @@ impl Tx<InOrganization> {
             SELECT
             (SELECT coalesce(jsonb_agg(g ORDER BY g.name), '[]') FROM mine g) AS groups,
             (SELECT coalesce(jsonb_agg(a), '[]') FROM theirs a) AS apps,
+            ({accounts}) AS accounts,
             (SELECT coalesce(jsonb_agg(g ORDER BY g.id), '[]') FROM ({grants}) g) AS grants,
             (SELECT coalesce(jsonb_agg(k ORDER BY k.id), '[]') FROM ({KEYS_OF}) k) AS keys,
             (SELECT coalesce(jsonb_agg(o), '[]') FROM owed o) AS owed,
@@ -596,6 +598,7 @@ impl Tx<InOrganization> {
             // An end that an app missed counts as long as the log is kept, also after a coming back: only the
             // report on the last time they left can be read.
             grants = grants_sql("ARRAY[$2]", "ARRAY(SELECT id FROM theirs)", true),
+            accounts = accounts_sql("ARRAY(SELECT id FROM theirs)"),
         );
         let read = sqlx::query_as::<_, Ending>(AssertSqlSafe(sql))
             .bind(self.organization())
@@ -1069,6 +1072,7 @@ struct Told {
 struct Ending {
     groups: Json<Vec<CalledRow>>,
     apps: Json<Vec<CalledRow>>,
+    accounts: Json<Vec<AccountRow>>,
     grants: Json<Vec<GrantRow>>,
     keys: Json<Vec<KeyRow>>,
     owed: Json<Vec<OwedRow>>,
@@ -1941,7 +1945,7 @@ mod tests {
         other.execute(hold).await.unwrap();
         let would = store.before_leaving(&by, me, now()).await.unwrap();
         // What ends is asked for at once, so it is missing together. What is only told is said all the same.
-        let ends = [Part::Keys, Part::Access, Part::SignIns];
+        let ends = [Part::Keys, Part::Access, Part::SignIns, Part::Accounts];
         assert_eq!(would.unread, ends.into());
         let wiki = of(&would, "Wiki");
         assert_eq!(

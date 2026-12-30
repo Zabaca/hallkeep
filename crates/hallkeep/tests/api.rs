@@ -1834,6 +1834,8 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
+        // Only a job writes it, when an app has taken something (`provisioning/tests/report.rs`).
+        "account_written",
         // Only an app's key writes it, whose routes are tried in `at_customer`.
         "customer_invited",
     ];

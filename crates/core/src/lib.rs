@@ -150,8 +150,8 @@ pub use access::{
     decide_inside, decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
-    Actor, Answered, Change, CodesGone, DateBefore, EmailTold, Entry, EntryActor, EntryFilter,
-    Event, Gravest, Named, NotKept, RequestFault, TickedLine, ToldApp, Word,
+    AccountDid, Actor, Answered, Change, CodesGone, DateBefore, EmailTold, Entry, EntryActor,
+    EntryFilter, Event, Gravest, Named, NotKept, RequestFault, TickedLine, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{

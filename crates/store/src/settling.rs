@@ -15,7 +15,8 @@ use hallkeep_core::provisioning::{
     ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
-    Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
+    AccountDid, Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId,
+    PersonId,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -560,6 +561,32 @@ impl Tx<InOrganization> {
         Ok((self, Some(found)))
     }
 
+    /// Writes down that the app has taken what was sent about somebody's account.
+    async fn say_what_was_written(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        let name = sqlx::query_scalar(
+            "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        if let (Some(is), Some(name)) = (self.provisioned(app).await?, name) {
+            let member = Named { id: member, name };
+            let event = Event::AccountWritten {
+                app: is.app,
+                member,
+                did,
+            };
+            self.record(Actor::System, &event).await?;
+        }
+        Ok(())
+    }
+
     /// Writes down that nothing is done with somebody's account, once for as long as that is so.
     async fn say_that_it_stays(&mut self, app: AppId, member: MembershipId) -> Result<()> {
         let row = sqlx::query(
@@ -925,6 +952,20 @@ impl Store {
     ///
     /// It need not be the one that the app was asked for at first. As long as that one can still come, it stays known
     /// that it can.
+    pub async fn log_account_written(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            tx.say_what_was_written(app, member, did).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
     pub async fn keep_found(
         &self,
         owner: OrganizationId,
