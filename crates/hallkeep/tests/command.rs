@@ -2799,6 +2799,91 @@ async fn a_picture_is_set_from_a_file_and_taken_away_again() {
         .bad(2, "file_not_read");
 }
 
+/// Ticket 45: a company's own server by SAML is set up with the command, from its metadata, and its certificates come
+/// and go. What the metadata says is read before anything is saved.
+#[tokio::test]
+async fn a_login_by_saml_is_set_up_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    // In one line between its two, which a PEM file may be.
+    let certificate = || {
+        let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let named =
+            rcgen::CertificateParams::new(vec!["sso.northwind.example".to_owned()]).unwrap();
+        let der = STANDARD.encode(named.self_signed(&pair).unwrap().der());
+        let lines: Vec<_> = der
+            .as_bytes()
+            .chunks(64)
+            .map(String::from_utf8_lossy)
+            .collect();
+        format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            lines.join("\n")
+        )
+    };
+    let file = |name: &str, text: &str| {
+        let file = owner.home.path().join(name);
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap().to_owned()
+    };
+    let (first, next) = (certificate(), certificate());
+    let bare: String = first.lines().filter(|one| !one.starts_with('-')).collect();
+    let metadata = format!(
+        r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sso.northwind.example/metadata"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>{bare}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sso.northwind.example/sign-in"/></md:IDPSSODescriptor></md:EntityDescriptor>"#
+    );
+    let metadata = file("metadata.xml", &metadata);
+    let next = file("next.pem", &next);
+
+    let added = owner
+        .types("outside-login add saml --title Northwind")
+        .good();
+    assert!(added.contains("/outside/saml/"), "{added}");
+    let listed = owner.types("outside-login list --json").good();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let id = listed["logins"][0]["id"].as_str().unwrap().to_owned();
+
+    let read = owner
+        .types_words(&["outside-login", "read", "--file", &metadata])
+        .good();
+    assert!(
+        read.contains("sso.northwind.example your company's?"),
+        "{read}"
+    );
+    let shown = owner.types(&format!("outside-login show {id}")).good();
+    assert!(!shown.contains("sso.northwind.example/sign-in"), "{shown}");
+    let set = ["outside-login", "set", &id, "--metadata-file", &metadata];
+    let set = owner.types_words(&set).good();
+    assert!(
+        set.contains("https://sso.northwind.example/sign-in"),
+        "{set}"
+    );
+
+    let fingerprints = || {
+        let shown = owner
+            .types(&format!("outside-login show {id} --json"))
+            .good();
+        let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        let all = shown["saml"]["certificates"].as_array().unwrap().iter();
+        all.map(|one| one["fingerprint"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let [old] = fingerprints().try_into().unwrap();
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
+    assert_eq!(fingerprints().len(), 2);
+    let take = format!("outside-login remove-certificate {id} AB:CD --because replaced");
+    owner.types(&take).bad(2, "value_wrong");
+    let take = format!("outside-login remove-certificate {id} {old} --because replaced");
+    owner.types(&take).good();
+    let left = fingerprints();
+    assert!(left.len() == 1 && left[0] != old, "{left:?}");
+
+    let removed = owner.types(&format!("outside-login remove {id}")).good();
+    assert!(removed.contains("with its certificates"), "{removed}");
+}
+
 /// Ticket 44: an outside login is set up, looked at, changed and removed with the command. Its secret comes from a
 /// file and is printed nowhere, and whoever runs the command is told of commands.
 #[tokio::test]
