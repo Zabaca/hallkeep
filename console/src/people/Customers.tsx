@@ -65,11 +65,7 @@ const Invite = ({ app }: { app: NonNullable<MyOrganization["customer_of"]> }) =>
         labels={{ address: words.address, opens: words.opens(app.title) }}
       >
         <Field {...adding.field("address")} label={words.address} />
-        <Tick
-          {...adding.field("opens")}
-          label={words.opens(app.title)}
-          note={words.opensNot}
-        />
+        <Tick {...adding.field("opens")} label={words.opens(app.title)} note={words.opensNot} />
       </SavingForm>
       {made !== undefined && (
         <div className="named" role="status">
