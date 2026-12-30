@@ -1,5 +1,6 @@
-import { addPeople, ask, beside, listTitle, northwind, pictures, title } from "./console.ts";
-import { expect, test } from "./hallkeep.ts";
+import type { Page } from "@playwright/test";
+import { addPeople, ask, beside, listTitle, northwind, pictures, pressedTwice, title } from "./console.ts";
+import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
 const lostAnswer = "Hallkeep did not answer, so this may have been";
 
@@ -213,4 +214,142 @@ test("a group that is there already is named, with the way to it", async ({
   await expect(beside(page)).toContainText("There is a group called front-desk already.");
   await beside(page).getByRole("button", { name: /Front desk/ }).click();
   await expect(page).toHaveURL(new RegExp(`open=group\\.${groups.get("front-desk")}`));
+});
+
+test.describe("when a line goes, the next one comes to lie under the pointer", () => {
+  test.use({ hasTouch: true, viewport: { width: 1280, height: 900 } });
+
+  const people = (page: Page) => beside(page).getByRole("list", { name: "Who is in it" }).getByRole("listitem");
+  const out = (page: Page) => people(page).getByRole("button", { name: /^Take / });
+  /** The first line's button and where it lies. The next one lies there too once that line has gone. */
+  const frontDesk = async (page: Page, at: string) => {
+    await page.goto(at);
+    await expect(people(page)).toHaveText([/Ana Duarte/, /Jonas Weber/, /Sam Whitlock/]);
+    await expect(out(page).first()).toBeEnabled();
+    await out(page).first().scrollIntoViewIfNeeded();
+    const place = await out(page).first().boundingBox();
+    if (place === null) throw new Error("nobody can be taken out");
+    return [place.x + place.width / 2, place.y + place.height / 2] as const;
+  };
+  /** As `pressedTwice`, for a finger and a key: does `press`, and looks at each frame whether that line is gone. */
+  const untilGone = async (page: Page, press: () => Promise<void>) => {
+    const line = await people(page).first().elementHandle();
+    await press();
+    await page.waitForFunction((one) => one?.isConnected === false, line);
+  };
+  const presses = {
+    "two clicks": async (page: Page) => {
+      await pressedTwice(page, out(page).first(), 20, 15);
+    },
+    "two taps": async (page: Page, x: number, y: number) => {
+      await untilGone(page, () => page.touchscreen.tap(x, y));
+      await page.touchscreen.tap(x, y);
+    },
+    "a second press that is held until the buttons take one": async (page: Page, x: number, y: number) => {
+      await untilGone(page, () => page.mouse.click(x, y));
+      await page.mouse.down();
+      await expect(out(page).first()).toBeEnabled();
+      await page.mouse.up();
+    },
+    "Enter, and Enter again": async (page: Page) => {
+      await out(page).first().focus();
+      await untilGone(page, () => page.keyboard.press("Enter"));
+      await page.keyboard.press("Enter");
+      await expect(people(page).first()).toBeFocused();
+      await expect(out(page).first()).toBeEnabled();
+      await page.keyboard.press("Enter");
+    },
+  };
+  for (const [what, press] of Object.entries(presses)) {
+    test(`${what}: one is taken out and nobody else`, async ({ hallkeep, device: _, page }) => {
+      const { home, groups } = await northwind(hallkeep, page);
+      const [x, y] = await frontDesk(page, `${home}/groups?open=group.${groups.get("front-desk")}`);
+      const asked: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() === "DELETE") asked.push(request.url());
+      });
+      await press(page, x, y);
+      // Long enough for a second one to be asked for: the list shows that only once it is done.
+      await page.waitForTimeout(400);
+      expect(asked).toHaveLength(1);
+      await expect(people(page)).toHaveText([/Jonas Weber/, /Sam Whitlock/]);
+    });
+  }
+
+  /** A long list of groups with one open beside it, and what is asked to be taken out. */
+  const besideMany = async (hallkeep: Hallkeep, page: Page, width: number) => {
+    const { home, groups } = await northwind(hallkeep, page);
+    for (let at = 0; at < 25; at++) {
+      await ask(page, hallkeep, "POST", "/groups", { name: `g-${at}`, title: `Group ${at}` });
+    }
+    await page.setViewportSize({ width, height: 600 });
+    await frontDesk(page, `${home}/groups?open=group.${groups.get("front-desk")}`);
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "DELETE") asked.push(request.url());
+    });
+    return asked;
+  };
+  const scrolls = async (page: Page) => {
+    await page.mouse.move(120, 300);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(200);
+    // Nothing in the list waits by now, whatever the scrolling did.
+    await page.waitForTimeout(700);
+  };
+  for (const [what, width] of [["a click", 1000], ["Enter", 1280], ["a click", 1680]] as const) {
+    test(`the first press after the page was scrolled counts, ${what} at ${width} px`, async ({
+      hallkeep,
+      device: _,
+      page,
+    }) => {
+      const asked = await besideMany(hallkeep, page, width);
+      const one = out(page).first();
+      if (what === "Enter") await one.focus();
+      const place = await one.boundingBox();
+      await scrolls(page);
+      expect((await one.boundingBox())?.y, "it sticks").toBeCloseTo(place?.y ?? 0, 0);
+      if (what === "Enter") await page.keyboard.press("Enter");
+      else await page.mouse.click((place?.x ?? 0) + 20, (place?.y ?? 0) + 15);
+      await expect(people(page)).toHaveCount(2);
+      expect(asked).toHaveLength(1);
+    });
+  }
+
+  test("a line above the page that comes moves the lines beside a list too, and they wait", async ({
+    hallkeep,
+    device: _,
+    page,
+    context,
+  }) => {
+    const asked = await besideMany(hallkeep, page, 1280);
+    const one = await out(page).first().elementHandle();
+    const top = (await out(page).first().boundingBox())?.y ?? 0;
+    await context.setOffline(true);
+    await page.waitForFunction(([one, top]) => (one?.getBoundingClientRect().y ?? 0) > top + 20, [one, top] as const);
+    const now = await out(page).first().boundingBox();
+    await page.mouse.click((now?.x ?? 0) + 20, (now?.y ?? 0) + 15);
+    await page.waitForTimeout(300);
+    expect(asked).toHaveLength(0);
+    await expect(out(page).first()).toBeEnabled();
+    await context.setOffline(false);
+    await expect(page.getByText("You are offline")).toHaveCount(0);
+    await out(page).first().click();
+    await expect(people(page)).toHaveCount(2);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("whoever takes out one after the other, a second for each, is not held up", async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    const { home, groups } = await northwind(hallkeep, page);
+    const [x, y] = await frontDesk(page, `${home}/groups?open=group.${groups.get("front-desk")}`);
+    for (const left of [2, 1, 0]) {
+      await page.mouse.click(x, y);
+      await expect(people(page)).toHaveCount(left);
+      await page.waitForTimeout(800);
+    }
+  });
 });

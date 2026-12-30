@@ -3,6 +3,7 @@ import { useApi, useOrganization } from "../../../api/organization.ts";
 import { useList } from "../../../api/read.ts";
 import { Handle } from "../../../app/Page.tsx";
 import { ActionButton } from "../../../kit/Button.tsx";
+import { RestingList } from "../../../kit/RestingList.tsx";
 import { inASentence } from "../../when.ts";
 import { words } from "./Certificate.words.ts";
 import {
@@ -61,7 +62,7 @@ const Rows = ({
         Date.parse(at) >= Date.parse(active?.since ?? at),
     )?.at;
   return (
-    <ul className="ruled certificate-apps" aria-label={words.list}>
+    <RestingList className="ruled certificate-apps" aria-label={words.list}>
       {users.map(({ app, isOld }) => {
         const at = isOld ? undefined : wentOver(app);
         const uses = isOld
@@ -130,6 +131,6 @@ const Rows = ({
           </li>
         );
       })}
-    </ul>
+    </RestingList>
   );
 };

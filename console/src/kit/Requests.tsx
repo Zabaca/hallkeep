@@ -7,6 +7,7 @@ import { type Copies, CopyAs } from "./CopyAs.tsx";
 import { Loaded } from "./Loaded.tsx";
 import { ProblemView } from "./ProblemView.tsx";
 import { words } from "./Requests.words.ts";
+import { RestingList, useRest } from "./RestingList.tsx";
 import { When } from "./When.tsx";
 import "./Requests.css";
 import "./Waiting.css";
@@ -140,6 +141,7 @@ export const Request = ({
   coming?: boolean | undefined;
 }) => {
   const { busy, problem, run } = useAction();
+  const { waits, presses } = useRest();
   const chosen = useRef<"yes" | "no" | "undo">(undefined);
   const item = useRef<HTMLLIElement>(null);
   const answered = ask.answer !== undefined;
@@ -193,8 +195,9 @@ export const Request = ({
             <button
               type="button"
               className="link-button"
-              aria-disabled={busy || undefined}
-              onClick={() => act(undo, "undo")}
+              {...presses}
+              aria-disabled={busy || waits || undefined}
+              onClick={() => !waits && act(undo, "undo")}
             >
               {busy ? undo.busyLabel : undo.label}
             </button>
@@ -213,11 +216,11 @@ export const Request = ({
 export const Requests = ({ of, now }: { of: Load<Ask[]>; now?: Date | undefined }) => (
   <Loaded of={of} what={words.what} empty={{ title: words.none }} rows={4}>
     {(asks) => (
-      <ul className="asks">
+      <RestingList className="asks">
         {asks.map((ask) => (
           <Request key={ask.id} ask={ask} now={now} />
         ))}
-      </ul>
+      </RestingList>
     )}
   </Loaded>
 );

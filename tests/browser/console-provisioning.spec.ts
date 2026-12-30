@@ -290,7 +290,7 @@ async function lookedAfter(page: Page, hallkeep: Hallkeep, path: string, app: Ac
 }
 
 const nowOf = (page: Page, hallkeep: Hallkeep, path: string) =>
-  ask<{ known: number; waiting: number; state: string }>(page, hallkeep, "GET", path);
+  ask<{ known: number; waiting: number; being_done: number; state: string }>(page, hallkeep, "GET", path);
 
 /** A question that has just taken the place of another takes no press yet, which a second click would be. */
 const inViewForAMoment = (page: Page) => page.waitForTimeout(700);
@@ -1081,7 +1081,9 @@ test("closing by deleting is warned of, and what an app does otherwise is sent a
   await expect(here).toContainText("11 settings, 3 not the usual");
   expect(sent).toEqual([{ closing: "delete", ways: { changes: "put", plain_json: true } }]);
 
-  // A new token goes from here too, with the address that it is for.
+  // A new token goes from here too, with the address that it is for. Not while something is still being done with the old
+  // one: the app would refuse that, everything would stop, and the form would move to the top.
+  await expect.poll(async () => (await nowOf(page, hallkeep, path)).being_done, { timeout: 30_000 }).toBe(0);
   await token(page).fill("another-token");
   app.token = "another-token";
   await here.getByRole("button", { name: TRY }).click();
@@ -1234,3 +1236,45 @@ pictures(async ({ look, apps, people, groups, page, hallkeep }) => {
   await look("accounts-stopped", at, shown);
   app.close();
 });
+
+for (const closing of ["delete", "deactivate"]) {
+  test(`two clicks on one line under "Who can use it" ${closing} the account of one person`, async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const { id, at, path, people } = await recall(hallkeep, page);
+    for (const name of ["Tomas Lind", "Mina Okafor"]) {
+      await ask(page, hallkeep, "POST", "/access", { app: id, person: people.get(name) });
+    }
+    const app = await AccountsApp.open();
+    app.token = "the-token";
+    await ask(page, hallkeep, "PATCH", path, { address: app.address, token: app.token, closing });
+    type Preview = { last: { id: string } | null };
+    await ask(page, hallkeep, "POST", `${path}/preview`);
+    const last = async () => (await ask<Preview>(page, hallkeep, "GET", `${path}/preview`)).last;
+    await expect.poll(last, { timeout: 30_000 }).not.toBeNull();
+    await ask(page, hallkeep, "POST", `${path}/preview/${(await last())?.id}/yes`, { part: "usual" });
+    const is = () =>
+      ask<{ known: number; being_done: number; closed_when_said: number }>(page, hallkeep, "GET", path);
+    await expect.poll(is, { timeout: 30_000 }).toMatchObject({ known: 5, being_done: 0 });
+    await ask(page, hallkeep, "POST", `${path}/workspace`, { own: true, closes: (await is()).closed_when_said });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(at);
+    const who = beside(page).getByRole("list", { name: "Who can use it", exact: true }).getByRole("listitem");
+    const take = who.filter({ hasText: "Mina Okafor" }).getByRole("button", { name: /Take access away/ });
+    await expect(take).toBeEnabled();
+    await take.scrollIntoViewIfNeeded();
+    // The button of Tomas, who moved up, is the one that the second press falls on.
+    await pressedTwice(page, take, 20, 15);
+
+    const open = () => app.accounts.filter((one) => one.active).map((one) => one.userName);
+    await expect.poll(open, { timeout: 30_000 }).not.toContain("mina.okafor@example.com");
+    await expect(who.filter({ hasText: "Tomas Lind" })).toHaveCount(1);
+    await expect.poll(async () => (await is()).being_done, { timeout: 30_000 }).toBe(0);
+    expect(open()).toContain("tomas.lind@example.com");
+    app.close();
+  });
+}
