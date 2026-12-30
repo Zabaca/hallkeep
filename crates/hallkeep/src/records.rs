@@ -7,7 +7,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use hallkeep_core::{DomainName, Found, NotAnswered, ReadsRecords};
@@ -36,24 +36,25 @@ const AT_ONCE: usize = 10;
 #[derive(Clone)]
 pub struct Records {
     domains: Domains,
-    /// Made at the first look, from what the machine says then. Without name servers it is tried again.
-    resolver: Arc<OnceLock<TokioResolver>>,
+    /// The name servers to ask in place of those of the machine, which are read at each look, since they can
+    /// change while the program runs.
+    instead: Option<Arc<TokioResolver>>,
 }
 
 impl Records {
     pub fn new(domains: Domains) -> Self {
         Self {
             domains,
-            resolver: Arc::default(),
+            instead: None,
         }
     }
 
-    fn resolver(&self) -> Option<&TokioResolver> {
-        if let Some(resolver) = self.resolver.get() {
-            return Some(resolver);
+    fn resolver(&self) -> Option<Arc<TokioResolver>> {
+        if let Some(resolver) = &self.instead {
+            return Some(resolver.clone());
         }
         match built(read_system_conf()) {
-            Ok(made) => Some(self.resolver.get_or_init(|| made)),
+            Ok(made) => Some(Arc::new(made)),
             Err(why) => {
                 tracing::error!(
                     code = "no_name_server",
@@ -169,7 +170,7 @@ async fn look(
     let texts = records.texts(&due.domain.record()).await;
     let found = Found::among(texts.as_deref().map_err(|_| NotAnswered), &value);
     store
-        .looked_daily(due, found, OffsetDateTime::now_utc())
+        .looked_daily(due, &value, found, OffsetDateTime::now_utc())
         .await
 }
 
@@ -283,8 +284,8 @@ mod tests {
         );
         let config = ResolverConfig::from_parts(None, Vec::new(), vec![server]);
         let said: Result<_, String> = Ok((config, ResolverOpts::default()));
-        let records = Records::new(Domains::default());
-        records.resolver.set(built(said).unwrap()).ok().unwrap();
+        let mut records = Records::new(Domains::default());
+        records.instead = Some(Arc::new(built(said).unwrap()));
         records
     }
 

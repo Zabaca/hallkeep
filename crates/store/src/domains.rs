@@ -96,15 +96,21 @@ impl Tx<InOrganization> {
         Ok(Some((own_domain(&row)?, row.try_get("told_proven")?)))
     }
 
-    /// Keeps what a look found, and writes in the log when the domain begins to count and when it stops.
+    /// Keeps what a look for the value `asked` found, and writes in the log when the domain begins to count and
+    /// when it stops.
     async fn keep_found(
         &mut self,
         by: Actor,
         domain: &DomainName,
+        asked: &str,
         found: Found,
         now: OffsetDateTime,
     ) -> Result<OwnDomain> {
         let (was, told_proven) = self.domain_row(domain).await?;
+        // Removed and added again while it was asked about: what was found says nothing of the value it has now.
+        if was.value != asked {
+            return Ok(was);
+        }
         let seen_at = match found {
             Found::Here => Some(now),
             _ => was.seen_at,
@@ -256,6 +262,10 @@ impl Domains for Store {
     ) -> Result<OwnDomain> {
         let begun = self
             .change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+                // A domain is of the whole organization, so a key that is for some apps has no say in it. Nothing
+                // here is written in the log, which would say so.
+                tx.key_is_for(by, AppId::from_uuid(uuid::Uuid::nil()))
+                    .await?;
                 let (was, _) = tx.domain_row(domain).await?;
                 if was.looked_at.is_some_and(|at| now - at < LOOKS_APART) {
                     return Err(refused(DomainFailure::LookedJustNow));
@@ -278,12 +288,15 @@ impl Domains for Store {
         // Nothing was asked, so it was not looked at.
         let before = begun.looked_at;
         self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+            // Unless somebody has looked since.
             sqlx::query(
-                "UPDATE domains SET looked_at = $3 WHERE organization_id = $1 AND domain = $2",
+                "UPDATE domains SET looked_at = $3
+                WHERE organization_id = $1 AND domain = $2 AND looked_at = $4",
             )
             .bind(tx.organization())
             .bind(domain.as_str())
             .bind(before)
+            .bind(now)
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -296,11 +309,12 @@ impl Domains for Store {
         &self,
         by: &Acting,
         domain: &DomainName,
+        asked: &str,
         found: Found,
         now: OffsetDateTime,
     ) -> Result<OwnDomain> {
         self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
-            let is = tx.keep_found(by.actor(), domain, found, now).await?;
+            let is = tx.keep_found(by.actor(), domain, asked, found, now).await?;
             Ok((tx, is))
         })
         .await
@@ -314,6 +328,8 @@ impl Domains for Store {
         now: OffsetDateTime,
     ) -> Result<OwnDomain> {
         self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+            tx.key_is_for(by, AppId::from_uuid(uuid::Uuid::nil()))
+                .await?;
             let was = tx.domain_row(domain).await?.0;
             if was.joins == joins {
                 return Ok((tx, was));
@@ -397,11 +413,17 @@ impl Store {
     }
 
     /// What the program's own daily look found.
-    pub async fn looked_daily(&self, due: &Due, found: Found, now: OffsetDateTime) -> Result<()> {
+    pub async fn looked_daily(
+        &self,
+        due: &Due,
+        asked: &str,
+        found: Found,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         self.change_in(due.organization, None, |mut tx| async move {
             // It may have been removed while it was asked about.
             if tx.find_domain(&due.domain).await?.is_some() {
-                tx.keep_found(Actor::System, &due.domain, found, now)
+                tx.keep_found(Actor::System, &due.domain, asked, found, now)
                     .await?;
             }
             Ok((tx, ()))
@@ -432,6 +454,30 @@ mod tests {
 
     fn domain(name: &str) -> DomainName {
         DomainName::of(name).unwrap()
+    }
+
+    /// As whoever looked for the value that the domain has.
+    async fn looked(
+        store: &Store,
+        by: &Acting,
+        domain: &DomainName,
+        found: Found,
+        at: OffsetDateTime,
+    ) -> Result<OwnDomain> {
+        let all = store.domains(by).await?.into_iter();
+        let value = all.filter(|one| one.domain == *domain).map(|one| one.value);
+        let value: String = value.collect();
+        store.looked(by, domain, &value, found, at).await
+    }
+
+    async fn looked_daily(
+        store: &Store,
+        due: &Due,
+        found: Found,
+        at: OffsetDateTime,
+    ) -> Result<()> {
+        let value = store.domain_value(due).await?.unwrap_or_default();
+        store.looked_daily(due, &value, found, at).await
     }
 
     fn says<T: std::fmt::Debug>(got: Result<T>, why: DomainFailure) {
@@ -491,7 +537,7 @@ mod tests {
         let no_such = Err(missing(Thing::Domain));
         let look = store.begin_look(&other, &lakeside, now()).await;
         assert_eq!(look.map(|_| ()), no_such);
-        let looked = store.looked(&other, &lakeside, Found::Here, now()).await;
+        let looked = looked(store, &other, &lakeside, Found::Here, now()).await;
         assert_eq!(looked.map(|_| ()), no_such);
         let removed = store.remove_domain(&other, &lakeside).await;
         assert_eq!(removed.map(|_| ()), no_such);
@@ -518,7 +564,7 @@ mod tests {
             .await
             .unwrap();
         let day = time::Duration::days(1);
-        let look = |found, days: i32| store.looked(&admin, &lakeside, found, start + day * days);
+        let look = |found, days: i32| looked(store, &admin, &lakeside, found, start + day * days);
 
         let is = look(Found::NoRecord, 0).await.unwrap();
         assert!(!is.is_proven(start));
@@ -613,12 +659,10 @@ mod tests {
         // Neither has been looked at.
         assert_eq!(store.domains_due().await.unwrap().len(), 2);
         let long_ago = now() - time::Duration::hours(25);
-        store
-            .looked(&admin, &lakeside, Found::Here, long_ago)
+        looked(store, &admin, &lakeside, Found::Here, long_ago)
             .await
             .unwrap();
-        store
-            .looked(&other, &lakeside, Found::Here, now())
+        looked(store, &other, &lakeside, Found::Here, now())
             .await
             .unwrap();
         let due = store.domains_due().await.unwrap();
@@ -626,8 +670,7 @@ mod tests {
         assert_eq!(due[0].organization, a.organization);
         let value = store.domain_value(&due[0]).await.unwrap();
         assert_eq!(value.as_deref(), Some("one"));
-        store
-            .looked_daily(&due[0], Found::NoRecord, now())
+        looked_daily(store, &due[0], Found::NoRecord, now())
             .await
             .unwrap();
         assert!(store.domains_due().await.unwrap().is_empty());
@@ -635,8 +678,7 @@ mod tests {
         let is = store.domains(&admin).await.unwrap().remove(0);
         assert_eq!(is.found, Some(Found::NoRecord));
 
-        store
-            .looked(&admin, &lakeside, Found::Here, long_ago)
+        looked(store, &admin, &lakeside, Found::Here, long_ago)
             .await
             .unwrap();
         fixture
@@ -662,8 +704,7 @@ mod tests {
             .unwrap();
         let on = || store.set_joins(&admin, &lakeside, true, now());
         says(on().await, DomainFailure::NotProven);
-        store
-            .looked(&admin, &lakeside, Found::Here, now())
+        looked(store, &admin, &lakeside, Found::Here, now())
             .await
             .unwrap();
         assert!(
@@ -691,6 +732,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_was_found_for_another_value_is_not_kept() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        let add = async |value| {
+            store
+                .add_domain(&admin, &lakeside, value, now())
+                .await
+                .unwrap()
+        };
+        add("one").await;
+        store.begin_look(&admin, &lakeside, now()).await.unwrap();
+        // Removed and added again while the name servers are asked.
+        store.remove_domain(&admin, &lakeside).await.unwrap();
+        add("two").await;
+        let is = store
+            .looked(&admin, &lakeside, "one", Found::Here, now())
+            .await
+            .unwrap();
+        assert_eq!((is.seen_at, is.found, is.looked_at), (None, None, None));
+        assert_eq!(entries(&fixture, "domain_proven").await, "0");
+        let due = store.domains_due().await.unwrap().remove(0);
+        store
+            .looked_daily(&due, "one", Found::Here, now())
+            .await
+            .unwrap();
+        assert_eq!(store.domains(&admin).await.unwrap()[0].seen_at, None);
+    }
+
+    #[tokio::test]
+    async fn a_look_that_had_no_answer_is_due_again_after_an_hour() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        let minutes = time::Duration::minutes;
+        for (found, ago, due) in [
+            (Found::NoAnswer, 59, 0),
+            (Found::NoAnswer, 61, 1),
+            (Found::NoRecord, 61, 0),
+            (Found::OtherValues, 23 * 60, 0),
+            (Found::Here, 25 * 60, 1),
+        ] {
+            looked(store, &admin, &lakeside, found, now() - minutes(ago))
+                .await
+                .unwrap();
+            let are = store.domains_due().await.unwrap().len();
+            assert_eq!(are, due, "{found:?} {ago}");
+        }
+    }
+
+    #[tokio::test]
+    async fn of_many_that_are_added_at_once_no_more_stay_than_may_be() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        for at in 1..MOST_DOMAINS {
+            let one = domain(&format!("d{at}.example"));
+            store.add_domain(&admin, &one, "v", now()).await.unwrap();
+        }
+        let mut both = tokio::task::JoinSet::new();
+        for at in 0..8 {
+            let (store, admin) = (store.clone(), admin.clone());
+            both.spawn(async move {
+                let one = domain(&format!("more{at}.example"));
+                store.add_domain(&admin, &one, "v", now()).await.is_ok()
+            });
+        }
+        let added = both.join_all().await.into_iter().filter(|added| *added);
+        assert_eq!(added.count(), 1);
+        assert_eq!(store.domains(&admin).await.unwrap().len(), MOST_DOMAINS);
+    }
+
+    #[tokio::test]
     async fn one_that_is_removed_while_it_is_asked_about_stays_removed() {
         let fixture = fixture().await;
         let (store, a) = (&fixture.store, &fixture.a);
@@ -703,8 +823,7 @@ mod tests {
         let due = store.domains_due().await.unwrap();
         store.remove_domain(&admin, &lakeside).await.unwrap();
         assert_eq!(store.domain_value(&due[0]).await.unwrap(), None);
-        store
-            .looked_daily(&due[0], Found::Here, now())
+        looked_daily(store, &due[0], Found::Here, now())
             .await
             .unwrap();
         assert!(store.domains(&admin).await.unwrap().is_empty());

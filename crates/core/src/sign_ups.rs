@@ -194,7 +194,7 @@ pub enum MaySignUp {
     Yes {
         /// The one that they have shown.
         address: String,
-        takes: TakesPeople,
+        takes: Box<TakesPeople>,
         invited: Option<InvitedThere>,
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,

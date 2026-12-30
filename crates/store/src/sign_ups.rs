@@ -134,14 +134,14 @@ impl SignUps for Store {
                 ByAddress::Nobody if !rules.takes(&address) => MaySignUp::WrongDomain,
                 ByAddress::Nobody => MaySignUp::Yes {
                     address,
-                    takes,
+                    takes: Box::new(takes),
                     invited: None,
                     waits: rules.waits,
                     by_domain,
                 },
                 ByAddress::Invited(used) => MaySignUp::Yes {
                     address,
-                    takes,
+                    takes: Box::new(takes),
                     invited: Some(InvitedThere {
                         role: used.role,
                         name: used.name,

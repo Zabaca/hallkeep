@@ -397,7 +397,7 @@ impl<S: Storage> App<S> {
                 invited,
                 waits,
                 by_domain,
-            } => (address, takes, invited, waits, by_domain),
+            } => (address, *takes, invited, waits, by_domain),
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),

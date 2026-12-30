@@ -1256,7 +1256,7 @@ pub fn did(event: &Event) -> String {
             format!("found the record of the domain {domain}, which is proven by it")
         }
         Event::DomainLost { domain } => format!(
-            "found that the record of the domain {domain} has not been there for three days, so it is not proven any more"
+            "has not seen the record of the domain {domain} for three days, so it is not proven any more"
         ),
         Event::DomainRemoved { domain } => format!("removed the domain {domain}"),
         Event::DomainJoinsChanged { domain, joins } => {

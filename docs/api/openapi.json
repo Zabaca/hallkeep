@@ -3774,7 +3774,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/DomainFound",
-                "description": "What that look found. Null when it never was looked at."
+                "description": "What the last look that came to its end found. Null until one has. A domain stays \"proven\" for three days\nafter its record was last there, whatever this says."
               },
               {
                 "type": "null"
@@ -3787,7 +3787,7 @@
             "type": "boolean"
           },
           "looked_at": {
-            "description": "When it was looked at last. Null when it never was.",
+            "description": "When it was asked about last. Null when it never was.",
             "example": "2027-01-11T12:00:00Z",
             "format": "date-time",
             "type": [
@@ -3844,8 +3844,8 @@
             "type": "string"
           },
           "value": {
-            "description": "Its value. It is no secret: it stands in DNS for anybody to read.",
-            "example": "hallkeep-domain=00000000000000000000000000000000",
+            "description": "Its value, which names this server. It is no secret: it stands in DNS for anybody to read.",
+            "example": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000",
             "type": "string"
           }
         },
@@ -21059,7 +21059,7 @@
                       "proven": true,
                       "record": {
                         "name": "_hallkeep.lakeside.example",
-                        "value": "hallkeep-domain=00000000000000000000000000000000"
+                        "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                       },
                       "seen_at": "2027-01-11T12:00:00Z"
                     }
@@ -21119,7 +21119,7 @@
                   "proven": true,
                   "record": {
                     "name": "_hallkeep.lakeside.example",
-                    "value": "hallkeep-domain=00000000000000000000000000000000"
+                    "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                   },
                   "seen_at": "2027-01-11T12:00:00Z"
                 },
@@ -21243,7 +21243,7 @@
                   "proven": true,
                   "record": {
                     "name": "_hallkeep.lakeside.example",
-                    "value": "hallkeep-domain=00000000000000000000000000000000"
+                    "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                   },
                   "seen_at": "2027-01-11T12:00:00Z"
                 },
@@ -21332,7 +21332,7 @@
     },
     "/api/v1/organizations/{organization}/domains/{own_domain}/check": {
       "post": {
-        "description": "Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. \"found\" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself. A domain counts as proven while its record was seen in the last three days. Needs the permission `change_organization`.",
+        "description": "Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. \"found\" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself, and again after an hour where no answer came. A domain counts as proven while its record was seen in the last three days. Needs the permission `change_organization`.",
         "operationId": "check_domain",
         "parameters": [
           {
@@ -21367,7 +21367,7 @@
                   "proven": true,
                   "record": {
                     "name": "_hallkeep.lakeside.example",
-                    "value": "hallkeep-domain=00000000000000000000000000000000"
+                    "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                   },
                   "seen_at": "2027-01-11T12:00:00Z"
                 },
@@ -21491,7 +21491,7 @@
                   "proven": true,
                   "record": {
                     "name": "_hallkeep.lakeside.example",
-                    "value": "hallkeep-domain=00000000000000000000000000000000"
+                    "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                   },
                   "seen_at": "2027-01-11T12:00:00Z"
                 },
@@ -21613,7 +21613,7 @@
                   "proven": true,
                   "record": {
                     "name": "_hallkeep.lakeside.example",
-                    "value": "hallkeep-domain=00000000000000000000000000000000"
+                    "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                   },
                   "seen_at": "2027-01-11T12:00:00Z"
                 },

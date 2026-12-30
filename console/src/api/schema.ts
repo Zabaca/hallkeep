@@ -1100,7 +1100,7 @@ export interface paths {
         put?: never;
         /**
          * Looks for the record of a domain now.
-         * @description Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. "found" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself. A domain counts as proven while its record was seen in the last three days. Needs the permission `change_organization`.
+         * @description Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. "found" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself, and again after an hour where no answer came. A domain counts as proven while its record was seen in the last three days. Needs the permission `change_organization`.
          */
         post: operations["check_domain"];
         delete?: never;
@@ -4104,7 +4104,7 @@ export interface components {
             joins: boolean;
             /**
              * Format: date-time
-             * @description When it was looked at last. Null when it never was.
+             * @description When it was asked about last. Null when it never was.
              * @example 2027-01-11T12:00:00Z
              */
             looked_at: string | null;
@@ -4134,8 +4134,8 @@ export interface components {
              */
             name: string;
             /**
-             * @description Its value. It is no secret: it stands in DNS for anybody to read.
-             * @example hallkeep-domain=00000000000000000000000000000000
+             * @description Its value, which names this server. It is no secret: it stands in DNS for anybody to read.
+             * @example hallkeep-domain=id.northwind.example/00000000000000000000000000000000
              */
             value: string;
         };
@@ -16339,7 +16339,7 @@ export interface operations {
                      *           "proven": true,
                      *           "record": {
                      *             "name": "_hallkeep.lakeside.example",
-                     *             "value": "hallkeep-domain=00000000000000000000000000000000"
+                     *             "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                      *           },
                      *           "seen_at": "2027-01-11T12:00:00Z"
                      *         }
@@ -16389,7 +16389,7 @@ export interface operations {
                      *       "proven": true,
                      *       "record": {
                      *         "name": "_hallkeep.lakeside.example",
-                     *         "value": "hallkeep-domain=00000000000000000000000000000000"
+                     *         "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                      *       },
                      *       "seen_at": "2027-01-11T12:00:00Z"
                      *     }
@@ -16499,7 +16499,7 @@ export interface operations {
                      *       "proven": true,
                      *       "record": {
                      *         "name": "_hallkeep.lakeside.example",
-                     *         "value": "hallkeep-domain=00000000000000000000000000000000"
+                     *         "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                      *       },
                      *       "seen_at": "2027-01-11T12:00:00Z"
                      *     }
@@ -16609,7 +16609,7 @@ export interface operations {
                      *       "proven": true,
                      *       "record": {
                      *         "name": "_hallkeep.lakeside.example",
-                     *         "value": "hallkeep-domain=00000000000000000000000000000000"
+                     *         "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                      *       },
                      *       "seen_at": "2027-01-11T12:00:00Z"
                      *     }
@@ -16719,7 +16719,7 @@ export interface operations {
                      *       "proven": true,
                      *       "record": {
                      *         "name": "_hallkeep.lakeside.example",
-                     *         "value": "hallkeep-domain=00000000000000000000000000000000"
+                     *         "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                      *       },
                      *       "seen_at": "2027-01-11T12:00:00Z"
                      *     }
@@ -16829,7 +16829,7 @@ export interface operations {
                      *       "proven": true,
                      *       "record": {
                      *         "name": "_hallkeep.lakeside.example",
-                     *         "value": "hallkeep-domain=00000000000000000000000000000000"
+                     *         "value": "hallkeep-domain=id.northwind.example/00000000000000000000000000000000"
                      *       },
                      *       "seen_at": "2027-01-11T12:00:00Z"
                      *     }

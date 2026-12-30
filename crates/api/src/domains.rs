@@ -55,7 +55,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DomainShown>(),
             check,
         )
-        .more("Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. \"found\" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself. A domain counts as proven while its record was seen in the last three days."),
+        .more("Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. \"found\" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself, and again after an hour where no answer came. A domain counts as proven while its record was seen in the last three days."),
         Route::inside(
             Method::POST,
             "/domains/{own_domain}/joining",
@@ -106,8 +106,8 @@ pub struct RecordShown {
     /// The name of the TXT record.
     #[schema(example = "_hallkeep.lakeside.example")]
     name: String,
-    /// Its value. It is no secret: it stands in DNS for anybody to read.
-    #[schema(example = "hallkeep-domain=00000000000000000000000000000000")]
+    /// Its value, which names this server. It is no secret: it stands in DNS for anybody to read.
+    #[schema(example = "hallkeep-domain=id.northwind.example/00000000000000000000000000000000")]
     value: String,
 }
 
@@ -143,11 +143,12 @@ pub struct DomainShown {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T12:00:00Z")]
     added_at: OffsetDateTime,
-    /// When it was looked at last. Null when it never was.
+    /// When it was asked about last. Null when it never was.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-11T12:00:00Z")]
     looked_at: Option<OffsetDateTime>,
-    /// What that look found. Null when it never was looked at.
+    /// What the last look that came to its end found. Null until one has. A domain stays "proven" for three days
+    /// after its record was last there, whatever this says.
     #[schema(required = true)]
     found: Option<FoundShown>,
     /// When the record was last there. Null when it never was.
@@ -266,7 +267,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         return Err(DomainFailure::ForAnybody.into());
     }
     // It is no secret. It only has to differ from what any other organization is given.
-    let value = record_value(Uuid::now_v7().as_u128());
+    let value = record_value(&call.issuer, Uuid::now_v7().as_u128());
     let added = call
         .storage
         .add_domain(&call.by, &domain, &value, call.now)
@@ -310,7 +311,7 @@ async fn check<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let found = Found::among(texts.as_deref().map_err(|_| NotAnswered), &begun.value);
     let is = call
         .storage
-        .looked(&call.by, &domain, found, call.now)
+        .looked(&call.by, &domain, &begun.value, found, call.now)
         .await;
     Ok(Answer::of(&DomainShown::of(is.map_err(failed)?, call.now)))
 }
