@@ -64,6 +64,15 @@ pub enum OutsideCommand {
         #[command(flatten)]
         version: AsRead,
     },
+    /// Turn one on, so that people sign in by it. Whoever runs the other server can come in from then on as anybody
+    /// who is connected to it, so only an owner does it. From a key it waits for an owner's yes.
+    TurnOn {
+        /// Its id, from "hallkeep outside-login list"
+        login: String,
+        /// The version that you read with "show": it is turned on only as you read it
+        #[arg(long, value_name = "NUMBER")]
+        if_version: i64,
+    },
     /// Turn one off at once. Whoever is signed in by it alone is asked to sign in again.
     TurnOff {
         /// Its id, from "hallkeep outside-login list"
@@ -289,6 +298,10 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             let ask = Ask::patch(&["outside-logins", login], Value::Object(body));
             ask.if_version(version.if_version)
         }
+        OutsideCommand::TurnOn { login, if_version } => {
+            let path = ["outside-logins", named(login)?, "turn-on"];
+            Ask::post(&path, json!({})).if_version(Some(*if_version))
+        }
         OutsideCommand::TurnOff { login, end_agents } => {
             let path = ["outside-logins", named(login)?, "turn-off"];
             let body = if end_agents.is_empty() {
@@ -377,6 +390,16 @@ fn accounts(said: &Value) -> String {
     table(["LOGIN", "ADDRESS THERE", "SINCE", "ID"], rows)
 }
 
+/// Who did something to a login, where the answer says it.
+fn by_whom(login: &Value, at: &str) -> Option<String> {
+    let by = login.pointer(at)?;
+    Some(match text(by, "/kind").as_str() {
+        "operator" => "somebody at the machine".to_owned(),
+        "agent" => format!("the agent {}", text(by, "/name")),
+        _ => text(by, "/name"),
+    })
+}
+
 fn shown(login: &Value) -> String {
     let or = |at: &str, none: &str| {
         let said = text(login, at);
@@ -389,7 +412,9 @@ fn shown(login: &Value) -> String {
     let tried = if text(login, "/tried_at").is_empty() {
         "not since it was last changed".to_owned()
     } else {
-        time(login, "/tried_at")
+        let by = by_whom(login, "/tried_by");
+        let by = by.map_or_else(String::new, |by| format!(" by {by}"));
+        format!("{}{by}", time(login, "/tried_at"))
     };
     let who = match text(login, "/lets_in").as_str() {
         "everybody" => "whoever comes by it",
@@ -401,9 +426,15 @@ fn shown(login: &Value) -> String {
         "not given"
     };
     let mut about = vec![("Kind", kind_of(login).to_owned()), ("State", state(login))];
-    if !text(login, "/issuer").is_empty() {
-        about.push(("Server", text(login, "/issuer")));
-    }
+    // Whoever turns it on takes the word of this server, and of whoever set it up.
+    let server = text(login, "/issuer");
+    let server = if server.is_empty() {
+        kind_of(login).to_owned()
+    } else {
+        server
+    };
+    about.push(("Server", server));
+    about.extend(by_whom(login, "/set_up_by").map(|by| ("Set up by", by)));
     if !text(login, "/only_domain").is_empty() {
         about.push(("Only of", text(login, "/only_domain")));
     }

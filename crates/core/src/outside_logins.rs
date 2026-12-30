@@ -664,6 +664,14 @@ pub trait OutsideLogins: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<OutsideLoginSettings, Self::Error>> + Send;
 
+    /// Who last changed what counts of a login, and who tried it since, as far as the audit log goes back. It takes
+    /// the right to read that log.
+    fn who_set_up_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+    ) -> impl Future<Output = Result<(Option<Maker>, Option<Maker>), Self::Error>> + Send;
+
     /// What a login let in, while it is on and after it.
     fn who_came_by(
         &self,

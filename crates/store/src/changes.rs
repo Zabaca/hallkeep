@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 26] = [
+const SHARES: [Share; 27] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::not_come::every_change(walk)),
@@ -237,6 +237,7 @@ const SHARES: [Share; 26] = [
     |walk| Box::pin(crate::leave_dates::every_change(walk)),
     |walk| Box::pin(crate::forgetting::every_change(walk)),
     |walk| Box::pin(crate::departures::every_change(walk)),
+    |walk| Box::pin(crate::domains::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -448,6 +449,8 @@ async fn every_change_is_in_the_log_of_its_organization() {
             // What an app's key does at a customer is in the customer's log, where the app is named and no agent,
             // and its letters are in the log of the app's organization.
             "invite_to_app" | "give_app" | "take_app" => 0,
+            // That a domain was looked at is told only when it begins or ceases to count.
+            "begin_look" | "domain_value" | "looked_daily" => 0,
             // The organization that people go into who sign up.
             "add_key" | "let_agent_in" | "invite_again" | "let_people_sign_up" => 2,
             // And its app that is turned off. The sign-in rules take an outside login from then on.
@@ -466,8 +469,9 @@ async fn every_change_is_in_the_log_of_its_organization() {
 #[tokio::test]
 async fn no_change_is_made_by_someone_who_stands_there_no_more() {
     for change in every_change(When::Ended).await {
-        // Nobody asks for this one: it was decided, and whoever decided it may have gone since.
-        if change.name == "end_by_date" {
+        // Nobody asks for these: the end was decided, and whoever decided it may have gone since, and the
+        // program looks at the domains by itself each day.
+        if ["end_by_date", "domain_value", "looked_daily"].contains(&change.name) {
             continue;
         }
         let refused = Err(Error::NotAllowed(NotAllowed::Permission));

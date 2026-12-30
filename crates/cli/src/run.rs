@@ -181,6 +181,12 @@ pub(crate) fn notes(answer: &Value) -> String {
                 "\"hallkeep invitation show {}\" says whether the mail server took it.",
                 text(answer, "/id")
             ),
+            // Turning one on is tied to what was read, so the command says the version of this answer.
+            "is_off" if answer.get("version").is_some() => format!(
+                "Once somebody has tried it, an owner turns it on with \"hallkeep outside-login turn-on {} --if-version {}\".",
+                text(answer, "/id"),
+                answer["version"]
+            ),
             _ => with_commands(&text(note, "/fix")),
         };
         said.push_str(&format!("\n\n{}\n  {fix}", text(note, "/detail")));

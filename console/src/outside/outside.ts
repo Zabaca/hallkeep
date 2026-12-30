@@ -1,4 +1,5 @@
 import type { Answer } from "../api/client.ts";
+import { theDate } from "../apps/when.ts";
 import { words } from "./Outside.words.ts";
 
 export type Login = Answer<"get", "/outside-logins/{outside_login}">;
@@ -48,6 +49,36 @@ export const commandOf = (login: Login): string | undefined => {
   give("--client-id", login.client_id);
   if (login.has_secret) said.push("--secret-file", "FILE");
   return said.join(" ");
+};
+
+const byName = (who: Login["set_up_by"]): string => {
+  if (who?.kind === "operator") return words.leads.operator;
+  const name = who?.name ?? undefined;
+  if (name === undefined) return words.leads.gone;
+  return who?.kind === "agent" ? words.leads.agent(name) : name;
+};
+
+/**
+ * Where it leads, and whose word that is: read before it is turned on and while it is on. An admin may set one up with
+ * a harmless name that leads to a server of their own.
+ */
+export const whereItLeads = (login: Login, mayReadLog: boolean) => {
+  const server = {
+    label: words.leads.server,
+    value: login.issuer ?? words.names[login.kind],
+    exact: login.issuer !== null,
+  };
+  if (!mayReadLog) return [server];
+  const tried =
+    login.tried_at === null
+      ? []
+      : [
+          {
+            label: words.leads.tried,
+            value: words.leads.triedOn(byName(login.tried_by), theDate(login.tried_at)),
+          },
+        ];
+  return [server, { label: words.leads.setUp, value: byName(login.set_up_by) }, ...tried];
 };
 
 /** What is set of one that is on, which no field shows then: nothing that was set is out of sight. */

@@ -7,7 +7,7 @@ import {
   Modal,
   ModalOverlay,
 } from "react-aria-components";
-import { ProblemError } from "../lib/problem.ts";
+import { type Problem, ProblemError } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
@@ -29,6 +29,7 @@ export const Confirm = ({
   no,
   waits = false,
   unless,
+  unread,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
   note?: ReactNode;
@@ -50,6 +51,8 @@ export const Confirm = ({
    * for a tick by what they know, and is told of it.
    */
   unless?: { code: string; label: string; note: string };
+  /** Why what goes could not be read, so that a yes that waits for it says why, with another try. */
+  unread?: { problem: Problem; retry?: (() => void) | undefined } | undefined;
 }) => {
   const [open, setOpen] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -93,6 +96,9 @@ export const Confirm = ({
               ))}
             </ul>
             {note !== undefined && <p>{note}</p>}
+            {unread !== undefined && (
+              <ProblemView problem={unread.problem} onRetry={unread.retry} />
+            )}
             {problem !== undefined && <ProblemView problem={problem} />}
             {refused && unless !== undefined && (
               <label className="check under">

@@ -309,9 +309,40 @@ impl Store {
     }
 }
 
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let (store, by) = (walk.store, walk.by);
+    let now = OffsetDateTime::now_utc();
+    let domain = DomainName::of("walked.example").unwrap();
+    let done = store.add_domain(by, &domain, "hallkeep-domain=1", now);
+    walk.did("add_domain", done.await).await;
+    let done = store.begin_look(by, &domain, now).await;
+    walk.did("begin_look", done).await;
+    let done = store.looked(by, &domain, Found::Here, now).await;
+    walk.did("looked", done).await;
+    let due = Due {
+        organization: by.organization(),
+        domain: domain.clone(),
+    };
+    walk.did("domain_value", store.domain_value(&due).await)
+        .await;
+    let done = store.looked_daily(&due, Found::NoRecord, now).await;
+    walk.did("looked_daily", done).await;
+    // Where so many wait that it could not be added, it can still be removed.
+    let there = format!(
+        "INSERT INTO domains (organization_id, domain, value, added_at)
+        VALUES ('{}', '{}', 'hallkeep-domain=1', now()) ON CONFLICT DO NOTHING",
+        by.organization(),
+        domain.as_str(),
+    );
+    walk.prepare(there).await;
+    let done = store.remove_domain(by, &domain).await;
+    walk.did("remove_domain", done).await;
+}
+
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::manage::tests::inside;
     use crate::testing::Fixture;

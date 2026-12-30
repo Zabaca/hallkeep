@@ -651,6 +651,9 @@ fn command_for(request: &str) -> Option<String> {
         }
         ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
         ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-on"]) => {
+            format!("hallkeep outside-login turn-on {login}")
+        }
         ("POST", ["outside-logins", login, "turn-off"]) => {
             format!("hallkeep outside-login turn-off {login}")
         }

@@ -1185,7 +1185,9 @@ impl Event {
             // 41
             | Self::SignUpTurnedOff { .. }
             // 42e
-            | Self::CustomerMakingTurnedOff { .. } => true,
+            | Self::CustomerMakingTurnedOff { .. }
+            // 42g
+            | Self::DomainRemoved { .. } => true,
 
             // It takes no way in: they left long ago.
             Self::NameRemoved { .. }
@@ -1225,7 +1227,6 @@ impl Event {
             | Self::DomainAdded { .. }
             | Self::DomainProven { .. }
             | Self::DomainLost { .. }
-            | Self::DomainRemoved { .. }
             // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
             | Self::LeaveDateTakenBack { .. }
             | Self::LeaveDateHeld { .. }
@@ -2793,6 +2794,7 @@ mod tests {
         let app = json!({ "app": mention });
         for (kind, told) in [
             ("session_ended", json!({})),
+            ("domain_removed", json!({ "domain": "example.com" })),
             ("role_taken", json!({ "from": named, "role": "admin" })),
             ("membership_ended", json!({ "member": named, "roles": [] })),
             (

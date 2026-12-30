@@ -30,7 +30,7 @@ use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, no_version};
 use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
-use crate::shown::Note;
+use crate::shown::{ActorShown, Note};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -264,6 +264,15 @@ struct OutsideLoginShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
     tried_at: Option<OffsetDateTime>,
+    /// Who last changed what counts of it. Only where one login is asked for, to whoever may read the audit log, and
+    /// as far as that log goes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    set_up_by: Option<ActorShown>,
+    /// Who tried it since. Given as `set_up_by` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    tried_by: Option<ActorShown>,
     /// Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
     #[schema(example = 1)]
     version: i64,
@@ -580,6 +589,8 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         enabled: login.on,
         who_could_come,
         tried_at: login.tried_at,
+        set_up_by: None,
+        tried_by: None,
         version: login.version,
         notes,
     }
@@ -1024,7 +1035,16 @@ async fn there<S: Storage>(call: &Call<S>) -> Result<OutsideLoginSettings, Probl
 async fn one<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let login = there(&call).await?;
     let version = login.version;
-    Ok(Answer::of(&shown(&call, login)).at_version(version))
+    let (id, tried) = (login.id, login.tried_at.is_some());
+    let mut shown = shown(&call, login);
+    // Whoever turns it on takes the word of its server, and of whoever set it up.
+    if call.by.may(Permission::ReadAuditLog) {
+        let who = call.storage.who_set_up_outside_login(&call.by, id).await;
+        let (set_up_by, tried_by) = who.map_err(failed)?;
+        shown.set_up_by = set_up_by.map(Into::into);
+        shown.tried_by = tried_by.filter(|_| tried).map(Into::into);
+    }
+    Ok(Answer::of(&shown).at_version(version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

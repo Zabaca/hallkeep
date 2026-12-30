@@ -658,6 +658,7 @@ const HELD: &[(&str, Held)] = &[
         "customers::takes_shown",
         Not("someone whose digits were right"),
     ),
+    ("domains::domains_due", Not("the machine itself")),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
     ("sign_ups::as_who_they_are", Not("someone who is signed in")),
     (

@@ -2848,6 +2848,45 @@ async fn an_outside_login_is_set_up_with_the_command() {
     assert_eq!(nowhere.exit, 2, "{}", nowhere.out);
     assert!(nowhere.err.contains("--issuer"), "{}", nowhere.err);
 
+    // What it says to type is all of it, with the version that was read.
+    let shown = owner.types(&format!("outside-login show {id}")).good();
+    // Whoever turns it on reads whose word they take: the server, and who set it up.
+    let about = |name: &str| {
+        let mut lines = shown.lines().map(str::trim_start);
+        let line = lines.find_map(|line| line.strip_prefix(name));
+        line.map(str::trim).unwrap_or_default().to_owned()
+    };
+    assert_eq!(about("Server"), "Google", "{shown}");
+    assert!(about("Set up by").starts_with("the agent "), "{shown}");
+    let turns_on = format!("hallkeep outside-login turn-on {id} --if-version ");
+    let typed = shown.split_once(&turns_on).expect(&shown).1;
+    let version = typed.split('"').next().unwrap();
+    // It was not tried since it was changed, and from a key that is what keeps it off.
+    let waits = owner.types(&format!(
+        "outside-login turn-on {id} --if-version {version}"
+    ));
+    assert_eq!(waits.exit, 6, "{}{}", waits.out, waits.err);
+    assert!(
+        waits.err.contains("[outside_login_not_tried]"),
+        "{}",
+        waits.err
+    );
+    server
+        .database
+        .run(
+            r#"UPDATE outside_logins SET tried_at = now();
+            UPDATE organizations SET rules = '{"methods": ["passkey"], "second_step": false}'"#
+                .to_owned(),
+        )
+        .await;
+    let waits = owner.types(&format!(
+        "outside-login turn-on {id} --if-version {version}"
+    ));
+    // An owner says the yes, also where agents wait for nothing else.
+    assert_eq!(waits.exit, 9, "{}{}", waits.out, waits.err);
+    assert!(waits.out.contains("/approvals/"), "{}", waits.out);
+    assert!(waits.out.contains("leads to \"Google\""), "{}", waits.out);
+
     let let_in = owner.types(&format!("outside-login let-in {id}")).good();
     assert!(
         let_in.contains("No agent goes on that it let in."),

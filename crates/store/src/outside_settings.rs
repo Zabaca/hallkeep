@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS,
-    Made, MemberAccount, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
+    Made, Maker, MemberAccount, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
     OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
     OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret, TheirCertificate, TheirSaml,
     WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
@@ -223,6 +223,14 @@ impl OutsideLogins for Store {
         now: OffsetDateTime,
     ) -> Result<OutsideLoginSettings> {
         self.turn_off(by, login, end, now).await
+    }
+
+    async fn who_set_up_outside_login(
+        &self,
+        by: &Acting,
+        login: OutsideLoginId,
+    ) -> Result<(Option<Maker>, Option<Maker>)> {
+        self.who_set_up(by, login).await
     }
 
     async fn who_came_by(

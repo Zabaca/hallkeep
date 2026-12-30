@@ -532,3 +532,14 @@ Left as rows: nobody can look up which person holds an account at another server
 - **Either removal** is said in words where a person says yes to an agent, with the counts for a login, and waits for that yes also where agents need none.
 - **Why an account has no login** is written down (0089): removed with its login, or taken off by the person. The page offers no removal of the first kind, since that row knows an ended person again.
 
+## Part 4c, turning on: the pages, written before the code
+
+| Page | What it says first |
+|---|---|
+| A login that is off and was tried | "Turn it on": which accounts count; who joins by it, in the server's words; that whoever runs that server can come in as anybody who is connected, owners too, and that nobody is asked for a second step who comes by it; how many are connected from before; what the sign-in rules become. Under that the button "Turn on Google" |
+| The same while the rules ask for a second step | That it stays off until they ask for none, with the way there. No button |
+| The same for an admin | All of it, and "Only an owner turns it on." |
+| A login that is on | What can change: its name, and by an owner its secret |
+
+The button is the yes: there is no second dialog over the same sentences. A sign-in that is not fresh is said by the server, with the way to sign in again. The page sends the version that it showed. **The command** `hallkeep outside-login turn-on ID --if-version N`: by a key it waits for an owner, as every agent's does.
+

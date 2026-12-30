@@ -19,7 +19,12 @@ async function shown(page: Page, name: string) {
   await page.setViewportSize(was);
 }
 
-test("an outside login is added, set up and turned off", async ({ hallkeep, device: _, page }) => {
+test("an outside login is added, set up, turned on and off", async ({
+  browser,
+  hallkeep,
+  device: _,
+  page,
+}) => {
   test.setTimeout(180_000);
   const { home } = await northwind(hallkeep, page);
   await page.goto(`${home}/settings`);
@@ -55,8 +60,7 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   await expect(tries).toHaveAttribute("target", "_blank");
   expect(await page.content()).not.toContain("a-secret-of-theirs");
   await shown(page, "outside-untried");
-  // Nobody can come in by it yet, and the page says so.
-  await expect(beside(page)).toContainText("Nobody can sign in with it");
+  await expect(beside(page)).toContainText("and an owner can turn it on");
 
   // A secret is in no draft. Put back, it is gone from the field and so is what was said of it.
   const secret = page.getByLabel("Client secret");
@@ -105,18 +109,56 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
     WHERE title = 'Our staff'`;
   expect([kept?.only_claim, kept?.only_is]).toEqual(["department", "sales"]);
 
-  // One that is on, which whoever runs the database can make so without going anywhere.
-  await hallkeep.database`UPDATE outside_logins SET disabled_at = NULL WHERE id = ${id}`;
+  // Tried, which only a server of its own could do here: the rest is walked through.
+  await hallkeep.database`UPDATE outside_logins SET tried_at = now() WHERE id = ${id}`;
   const [{ before }] = await hallkeep.database`SELECT rules AS before FROM organizations`;
-  await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["passkey", "outside_login"]}'`;
+  const turnOn = page.getByRole("button", { name: "Turn on Google" });
   await page.goto(`${home}/settings?open=outside.${id}`);
+  await expect(beside(page)).toContainText("It stays off while the sign-in rules ask for a second");
+  await expect(turnOn).toHaveCount(0);
+  await shown(page, "outside-second-step");
+  await hallkeep.database`UPDATE organizations
+    SET rules = '{"methods": ["passkey"], "second_step": false}'`;
+
+  // An agent asks for it, and whoever says yes reads who joins.
+  const [{ version }] = await hallkeep.database`
+    SELECT version::text AS version FROM outside_logins WHERE id = ${id}`;
+  hallkeep.manage();
+  await page.goto(hallkeep.asks("outside-login", "turn-on", id, "--if-version", version));
+  await expect(page.locator("main")).toContainText("Let people in by the outside login");
+  await expect(page.locator("main")).toContainText("only with an invitation");
+
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  for (const said of [
+    "Turn it on",
+    "Whoever has an account that Google manages for example.com.",
+    "somebody new joins by it only with an invitation",
+    "can come in as anybody who is connected to it, owners too",
+    "The sign-in rules take an outside login from then on.",
+  ]) {
+    await expect(beside(page)).toContainText(said);
+  }
+  // Whose word the yes takes: the server, and who set it up and tried it.
+  const leads = page.getByLabel("Where it leads");
+  await expect(leads).toContainText(/Server\s*Google\s*Set up by\s*Robin Vega\s*Tried by/);
+  await shown(page, "outside-turn-on");
+  await turnOn.press("Enter");
   await expect(beside(page)).toContainText("On. People sign in with it.");
   await expect(beside(page)).toContainText("Nobody is connected to it.");
   await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveCount(0);
   // Nothing that is set is out of sight while no field shows it.
   await expect(beside(page)).toContainText("example.com");
   await expect(beside(page)).toContainText("It is the only one that is on");
+  await expect(page.getByLabel("What is set")).toContainText(/Server\s*Google\s*Set up by\s*Robin/);
+  await expect(beside(page)).toBeFocused();
+  await expect(page.getByLabel("Client secret")).toBeVisible();
   await shown(page, "outside-on");
+  // Whoever signs in is offered it from now on.
+  const stranger = await browser.newContext();
+  const door = await stranger.newPage();
+  await door.goto(`${hallkeep.address}/sign-in`);
+  await expect(door.locator("main")).toContainText("Google");
+  await stranger.close();
   await page.getByRole("button", { name: "Turn off Google" }).press("Enter");
   await expect(beside(page)).toContainText("Off.");
   // The button is gone, and the keyboard is at the top of what stands there now.
@@ -153,15 +195,24 @@ test("an outside login is added, set up and turned off", async ({ hallkeep, devi
   await shown(page, "outside-not-theirs");
   await dialog.getByRole("button", { name: "Remove the account" }).click();
   await expect(beside(page)).not.toContainText("Accounts at outside logins");
+  await expect(beside(page)).toBeFocused();
 
   // One with people on it goes too, and says who loses a way in before it does.
   await connect("Jonas Weber");
+  // Where what goes with it cannot be read, the dialog says so and tries again.
+  await page.route("**/let-in", (route) => route.abort());
   await page.goto(`${home}/settings?open=outside.${id}`);
   await page.getByRole("button", { name: "Remove Google" }).click();
+  const again = dialog.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Remove Google" })).toBeDisabled();
+  await page.unroute("**/let-in");
+  await again.click();
   await expect(dialog).toContainText("1 person loses this way in.");
   await expect(dialog).toContainText("Not counted: 1 who joined or came back in the last 7 days.");
   await dialog.getByRole("button", { name: "Remove Google" }).click();
   await expect(title(page)).toHaveText("Everything here is as usual");
+  await expect(page.locator("#main")).toBeFocused();
   // Nobody took theirs off, and nothing leads to removing the row by which they are known again.
   const [{ jonas }] = await hallkeep.database`
     SELECT id::text AS jonas FROM memberships WHERE name = 'Jonas Weber'`;

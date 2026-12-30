@@ -5,6 +5,7 @@ import { addressIn } from "../app/areas.ts";
 import { Section } from "../app/Page.tsx";
 import { theDate } from "../apps/when.ts";
 import { Confirm } from "../kit/Confirm.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Accounts.words.ts";
 import { inReach } from "./roles.ts";
@@ -90,6 +91,9 @@ export const Accounts = ({ person }: { person: Person }) => {
                       await api.remove("/people/{person}/outside-accounts/{outside_account}", at);
                       say(words.removed(person.name));
                       await readAgain();
+                      // The button went with its row, so the focus goes to the top of the person.
+                      const thing = document.querySelector<HTMLElement>(".leaf-thing[tabindex]");
+                      requestAnimationFrame(() => moveFocus(thing));
                     },
                   }}
                 />
