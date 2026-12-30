@@ -41,9 +41,11 @@ pub(super) fn accounts_sql(apps: &str) -> String {
         k.waits #>> '{{given_up,step,close,how}}') = 'delete', false) AS takes_a_yes,
     k.unsure_since IS NOT NULL AS is_unsure,
     coalesce(k.only_off, false) AS said_off,
-    coalesce(jsonb_array_length(coalesce(k.waits #> '{{step,unclear,several_accounts}}',
+    coalesce(k.waits #> '{{step,unclear,several_accounts}}',
         k.waits #> '{{refused,step,unclear,several_accounts}}',
-        k.waits #> '{{given_up,step,unclear,several_accounts}}')), 0) AS several
+        k.waits #> '{{given_up,step,unclear,several_accounts}}', '[]') AS several,
+    CASE WHEN k.unsure_since IS NOT NULL OR k.waits ? 'may_be_there'
+        THEN k.known_as[cardinality(k.known_as)]::text END AS sought
 FROM unnest({apps}) a (id)
 LEFT JOIN provisioning p ON p.organization_id = $1 AND p.app_id = a.id
 LEFT JOIN app_accounts k
@@ -77,7 +79,10 @@ pub(super) struct AccountRow {
     takes_a_yes: bool,
     is_unsure: bool,
     said_off: bool,
-    several: u32,
+    /// The app's ids for them, where more than one is theirs.
+    several: Vec<String>,
+    /// The address that an account would have that was to be made, when nobody heard whether it was.
+    sought: Option<String>,
 }
 
 /// Says of each app what these rows say of the account there.
@@ -88,8 +93,9 @@ pub(super) fn say<'a>(rows: Vec<AccountRow>, apps: impl Iterator<Item = &'a mut 
         let row = read.remove(&app.app.id.as_uuid());
         app.account = row.as_ref().and_then(account);
         // What was so as they left stays in the report.
-        let several = row.map(|row| row.several).filter(|many| *many > 1);
-        app.accounts_then = app.accounts_then.max(several.unwrap_or_default());
+        let several = row.map(|row| row.several.len()).filter(|many| *many > 1);
+        let several = u32::try_from(several.unwrap_or_default()).unwrap_or(u32::MAX);
+        app.accounts_then = app.accounts_then.max(several);
     }
 }
 
@@ -130,6 +136,8 @@ fn account(row: &AccountRow) -> Option<AccountNow> {
         keeps_no_id: false,
         is_stopped: false,
         was_looked_after: false,
+        ids: Vec::new(),
+        sought: None,
     };
     if !(row.is_connected && row.is_agreed) {
         return (row.was_known && !row.is_connected).then(|| AccountNow {
@@ -181,6 +189,11 @@ fn account(row: &AccountRow) -> Option<AccountNow> {
         keeps_no_id: row.keeps_no_id,
         is_stopped: row.is_stopped,
         was_looked_after: row.was_known && !row.has_row,
+        ids: row.several.clone(),
+        sought: row
+            .sought
+            .clone()
+            .filter(|_| state == AccountState::NotSure),
         ..now(state)
     })
 }

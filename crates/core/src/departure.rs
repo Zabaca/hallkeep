@@ -223,6 +223,11 @@ pub struct AccountNow {
     pub is_stopped: bool,
     /// Hallkeep knew of an account of theirs there before the app was connected anew or no more.
     pub was_looked_after: bool,
+    /// The app's own ids, where a person is asked which of several accounts is theirs. It is what the app says, and
+    /// is shown as that is.
+    pub ids: Vec<String>,
+    /// The address of an account that was to be made, where nobody heard whether it was.
+    pub sought: Option<String>,
 }
 
 /// It says done only where the app has shown it.

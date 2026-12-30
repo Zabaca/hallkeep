@@ -95,6 +95,20 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
             .filter(|_| asks.sees_accounts)
             .map(AccountShown::from);
     }
+    if asks.sees_accounts && is.ids.len() > 1 {
+        said.notes.push(Note::new(
+            "their_ids",
+            format!("Their ids in the app are {}.", is.ids.join(", ")),
+            "Look there for each.",
+        ));
+    }
+    if let Some(address) = &is.sought {
+        said.notes.push(Note::new(
+            "sought_address",
+            format!("It would have the address {address}."),
+            "Look for it in the app.",
+        ));
+    }
     if is.is_stopped && state == AccountState::NotSure {
         said.notes.push(Note::new(
             "app_provisioning_stopped",

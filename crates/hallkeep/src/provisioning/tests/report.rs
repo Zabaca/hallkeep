@@ -299,3 +299,34 @@ async fn an_app_that_is_asked_nothing_any_more_is_to_be_seen_to() {
     let stopped = world.to_see_to().await;
     assert_eq!(stopped, [(Some(Stopped::TokenRefused), 0, 0)]);
 }
+
+/// Refusal R40. An account was to be made, nobody heard whether it was, and they left. The report does not say that
+/// there is none.
+#[tokio::test]
+async fn an_account_that_may_have_been_made_is_not_said_to_be_none() {
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        let peer = StandIn::new(quirks);
+        let world = World::new(peer_ways(&quirks)).await;
+        let unheard = Way::new(&peer, async |_, method| {
+            (method == Method::Post).then(|| says(503)).flatten()
+        });
+        world.works(&unheard).await;
+        world.ends_robin().await;
+        let away = Way::new(&peer, async |_, _| says(503));
+        // Only theirs: whoever is here waits for them, which in here would be for nothing.
+        for _ in 0..3 {
+            world.later().await;
+            let old =
+                "UPDATE jobs SET created_at = now() - interval '25 hours' WHERE done_at IS NULL";
+            world.run(old).await;
+            world.does_kind(&away, "find_accounts").await;
+            world.does_kind(&away, "close_account").await;
+        }
+        let (app, needs) = world.says_left().await;
+        assert_eq!((state(&app), needs), (AccountState::NotSure, true));
+        assert!(
+            app.account
+                .is_some_and(|one| one.sought.as_deref() == Some(ROBIN))
+        );
+    }
+}

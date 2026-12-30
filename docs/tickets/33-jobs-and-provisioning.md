@@ -587,3 +587,30 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
 - "It is not theirs" is the second half.
+
+## Result of 33f
+
+**There is:** the report on somebody who leaves says of each app what became of their account there (`account`: `closed`, `being_closed`, `waits_for_person`, `not_sure`, `none_known`, `stays`, or `by_hand` where Hallkeep does nothing in the app), when it was seen closed, what else there is to know (`account_notes`), and the account that the app has, to a person who may manage apps. The log has what the app took about an account (`account_written`: made, changed, turned off, deleted). GET `/provisioning` lists the apps in which something waits or of which nothing is asked any more, POST `/apps/{app}/provisioning/again` tries again what was refused or given up, and the console's Home says both.
+
+**Decided here**
+
+- **"Closed" takes a reading that showed it:** nobody is to have one, nothing waits, the reading is the one that was wanted last, and nothing open was found. Everything else that is not clearly something else is "look in the app".
+- **What was closed stays said** when the app is read again and shows nothing: that is kept beside what was seen.
+- **"Stays" is one word and one sentence** for a customer and for another organization.
+- **Of an account that was turned off where the app deletes** the report says so whatever it shows now, when the last yes was to turning it off and no more.
+- **Two accounts of one person** are counted as they leave, and the report goes on saying it.
+- **A line of the report is there to tick** only where somebody has something to do: not where Hallkeep has done it, is doing it, or waits for a yes.
+- **The accounts are read with what else ends,** in one statement, so the end asks a database that is far away no more than before. Where that half cannot be read, the report says that the accounts were not read.
+- **Trying again is no yes:** it wants the same accounts looked at anew, and what takes a yes still takes one.
+- **Before somebody leaves** the report cannot say for certain that an account will be closed, since they may have the app by another way: it says "if they then have the app by no other way".
+
+**Left out**
+
+- The command has the report's words and no way to try again: `hallkeep provisioning` is 33e-2's.
+- The link from Home leads to the app's page, whose section on accounts is 33g's.
+
+**Known**
+
+- The log entry is written after the app has answered. A program that is stopped between the two leaves the change without one.
+- The API's sentence for whoever waits names a request (`GET .../provisioning/waiting`), which the command has no words for until 33e-2's commands and this are in one.
+
