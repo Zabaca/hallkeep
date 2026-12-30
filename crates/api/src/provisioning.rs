@@ -59,6 +59,26 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
         Route::inside(
             Method::GET,
+            "/provisioning",
+            "list_provisioning_to_see_to",
+            "Lists the apps in which accounts wait for a person, or of which Hallkeep asks nothing any more.",
+            Permission::ManageApps,
+            Shape::of::<ToSeeToShown>(),
+            to_see_to,
+        ),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/provisioning/again",
+            "try_accounts_again",
+            "Has what an app refused, or what was tried for a day and given up, tried again.",
+            Permission::ManageApps,
+            Shape::of::<ProvisioningShown>(),
+            again,
+        )
+        .more("It allows nothing that was not allowed before. What takes a yes is asked again, also where one was said and the app then refused.")
+        .tells_version(),
+        Route::inside(
+            Method::GET,
             "/apps/{app}/provisioning",
             "get_provisioning",
             "Shows whether and how Hallkeep looks after the accounts that people have in an app.",
@@ -923,6 +943,58 @@ fn answer(shown: &ProvisioningShown) -> Answer {
     Answer::of(shown).at_version(shown.version)
 }
 
+/// What there is to see to in apps.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AccountsToSeeTo)]
+pub struct ToSeeToShown {
+    /// Only those in which there is something, by their titles.
+    apps: Vec<AppToSeeToShown>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = AppToSeeTo)]
+pub struct AppToSeeToShown {
+    app: Short,
+    /// Why nothing more is asked of the app, and what to do. Null when it is asked.
+    #[schema(required = true)]
+    stopped: Option<Note>,
+    /// How many accounts wait for a person.
+    #[schema(example = 2)]
+    waiting: u32,
+    /// Of those, how many the app refused, or were tried for a day.
+    #[schema(example = 0)]
+    not_done: u32,
+}
+
+async fn to_see_to<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let apps = call.storage.provisioning_to_see_to(&call.by).await;
+    let apps = apps
+        .map_err(failed)?
+        .into_iter()
+        .map(|one| AppToSeeToShown {
+            app: Short::of(one.app, AppId::as_uuid),
+            stopped: one.stopped.map(|why| {
+                let (detail, fix) = stopped(why);
+                Note::new("app_provisioning_stopped", detail, fix)
+            }),
+            waiting: one.waiting,
+            not_done: one.not_done,
+        });
+    Ok(Answer::of(&ToSeeToShown {
+        apps: apps.collect(),
+    }))
+}
+
+async fn again<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let app = wanted(&call)?;
+    let is = call.storage.try_accounts_again(&call.by, &app).await;
+    Ok(answer(&ProvisioningShown::of(
+        is.map_err(failed)?,
+        call.by.role(),
+        &at_api(&call),
+    )))
+}
+
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
     let is = call.storage.provisioning(&call.by, &wanted).await;
@@ -1607,7 +1679,7 @@ fn look_first(why: Note) -> Note {
     Note { fix, ..why }
 }
 
-fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
+pub(crate) fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
     let several;
     let (code, detail, fix) = match puzzle {
         Puzzle::MayBeThere => return may_have_been_made(),

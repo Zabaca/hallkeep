@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::problem::with_commands;
 use crate::server::Ask;
 use crate::shown::{flag, items, joined, table, text, time};
 
@@ -90,6 +91,7 @@ fn said(part: &str) -> String {
         "invitations" => "which invitations they sent",
         "files" => "whom every configuration file names",
         "customers" => "whether they are a customer of one of these apps",
+        "accounts" => "what became of their accounts in apps",
         other => other,
     }
     .to_owned()
@@ -176,30 +178,82 @@ fn apps(report: &Value) -> String {
     } else {
         format!("Sign-ins are known since {since}. That is as far as the log goes back.")
     };
-    let theirs: Vec<_> = apps
-        .iter()
-        .filter(|app| is_customer(app))
-        .map(|app| text(app, "/title"))
-        .collect();
-    let but = if theirs.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " Not in {}: they are a customer there as well, and keep that.",
-            theirs.join(", nor in ")
-        )
-    };
     let mut said = format!(
-        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it.{but} {known}\n\n{}",
+        "{} {known}\n\n{}",
+        what_to_do(apps),
         table(
             ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
             rows.collect()
         )
     );
+    if let Some(accounts) = accounts(apps, is_before) {
+        said.push_str(&format!("\n\n{accounts}"));
+    }
     if apps.iter().any(can_keep_them) {
         said.push_str("\n\nAn app that was not told can keep them signed in until it ends that itself. Sign them out there.");
     }
     said
+}
+
+/// What there is to do about their accounts, before each is said.
+fn what_to_do(apps: &[Value]) -> String {
+    let hand: Vec<_> = apps.iter().filter(|app| is_by_hand(app)).collect();
+    let same = "If they have the app through another organization too, it is the same account. Ask them before you remove it.";
+    if hand.len() == apps.len() {
+        return format!(
+            "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. {same}"
+        );
+    }
+    if hand.is_empty() {
+        return "What became of their account in each of these is below.".to_owned();
+    }
+    let titles: Vec<_> = hand.iter().map(|app| text(app, "/title")).collect();
+    format!(
+        "Hallkeep does nothing inside {}. Look there for theirs, and remove it. {same} What became of it in the others is below.",
+        titles.join(" and ")
+    )
+}
+
+fn is_by_hand(app: &Value) -> bool {
+    matches!(text(app, "/account").as_str(), "" | "by_hand")
+}
+
+/// What became of their account where there is something to say of it. Those that wait come first. It says
+/// "closed" only where the report does.
+fn accounts(apps: &[Value], is_before: bool) -> Option<String> {
+    let mut lines = Vec::new();
+    for app in apps {
+        let notes = items(app, "/account_notes");
+        if is_by_hand(app) && notes.is_empty() {
+            continue;
+        }
+        let (rank, became) = match text(app, "/account").as_str() {
+            "waits_for_person" if is_before => {
+                (0, "Hallkeep will ask before it closes it".to_owned())
+            }
+            "waits_for_person" => (0, "waits for a yes".to_owned()),
+            "not_sure" => (1, "could not be made sure of: look in the app".to_owned()),
+            "being_closed" if is_before => (
+                2,
+                "Hallkeep will close it, if they then have the app by no other way".to_owned(),
+            ),
+            "being_closed" => (2, "being closed".to_owned()),
+            "" | "by_hand" => (3, "by hand".to_owned()),
+            "closed" => (4, format!("closed at {}", time(app, "/account_closed_at"))),
+            "none_known" => (5, "Hallkeep knows of none".to_owned()),
+            "stays" => (6, "stays".to_owned()),
+            other => (1, format!("{other}: look in the app")),
+        };
+        let mut said = format!("{}: {became}.", text(app, "/title"));
+        for note in notes {
+            let fix = with_commands(&text(note, "/fix"));
+            said.push_str(&format!("\n  {} {fix}", text(note, "/detail")));
+        }
+        lines.push((rank, said));
+    }
+    lines.sort_by_key(|(rank, _)| *rank);
+    let lines: Vec<_> = lines.into_iter().map(|(_, said)| said).collect();
+    (!lines.is_empty()).then(|| format!("THEIR ACCOUNTS\n{}", lines.join("\n")))
 }
 
 /// Whether they can still be in it by what the app made of a sign-in that is over. Behind a proxy that asks
@@ -208,12 +262,12 @@ fn can_keep_them(app: &Value) -> bool {
     let state = text(app, "/sign_ins/state");
     matches!(state.as_str(), "ended" | "telling" | "not_told")
         && !flag(app, "/front_check")
-        && !is_customer(app)
+        && !keeps_it(app)
 }
 
-/// Whether they are a customer of the app as well, and have it as that.
-fn is_customer(app: &Value) -> bool {
-    text(app, "/account") == "customer"
+/// Whether they have the app without this organization, and keep their account there.
+fn keeps_it(app: &Value) -> bool {
+    text(app, "/account") == "stays"
 }
 
 /// When not all of it is known.
@@ -278,7 +332,7 @@ fn next_holder(report: &Value) -> Option<String> {
     let mut apps = items(report, "/apps").iter();
     // Where the address was taken out of what the organization keeps, there is none to name.
     let known = text(report, "/person/address") != NO_ADDRESS;
-    (known && apps.any(|app| !is_customer(app))).then(|| {
+    (known && apps.any(|app| !keeps_it(app))).then(|| {
         format!(
             "An app that knows people by their address may give whoever has {} next the old account. Close it there before that address is invited again.",
             text(report, "/person/address")
@@ -290,7 +344,7 @@ fn next_holder(report: &Value) -> Option<String> {
 fn open_to_anybody(report: &Value) -> Option<String> {
     let open: Vec<_> = items(report, "/apps")
         .iter()
-        .filter(|app| flag(app, "/anybody_may_sign_up") && !is_customer(app))
+        .filter(|app| flag(app, "/anybody_may_sign_up") && !keeps_it(app))
         .map(|app| text(app, "/title"))
         .collect();
     (!open.is_empty()).then(|| {
@@ -541,14 +595,49 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
             let can = ["ended", "telling", "not_told"].contains(&&*state) && name != "status";
             assert_eq!(is_said, can, "{name}");
         }
-        // One that they keep as a customer of it: nobody is to remove that account, or to sign them out.
+        // One that they keep: nobody is to remove that account, or to sign them out.
         let mut theirs = all[0].clone();
-        theirs["account"] = json!("customer");
+        theirs["account"] = json!("stays");
+        theirs["account_notes"] = json!([{ "code": "still_have_app",
+            "detail": "They still have this app, so their account there stays.", "fix": "Leave it there." }]);
         report["apps"] = json!([theirs]);
         let said = departure(&report);
-        let not_there = "Ask them before you remove it. Not in Books: they are a customer there as well, and keep that.";
-        assert!(said.contains(not_there), "{said}");
+        let stays = "What became of their account in each of these is below.";
+        assert!(said.contains(stays), "{said}");
+        let line = "Books: stays.\n  They still have this app, so their account there stays. Leave it there.";
+        assert!(said.contains(line), "{said}");
         assert!(!said.contains("can keep them signed in"), "{said}");
+        let states = [
+            "closed",
+            "waits_for_person",
+            "by_hand",
+            "not_sure",
+            "being_closed",
+            "none_known",
+            "anything_new",
+        ];
+        let each: Vec<_> = states
+            .iter()
+            .map(|state| {
+                let mut one = all[0].clone();
+                one["title"] = json!(state);
+                one["account"] = json!(state);
+                one["account_closed_at"] = json!("2027-01-10T14:03:00Z");
+                one
+            })
+            .collect();
+        report["apps"] = json!(each);
+        let said = departure(&report);
+        let hand = "Hallkeep does nothing inside by_hand. Look there for theirs";
+        assert!(said.contains(hand), "{said}");
+        let lines = "THEIR ACCOUNTS
+waits_for_person: waits for a yes.
+not_sure: could not be made sure of: look in the app.
+anything_new: anything_new: look in the app.
+being_closed: being closed.
+closed: closed at 2027-01-10 14:03 UTC.
+none_known: Hallkeep knows of none.";
+        assert!(said.contains(lines), "{said}");
         report["apps"] = all;
 
         // They are back, and the report was not kept.

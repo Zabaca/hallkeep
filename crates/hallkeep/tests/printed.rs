@@ -133,9 +133,11 @@ crates/cli/src/problem.rs: hallkeep person end {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep provisioning agree {app}
+crates/cli/src/problem.rs: hallkeep provisioning again {app}
 crates/cli/src/problem.rs: hallkeep provisioning connect {app}
 crates/cli/src/problem.rs: hallkeep provisioning preview {app}
 crates/cli/src/problem.rs: hallkeep provisioning show {app}
+crates/cli/src/problem.rs: hallkeep provisioning waiting {app}
 crates/cli/src/problem.rs: hallkeep provisioning workspace {app}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/problem.rs: hallkeep saml give-id {app}

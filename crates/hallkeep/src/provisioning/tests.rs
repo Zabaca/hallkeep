@@ -20,6 +20,7 @@ mod app;
 mod deletions;
 mod leaving;
 mod names;
+mod report;
 mod stays;
 mod yes;
 
