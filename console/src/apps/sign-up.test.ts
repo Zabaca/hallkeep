@@ -11,6 +11,9 @@ const off: SignUp = {
   domains: [],
   waits: false,
   waiting: 0,
+  own: false,
+  roles: [],
+  more_roles: 0,
   version: 1,
   notes: [],
 };

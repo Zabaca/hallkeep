@@ -6,7 +6,7 @@ export type SignUp = Answer<"get", "/apps/{app}/sign-up">;
 /** What this page has a place for. What the API says beside these is named, and never sent. */
 export const KNOWN = [
   ...["app", "open", "since", "organization", "domains", "waits", "waiting", "version", "notes"],
-  "own",
+  ...["own", "roles", "more_roles"],
 ];
 
 /** Whether each makes an organization of their own. Nothing here changes it, and no word here is untrue of it. */
