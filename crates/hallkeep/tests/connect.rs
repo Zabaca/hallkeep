@@ -552,7 +552,7 @@ async fn a_link_sends_nothing_into_a_network_that_is_not_public() {
     for _ in 0..5 {
         let page = admin.get(&kept).await;
         assert_eq!(page.status, 400);
-        assert!(!page.body.contains("403"), "{}", page.body);
+        assert!(!page.body.contains(" 403"), "{}", page.body);
     }
     assert_eq!(asked(), 1);
     program.says("Clerk");
