@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::called::Called;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::leave_dates::set_by;
 use crate::organization::expected;
 use crate::outside_settings::named;
@@ -127,16 +127,6 @@ impl Store {
     }
 }
 
-/// A trigger of its own keeps one that speaks SAML off, whoever wants it on.
-fn stays_off(is: &OutsideLoginSettings, why: sqlx::Error) -> Error {
-    let state = why.as_database_error().and_then(|why| why.code());
-    if is.kind.saml().is_some() && state.as_deref() == Some("23001") {
-        OutsideLoginFailure::OnlyToTry.into()
-    } else {
-        why.into()
-    }
-}
-
 impl Tx<InOrganization> {
     /// Whoever runs the other server can come in as an owner, so it takes one, signed in. An agent waits for one:
     /// see [`Event::always_waits`].
@@ -178,6 +168,9 @@ impl Tx<InOrganization> {
             if !server.not_kept(&read.kept).is_empty() {
                 return Err(OutsideLoginFailure::NotKept.into());
             }
+            if server.names_are_addresses() && !read.names_are_addresses {
+                return Err(OutsideLoginFailure::NamesAreAddresses.into());
+            }
         }
         let was = self.rules(None).await?.rules;
         // Rules that cannot be read are refused by this as well.
@@ -192,8 +185,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(is.id.as_uuid())
         .execute(self.connection())
-        .await
-        .map_err(|why| stays_off(&is, why))?;
+        .await?;
         let before = match is.tried_at {
             Some(tried_at) if self.is_of_an_agent() => {
                 let mut before = self.before(is.id, tried_at, &then).await?;

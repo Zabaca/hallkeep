@@ -3,7 +3,8 @@
 
 use hallkeep_core::{
     Acting, ApprovalFailure, Approvals, Asked, Believed, Event, Failure, InTry, KnownKind, Maker,
-    OutsideLoginChange, OutsideLoginFailure, OutsideLogins, TheirSamlChange, TurnOnOutside, Yes,
+    OutsideBefore, OutsideLoginChange, OutsideLoginFailure, OutsideLogins, SignedTry,
+    TheirSamlChange, TurnOnOutside, Yes,
 };
 
 use crate::approvals::{to_ask, waits};
@@ -11,15 +12,14 @@ use crate::error::{Error, Result};
 use crate::manage::tests::{inside, key_by};
 use crate::outside_in_use::{Is, Tried, certificate, failed, now};
 
-/// The login is off and is not kept so, and an owner beside the admin is there.
+/// The login is off, and an owner beside the admin is there.
 async fn start() -> Tried {
     let tried = Tried::create().await;
     tried.set(Is::Off).await;
     let a = &tried.fixture.a;
     tried.make_owner(a, &a.member).await;
     let ready = format!(
-        "ALTER TABLE outside_logins DISABLE TRIGGER saml_stays_off;
-        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}'
+        "UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}'
         WHERE id = '{}'",
         a.organization
     );
@@ -33,8 +33,15 @@ fn fingerprint(of: u8) -> [u8; 32] {
 
 /// Goes there and comes back with an answer that this certificate signed.
 async fn tries(tried: &Tried, by: &Acting, signed: u8) {
+    comes_back(tried, by, signed, false).await;
+}
+
+async fn comes_back(tried: &Tried, by: &Acting, signed: u8, name_is_address: bool) {
     let version = tried.is().await.version;
-    let signed = Some(fingerprint(signed));
+    let signed = Some(SignedTry {
+        with: fingerprint(signed),
+        name_is_address,
+    });
     let store = &tried.fixture.store;
     let done = store.outside_login_tried(by, tried.login, version, signed, now());
     assert!(done.await.unwrap());
@@ -107,27 +114,50 @@ async fn whoever_turns_one_on_has_tried_it_and_keeps_what_did_not_sign_with_a_wo
     assert_eq!(on(&[2]).await, Ok(true));
 }
 
-/// Until the trigger goes it is kept off, whatever else is right.
+/// Refusal R69: an address can go to somebody else there, who then comes in as the person before them.
 #[tokio::test]
-async fn one_that_is_all_right_is_kept_off_by_the_database() {
+async fn names_that_are_addresses_are_taken_with_a_word() {
     let tried = start().await;
     let (store, a) = (&tried.fixture.store, &tried.fixture.a);
-    let keeps = "ALTER TABLE outside_logins ENABLE TRIGGER saml_stays_off";
-    tried.fixture.database.run(keeps).await;
+    let admin = inside(store, a, &a.admin).await;
     let owner = inside(store, a, &a.member).await;
+    let (with_key, _) = key_by(store, &admin, "watcher", [5; 32]).await;
+    let is_refused = || failed(OutsideLoginFailure::NamesAreAddresses);
+    let with_word = async |by: &Acting| {
+        let read = TurnOnOutside {
+            kept: vec![fingerprint(2)],
+            names_are_addresses: true,
+            ..TurnOnOutside::at(tried.is().await.version)
+        };
+        let on = store.turn_on_outside_login(by, tried.login, &read).await;
+        on.map(|is| is.on)
+    };
+    comes_back(&tried, &owner, 1, true).await;
+    assert_eq!(turns_on(&tried, &owner, &[2]).await, is_refused());
+    // An agent says it too, and whoever says yes reads it.
+    assert_eq!(turns_on(&tried, &with_key, &[2]).await, is_refused());
+    let asked = waits(with_word(&with_key).await);
+    assert!(believed(&asked).names_are_addresses);
+    // It is of the last try alone.
     tries(&tried, &owner, 1).await;
-    let on = turns_on(&tried, &owner, &[2]).await;
-    assert_eq!(on, failed(OutsideLoginFailure::OnlyToTry));
+    let asked = waits(turns_on(&tried, &with_key, &[2]).await);
+    assert!(!believed(&asked).names_are_addresses);
+    comes_back(&tried, &owner, 1, true).await;
     assert!(!tried.is().await.on);
+    assert_eq!(with_word(&owner).await, Ok(true));
 }
 
-fn believed(asked: &Asked) -> Believed {
+fn before(asked: &Asked) -> Box<OutsideBefore> {
     let mut events = asked.events.iter();
     let before = events.find_map(|event| match event {
         Event::OutsideLoginTurnedOn { before, .. } => before.clone(),
         _ => None,
     });
-    before.unwrap().believes.unwrap()
+    before.unwrap()
+}
+
+fn believed(asked: &Asked) -> Believed {
+    before(asked).believes.unwrap()
 }
 
 /// Refusal R69: the page of the yes has every certificate and the address, with who set each and when, what the owner's
@@ -144,8 +174,7 @@ async fn a_yes_is_for_the_list_that_was_shown() {
         "ALTER TABLE outside_logins DISABLE TRIGGER USER;
         UPDATE outside_logins SET turned_on_at = now() - interval '1 hour',
             sign_in_set_at = now() - interval '2 hours' WHERE id = '{0}';
-        ALTER TABLE outside_logins ENABLE TRIGGER USER;
-        ALTER TABLE outside_logins DISABLE TRIGGER saml_stays_off;",
+        ALTER TABLE outside_logins ENABLE TRIGGER USER;",
         tried.login
     );
     fixture.database.run(since).await;
@@ -166,7 +195,14 @@ async fn a_yes_is_for_the_list_that_was_shown() {
     assert_eq!(asks(&[2, 3]).await, by_no_owner);
     tries(&tried, &owner, 1).await;
     assert_eq!(asks(&[2]).await, failed(OutsideLoginFailure::NotKept));
+    // The audit log lets go of a try one day, and the login still says whose it was.
+    let gone = "ALTER TABLE audit_log DISABLE TRIGGER USER;
+        DELETE FROM audit_log_about; DELETE FROM audit_log WHERE kind = 'outside_login_tried';
+        ALTER TABLE audit_log ENABLE TRIGGER USER;";
+    fixture.database.run(gone).await;
     let asked = waits(asks(&[2, 3]).await);
+    let tried_by = before(&asked).tried_by;
+    assert!(matches!(tried_by, Some(Maker::Person(one)) if one.id == a.member.membership));
     let is = believed(&asked);
     let each = is.certificates.iter();
     let each: Vec<_> = each
@@ -183,6 +219,9 @@ async fn a_yes_is_for_the_list_that_was_shown() {
     assert_eq!(of(3).1, (InTry::Nothing, true, false));
     assert_eq!(of(4).1, (InTry::SameKey, true, false));
     assert!(!is.sign_in.is_new);
+    let there = tried.is().await;
+    let address = there.kind.saml().unwrap().sign_in.clone();
+    assert_eq!(Some(&is.sign_in_address), address.as_ref());
     assert!(matches!(&of(3).0.by, Maker::Person(one) if one.id == a.admin.membership));
     let by_agent = of(4).0;
     assert!(matches!(&by_agent.by, Maker::Agent(one) if one.name == "watcher"));

@@ -23,7 +23,7 @@ async fn a_login_by_saml_is_set_up_from_what_the_other_server_says() {
         (&login["issuer"], &login["enabled"]),
         (&json!(null), &json!(false))
     );
-    assert!(note(&login, "server_missing") && note(&login, "only_to_try"));
+    assert!(note(&login, "server_missing") && note(&login, "not_audited"));
 
     let read = json!({ "text": THEIR_METADATA });
     let read = api
@@ -228,14 +228,14 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
     assert_eq!(login["saml"]["last_try"], json!(null));
     let by_hex = theirs.as_str().unwrap().replace(':', "");
     let ready = format!(
-        "ALTER TABLE outside_logins DISABLE TRIGGER saml_stays_off;
-        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at,
+        "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at,
             added_by_membership) VALUES ('{0}', '{id}', 'another', sha256('another'::bytea),
             now() + interval '900 days', '{1}');
         INSERT INTO membership_roles (organization_id, membership_id, role_id)
             SELECT organization_id, '{2}', id FROM roles WHERE organization_id = '{0}' AND key = 'owner';
         UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}' WHERE id = '{0}';
-        UPDATE outside_logins SET tried_at = now(), tried_by = '{2}', tried_with = '\\x{by_hex}' WHERE id = '{id}'",
+        UPDATE outside_logins SET tried_at = now(), tried_by = '{2}', tried_with = '\\x{by_hex}',
+            tried_name_is_address = true WHERE id = '{id}'",
         a.organization, a.member.membership, a.admin.membership
     );
     database.run(ready).await;
@@ -292,13 +292,27 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
             doubt,
             "signed the last try. It was added by you on ",
             "It says that it may sign other certificates.",
+            "\"https://sso.northwind.example/sign-in?a=b\"",
+            "tells people apart by their email address",
+            "\"member\" has the address \"",
         ] {
             assert!(detail.contains(told), "{told}: {detail}");
         }
     }
     let unknown = turns_on(json!({ "kept_certificates": ["AB:CD"] }), version).await;
     assert_eq!(faults(&unknown)[0].0, "kept_certificates[0]");
+    assert_eq!(saml["last_try"]["name_is_address"], true);
     let kept = json!({ "kept_certificates": [other["fingerprint"]] });
+    let said = turns_on(kept, version).await;
+    assert_eq!(said.problem(), "outside_login_names_are_addresses");
+    let told = said
+        .text
+        .contains("I make sure that an address never goes to somebody else");
+    assert!(told, "{}", said.text);
+    let kept = json!({
+        "kept_certificates": [other["fingerprint"]],
+        "names_are_addresses": true,
+    });
 
     // An agent waits for an owner, who reads the same.
     let asked = Asked {
@@ -316,11 +330,15 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
         "added by you on ",
         "and tried by you on ",
         "Say no if you do not know",
+        "New, not audited.",
+        "tells people apart by their email address",
+        "https://sso.northwind.example/sign-in?a=b",
     ] {
         assert!(waits.text.contains(told), "{told}: {}", waits.text);
     }
 
     let is_on = turns_on(kept, version).await.good();
     assert_eq!(is_on["enabled"], true);
+    assert!(!note(&is_on, "not_audited") && !note(&is_on, "is_off"));
     assert_eq!(is_on["saml"]["certificates"][0]["is_new"], false);
 }

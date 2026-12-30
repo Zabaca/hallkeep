@@ -9,8 +9,8 @@ use hallkeep_core::{
     NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginNoted, OutsideLoginSettings,
     OutsideLoginToTry, OutsideLogins, Permission, Role, SamlHistory, SealedOutsideSecret,
-    TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, TurnOnOutside, WAITING_OF_A_PERSON,
-    WhoCameBy, WhoSet, takes_a_certificate, takes_a_known_key,
+    SignedTry, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, TurnOnOutside,
+    WAITING_OF_A_PERSON, WhoCameBy, WhoSet, takes_a_certificate, takes_a_known_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -250,13 +250,13 @@ impl OutsideLogins for Store {
         by: &Acting,
         login: OutsideLoginId,
         version: i64,
-        signed: Option<[u8; 32]>,
+        what: Option<SignedTry>,
         now: OffsetDateTime,
     ) -> Result<bool> {
         self.change(by, NEEDS, |mut tx, _| async move {
             let (member, _) = who(by.actor());
             let title: Option<Called> = sqlx::query_scalar(
-                "UPDATE outside_logins SET tried_at = $4, tried_by = $5, tried_with = $6
+                "UPDATE outside_logins SET tried_at = $4, tried_by = $5, tried_with = $6, tried_name_is_address = $7
                 WHERE organization_id = $1 AND id = $2 AND version = $3 RETURNING title::text",
             )
             .bind(tx.organization())
@@ -264,7 +264,8 @@ impl OutsideLogins for Store {
             .bind(version)
             .bind(now)
             .bind(member)
-            .bind(signed.map(|signed| signed.to_vec()))
+            .bind(what.map(|what| what.with.to_vec()))
+            .bind(what.map(|what| what.name_is_address))
             .fetch_optional(tx.connection())
             .await?;
             let Some(Called(name)) = title else {
@@ -673,6 +674,7 @@ impl Tx<InOrganization> {
     ) -> Result<()> {
         let rows = sqlx::query(
             "SELECT l.id, l.turned_on_at, l.sign_in_set_at, l.tried_with::bytea, l.tried_by,
+                l.tried_name_is_address,
                 t.name::text AS tried_name, l.sign_in_set_by_membership AS set_by_membership,
                 l.sign_in_set_by_agent AS set_by_agent, coalesce(m.name::text, a.name::text) AS set_by_name,
                 l.sign_in_set_on_word_of AS on_word_of, w.name::text AS on_word_of_name
@@ -695,10 +697,16 @@ impl Tx<InOrganization> {
             };
             let is_set = row.try_get::<Option<OffsetDateTime>, _>("sign_in_set_at")?;
             let with: Option<[u8; 32]> = row.try_get("tried_with")?;
+            // Of a try from before that was written down nothing is known, so it has to be made again.
+            let what = with.zip(row.try_get("tried_name_is_address")?);
+            let what = what.map(|(with, name_is_address)| SignedTry {
+                with,
+                name_is_address,
+            });
             let by = member(&row, "tried_by", "tried_name")?;
             *server.history = SamlHistory {
                 sign_in_set_by: is_set.map(|_| who_set(&row)).transpose()?,
-                last_try: with.map(|with| LastTry { by, with }),
+                last_try: what.map(|what| LastTry { by, what }),
                 turned_on_at: row.try_get("turned_on_at")?,
                 people: Vec::new(),
             };

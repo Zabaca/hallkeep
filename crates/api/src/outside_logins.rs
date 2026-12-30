@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::approvals::{AgentShown, words};
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Fields, Read, each, text, wrong};
+use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, no_version};
@@ -121,7 +121,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             turn_on,
         )
-        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. With SAML that is each certificate and the address where people sign in, with who set it and when. The last try has to be their own, or an owner's when an agent asks. A certificate that did not sign it, and has not the key of the one that did, is taken out before or named in `kept_certificates`.")
+        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. With SAML that is each certificate and the address where people sign in, with who set it and when. The last try has to be their own, or an owner's when an agent asks. A certificate that did not sign it, and has not the key of the one that did, is taken out before or named in `kept_certificates`. Where the server called whoever tried it by an email address, `names_are_addresses` has to be true. Reading SAML is new here, and nobody from outside has audited it.")
         .takes::<TurnOnSent>()
         .at_a_version_only()
         .tells_version(),
@@ -365,6 +365,10 @@ struct LastTryShown {
     /// The fingerprint of the certificate that signed.
     #[schema(example = "AB:CD:EF")]
     certificate: String,
+    /// The server called them by an email address. That can go to somebody else one day, who then comes in as the
+    /// person before them. So whoever turns the login on says `names_are_addresses`.
+    #[schema(example = false)]
+    name_is_address: bool,
 }
 
 /// Who has set something of a login by SAML.
@@ -444,6 +448,10 @@ struct TurnOnSent {
     /// have not the key of the one that did. Take the others out before.
     #[schema(max_items = 10, nullable = false)]
     kept_certificates: Option<Vec<String>>,
+    /// Of a login by `saml` whose `last_try` has `name_is_address`: true says that you make sure that an address never
+    /// goes to somebody else, or take whoever had it out here first.
+    #[schema(nullable = false, example = false)]
+    names_are_addresses: Option<bool>,
 }
 
 /// What the metadata of another login server says that a login by SAML needs.
@@ -636,9 +644,9 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         )
     } else if login.kind.saml().is_some() {
         Note::new(
-            "only_to_try",
-            "Nobody signs in by it: this version of Hallkeep can only try a login by SAML.",
-            "Nothing is to be done about that.",
+            "is_off",
+            "Nobody signs in by it.",
+            format!("An owner tries it at \"try_address\", reads what \"saml\" says of each certificate and of the address where people sign in, and turns it on with \"POST {path}/turn-on\"."),
         )
     } else {
         Note::new(
@@ -647,6 +655,13 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
             format!("Once somebody has tried it, an owner turns it on with \"POST {path}/turn-on\"."),
         )
     });
+    if !login.on && login.kind.saml().is_some() {
+        notes.push(Note::new(
+            "not_audited",
+            words::NOT_AUDITED,
+            "If that server can do OpenID Connect, add a login of the kind \"open_id\" instead.",
+        ));
+    }
     let at = format!("\"PATCH {path}\"");
     let is_open = login.lets_in == LetsIn::Everybody;
     if login.on || is_open {
@@ -794,7 +809,8 @@ impl BySamlShown {
             certificates,
             last_try: last_try.map(|last| LastTryShown {
                 by: last.by.map(|one| Who::of(one, MembershipId::as_uuid)),
-                certificate: shown_fingerprint(&last.with),
+                certificate: shown_fingerprint(&last.what.with),
+                name_is_address: last.what.name_is_address,
             }),
             turned_on_at,
             people: people.collect(),
@@ -1408,12 +1424,29 @@ fn authorities(server: &TheirSaml, setup: &dyn SamlSetup) -> Vec<[u8; 32]> {
 
 /// A refusal with what the login believes as it is now, since whoever turns it on answers for that.
 async fn with_what_it_believes<S: Storage>(call: &Call<S>, mut why: Problem) -> Problem {
-    if [Code::VersionOld, Code::OutsideLoginCertificateDoubted].contains(&why.code)
+    let told = [
+        Code::VersionOld,
+        Code::OutsideLoginCertificateDoubted,
+        Code::OutsideLoginNamesAreAddresses,
+    ];
+    if told.contains(&why.code)
         && let Ok(login) = there(call).await
         && let Some(server) = login.kind.saml()
         && let Some(believed) = server.believes(&authorities(server, call.saml.as_ref()))
     {
-        let says = words::who_is_believed(&believed, reader(&call.by));
+        let reader = reader(&call.by);
+        let mut says = words::who_is_believed(&believed, reader);
+        // A name alone is whatever somebody calls themselves.
+        for one in &server.history.people {
+            let is_reader = reader.is_some_and(|you| you.as_uuid() == one.id);
+            if let Some(at) = one.at.first().filter(|_| !is_reader) {
+                says.push(format!(
+                    "{} has the address {}.",
+                    quoted(&one.name),
+                    quoted(at)
+                ));
+            }
+        }
         why.detail = format!("{} {}", why.detail, says.join(" "));
     }
     why
@@ -1442,10 +1475,12 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             )
         })
     });
-    let kept = body.done(Some(kept))?.unwrap_or_default();
+    let names_are_addresses = body.may("names_are_addresses", flag);
+    let (kept, names_are_addresses) = body.done(Some((kept, names_are_addresses)))?;
     let read = TurnOnOutside {
         version,
-        kept,
+        kept: kept.unwrap_or_default(),
+        names_are_addresses: names_are_addresses.unwrap_or_default(),
         authorities: server.map_or_else(Vec::new, |server| authorities(server, call.saml.as_ref())),
     };
     let on = call.storage.turn_on_outside_login(&call.by, is.id, &read);
@@ -1583,11 +1618,6 @@ impl From<OutsideLoginFailure> for Problem {
                 "Nobody has gone there and come back with it as it is now, so nobody knows that it works. It stays off.",
                 "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on.",
             ),
-            OutsideLoginFailure::OnlyToTry => Self::new(
-                Code::OutsideLoginNotTried,
-                "It speaks SAML, which this version of Hallkeep can only try. It stays off.",
-                "Nothing is to be done about that.",
-            ),
             OutsideLoginFailure::TriedByAnother => Self::new(
                 Code::OutsideLoginTriedByAnother,
                 "Somebody else made the last try. Whoever could put a certificate of their own there can also try it with that one, so only a try of your own shows which is that server's. When an agent asks, it has to be a try of an owner. It stays off.",
@@ -1597,6 +1627,11 @@ impl From<OutsideLoginFailure> for Problem {
                 Code::OutsideLoginCertificateDoubted,
                 "It has a certificate that did not sign the last try, and nobody said that it is to stay. It stays off.",
                 "Take out each that you do not know, with \"PATCH /api/v1/organizations/{organization}/outside-logins/{outside_login}\", and try it again. Name those that are to stay in \"kept_certificates\".",
+            ),
+            OutsideLoginFailure::NamesAreAddresses => Self::new(
+                Code::OutsideLoginNamesAreAddresses,
+                "Its server tells people apart by their email address, and an address can go to somebody else one day, who then comes in as the person before them. It stays off.",
+                "Have that server send an id that never changes, and try it again. Or send \"names_are_addresses\": true, which says: I make sure that an address never goes to somebody else, or I take them out here first.",
             ),
             OutsideLoginFailure::SecondStep => Self::new(
                 Code::OutsideLoginSecondStep,

@@ -188,8 +188,17 @@ impl WhoSet {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastTry {
     pub by: Option<Named<MembershipId>>,
+    pub what: SignedTry,
+}
+
+/// What came of a try, as far as whoever turns the login on has to know it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignedTry {
     /// The fingerprint of the certificate that signed.
     pub with: [u8; 32],
+    /// Whether the server calls people by their email address. It can go to somebody else one day, who then comes in as
+    /// the person before them.
+    pub name_is_address: bool,
 }
 
 /// One that the other server signs with.
@@ -349,9 +358,17 @@ impl TheirSaml {
             })
         });
         Some(Believed {
+            sign_in_address: self.sign_in.clone()?,
             sign_in: put(&self.history.sign_in_set_by, self.sign_in_set_at)?,
+            names_are_addresses: self.names_are_addresses(),
             certificates: each.collect::<Option<_>>()?,
         })
+    }
+
+    /// Whether the last try shows that the server calls people by their email address.
+    pub fn names_are_addresses(&self) -> bool {
+        let last = self.history.last_try.as_ref();
+        last.is_some_and(|last| last.what.name_is_address)
     }
 
     /// Whether it came since the login was last turned on. All of it did where that never was.
@@ -361,7 +378,7 @@ impl TheirSaml {
 
     /// What the last try shows of a certificate.
     pub fn in_last_try(&self, one: &TheirCertificate) -> Option<InTry> {
-        let with = self.history.last_try.as_ref()?.with;
+        let with = self.history.last_try.as_ref()?.what.with;
         let signed = self
             .certificates
             .iter()
@@ -828,8 +845,8 @@ pub enum OutsideLoginFailure {
     TriedByAnother,
     /// It has certificates that did not sign the last try, and nobody said that they are to stay.
     NotKept,
-    /// It speaks SAML, and the database keeps those off for now.
-    OnlyToTry,
+    /// The server calls people by their email address, and nobody said that they know what that means.
+    NamesAreAddresses,
     /// Its certificates change while it is on, and nobody said which version of it was read.
     VersionWanted,
 }
@@ -877,8 +894,11 @@ pub struct OutsideBefore {
 /// What a login by SAML believes, with who put it there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Believed {
-    /// The address where people sign in there. Which it is, the login says.
+    /// Where people sign in there.
+    pub sign_in_address: String,
     pub sign_in: Put,
+    /// Whether the server calls people by their email address: see [`SignedTry`].
+    pub names_are_addresses: bool,
     pub certificates: Vec<BelievedCertificate>,
 }
 
@@ -925,6 +945,8 @@ pub struct TurnOnOutside {
     pub version: i64,
     /// The certificates that stay though they did not sign the last try, by their fingerprints.
     pub kept: Vec<[u8; 32]>,
+    /// They know that the server calls people by their email address: see [`SignedTry`].
+    pub names_are_addresses: bool,
     /// Those that say that they may sign others, which the store does not read.
     pub authorities: Vec<[u8; 32]>,
 }
@@ -1093,14 +1115,14 @@ pub trait OutsideLogins: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Writes down that a try went well, and the fingerprint of the certificate that signed it, where one did. False
+    /// Writes down that a try went well, and what came of it where the other server signed. False
     /// when the login was changed on the way: then it was another one that was tried.
     fn outside_login_tried(
         &self,
         by: &Acting,
         login: OutsideLoginId,
         version: i64,
-        signed: Option<[u8; 32]>,
+        what: Option<SignedTry>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }

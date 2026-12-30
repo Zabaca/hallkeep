@@ -23,8 +23,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_core::{
     Acting, Actor, Attempt, BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom,
     MembershipId, OrganizationId, OutsideAccount, OutsideLoginId, OutsideLoginSettings,
-    OutsideLoginToTry, OutsideWay, Permission, PersonId, SamlAnswer, SamlCounts, TheirSaml, Try,
-    host_in, outside_saml_answers_at, outside_saml_id, outside_tried_at, shown_fingerprint,
+    OutsideLoginToTry, OutsideWay, Permission, PersonId, SamlAnswer, SamlCounts, SignedTry,
+    TheirSaml, Try, host_in, outside_saml_answers_at, outside_saml_id, outside_tried_at,
+    shown_fingerprint,
 };
 use hallkeep_keys::{RandomToken, Sealed, TokenKind, outside_begun_place, text_print};
 use hallkeep_outside::{
@@ -704,10 +705,13 @@ async fn tries<S: Storage>(
     if !posted.counts(app, &said, member, now).await? {
         return failed(is_over());
     }
-    let signed = said.certificate().fingerprint();
+    let what = SignedTry {
+        with: said.certificate().fingerprint(),
+        name_is_address: said.is_known_by_address(),
+    };
     let tried = app
         .storage
-        .outside_login_tried(&by, login, settings.version, Some(signed), now)
+        .outside_login_tried(&by, login, settings.version, Some(what), now)
         .await;
     if !tried.map_err(stored_or_missing::<S>)? {
         return failed(is_over());

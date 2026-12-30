@@ -432,9 +432,15 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
     );
     assert_eq!(all.fixture.database.value(of_login).await, "ttt");
 
-    let next = "can only try a login by SAML";
+    let next = "An owner who has tried it last can turn it on";
     assert!(page.body.contains(next), "{}", page.body);
 
+    let known = format!(
+        "SELECT tried_name_is_address FROM outside_logins WHERE id = '{}'",
+        saml.login.id
+    );
+    let is_address = async || all.fixture.database.value(known.clone()).await;
+    assert_eq!(is_address().await, "false");
     // Whoever is known by an address is somebody else one day.
     for name in [
         "<saml:NameID>robin@northwind.example</saml:NameID>",
@@ -452,6 +458,8 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
             "{name}: {}",
             page.body
         );
+        // Whoever turns it on is told.
+        assert_eq!(is_address().await, "true");
     }
 }
 

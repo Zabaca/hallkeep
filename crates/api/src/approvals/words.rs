@@ -545,6 +545,9 @@ pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
     Cow::Owned(asked)
 }
 
+/// Until somebody from outside has looked at how Hallkeep reads SAML.
+pub const NOT_AUDITED: &str = "New, not audited. Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet.";
+
 /// What a login by SAML believes and who put it there, for whoever turns it on. What the last try shows nothing of
 /// comes first.
 pub fn who_is_believed(believed: &Believed, reader: Option<MembershipId>) -> Vec<String> {
@@ -600,9 +603,13 @@ pub fn who_is_believed(believed: &Believed, reader: Option<MembershipId>) -> Vec
         }
     }
     says.push(format!(
-        "The address where people sign in was set {}.",
+        "The address where people sign in, {}, was set {}.",
+        quoted(&believed.sign_in_address),
         put(&believed.sign_in)
     ));
+    if believed.names_are_addresses {
+        says.push("That server tells people apart by their email address. When an address goes to somebody else there, they come in as the person before them.".to_owned());
+    }
     if is_all_new {
         says.push("All of this was set since the login was last on, or it never was.".to_owned());
     }
@@ -625,6 +632,7 @@ fn what_was_before(before: &OutsideBefore) -> String {
         day_and_time(before.tried_at)
     )];
     if let Some(believed) = &before.believes {
+        says.push(NOT_AUDITED.to_owned());
         says.extend(who_is_believed(believed, before.reader));
         let is_doubted = |one: &BelievedCertificate| one.in_try == InTry::Nothing;
         if believed.certificates.iter().any(is_doubted) {
@@ -3512,7 +3520,9 @@ mod tests {
             on_word_of: Some(vera.clone()),
         };
         let mut believed = Believed {
+            sign_in_address: "https://sso.example.com/in".to_owned(),
             sign_in: put(&robin, false),
+            names_are_addresses: false,
             certificates: vec![
                 certificate("AA", put(&robin, false), InTry::Signed),
                 certificate("BB", put(&robin, false), InTry::SameKey),
@@ -3534,15 +3544,17 @@ mod tests {
                 "It says that it may sign other certificates. Many servers say so of their own, but if it is an authority's, whoever has the authority's key can come in too.",
                 "The certificate BB has the same key as the one that signed the last try. It was added by you on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026.",
                 "The certificate AA signed the last try. It was added by you on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026.",
-                "The address where people sign in was set by you on 29 December 2026 at 10:05 UTC.",
+                "The address where people sign in, \"https://sso.example.com/in\", was set by you on 29 December 2026 at 10:05 UTC.",
             ]
         );
         believed.certificates.truncate(1);
         believed.sign_in.is_new = true;
+        believed.names_are_addresses = true;
         believed.certificates[0].put.is_new = true;
         let says = told(&believed, None);
         assert!(says[0].contains("added by \"Robin\" on"), "{says:?}");
-        assert!(says[2].starts_with("All of this was set since"), "{says:?}");
+        assert!(says[2].contains("by their email address"), "{says:?}");
+        assert!(says[3].starts_with("All of this was set since"), "{says:?}");
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a

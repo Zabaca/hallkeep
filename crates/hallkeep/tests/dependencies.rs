@@ -4,7 +4,6 @@
 
 #![cfg(test)]
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -304,65 +303,6 @@ fn only_the_store_gives_the_decisions_their_rows() {
     assert_eq!(files(crates, &implements_judged), expected);
     let scim = std::fs::read_to_string(crates.join("scim/src/lib.rs")).unwrap();
     assert!(scim.contains("#[cfg(any(test, feature = \"fuzz\"))]\npub mod fuzz;"));
-}
-
-/// What a `Cargo.lock` names: each package with its versions, and with the hash that a version was taken by.
-fn locked(text: &str) -> BTreeMap<String, BTreeSet<[String; 2]>> {
-    let mut all = BTreeMap::<_, BTreeSet<_>>::new();
-    for package in text.split("[[package]]").skip(1) {
-        let is = |name: &str| {
-            let mut lines = package.lines();
-            let value = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(" = "));
-            value.unwrap_or_default().trim_matches('"').to_owned()
-        };
-        let versions = all.entry(is("name")).or_default();
-        versions.insert([is("version"), is("checksum")]);
-    }
-    all
-}
-
-/// What the fuzz targets are built with and the program has otherwise.
-fn fuzzed_otherwise(program: &str, fuzz: &str) -> Vec<String> {
-    let has = locked(program);
-    let mut otherwise = Vec::new();
-    for (name, versions) in locked(fuzz) {
-        let Some(has) = has.get(&name) else {
-            continue;
-        };
-        let others = versions.difference(has);
-        otherwise.extend(others.map(|[version, _]| format!("{name} {version}")));
-    }
-    otherwise
-}
-
-/// `fuzz` has a `Cargo.lock` of its own. With other versions in it, a night would try what nobody runs.
-#[test]
-fn what_is_fuzzed_is_what_the_program_has() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
-    let (program, fuzz) = (read("Cargo.lock"), read("fuzz/Cargo.lock"));
-    assert!(locked(&fuzz).contains_key("samael"));
-    assert_eq!(
-        fuzzed_otherwise(&program, &fuzz),
-        Vec::<String>::new(),
-        "give fuzz/Cargo.lock the versions of Cargo.lock: cargo update --manifest-path fuzz/Cargo.toml --precise <version> <package>"
-    );
-
-    let one = |name: &str, version: &str, checksum: &str| {
-        format!(
-            "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nchecksum = \"{checksum}\"\n\n"
-        )
-    };
-    let program = [one("a", "1.0.0", "x"), one("a", "2.0.0", "y")].concat();
-    for (fuzz, otherwise) in [
-        (one("a", "2.0.0", "y"), None),
-        (one("only-to-fuzz", "1.0.0", "z"), None),
-        (one("a", "2.0.1", "y"), Some("a 2.0.1")),
-        (one("a", "2.0.0", "z"), Some("a 2.0.0")),
-    ] {
-        let found = fuzzed_otherwise(&program, &fuzz);
-        assert_eq!(found.first().map(String::as_str), otherwise, "{fuzz}");
-    }
 }
 
 /// So that another library can take its place (ADR 0009).

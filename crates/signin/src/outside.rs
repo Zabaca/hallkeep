@@ -346,7 +346,7 @@ pub fn what_is_next(login: &OutsideLoginSettings) -> &'static str {
     if login.on {
         "Nothing. It is on, and people sign in by it. An owner or an admin can turn it off at any time."
     } else if login.kind.saml().is_some() {
-        "Nothing for now. It is off, and this version of Hallkeep can only try a login by SAML. Whoever changes more of it than its title has to try it again."
+        "It is off, so nobody signs in by it yet. An owner who has tried it last can turn it on, where who set each certificate and the address stands beside it. Whoever changes more of it than its title has to try it again first."
     } else {
         "It is off, so nobody signs in by it yet. An owner can turn it on now, by the API. Whoever changes more of it than its title has to try it again first."
     }

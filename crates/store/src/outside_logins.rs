@@ -337,6 +337,7 @@ const HARMLESS: &[&str] = &[
     "title",
     "tried_at",
     "tried_by",
+    "tried_name_is_address",
     "tried_with",
     "turned_on_at",
     "version",
