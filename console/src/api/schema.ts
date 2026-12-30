@@ -1941,7 +1941,7 @@ export interface paths {
         post?: never;
         /**
          * Removes an account from a person, because it was never theirs.
-         * @description The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in. Needs the permission `change_organization`.
+         * @description The account belongs to nobody then, and whoever it is connects it, signed in by their own means. Whoever had signed in by it as this person is signed out of Hallkeep, and every sign-in of this person to an app ends, also one that would outlast signing out. Keys and agents made then go on: the audit log has them. An agent waits for a yes, an owner's account takes an owner, and your own is taken off on your own page at /ways-in. Needs the permission `change_organization`.
          */
         delete: operations["remove_outside_account"];
         options?: never;
@@ -5512,6 +5512,11 @@ export interface components {
              */
             issuer: string;
             login: components["schemas"]["OutsideAccountLogin"] | null;
+            /**
+             * @description There is no login because that was removed, and not because the person took the account off.
+             * @example false
+             */
+            login_removed: boolean;
         };
         /** @description The outside login of an account. */
         OutsideAccountLogin: {
@@ -23014,7 +23019,8 @@ export interface operations {
                      *           "login": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Google"
-                     *           }
+                     *           },
+                     *           "login_removed": false
                      *         }
                      *       ]
                      *     }
@@ -23056,7 +23062,8 @@ export interface operations {
                      *       "login": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "title": "Google"
-                     *       }
+                     *       },
+                     *       "login_removed": false
                      *     }
                      */
                     "application/json": components["schemas"]["OutsideAccount"];

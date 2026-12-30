@@ -12,7 +12,7 @@ import { say } from "../lib/say.ts";
 import { words as area } from "./area.words.ts";
 import { LetIn } from "./LetIn.tsx";
 import { words } from "./Outside.words.ts";
-import { commandOf, type Login, stageOf, whatIsSet } from "./outside.ts";
+import { commandOf, type Login, notCounted, stageOf, whatIsSet } from "./outside.ts";
 import { Settings } from "./Settings.tsx";
 
 const under = (login: Login) => {
@@ -115,6 +115,7 @@ const Whole = ({
                 ? [words.one.removePeople(counts.people.connected)]
                 : []),
               ...(counts?.people.no_way ? [words.off.noWay(counts.people.no_way)] : []),
+              ...(counts?.people.connected ? notCounted(counts.people) : []),
               ...(counts?.agents_in_all ? [words.one.removeAgents(counts.agents_in_all)] : []),
             ]}
             waits={counts === undefined}

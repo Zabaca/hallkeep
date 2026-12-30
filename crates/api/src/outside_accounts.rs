@@ -62,6 +62,7 @@ struct OutsideAccountShown {
     #[schema(required)]
     login: Option<AccountLoginShown>,
     /// There is no login because that was removed, and not because the person took the account off.
+    #[schema(example = false)]
     login_removed: bool,
     /// What the other server calls itself.
     #[schema(example = "https://accounts.google.com")]

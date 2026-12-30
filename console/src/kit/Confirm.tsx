@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -19,6 +19,7 @@ import "./Confirm.css";
  */
 export const Confirm = ({
   trigger,
+  triggerSaid,
   tone = "danger",
   title,
   lost,
@@ -28,8 +29,10 @@ export const Confirm = ({
   waits = false,
 }: {
   /** What goes on all the same, when someone could think that it goes too. */
-  note?: string | undefined;
+  note?: ReactNode;
   trigger: string;
+  /** What a screen reader calls the button, where the same words stand on several. It holds them. */
+  triggerSaid?: string | undefined;
   tone?: Tone;
   /** "Remove Grafana?" */
   title: string;
@@ -52,7 +55,12 @@ export const Confirm = ({
         setOpen(next);
       }}
     >
-      <AriaButton className={buttonClass(tone)}>{trigger}</AriaButton>
+      <AriaButton
+        className={buttonClass(tone)}
+        {...(triggerSaid === undefined ? {} : { "aria-label": triggerSaid })}
+      >
+        {trigger}
+      </AriaButton>
       <ModalOverlay className="overlay" isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <Modal className="modal">
           <Dialog role="alertdialog" className="dialog">

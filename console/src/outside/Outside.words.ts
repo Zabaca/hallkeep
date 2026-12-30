@@ -118,6 +118,8 @@ export const words = {
     lately: (count: number) => `Not counted: ${count} who joined or came back in the last 7 days.`,
     notSaid: (count: number) => `Not counted: ${count} whose address is not said to be theirs.`,
     who: "Who is connected",
+    lastOne:
+      "It is the only one that is on, so the sign-in rules stop naming an outside login with it.",
     agents: "Agents that it let in",
     agentsHelp: (count: number) =>
       count === 1 ? "It goes on unless you end it." : `${count} go on unless you end them.`,
