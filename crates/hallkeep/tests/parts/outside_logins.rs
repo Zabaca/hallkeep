@@ -11,25 +11,43 @@ POST   /api/v1/organizations/{organization}/outside-logins/metadata        chang
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login} read
 PATCH  /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
 DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login} change_organization
+POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-on change_organization
 POST   /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off change_organization
 GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in change_organization
+GET    /api/v1/organizations/{organization}/people/{person}/outside-accounts change_organization
+DELETE /api/v1/organizations/{organization}/people/{person}/outside-accounts/{outside_account} change_organization
 ",
-    // While it is on, only its title changes.
-    lacks: &["UPDATE outside_logins SET disabled_at = now() WHERE organization_id = '{organization}'"],
-    held: 5,
-    ids: &[(
-        "outside_login",
-        "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
-    )],
+    // While it is on, only its title and its secret change.
+    lacks: &[
+        "UPDATE outside_logins SET disabled_at = now() WHERE organization_id = '{organization}'",
+        // Of somebody with no role, so that it is not of whoever asks.
+        "INSERT INTO outside_people (id, organization_id, person_id, issuer, subject, connected_at)
+            SELECT gen_random_uuid(), m.organization_id, m.person_id, 'https://accounts.google.com', 'walked', now()
+            FROM memberships m WHERE m.organization_id = '{organization}' AND m.ended_at IS NULL
+                AND NOT EXISTS (SELECT FROM membership_roles r WHERE r.membership_id = m.id)
+            ORDER BY m.id LIMIT 1 ON CONFLICT DO NOTHING",
+    ],
+    held: 8,
+    ids: &[
+        (
+            "outside_login",
+            "SELECT id::text FROM outside_logins WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
+        ),
+        (
+            "outside_account",
+            "SELECT id::text FROM outside_people WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
+        ),
+    ],
     instead: &[("read_outside_login_metadata", "text", THEIR_METADATA)],
     headers: &[
         "add_outside_login Idempotency-Key",
         "change_outside_login If-Match",
         "remove_outside_login If-Match",
+        "turn_on_outside_login If-Match",
     ],
-    last: &["turn_off_outside_login", "remove_outside_login"],
-    // Somebody is connected to the one that is there.
-    left: &["outside_login_was_used"],
+    last: &["turn_on_outside_login", "turn_off_outside_login", "remove_outside_login"],
+    // Whoever asks may be the person that the address names, and the admin is no owner.
+    left: &["outside_account_is_yours", "outside_login_by_owner"],
     entries: &[
         (
             "outside_login_added",
@@ -54,11 +72,20 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
                     "lets_in": "here_or_invited" } }"#,
         ),
         (
+            "outside_login_turned_on",
+            r#"{ "login": { "id": "{id}", "name": "Google" },
+                "set_up": { "kind": "google", "lets_in": "everybody", "on": true } }"#,
+        ),
+        (
             "outside_login_added",
             r#"{ "login": { "id": "{id}", "name": "Northwind" },
                 "set_up": { "kind": "saml", "issuer": "https://sso.northwind.example/metadata",
                     "sign_in_address": "https://sso.northwind.example/sign-in", "certificates": ["AB:CD"],
                     "lets_in": "here_or_invited" } }"#,
+        ),
+        (
+            "outside_account_removed",
+            r#"{ "member": { "id": "{id}", "name": "Sam Whitlock" }, "address": "sam@example.com" }"#,
         ),
         (
             "outside_login_turned_off",

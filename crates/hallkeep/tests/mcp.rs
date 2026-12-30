@@ -1671,8 +1671,12 @@ fn about_a_person(
             .collect(),
         // Whether the address of the owner is somebody's already is not said.
         ("post", "/apps/{app}/sign-up") => ["guess@example.com", "new@example.com"]
-            .map(|owner| (None, json!({ "owner": owner })))
-            .into(),
+            .into_iter()
+            .flat_map(|owner| {
+                let own = json!({ "owner": owner, "own": true, "keeps_apart": true });
+                [(None, json!({ "owner": owner })), (None, own)]
+            })
+            .collect(),
         ("delete", "/apps/{app}/sign-up") => after(
             "/api/v1/organizations/{organization}/apps/{app}/sign-up",
             &json!({ "owner": "guess@example.com" }),
@@ -1708,6 +1712,8 @@ fn about_a_person(
         ("delete", "/people/{person}/name") => Vec::new(),
         // A report is only on who has left, and they are here.
         ("put" | "delete", "/people/{person}/departure/ticks") => Vec::new(),
+        // It takes the id of an account that they have connected, which is no address.
+        ("delete", "/people/{person}/outside-accounts/{outside_account}") => Vec::new(),
         // These name no person, and count none.
         ("patch", "" | "/rules" | "/apps/{app}" | "/apps/{app}/front-check" | "/mail")
         | ("patch", "/look" | "/apps/{app}/look")
@@ -1734,6 +1740,7 @@ fn about_a_person(
             | "/outside-logins"
             | "/outside-logins/metadata"
             | "/outside-logins/{outside_login}/turn-off"
+            | "/outside-logins/{outside_login}/turn-on"
             | "/saml/keys"
             | "/saml/metadata"
             | "/saml/keys/{saml_key}/sign",
@@ -1741,6 +1748,8 @@ fn about_a_person(
         | ("post" | "delete", "/apps/{app}/customer-making")
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
+        | ("post", "/domains" | "/domains/{own_domain}/check")
+        | ("delete", "/domains/{own_domain}")
         | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {
             Vec::new()
         }

@@ -418,7 +418,7 @@ impl Tx<InOrganization> {
         by: &Acting,
         role: Role,
         waits: &Approval,
-        lately: &mut Option<bool>,
+        lately: &mut Option<Result<(), ApprovalFailure>>,
         now: OffsetDateTime,
     ) -> Result<()> {
         let (Actor::Person(member), Through::Session { person, session }) =
@@ -436,14 +436,10 @@ impl Tx<InOrganization> {
         }
         // Also whoever the agent works for: they could make the change themselves, so it is their word all
         // the same, with a sign-in from now, and the log says whose it was.
-        let lately = match *lately {
-            Some(known) => known,
-            None => *lately.insert(self.signed_in_lately(person, session, now).await?),
-        };
-        if !lately {
-            return Err(ApprovalFailure::SignInAgain.into());
+        if lately.is_none() {
+            *lately = Some(self.signed_in_lately(person, session, now).await?);
         }
-        Ok(())
+        Ok(lately.clone().unwrap_or(Ok(()))?)
     }
 
     /// What whoever reads these can do about each.
@@ -463,14 +459,13 @@ impl Tx<InOrganization> {
             let is_own = |word: &Named<MembershipId>| by.actor() == Actor::Person(word.id);
             one.can = match may {
                 Ok(())
-                | Err(Error::Management(Failure::Approval(ApprovalFailure::SignInAgain)))
-                    if !one.asked.is_readable() =>
-                {
-                    CanAnswer::Unreadable
-                }
+                | Err(Error::Management(Failure::Approval(
+                    ApprovalFailure::SignInAgain | ApprovalFailure::SignInByOwnMeans,
+                ))) if !one.asked.is_readable() => CanAnswer::Unreadable,
                 Ok(()) => CanAnswer::Yes,
                 Err(Error::Management(Failure::Approval(why))) => match why {
                     ApprovalFailure::SignInAgain => CanAnswer::SignInAgain,
+                    ApprovalFailure::SignInByOwnMeans => CanAnswer::SignInByOwnMeans,
                     ApprovalFailure::AboutThemselves => CanAnswer::IsAboutThem,
                     _ => CanAnswer::Look,
                 },
@@ -527,11 +522,14 @@ impl Tx<InOrganization> {
         person: PersonId,
         session: SessionId,
         now: OffsetDateTime,
-    ) -> Result<bool> {
+    ) -> Result<Result<(), ApprovalFailure>> {
         let rules = self.rules(None).await?.rules;
         let found = self.last_session_row(person, session).await?;
         let organization = OrganizationId::from_uuid(self.organization());
-        Ok(found.is_some_and(|row| signed_in_lately(&row, organization, &rules, now)))
+        Ok(match found {
+            Some(row) => signed_in_lately(&row, organization, &rules, now),
+            None => Err(ApprovalFailure::SignInAgain),
+        })
     }
 
     /// Before ways into apps are taken: who has them now.
@@ -817,13 +815,10 @@ impl Tx<InOrganization> {
                 let leaves = |event: &Event| matches!(event, Event::MembershipEnded { member: who, .. } if who.id == member);
                 let is_a_date = risks.iter().all(|risk| *risk == Risk::ChangesLeaving)
                     && !did.events.iter().any(Event::is_date_of_an_admin);
-                if did.events.iter().any(leaves)
-                    || is_a_date
-                    || self.signed_in_lately(person, session, now).await?
-                {
+                if did.events.iter().any(leaves) || is_a_date {
                     return Ok(());
                 }
-                Err(ApprovalFailure::SignInAgain.into())
+                Ok(self.signed_in_lately(person, session, now).await??)
             }
         }
     }
@@ -1020,6 +1015,17 @@ impl Tx<InOrganization> {
     /// What is shown to whoever is asked, with the hash of all of it.
     async fn asked(&mut self, did: &Did, risks: BTreeSet<Risk>) -> Result<Asked> {
         let plan = self.word.plan;
+        // Whoever signs up can take a role that nobody waits for a yes to, so whoever is asked for one hears of it.
+        let has_roles = did.events.iter().filter_map(|event| match event {
+            Event::SignUpTurnedOn { app, .. }
+            | Event::SignUpChanged { app, .. }
+            | Event::AppRoleAdded { app, .. }
+            | Event::AppRoleChanged { app, .. } => Some(app.id),
+            _ => None,
+        });
+        let has_roles: BTreeSet<_> = has_roles.collect();
+        let has_roles: Vec<_> = has_roles.into_iter().collect();
+        let to_take = self.whoever_signs_up_can_take(&has_roles).await?;
         let shown = did.events.iter();
         // Whoever gets a role by the same file is not only among all that it does.
         let gives_role = |event: &Event| {
@@ -1028,8 +1034,18 @@ impl Tx<InOrganization> {
                 Event::RoleGiven { .. } | Event::AccessGiven { role: Some(_), .. }
             )
         };
-        let is_shown =
-            |event: &&Event| plan.is_none() || did.risk_of(event).is_some() || gives_role(event);
+        let role_to_take = |event: &Event| match event {
+            Event::AppRoleAdded { app, .. } | Event::AppRoleChanged { app, .. } => {
+                to_take.contains_key(&app.id)
+            }
+            _ => false,
+        };
+        let is_shown = |event: &&Event| {
+            plan.is_none()
+                || did.risk_of(event).is_some()
+                || gives_role(event)
+                || role_to_take(event)
+        };
         let shown = shown.filter(is_shown);
         let shown: Vec<&Event> = shown.collect();
         let AllKnown {
@@ -1050,7 +1066,8 @@ impl Tx<InOrganization> {
             )
         });
         let names = serde_json::to_string(&(names.collect::<Vec<_>>(), not_known));
-        let text = as_text(did)? + &names.map_err(|_| encoding())?;
+        let all_to_take = self.names_of_roles(to_take.keys().copied()).await?;
+        let text = as_text(did, &all_to_take)? + &names.map_err(|_| encoding())?;
         let first = i64::try_from(MOST_NAMED).unwrap_or(i64::MAX);
         let row = sqlx::query(
             "SELECT encode(sha256(convert_to($2, 'UTF8')), 'hex') AS seen, ARRAY(
@@ -1100,6 +1117,7 @@ impl Tx<InOrganization> {
             about: hallkeep_core::about(&did.events),
             names_given: did.names_given.clone(),
             accounts: did.accounts.clone(),
+            to_take,
             seen: row.try_get("seen")?,
         })
     }
@@ -1624,7 +1642,7 @@ fn asks_for(approval: &Approval) -> Result<Option<serde_json::Value>> {
 
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
 /// another id each time, so here those are counted.
-fn as_text(did: &Did) -> Result<String> {
+fn as_text(did: &Did, to_take: &[(Uuid, String, String)]) -> Result<String> {
     const LONG: usize = 36;
     let events: Vec<_> = did.events.iter().map(Event::without_counts).collect();
     let text = serde_json::to_string(&(&events, &did.elsewhere, &did.lose));
@@ -1632,6 +1650,10 @@ fn as_text(did: &Did) -> Result<String> {
     // Apart, so that what waits already has the hash that it had.
     if !did.accounts.is_empty() {
         text.push_str(&serde_json::to_string(&did.accounts).map_err(|_| encoding())?);
+    }
+    // The same. No event has the id of a role that is new, so it would be another one each time.
+    if !to_take.is_empty() {
+        text.push_str(&serde_json::to_string(to_take).map_err(|_| encoding())?);
     }
     let elsewhere = did.elsewhere.iter().map(|(_, event, _)| event);
     let made = did.events.iter().chain(elsewhere).filter_map(Event::made);

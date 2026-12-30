@@ -460,6 +460,31 @@
                 }
               ]
             },
+            "sign_up": {
+              "additionalProperties": false,
+              "description": "Who can sign up to it by themselves. Without this the file leaves that alone.",
+              "properties": {
+                "domains": {
+                  "description": "Only addresses at these domains, each meant exactly. An empty list means every address.",
+                  "items": {
+                    "maxLength": 253,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "open": {
+                  "description": "Whether people whom nobody invited can. The first time it is false here, and the file is applied, so that the other two hold from the start. Then it is turned on once by hand, with \"hallkeep app sign-up NAME --owner ADDRESS\": that makes the organization that they go into and invites its owner, which no file does. From then on true fits.",
+                  "type": "boolean"
+                },
+                "waits": {
+                  "description": "Whether whoever signs up waits until somebody there gives them access.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
             "tell_sign_out_address": {
               "description": "Where it is told that someone signed out (back-channel logout). Empty text for none.",
               "maxLength": 2000,

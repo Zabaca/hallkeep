@@ -36,6 +36,7 @@ use crate::bodies::{self, Bodies};
 use crate::connections::{Answer, Connections, Impatient};
 use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
+use crate::records::Records;
 use crate::sockets::Socket;
 
 #[derive(Clone, Copy)]
@@ -113,6 +114,7 @@ pub fn router(
         Arc::new(saml),
         Arc::new(Drawn),
         Arc::new(apps),
+        Arc::new(Records::new(domains.clone())),
     );
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(

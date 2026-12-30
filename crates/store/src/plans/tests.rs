@@ -1554,6 +1554,7 @@ async fn plans_do_not_keep_an_admin_from_ending_a_stolen_key() {
                 secret[..4].copy_from_slice(&on.to_be_bytes());
                 let wanted = Wanted {
                     apps: vec![its_app(number, secret)],
+                    without_ids: true,
                     ..file(&format!("{number}.toml"))
                 };
                 let made = store.make_plan(&by, &wanted, now()).await.unwrap();

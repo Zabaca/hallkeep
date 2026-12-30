@@ -18,6 +18,7 @@ export const words = {
     groups: (groups: readonly string[], list: string) =>
       groups.length === 1 ? `The group ${list}.` : `The groups ${list}.`,
     nothing: "No groups. They can open only what is given to them by name.",
+    app: (title: string) => `They can open ${title} once they join.`,
   },
   by: (who: string, when: string) => `Invited by ${who} ${when}.`,
   you: "you",

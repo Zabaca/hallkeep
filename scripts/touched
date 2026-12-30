@@ -218,7 +218,7 @@ place() {
     tests/browser/library/* | tests/browser/library.config.ts | packages/js/*) need library ;;
     # A whole GitLab, once a week: .github/workflows/gitlab.yml.
     tests/browser/saml/gitlab.spec.ts | tests/saml/gitlab.yaml) need source ;;
-    tests/browser/saml/* | tests/browser/apps/common.ts | tests/browser/apps/compose.yaml | tests/browser/apps/Caddyfile)
+    tests/browser/saml-servers/* | tests/browser/saml-servers.config.ts | tests/browser/saml/* | tests/browser/apps/common.ts | tests/browser/apps/compose.yaml | tests/browser/apps/Caddyfile)
       need judge saml
       ;;
     # By hand, with apps that others wrote: scripts/try-app.
@@ -233,7 +233,11 @@ place() {
 
     # What others say of ours, and what only they look at.
     tests/saml/*) need judge saml ;;
-    tests/outside/*) need judge outside ;;
+    tests/outside/*)
+      need judge outside
+      # Its Keycloak is one of those that people come from by SAML.
+      need judge saml
+      ;;
     conformance/*) need judge conformance ;;
     # What it has agents write is run by a test of the library.
     docs/apps/agents.md) need library ;;

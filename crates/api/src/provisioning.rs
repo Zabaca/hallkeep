@@ -861,7 +861,7 @@ fn not_said_whose([many, of_owners]: [u32; 2], deletes: bool, at: &str) -> Note 
         many => format!(" {many} accounts of owners wait for an owner's word."),
     };
     let stay = if deletes {
-        " Whatever somebody says yes to turning off until then is not deleted after that either, unless somebody says yes to that too."
+        " One that is turned off by a yes until then stays in the app turned off, also after that. One that the app did not turn off is deleted only if somebody says yes to that too."
     } else {
         ""
     };
@@ -1627,7 +1627,7 @@ fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
         Puzzle::SomebodyElses => (
             "somebody_elses",
             "The account is known as somebody else's here.",
-            "Look whose it is. With a yes it is this person's, and the other has none any more.",
+            "Look whose it is. With a yes it is this person's. The other loses it, and gets a new, empty one if they still have the app.",
         ),
         Puzzle::AnotherId => (
             "another_id",

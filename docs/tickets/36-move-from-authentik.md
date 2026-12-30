@@ -647,6 +647,40 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 
 Left: somebody who has only the guide. `scripts/try-app --move --stop APP` ends for them once two people are in by authentik, with an empty Hallkeep beside it, and says where everything is and how to take it down. What the guide has to say it does not. In Grafana somebody is an admin by a group there, and the trial goes by that too, there and back.
 
+## 36e-3, what somebody was told who had only the guide: built
+
+Somebody moved Grafana, Gitea and Home Assistant there and back with `docs/moving` alone, and then once more in a hurry. Nothing was lost where every step was done. This is what was said wrongly, or not at all, and what it is now.
+
+- **An admin silently was none any more,** since the group that made them one has another name here. `check` names every group of those who can open the app that is called otherwise here, or that is not here, and ends with 11 until somebody has noted it (`--noted groups`). It cannot see into the app, so it does not say that it was done. An app whose template reads no groups is not held up by it.
+- **An app that needs more than three settings got a plain yes.** A template says so now (`moving`): Home Assistant's file of accounts, Vaultwarden's links. `look` says it with the settings, and `check` wants `--noted accounts`.
+- **The ids could be passed over.** That step has a number, and `hallkeep app new-secret` makes none for an app that people from authentik can open, that nobody has opened from here, and at which no id is kept. `--without-ids` is for one that never was at authentik. The server refuses it for all since the first round, below.
+- **"That cannot be put right here" was not so.** Removed, applied from its file again and with the ids kept anew, the app knows everybody. The guide says how and what it costs.
+- **After that the command failed** ("The database refused this (decode)"), and so did every new page. The ids at an app that was removed stay for 30 days, and `ids_kept` read the app's name, which is gone. The test for it does what was done by hand.
+- **Nothing was in the log,** because a command at the machine is a program of its own, with no log. It writes what it logged after its error now, or as `log` in JSON: the kind of fault, the column, and where in the code. It never has the text of the error, which can hold a value of the row.
+- **The page said that all come, and the command left the owner out.** The page went by whether somebody said that the address is theirs. The command also asks whether it was shown, and so does the page now. Both say what ends it. `hallkeep vouch` does only where they typed the address here themselves: of one that an admin wrote, only they can say so.
+- **The warning about a configuration file** said that the next plan changes back what it does not name. What a file named is not kept once it was applied, so the warning says "if it says anything of what was changed".
+
+**First round (hk-r11-1).** Three things were not so:
+
+- *`check` said yes though an admin there was in no group here,* or somebody here in one that they are not in there. It compared the names of groups, and who is in them only when no app was named. Now it names whoever can open the app, is known in both and is in a group on one side alone, with the command that puts it right, and ends with 11. `--noted groups` does not lead past that. `--noted members` does, for a difference that is meant, and the command proposes it only beside the way to mend it. Whoever joined here meanwhile, or whose address several have, is in no such line: they are named already.
+- *"Add the app anew" was the advice for somebody with another sign-in name there too.* The name that an app was told stays when the app goes, since that app may still run. So they then had no id at all, and the client id and secret were gone. The server tells the two apart (`told_another_name`), and `check` says to give them the name of before again there, or to leave the app.
+- *The button in the console made the secret that the command refuses.* The server refuses it now (`ids_not_kept`, 409), for the command, the page and the API, unless it is sent `without_ids=true`. No tool of an agent makes a secret. It is refused only where people came from another login server and can open the app, none of them has an id there, and it is open to no other organization, for which no ids are kept anyway. (That somebody opened it ended this at first: 36e-4, below.) When some have an id and others not, the secret is made, and the answer says for how many there is none. An agent that has to ask for its risky changes asks for this one too, however few have the app, and whoever says yes reads what it means.
+
+**Decided here.** *A move counts as going on for as long as somebody who came by it is here.* The pages that an owner said yes to are gone after a day, and apps can move over months. So an organization that is long done can meet the question once more: at a new app that nobody has opened yet and whose first secret was lost. It is one tick. *A file that sets a secret was not held to it:* that was wrong, and 36e-4 ends it.
+
+## 36e-4, the same guard on every way to a secret: built
+
+Whoever went the road a second time got past the guard twice, and the first time shut everybody out of Grafana.
+
+- **A file gave the app a secret without a word.** An app that is here gets none by a plan either while it would know nobody again: `ids_not_kept`, from the one place in the store that decides it for both (`ids_for_a_secret`). It is asked when the plan is made and again when it is applied, and counts whoever can open the app once the plan is done, so a file that gives access and a secret together is refused too. `hallkeep plan --without-ids` leads past it (`without_ids` in the API), and an agent that has to ask waits for a yes as before.
+- **An app that the plan makes can have no ids yet.** It goes through, and plan and apply say that its secret is put into it only after `people --move` and `check` (`secret_before_ids`). A new app without a secret is not led to put one into the file, where people came from elsewhere.
+- **One early sign-in turned the guard off.** Now whoever opened the app from here without an id counts as not known, as in `check`, and the refusal and the note say how many they are. *The server cannot count one thing that `check` does:* an id that was kept and is another in authentik by now. Only authentik knows that, so the note sends to `check`.
+- **Off, a new secret, on again** went past it, also for an agent that has to ask, and so did a secret before anybody had access (found by the reader). Who can open an app is counted as if it were on. Where nobody at all has access to it, everybody who came counts, since each can get it the moment after. So an app that is new to an organization with people from authentik, and has no access yet, is refused too.
+- **`apply` says what is so as it is done,** not what the plan saw: ids kept since are not named as missing, and ids that went since are.
+- **The console said "sign in once under Try it"** for an app that knows nobody yet. It says now that nobody is to open it before the ids are kept, and shows the note on ids beside a new secret.
+
+**Decided here.** *When more have opened the app from here than have not, it is in use, and its secret is not refused,* only noted. An app that never was at authentik would otherwise be refused at each new secret for as long as the organization lives. *An app in a plan that takes the place of one that was removed is a new one.*
+
 ## 36d-2c, the name: built
 
 2026-12-28, on top of 36d-2b (branch `36d-name`, migration 0051). Of the paper below, the lead took the sign-in name alone. **Taking back people and taking back the yes are not built:** a yes does nothing until somebody gives the command, and ends after a day, and whoever was brought by mistake is ended as anybody else. They are a row in `docs/later.md`, with the paper below as its spec. So 0051 has no `brought_by` and no `let_go_at`, and the page promises only what an owner can do today.

@@ -621,6 +621,75 @@ async fn a_button_for_an_outside_login_says_whose_it_is() {
     }
 }
 
+/// An app that outlasts signing out, and that was opened by an account at another server, is given nothing more once
+/// that account is taken off. Whoever took it off stays signed in to Hallkeep.
+#[tokio::test]
+async fn taking_an_account_off_ends_the_apps_that_it_opened() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let own = "SELECT person_id || ' ' || organization_id FROM memberships";
+    let own = server.database.value(own).await;
+    let (person, organization) = own.split_once(' ').unwrap();
+    let login = server
+        .database
+        .outside_login(organization.parse().unwrap())
+        .await;
+    server
+        .database
+        .run(format!(
+            r#"UPDATE organizations SET rules = '{{"methods":["outside_login","passkey"]}}';
+            UPDATE oidc_connections SET offline_access = true, outlasts_sign_out = true;
+            INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+            VALUES (gen_random_uuid(), '{organization}', '{person}', '{}', 'https://accounts.google.com', 'theirs', now())"#,
+            login.id
+        ))
+        .await;
+
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let person = PersonId::from_uuid(person.parse().unwrap());
+    let started = server.store.start_session(
+        person,
+        SignedInBy::OutsideLogin(login),
+        *token.hash().as_bytes(),
+        OffsetDateTime::now_utc(),
+    );
+    started.await.unwrap().unwrap();
+    let mut by_it = server.browser();
+    by_it
+        .cookies
+        .insert(SESSION.to_owned(), token.expose().to_owned());
+    let path = app.asking(&[("scope", "openid offline_access")]);
+    let code = app.code(&by_it.get(&path).await);
+    let tokens = app.tokens(&server, &code).await;
+    let id = app.id.to_string();
+    let refresh = async |with: &Value| {
+        let fields = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", with.as_str().unwrap()),
+            ("client_id", &id),
+            ("client_secret", app.secret.as_ref().unwrap()),
+        ];
+        server.browser().send_form("/oauth/token", &fields).await
+    };
+    let new = refresh(&tokens["refresh_token"]).await;
+    assert_eq!(new.status, 200, "{}", new.body);
+    let last = new.json()["refresh_token"].clone();
+
+    let page = browser.get("/ways-in").await;
+    let says = "your sign-ins to the apps of Northwind Dental end";
+    assert!(page.body.contains(says), "{}", page.body);
+    let at = page.body.split_once("/ways-in/accounts/").unwrap().1;
+    let at = format!("/ways-in/accounts/{}", at.split('"').next().unwrap());
+    let done = browser.send_in(&at, &page.form_token(), &[]).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+
+    let refused = refresh(&last).await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.json()["error"], "invalid_grant");
+    assert_eq!(browser.get("/ways-in").await.status, 200);
+}
+
 /// They press "Not now", or "Go on without it", and the app is told nothing.
 async fn go_on_without(browser: &mut Browser, server: &Server, app: &App, to: &str, page: &Page) {
     let (_, on) = to.split_once('?').unwrap();

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, useRead } from "../api/read.ts";
@@ -31,6 +32,10 @@ const Names = ({ settings, read }: { settings: Organization; read: Read<Organiza
   const api = useApi();
   const organization = useOrganization();
   const file = useFileWord();
+  /** The new short name, until the address has it. */
+  const awaited = useRef<string>(undefined);
+  const page = organization.customerOf ? "organization" : "settings";
+  const at = (name: string) => `${addressIn(name, page)}?open=setting.name`;
   const saving = useSaving({
     name: "organization.name",
     read,
@@ -40,10 +45,17 @@ const Names = ({ settings, read }: { settings: Organization; read: Read<Organiza
       const got = file.heard(await api.patch("", {}, changes, { version }));
       // The console's address holds the short name, so it goes where the organization is now.
       if (got.value.name !== organization.name) {
-        replaceAddress(`${addressIn(got.value.name, "settings")}?open=setting.name`);
+        // By the id until it is read again what they belong to: the new name is not in that yet, and an address
+        // that is none of theirs is a page that says so.
+        awaited.current = got.value.name;
+        replaceAddress(at(organization.id));
       }
       return got;
     },
+  });
+  useEffect(() => {
+    const byId = window.location.pathname.split("/")[2] === organization.id;
+    if (byId && organization.name === awaited.current) replaceAddress(at(organization.name));
   });
   if (!organization.may("change_organization")) return <p>{words.cannot}</p>;
 

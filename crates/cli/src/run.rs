@@ -18,7 +18,7 @@ use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
 use crate::{
     approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
-    organization, people, saml, sign_up,
+    organization, outside, people, provisioning, saml, sign_up,
 };
 
 pub(crate) const ALL: usize = usize::MAX;
@@ -101,6 +101,8 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::FrontCheck(command) => front_check::run(server, command).await,
         Command::Look(command) => look::run(server, command).await,
         Command::Saml(command) => saml::run(server, command).await,
+        Command::Outside(command) => outside::run(server, command).await,
+        Command::Provisioning(command) => provisioning::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Asking(command) => asking::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
@@ -158,6 +160,10 @@ pub(crate) fn notes(answer: &Value) -> String {
             "secret_not_shown" if answer.get("oidc").is_some() => format!(
                 "If it is lost, make another with \"hallkeep app new-secret {name}\". The one before then stops working."
             ),
+            "not_tried" if answer.get("try_address").is_some() => format!(
+                "An owner or an admin opens {} in their browser, and goes there and back with an account of their own. An agent cannot.",
+                text(answer, "/try_address")
+            ),
             "no_redirect_address" => format!(
                 "Put a front check before it with \"hallkeep front-check add {name} --host HOST\". If the app signs people in by itself, give where it takes them back with \"hallkeep app change {name} --redirect ADDRESS\"."
             ),
@@ -172,9 +178,20 @@ pub(crate) fn notes(answer: &Value) -> String {
                 "Ask for the link with \"hallkeep invitation send-again {} --hand-me-the-link\", which waits until a person allows it, and pass it on then. With a mail server it goes out by itself.",
                 text(answer, "/id")
             ),
+            "app_provisioning_stopped" => format!(
+                "{} \"hallkeep provisioning change {} --new-token --address ADDRESS\" gives it another token, at the address that is kept or at another one.",
+                with_commands(&text(note, "/fix")),
+                text(answer, "/app/name")
+            ),
             "link_is_sent" => format!(
                 "\"hallkeep invitation show {}\" says whether the mail server took it.",
                 text(answer, "/id")
+            ),
+            // Turning one on is tied to what was read, so the command says the version of this answer.
+            "is_off" if answer.get("version").is_some() => format!(
+                "Once somebody has tried it, an owner turns it on with \"hallkeep outside-login turn-on {} --if-version {}\".",
+                text(answer, "/id"),
+                answer["version"]
             ),
             _ => with_commands(&text(note, "/fix")),
         };
@@ -289,8 +306,13 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let ask = ask.if_version(change.version.if_version);
             Ok(Said::new(server.ask(ask).await?, app_shown))
         }
-        AppCommand::NewSecret { app, version } => {
+        AppCommand::NewSecret {
+            app,
+            without_ids,
+            version,
+        } => {
             let ask = Ask::post(&["apps", named(app)?, "secret"], json!({}));
+            let ask = ask.with("without_ids", without_ids.then_some("true"));
             let ask = ask.if_version(version.if_version);
             Ok(Said::new(server.ask(ask).await?, |app| {
                 let begins = format!(
@@ -305,6 +327,9 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             owner,
             only,
             all_domains,
+            own,
+            keeps_apart,
+            one_for_all,
             wait,
             no_wait,
             off,
@@ -313,6 +338,8 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 owner: owner.as_deref(),
                 domains: (*all_domains || !only.is_empty()).then_some(only),
                 waits: (*wait || *no_wait).then_some(*wait),
+                own: (*own || *one_for_all).then_some(*own),
+                keeps_apart: *keeps_apart,
             };
             sign_up::set(server, app, &to, *off).await
         }

@@ -30,6 +30,30 @@ fn login(row: &PgRow) -> Result<OutsideLogin> {
     Ok(OutsideLogin::of(organization, id, row.try_get("edition")?))
 }
 
+/// What was begun by a row of `outside_begun`: a try or a sign-in, whichever way the other server speaks. Whoever
+/// asks for one names its columns, or a copy that runs while a column is added fails on what it had prepared.
+pub(crate) fn begun(row: &PgRow) -> Result<BegunOutside> {
+    let (id, sealed) = (row.try_get("id")?, row.try_get("sealed")?);
+    let state = row.try_get_unchecked("state_hash")?;
+    Ok(match row.try_get("what")? {
+        "try" | "saml_try" => BegunOutside::Try(BegunTry {
+            id,
+            state,
+            organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
+            login: OutsideLoginId::from_uuid(row.try_get("login_id")?),
+            version: row.try_get("version")?,
+            person: PersonId::from_uuid(row.try_get("person_id")?),
+            sealed,
+        }),
+        _ => BegunOutside::SignIn(BegunSignIn {
+            id,
+            state,
+            login: login(row)?,
+            sealed,
+        }),
+    })
+}
+
 impl Store {
     /// Strangers open the page that this is for.
     async fn buttons(
@@ -62,10 +86,10 @@ impl Store {
             let organizations: BTreeSet<_> = asked.iter().filter_map(whose).collect();
             let shown = |id: Uuid| {
                 format!(
-                    "SELECT l.organization_id, l.id, l.title::text AS title, l.kind, l.issuer, o.title::text AS place
+                    "SELECT l.organization_id, l.id, l.title::text AS title, l.kind, l.issuer, l.sign_in,
+                        l.sign_in_set_at, l.address_in, l.name_in, o.title::text AS place
                     FROM outside_logins l JOIN organizations o ON o.id = l.organization_id
-                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL AND NOT l.by_saml
-                    ORDER BY l.id"
+                    WHERE l.organization_id = '{id}' AND l.disabled_at IS NULL ORDER BY l.id"
                 )
             };
             let mut buttons: HashMap<Uuid, Vec<OutsideButton>> = HashMap::new();
@@ -85,6 +109,41 @@ impl Store {
             let of = |of: &WhoseLogins| Some((*of, buttons.get(&whose(of)?)?.clone()));
             let found = asked.iter().filter_map(of).collect();
             Ok((tx, found))
+        })
+        .await
+    }
+
+    /// `what` says how the other server speaks.
+    pub(crate) async fn begin_sign_in(
+        &self,
+        what: &'static str,
+        begun: &BegunSignIn,
+        from: Option<CameFrom>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let share = &tries::network(from);
+        let organization = begun.login.organization();
+        self.system(System::SignIn, |mut tx| async move {
+            tx.make_room("outside_begun", share, WAITING_OF_A_NETWORK, now)
+                .await?;
+            let mut tx = tx.in_organization(organization).await?;
+            sqlx::query(
+                "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, edition,
+                    sealed, share, expires_at)
+                VALUES ($1, $2, $9, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(begun.id)
+            .bind(begun.state.as_slice())
+            .bind(tx.organization())
+            .bind(begun.login.id.as_uuid())
+            .bind(begun.login.edition)
+            .bind(&begun.sealed)
+            .bind(share.as_slice())
+            .bind(now + BEGUN_LASTS)
+            .bind(what)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx.enter(System::SignIn).await?, ()))
         })
         .await
     }
@@ -143,30 +202,7 @@ impl OutsidePeople for Store {
         from: Option<CameFrom>,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let share = &tries::network(from);
-        let organization = begun.login.organization();
-        self.system(System::SignIn, |mut tx| async move {
-            tx.make_room("outside_begun", share, WAITING_OF_A_NETWORK, now)
-                .await?;
-            let mut tx = tx.in_organization(organization).await?;
-            sqlx::query(
-                "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, edition,
-                    sealed, share, expires_at)
-                VALUES ($1, $2, 'sign_in', $3, $4, $5, $6, $7, $8)",
-            )
-            .bind(begun.id)
-            .bind(begun.state.as_slice())
-            .bind(tx.organization())
-            .bind(begun.login.id.as_uuid())
-            .bind(begun.login.edition)
-            .bind(&begun.sealed)
-            .bind(share.as_slice())
-            .bind(now + BEGUN_LASTS)
-            .execute(tx.connection())
-            .await?;
-            Ok((tx.enter(System::SignIn).await?, ()))
-        })
-        .await
+        self.begin_sign_in("sign_in", begun, from, now).await
     }
 
     async fn take_outside_begun(
@@ -178,34 +214,13 @@ impl OutsidePeople for Store {
             let row = sqlx::query(
                 "DELETE FROM outside_begun
                 WHERE state_hash = $1 AND what IN ('try', 'sign_in') AND expires_at > $2
-                RETURNING id, what, organization_id, login_id, version, person_id, edition, sealed",
+                RETURNING id, state_hash, what, organization_id, login_id, edition, version, person_id, sealed",
             )
             .bind(state.as_slice())
             .bind(now)
             .fetch_optional(tx.connection())
             .await?;
-            let begun = |row: PgRow| {
-                let id = row.try_get("id")?;
-                let sealed = row.try_get("sealed")?;
-                Ok::<_, Error>(match row.try_get("what")? {
-                    "try" => BegunOutside::Try(BegunTry {
-                        id,
-                        state,
-                        organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
-                        login: OutsideLoginId::from_uuid(row.try_get("login_id")?),
-                        version: row.try_get("version")?,
-                        person: PersonId::from_uuid(row.try_get("person_id")?),
-                        sealed,
-                    }),
-                    _ => BegunOutside::SignIn(BegunSignIn {
-                        id,
-                        state,
-                        login: login(&row)?,
-                        sealed,
-                    }),
-                })
-            };
-            let begun = row.map(begun).transpose()?;
+            let begun = row.map(|row| begun(&row)).transpose()?;
             Ok((tx, begun))
         })
         .await
@@ -220,12 +235,14 @@ impl OutsidePeople for Store {
         self.system(System::FindPerson, |mut tx| async move {
             let found: Option<(Uuid, Uuid)> = sqlx::query_as(
                 "SELECT id, person_id FROM outside_people
-                WHERE organization_id = $1 AND login_id = $2 AND issuer = $3 AND subject = $4",
+                WHERE organization_id = $1 AND login_id = $2 AND issuer = $3 AND subject = $4
+                    AND by_saml = $5",
             )
             .bind(login.organization().as_uuid())
             .bind(login.id.as_uuid())
             .bind(&account.issuer)
             .bind(&account.subject)
+            .bind(account.by_saml)
             .fetch_optional(tx.connection())
             .await?;
             // The same is asked where nobody is known: none has the id zero.
@@ -534,12 +551,12 @@ impl Tx<AsPerson> {
     ) -> Result<Connected> {
         const TAKEN_UP: &str =
             "UPDATE outside_people SET login_id = $4, address = $7, connected_at = $8, last_used_at = NULL
-            WHERE person_id = $1 AND organization_id = $2 AND issuer = $5 AND subject = $6 AND NOT by_saml
+            WHERE person_id = $1 AND organization_id = $2 AND issuer = $5 AND subject = $6 AND by_saml = $10
                 AND outside_login_stands($4, $3, $2) AND $9::uuid IS NOT NULL";
         // Somebody else's row is not seen here, only that there is one.
         const NEW: &str = "INSERT INTO outside_people (id, person_id, organization_id, login_id,
-                issuer, subject, address, connected_at)
-            SELECT $9, $1, $2, $4, $5, $6, $7, $8 WHERE outside_login_stands($4, $3, $2)
+                issuer, subject, address, connected_at, by_saml)
+            SELECT $9, $1, $2, $4, $5, $6, $7, $8, $10 WHERE outside_login_stands($4, $3, $2)
             ON CONFLICT ON CONSTRAINT outside_people_account_key DO NOTHING";
         for sql in [TAKEN_UP, NEW] {
             let done = sqlx::query(sql)
@@ -552,6 +569,7 @@ impl Tx<AsPerson> {
                 .bind(address)
                 .bind(now)
                 .bind(Uuid::now_v7())
+                .bind(account.by_saml)
                 .execute(self.connection())
                 .await?;
             if done.rows_affected() == 1 {
@@ -627,7 +645,8 @@ impl Tx<AsPerson> {
     }
 
     /// From here on the account gets nobody in, behind [`hold`]. The row stays, so that whoever is ended later is
-    /// known by it still. What the login proved in a session that goes on is gone too, as with a password.
+    /// known by it still. What the login proved in a session that goes on is gone too, as with a password. The sign-ins
+    /// to that organization's apps end, also those that outlast signing out, as when an admin removes it: ADR 0007.
     pub(crate) async fn take_account_off(&mut self, account: &ConnectedAccount) -> Result<()> {
         sqlx::query("UPDATE outside_people SET login_id = NULL WHERE person_id = $1 AND id = $2")
             .bind(self.person())
@@ -637,6 +656,11 @@ impl Tx<AsPerson> {
         sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND outside_login_id = $2")
             .bind(self.person())
             .bind(account.login.id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        sqlx::query("SELECT end_admissions_of($1, $2)")
+            .bind(self.person())
+            .bind(account.membership.as_uuid())
             .execute(self.connection())
             .await?;
         let event = Event::OutsideLoginDisconnected {
@@ -683,6 +707,7 @@ pub(crate) mod tests {
         OutsideAccount {
             issuer: ISSUER.to_owned(),
             subject: subject.to_owned(),
+            by_saml: false,
         }
     }
 
@@ -961,6 +986,43 @@ pub(crate) mod tests {
         assert_eq!(fixture.database.value(left).await, "1");
     }
 
+    /// Refusal R68: a server that speaks both ways can call two people the same, one in each. Each of them comes in as
+    /// themselves, by their own way alone.
+    #[tokio::test]
+    async fn two_people_of_one_name_come_in_by_their_own_way_each() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let id = "SELECT id FROM outside_logins WHERE by_saml AND organization_id =";
+        let id = fixture.database.value(format!("{id} '{}'", a.organization));
+        let id: OutsideLoginId = id.await.parse().unwrap();
+        let on = format!("UPDATE outside_logins SET disabled_at = NULL WHERE id = '{id}'");
+        fixture.database.run(on).await;
+        let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{id}'");
+        let edition = fixture.database.value(edition).await.parse().unwrap();
+        let by_saml = OutsideLogin::of(a.organization, id, edition);
+        let named = |by_saml| OutsideAccount {
+            by_saml,
+            ..account("0042")
+        };
+        let both = [(a.outside, false, &a.member), (by_saml, true, &a.shared)];
+        for (login, way, member) in both {
+            let by = full(store, member).await;
+            // What it says of the way is held against the login.
+            for (says, connects) in [(!way, false), (way, true)] {
+                let (unknown, account) = (came(store, login).await, named(says));
+                let done = store.connect_account(&by, &unknown, &account, None, now());
+                assert_eq!(done.await == Ok(Connected::Done), connects);
+            }
+        }
+        for (login, way, member) in both {
+            for asked in [true, false] {
+                let found = store.person_of_account(login, &named(asked), now()).await;
+                let found = found.unwrap().map(|(person, _)| person);
+                assert_eq!(found, (asked == way).then_some(member.person));
+            }
+        }
+    }
+
     /// Refusal R60: somebody sees every account that gets somebody in as them, and none of anybody else's. One that they
     /// take off gets nobody in from then on, is nobody else's, and is theirs again only when they connect it.
     #[tokio::test]
@@ -1135,11 +1197,10 @@ pub(crate) mod tests {
         .await;
     }
 
-    /// Refusal R60: in this version nobody turns a login on but by SQL, as somebody who runs the database. Nothing
-    /// that the program can say to it does. That none of its changes tries is held by
-    /// `changes::no_change_turns_an_outside_login_on`.
+    /// Refusal R60: the program turns no login on that was not tried as it is now, whatever it says to the database.
+    /// That only one of its changes does at all is held by `changes::one_change_turns_an_outside_login_on`.
     #[tokio::test]
-    async fn the_program_cannot_turn_a_login_on() {
+    async fn the_program_cannot_turn_on_what_was_not_tried() {
         const ON: &str = "SELECT count(*) FROM outside_logins WHERE disabled_at IS NULL";
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
@@ -1152,7 +1213,12 @@ pub(crate) mod tests {
             VALUES (gen_random_uuid(), '{}', 'google', 'Google')",
             a.organization
         );
-        for sql in ["UPDATE outside_logins SET disabled_at = NULL", new.as_str()] {
+        let tried_and_new = new
+            .replace("kind,", "tried_at, kind,")
+            .replace("'google'", "now(), 'google'");
+        let too_late = "UPDATE outside_logins SET disabled_at = NULL, tried_at = now(), client_id = 'another' WHERE NOT by_saml";
+        let on = "UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml";
+        for sql in [on, &new, &tried_and_new, too_late] {
             let tried = store.in_organization(a.organization, |mut tx| async move {
                 let sql = AssertSqlSafe(sql.to_owned());
                 tx.connection().execute(sql).await.map_err(Error::from)?;
@@ -1165,11 +1231,16 @@ pub(crate) mod tests {
         assert_eq!(store.outside_way(a.outside.id).await, Ok(None));
         let of = WhoseLogins::Organization(a.organization);
         assert_eq!(store.outside_buttons(of).await, Ok(Vec::new()));
-        // And whoever runs the database can.
-        fixture
-            .database
-            .run("UPDATE outside_logins SET disabled_at = NULL")
-            .await;
+        // Once it was tried it can be on, and is not off by another secret.
+        let tried = "UPDATE outside_logins SET tried_at = now() WHERE NOT by_saml";
+        fixture.database.run(tried).await;
+        let turned_on = store.in_organization(a.organization, |mut tx| async move {
+            tx.connection().execute(on).await.map_err(Error::from)?;
+            let secret = "UPDATE outside_secrets SET sealed = 'another'";
+            tx.connection().execute(secret).await.map_err(Error::from)?;
+            Ok::<_, Error>((tx, ()))
+        });
+        assert_eq!(turned_on.await, Ok(()));
         assert!(store.outside_way(a.outside.id).await.unwrap().is_some());
     }
 

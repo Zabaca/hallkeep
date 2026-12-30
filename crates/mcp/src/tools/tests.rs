@@ -605,9 +605,7 @@ fn the_rules_say_which_ways_to_sign_in_lead_nowhere_yet() {
     let usual = about(json!(["passkey", "password"]));
     assert!(!usual.contains("email") && !usual.contains("outside"));
     assert!(about(json!(["email_code"])).contains("without a mail server"));
-    assert!(
-        about(json!(["outside_login"])).contains("Nobody can sign in with an outside login yet")
-    );
+    assert!(about(json!(["outside_login"])).contains("whoever has connected an account to one"));
 }
 
 #[test]

@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use axum::http::Method;
 use hallkeep_config::templates::Own;
 use hallkeep_core::{
-    App, AppChange, AppConnection, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown,
-    OidcAddresses, OidcConnection, Permission, Pointed, Ref, Thing, Works,
+    App, AppChange, AppConnection, AppId, AppSignIns, AppStanding, IdsMissing, Made, NewApp,
+    NotKnown, OidcAddresses, OidcConnection, Permission, Pointed, Ref, Thing, Works,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -18,10 +18,10 @@ use uuid::Uuid;
 use crate::access::{LackingNames, lacking_names};
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::flag;
+use crate::fields::{flag, wrong};
 use crate::log::{GoneForGood, known_kinds};
-use crate::plans::words::named;
-use crate::problem::Problem;
+use crate::plans::words::{count, named};
+use crate::problem::{Problem, told};
 use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, page, search};
 use crate::saml::{
     Basics, STAY_IN, SameSamlId, SamlSettings, SamlShown, SamlToAdd, SamlToChange, Sent,
@@ -112,7 +112,13 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppInFull>(),
             new_secret,
         )
-        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one.")
+        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and \"notes\" says how many.")
+        .filtered(&[Parameter {
+            name: "without_ids",
+            what: "Whether to make it all the same when no id is kept by which the app knows people who came from another login server: it never was there, or is to take everybody for somebody new. Without it, false.",
+            example: "true",
+            takes: Takes::Flag,
+        }])
         .versioned()
         .tells_version(),
     ]
@@ -765,7 +771,39 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
     let for_good = lost_with(&app, &call).await?;
-    Ok(answer(app, &call, file, Vec::new(), for_good).await)
+    let ids = call.storage.app_lacks_ids(&call.by, app.id, call.now).await;
+    let ids = ids.map_err(failed)?;
+    let notes = ids.map(|ids| ids_missing(None, ids)).into_iter().collect();
+    Ok(answer(app, &call, file, notes, for_good).await)
+}
+
+/// How many who came from another login server an app would not know again: the same as `check` says, but for whoever
+/// has another id there by now. `app` where the answer is about several.
+pub(crate) fn ids_missing(app: Option<&str>, ids: IdsMissing) -> Note {
+    let app = app.map_or_else(|| "this app".to_owned(), named);
+    let none = match ids.missing {
+        0 => String::new(),
+        missing => {
+            format!(
+                " No id is kept for {missing}, and it would take each of these for somebody new."
+            )
+        }
+    };
+    Note::new(
+        "ids_missing",
+        format!(
+            "Of {} from another login server{}, it would know {} again.{none}{}",
+            count(ids.of, "person who came", "people who came"),
+            match ids {
+                ids if ids.before_access => format!(", before anybody has access to {app}"),
+                ids if ids.of == 1 => format!(" and has access to {app}"),
+                _ => format!(" and have access to {app}"),
+            },
+            ids.known(),
+            told(ids),
+        ),
+        "If the app was there, do not switch it, and let nobody open it from here, before \"hallkeep import authentik check\" says yes: it names them, with what to do for each. If it never was there, there is nothing to keep.",
+    )
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -976,16 +1014,27 @@ async fn remove<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&AppShown::from(app.await.map_err(failed)?)))
 }
 
-async fn new_secret<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+async fn new_secret<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
+    let without_ids = call.query.may("without_ids", |value| match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong(
+            "This is neither true nor false.",
+            "Send without_ids=true to have the secret all the same, or leave it out.",
+        ),
+    });
+    let without_ids = without_ids.unwrap_or(false);
+    std::mem::take(&mut call.query).done(Some(()))?;
     let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
     let hash = *secret.hash().as_bytes();
     let app = call
         .storage
-        .new_app_secret(&call.by, &wanted, call.version, hash)
+        .new_app_secret(&call.by, &wanted, call.version, hash, without_ids, call.now)
         .await;
-    let app = app.map_err(failed)?;
+    let (app, ids) = app.map_err(failed)?;
     let version = app.version;
-    let app = AppInFull::of(app, &call, Some(&secret)).await;
+    let mut app = AppInFull::of(app, &call, Some(&secret)).await;
+    app.notes.extend(ids.map(|ids| ids_missing(None, ids)));
     Ok(Answer::of(&app).at_version(version))
 }

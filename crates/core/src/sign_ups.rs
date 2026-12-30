@@ -10,13 +10,15 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::title::TITLE_LENGTH;
 use crate::{
-    Acting, AppId, Change, MeansVersion, Mention, NewCustomer, OrganizationId, PersonId, Ref, Role,
-    SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, Storage, title,
+    Acting, AppId, Change, FullySignedIn, Look, MeansVersion, Mention, NewCustomer, OrganizationId,
+    PersonId, Ref, Role, RoleId, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, SignsUpTo, Storage,
+    title,
 };
 
 /// So many domains an app can name.
@@ -47,13 +49,29 @@ pub struct SignUpRules {
     pub own: bool,
 }
 
+/// So many roles of an app are named where somebody reads what whoever signs up can give themselves.
+pub const MOST_ROLES_TOLD: usize = 10;
+
+/// The roles that an app has. Whoever makes an organization of their own by signing up to it owns that one, and can
+/// give themselves each of them there, also one that is meant for the people of whoever made the app.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolesToTake {
+    /// The first that were added.
+    pub first: Vec<Mention<RoleId>>,
+    pub more: usize,
+}
+
 /// Why sign-up is not set as it was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignUpFailure {
     /// Each would make an organization of their own, and nobody has said that the app keeps its customers apart. The
     /// app knows a person by the same id in all of them. So one that does not look at the organization gives
-    /// whoever was ended at one customer back what they had, once they have made another.
-    HasToKeepApart,
+    /// whoever was ended at one customer back what they had, once they have made another. With the
+    /// roles that there are for the taking.
+    HasToKeepApart(Box<(Mention<AppId>, RolesToTake)>),
+    /// Each does so already, and now somebody says that the app does not keep its customers apart. It goes on until it
+    /// is turned off, so they are not told that all is well.
+    DoesNotKeepApart,
     /// Each would make an organization of their own and wait there for a yes, which nobody but they could give.
     NobodySaysYes,
     /// The organization that the app belongs to was made by somebody who signed up, or by such an organization. Whoever
@@ -109,7 +127,9 @@ pub struct SignUpRulesChange {
     pub own: Option<bool>,
     /// The word of whoever sets it that the app keeps its customers apart, by the organization that it is told with
     /// each person. It is needed each time that `own` begins to hold.
-    pub keeps_apart: bool,
+    pub keeps_apart: Option<bool>,
+    /// Of the app, as whoever says this has read it. With another one nothing is changed.
+    pub version: Option<i64>,
 }
 
 impl SignUpRulesChange {
@@ -125,8 +145,12 @@ impl SignUpRulesChange {
         if rules.own && self.waits == Some(true) {
             return Err(SignUpFailure::NobodySaysYes);
         }
-        if rules.own && !holds_already && !self.keeps_apart {
-            return Err(SignUpFailure::HasToKeepApart);
+        if rules.own && !holds_already && self.keeps_apart != Some(true) {
+            let of = (set.app.clone(), set.roles.clone());
+            return Err(SignUpFailure::HasToKeepApart(Box::new(of)));
+        }
+        if rules.own && self.keeps_apart == Some(false) {
+            return Err(SignUpFailure::DoesNotKeepApart);
         }
         Ok(rules)
     }
@@ -139,13 +163,56 @@ pub struct TakesPeople {
     /// What the organization is called that the app belongs to. It sees who uses the app.
     pub owner_title: String,
     /// Where they belong from then on.
-    pub into: OrganizationId,
-    pub into_title: String,
+    pub into: GoesInto,
     /// Only addresses of some domains can sign up. Which is told to nobody here: they are the companies that use
     /// the app.
     pub is_for_some: bool,
     /// See [`SignUpRules::waits`].
     pub waits: bool,
+    /// How the app looks: its links are on every page of signing up, and what they agree to is taken from it.
+    /// Whoever draws a page asks for it, as for every page of the way in, and whatever else reads this leaves it
+    /// empty.
+    pub look: Look,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GoesInto {
+    /// The one that the app takes everybody into.
+    OneForAll { id: OrganizationId, title: String },
+    /// Another customer of an app that has each make their own. An invitation there is open for their address.
+    Invited { id: OrganizationId, title: String },
+    /// One that they make, as its owner.
+    TheirOwn,
+}
+
+impl GoesInto {
+    /// The organization, where there is one already.
+    pub fn there(&self) -> Option<(OrganizationId, &str)> {
+        match self {
+            Self::OneForAll { id, title } | Self::Invited { id, title } => Some((*id, title)),
+            Self::TheirOwn => None,
+        }
+    }
+
+    /// The same for the change that signs them up. The title is for one that they make.
+    pub fn with(&self, title: &str) -> SignsUpTo {
+        match self {
+            Self::OneForAll { id, .. } => SignsUpTo::Customer(*id),
+            Self::Invited { id, .. } => SignsUpTo::Invited(*id),
+            Self::TheirOwn => SignsUpTo::New(title.to_owned()),
+        }
+    }
+}
+
+/// What whoever signs up has said of where they go, to an app that has each make their own. For any other it says
+/// nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WantsInto {
+    /// Nothing yet, so whoever is invited is asked.
+    Unsaid,
+    TheirOwn,
+    /// The customer that has this id, where an invitation is open to them.
+    Invited(OrganizationId),
 }
 
 /// Whether people can sign up to an app, as whoever looks after it reads it.
@@ -158,8 +225,21 @@ pub struct SignUpSet {
     pub into: Option<Mention<OrganizationId>>,
     /// These stay as well.
     pub rules: SignUpRules,
+    /// Those of the app.
+    pub roles: RolesToTake,
     /// How many have signed up there and wait for a yes, also when nobody new does.
     pub waiting: u64,
+    /// The app's, which goes up with each change of this as well.
+    pub version: i64,
+}
+
+/// As much of it as a file can say, so nothing that changes by itself when somebody signs up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignUpThere {
+    pub is_on: bool,
+    /// Whether there is an organization that everybody goes into. No file makes one.
+    pub has_organization: bool,
+    pub rules: SignUpRules,
 }
 
 /// What the organization is called that is made for whoever signs up to an app.
@@ -194,10 +274,15 @@ pub enum MaySignUp {
     Yes {
         /// The one that they have shown.
         address: String,
-        takes: TakesPeople,
+        takes: Box<TakesPeople>,
         invited: Option<InvitedThere>,
         /// Somebody there says yes before the app opens. Not for whoever is invited.
         waits: bool,
+    },
+    /// They are invited to others already, and say first which it is to be, or that they make their own.
+    Choose {
+        takes: Box<TakesPeople>,
+        offered: Offered,
     },
     /// The app takes nobody any more.
     NotOpen,
@@ -214,6 +299,52 @@ pub struct InvitedThere {
     pub role: Role,
     /// As whoever invited them wrote it.
     pub name: Option<String>,
+    pub by: WhoInvited,
+}
+
+/// Who invited somebody, as far as the letter says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WhoInvited {
+    /// What they are called there.
+    Person(String),
+    /// The server of the app, by its key.
+    App,
+    Unsaid,
+}
+
+/// The customers of an app where an invitation is open to somebody. Anybody can make one, call it what they like and
+/// invite whom they like, so none of them goes before another, or before one of their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    /// The oldest first, so that no newer one takes its place.
+    pub all: Vec<InvitedInto>,
+    /// There are more than are told of here.
+    pub are_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitedInto {
+    pub id: OrganizationId,
+    pub title: String,
+    pub there: InvitedThere,
+}
+
+impl Offered {
+    /// The one that they have chosen, while it is open.
+    pub fn chosen(&self, wants: WantsInto) -> Option<&InvitedInto> {
+        self.all
+            .iter()
+            .find(|one| wants == WantsInto::Invited(one.id))
+    }
+}
+
+impl InvitedInto {
+    pub fn into(&self) -> GoesInto {
+        GoesInto::Invited {
+            id: self.id,
+            title: self.title.clone(),
+        }
+    }
 }
 
 /// What stands between somebody who is known and signing up to an app.
@@ -239,13 +370,23 @@ pub trait SignUps: Storage {
 
     /// Whether somebody can sign up to an app as who they are, where people come into this organization. To be
     /// asked only for a session with a sign-in of its own
-    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)).
+    /// ([`Session::has_own_sign_in`](crate::Session::has_own_sign_in)). None for `into` where they make their own.
     fn as_who_they_are(
         &self,
         person: PersonId,
         app: AppId,
-        into: OrganizationId,
+        into: Option<OrganizationId>,
     ) -> impl Future<Output = Result<AsWhoTheyAre, Self::Error>> + Send;
+
+    /// Where each makes their own: the customers of the app that an open invitation brings them into, by an address
+    /// that counts as theirs.
+    fn invited_elsewhere(
+        &self,
+        by: &FullySignedIn,
+        app: AppId,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Offered, Self::Error>> + Send;
 
     /// To be called once the digits were right, and only then. None when the code does not count any more.
     fn code_to_sign_up_was_right(
@@ -258,6 +399,7 @@ pub trait SignUps: Storage {
     fn may_sign_up(
         &self,
         code: ShownCode,
+        wants: WantsInto,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MaySignUp, Self::Error>> + Send;
 
@@ -316,7 +458,17 @@ mod tests {
     /// said before it was turned off.
     #[test]
     fn nobody_makes_a_customer_of_their_own_of_an_app_that_mixes_them_up() {
-        use SignUpFailure::{HasToKeepApart, NobodySaysYes};
+        use SignUpFailure::{DoesNotKeepApart, NobodySaysYes};
+        let roles = RolesToTake {
+            first: Vec::new(),
+            more: 3,
+        };
+        let app = wiki();
+        let needs_it = || {
+            let of = (app.clone(), roles.clone());
+            Err(SignUpFailure::HasToKeepApart(Box::new(of)))
+        };
+        let (yes, no) = (Some(true), Some(false));
         let one = || rules(&["a.example"], false);
         let said = |own, keeps_apart| SignUpRulesChange {
             own,
@@ -324,35 +476,45 @@ mod tests {
             ..SignUpRulesChange::default()
         };
         for (is_on, is, change, comes) in [
-            (false, one(), said(Some(true), false), Err(HasToKeepApart)),
-            (true, one(), said(Some(true), false), Err(HasToKeepApart)),
-            (false, one(), said(Some(true), true), Ok(own(one()))),
-            (true, one(), said(Some(true), true), Ok(own(one()))),
-            (true, own(one()), said(None, false), Ok(own(one()))),
-            (true, own(one()), said(Some(true), false), Ok(own(one()))),
-            (false, own(one()), said(None, false), Err(HasToKeepApart)),
-            (false, own(one()), said(None, true), Ok(own(one()))),
-            (true, own(one()), said(Some(false), false), Ok(one())),
+            (false, one(), said(yes, None), needs_it()),
+            (true, one(), said(yes, None), needs_it()),
+            (false, one(), said(yes, yes), Ok(own(one()))),
+            (true, one(), said(yes, yes), Ok(own(one()))),
+            (true, own(one()), said(None, None), Ok(own(one()))),
+            (true, own(one()), said(yes, None), Ok(own(one()))),
+            (false, own(one()), said(None, None), needs_it()),
+            (false, own(one()), said(None, yes), Ok(own(one()))),
+            (true, own(one()), said(no, None), Ok(one())),
+            // Whoever says that it does not is told how it is turned off, and turns it off with that or without.
+            (false, one(), said(yes, no), needs_it()),
+            (false, own(one()), said(None, no), needs_it()),
+            (true, own(one()), said(None, no), Err(DoesNotKeepApart)),
+            (true, own(one()), said(yes, no), Err(DoesNotKeepApart)),
+            (true, own(one()), said(None, yes), Ok(own(one()))),
+            (true, own(one()), said(no, no), Ok(one())),
+            (true, one(), said(None, no), Ok(one())),
             (
                 true,
                 rules(&[], true),
-                said(Some(true), true),
+                said(yes, yes),
                 Ok(own(rules(&[], true))),
             ),
             (
                 true,
                 own(rules(&[], true)),
-                said(Some(false), false),
+                said(no, None),
                 Ok(rules(&[], true)),
             ),
-            (true, one(), said(None, true), Ok(one())),
+            (true, one(), said(None, yes), Ok(one())),
         ] {
             let set = SignUpSet {
-                app: wiki(),
+                app: app.clone(),
+                roles: roles.clone(),
                 on_since: is_on.then_some(OffsetDateTime::UNIX_EPOCH),
                 into: None,
                 rules: is,
                 waiting: 0,
+                version: 1,
             };
             assert_eq!(change.of(&set), comes, "{set:?} {change:?}");
         }
@@ -361,11 +523,13 @@ mod tests {
             ..SignUpRulesChange::default()
         };
         let set = SignUpSet {
-            app: wiki(),
+            app: app.clone(),
+            roles: roles.clone(),
             on_since: Some(OffsetDateTime::UNIX_EPOCH),
             into: None,
             rules: own(one()),
             waiting: 0,
+            version: 1,
         };
         assert_eq!(waits.of(&set), Err(NobodySaysYes));
 

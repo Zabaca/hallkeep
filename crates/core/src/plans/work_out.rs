@@ -13,7 +13,7 @@ use super::{
     PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step, Tells,
     TemplateLeft, There, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
     WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson, WantedProvisioning,
-    WantedRole, WantedRules, WantedSaml, Who,
+    WantedRole, WantedRules, WantedSaml, WantedSignUp, Who,
 };
 use crate::manage::Setter;
 use crate::{
@@ -21,8 +21,9 @@ use crate::{
     ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered,
     MOST_APP_ROLES, MemberChange, MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck,
     NewGroup, NewPicture, NewSamlApp, OidcConnection, OrganizationFailure, OrganizationId,
-    PictureOf, Role, RoleId, RulesFault, SamlChange, SamlConnection, SamlDoes, Settings,
-    SettingsChange, back_address, highest, saml, within_makers,
+    PictureOf, Role, RoleId, RulesFault, SIGN_UP_OPEN, SamlChange, SamlConnection, SamlDoes,
+    Settings, SettingsChange, SignUpRules, SignUpRulesChange, SignUpThere, back_address, highest,
+    saml, within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -982,6 +983,8 @@ impl Work<'_> {
             | Step::ChangeLook(..)
             // Only the accounts of its own people are looked after.
             | Step::ChangeProvisioning(..)
+            | Step::ChangeSignUp(..)
+            | Step::StopSignUp(_)
             | Step::AddSamlApp(..)
             | Step::AddAppRole(..)
             | Step::ChangeAppRole(..)
@@ -1173,6 +1176,83 @@ impl Work<'_> {
             let entry = entry(Does::Change, Kind::App, at, &row.name, &row.title);
             self.look(Some(id), look, entry);
         }
+        if let Some(sign_up) = &wanted.sign_up {
+            self.sign_up(id, sign_up, &format!("{at}.sign_up"));
+        }
+    }
+
+    /// Who can sign up to an app. What is said of it holds also while nobody can, and does once they can again.
+    fn sign_up(&mut self, id: AppId, wanted: &WantedSignUp, at: &str) {
+        let Some(there) = self.is.apps.get(&id) else {
+            return;
+        };
+        let (name, title) = (there.row.name.name.clone(), there.row.name.title.clone());
+        let Some(own) = self.own(id) else { return };
+        let was = own.sign_up.clone();
+        let differs = |waits: &bool| *waits != was.rules.waits;
+        let change = SignUpRulesChange {
+            domains: wanted
+                .domains
+                .clone()
+                .filter(|domains| *domains != was.rules.domains),
+            waits: wanted.waits.as_ref().map(|waits| waits.is).filter(differs),
+            ..SignUpRulesChange::default()
+        };
+        if let Some(waits) = wanted.waits.as_ref().filter(|waits| waits.is)
+            && was.rules.own
+            && change.waits.is_some()
+        {
+            self.fault(waits.spot, &format!("{at}.waits"), Misfit::NobodySaysYes);
+            return;
+        }
+        let is_on = wanted.open.as_ref().map_or(was.is_on, |open| open.is);
+        let begins = is_on && !was.is_on;
+        if let Some(open) = wanted.open.as_ref().filter(|_| begins)
+            && (was.rules.own || !was.has_organization)
+        {
+            let why = match was.rules.own {
+                true => Misfit::SignUpOwnByHand,
+                false => Misfit::SignUpBegunByHand(name),
+            };
+            self.fault(open.spot, &format!("{at}.open"), why);
+            return;
+        }
+        let rules = SignUpRules {
+            domains: change
+                .domains
+                .clone()
+                .unwrap_or_else(|| was.rules.domains.clone()),
+            waits: change.waits.unwrap_or(was.rules.waits),
+            own: was.rules.own,
+        };
+        let mut changes = was.rules.changes(&rules);
+        if begins || !changes.is_empty() {
+            self.steps.push(Step::ChangeSignUp(id, change, begins));
+        }
+        if is_on != was.is_on {
+            let open = Change {
+                field: SIGN_UP_OPEN.to_owned(),
+                from: was.is_on.to_string(),
+                to: is_on.to_string(),
+            };
+            changes.insert(0, open);
+        }
+        if was.is_on && !is_on {
+            self.steps.push(Step::StopSignUp(id));
+        }
+        if changes.is_empty() {
+            return;
+        }
+        if let Some(own) = self.own(id) {
+            own.sign_up = SignUpThere {
+                is_on,
+                rules,
+                ..was
+            };
+        }
+        let at = at.to_owned();
+        let entry = entry(Does::Change, Kind::App, at, &name, &title);
+        self.tell_of(PlanEntry { changes, ..entry });
     }
 
     /// What a file says of how Hallkeep looks after the accounts in an app. Connecting it and moving it take a token,
@@ -1320,8 +1400,13 @@ impl Work<'_> {
                 client_id: id.to_string(),
             });
         }
-        if !public && signs_in && wanted.secret.is_none() {
-            self.tells.without_secret.push(new.name.clone());
+        if !public && signs_in {
+            let tells = &mut self.tells;
+            let names = match wanted.secret {
+                Some(_) => &mut tells.with_secret,
+                None => &mut tells.without_secret,
+            };
+            names.push(new.name.clone());
         }
         self.is.apps.insert(id, there);
         self.tell(Step::AddApp(id, new), entry);
@@ -2452,6 +2537,7 @@ impl Work<'_> {
         }
         self.elsewhere();
         self.outlasting();
+        let get_secrets = self.get_secrets();
         if self.effort.is_over() || self.room.is_over() {
             return Err(PlanFailure::TooMuch);
         }
@@ -2465,7 +2551,24 @@ impl Work<'_> {
             marks: self.marks,
             named: self.named,
             seen: self.seen,
+            get_secrets,
         })
+    }
+
+    fn get_secrets(&mut self) -> BTreeMap<AppId, Vec<MembershipId>> {
+        let mut all = BTreeMap::new();
+        for step in &self.steps {
+            if let Step::NewSecret(id, _) = step {
+                // One that is off can be turned on again, and has its secret by then.
+                let mut app = self.is.apps.get(id).cloned();
+                if let Some(app) = &mut app {
+                    app.row.disabled_at = None;
+                }
+                let after = app.as_ref().map(|app| (&self.is, app));
+                all.insert(*id, openings(None, after, self.now, self.effort).gain);
+            }
+        }
+        all
     }
 }
 
@@ -2540,6 +2643,7 @@ fn there(app: App, secret: Option<[u8; 32]>, here: OrganizationId) -> AppThere {
         },
         own: Some(OwnApp {
             look: Box::default(),
+            sign_up: SignUpThere::default(),
             app,
             secret,
             front_check: None,

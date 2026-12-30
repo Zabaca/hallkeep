@@ -1,0 +1,14 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Join one of these, or make your own?{% endblock %}
+{% block question %}Join one of these, or make your own?{% endblock %}
+{% block note %}You have not signed up yet.{% endblock %}
+{% block answer %}
+{% if has_changed %}<p class="note" role="alert"><b>Something here has changed</b>You have not signed up yet. Look again at which organization you would come into.</p>
+{% endif %}<p>Anybody can make an organization and call it what they like, and nobody has checked these names. Whoever runs the one that you join sees your name and address, and what you do in {{ takes.app.title }} belongs to it. Join one only if you expected this.</p>
+<div class="stack">
+{% for one in &choices %}<a class="b" href="{{ one.to }}"><span>Join {{ one.title }}<small>A customer of {{ takes.owner_title }}'s app {{ takes.app.title }}. {{ one.says }}</small></span></a>
+{% endfor %}<a class="b" href="{{ own }}">Make an organization of my own</a>
+</div>
+{% if are_more %}<p class="hint">You are invited to more than these. The others open by the links in their letters.</p>
+{% endif %}{% endblock %}

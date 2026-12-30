@@ -138,6 +138,18 @@ impl Shared {
         Ok(Self { own })
     }
 
+    /// Whether this domain, or one above it, is a mail service for anybody.
+    pub(crate) fn has(&self, domain: &str) -> bool {
+        let mut above = Some(domain);
+        while let Some(domain) = above {
+            if SHARED.contains(&domain) || self.own.contains(domain) {
+                return true;
+            }
+            above = domain.split_once('.').map(|(_, above)| above);
+        }
+        false
+    }
+
     /// What the addresses at one domain are counted under together. None for those of a mail service that anybody can
     /// have an address at.
     pub fn counted<'a>(&self, address: &'a str) -> Option<&'a str> {

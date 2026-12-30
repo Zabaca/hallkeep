@@ -2,14 +2,15 @@
 //! one (refusal R52). The way back in for the app itself is judged by `core`.
 
 use hallkeep_core::{
-    Accepted, AccessId, Acting, ActingForApp, Actor, AppId, AppInvitation, AppPeople, AppPerson,
-    Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen, Customers,
-    Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
-    InvitationId, InvitedThere, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
-    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Once,
+    Accepted, AccessId, Acting, ActingForApp, Actor, Agreed, AppId, AppInvitation, AppPeople,
+    AppPerson, Approval, Customer, CustomerMaking, CustomerOpening, CustomerRow, CustomerSeen,
+    Customers, Entry, Event, Failure, ForCustomer, FullySignedIn, HadBy, Holder, InvitationFailure,
+    InvitationId, InvitedInto, InvitedTo, InvitesToApp, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed,
+    MOST_OWN_CUSTOMERS, Made, MembershipId, Mention, Named, NewCustomer, NotAllowed, Offered, Once,
     OrganizationId, Page, Permission, PersonId, Ref, Role, RoleId, Rules, ShownCode, SignUpRules,
     SignedUp, SignsUp, SignsUpTo, Thing, Through, ToSignUp, WhoSignsUp, waits_for_most,
 };
+use serde_json::json;
 use sqlx::Row;
 use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
@@ -201,6 +202,14 @@ impl Customers for Store {
             .await
     }
 
+    async fn app_of_customer(&self, by: &Acting) -> Result<Option<AppId>> {
+        self.read(by, |mut tx| async move {
+            let app = tx.app_of_customer().await?;
+            Ok((tx, app))
+        })
+        .await
+    }
+
     async fn customers(
         &self,
         by: &Acting,
@@ -335,9 +344,11 @@ impl Customers for Store {
     ) -> Result<std::result::Result<ToSignUp, SignedUp>> {
         let person = by.person();
         let asked = match to {
-            SignsUpTo::Customer(id) => {
-                self.in_organization(*id, |mut tx| async move {
-                    let Some(app) = tx.app_that_takes_people(app).await? else {
+            SignsUpTo::Customer(id) | SignsUpTo::Invited(id) => {
+                self.in_organization(*id, |tx| async move {
+                    let brings = to.brings(app);
+                    let (tx, app) = tx.app_to_sign_up_to(to, app).await?;
+                    let Some(app) = app else {
                         return Ok((tx.anywhere(), Err(SignedUp::NotOpen)));
                     };
                     let (mut tx, by_owner) = tx.goes_by_owner(&app, person).await?;
@@ -354,8 +365,8 @@ impl Customers for Store {
                         if tx.who_left(address).await?.is_some() {
                             return Ok((tx.anywhere(), Err(SignedUp::HasLeft)));
                         }
-                        (tx, invited) = tx.invited_at(address, now).await?;
-                        if invited.is_none() {
+                        (tx, invited) = tx.invited_at(address, brings, now).await?;
+                        if invited.is_none() && brings.is_none() {
                             let why_not;
                             (tx, why_not) =
                                 tx.keeps_out(&app, person, address, browser, now).await?;
@@ -364,11 +375,14 @@ impl Customers for Store {
                             }
                         }
                     }
+                    if invited.is_none() && brings.is_some() {
+                        return Ok((tx.anywhere(), Err(SignedUp::NotOpen)));
+                    }
                     let waits = app.rules.waits_for_a_yes() && invited.is_none();
-                    let invited = invited.map(|used| InvitedThere {
-                        role: used.role,
-                        name: used.name,
-                    });
+                    let invited = match &invited {
+                        Some(used) => Some(tx.invited_there(used).await?),
+                        None => None,
+                    };
                     Ok((
                         tx.anywhere(),
                         Ok(ToSignUp {
@@ -429,12 +443,13 @@ impl Customers for Store {
 
     async fn sign_up(&self, new: &SignsUp<'_>, now: OffsetDateTime) -> Result<SignedUp> {
         let done = match &new.to {
-            SignsUpTo::Customer(id) => {
+            SignsUpTo::Customer(id) | SignsUpTo::Invited(id) => {
                 let turn = self.turn_to_sign_up(*id).await?;
                 let done = self.change_in(*id, None, |mut tx| async move {
                     // Whoever ends a membership there or closes the app waits, or was before this.
                     tx.hold().await?;
-                    let Some(app) = tx.app_that_takes_people(new.app).await? else {
+                    let (tx, app) = tx.app_to_sign_up_to(&new.to, new.app).await?;
+                    let Some(app) = app else {
                         return Ok((tx.anywhere(), SignedUp::NotOpen));
                     };
                     let (tx, came) = tx.takes_in(new, &app, None, now).await?;
@@ -466,7 +481,7 @@ impl Customers for Store {
                     let mut tx = tx.in_organization(app.owner).await?;
                     let event = Event::OrganizationMade {
                         organization: customer,
-                        for_app: Some(app.app),
+                        for_app: Some(app.app.clone()),
                         had_app,
                         their_id: None,
                         had_by: None,
@@ -480,7 +495,8 @@ impl Customers for Store {
         match done {
             // Somebody else has shown at the same moment that it is theirs.
             Err(Error::Taken(Taken::Address)) => Ok(SignedUp::Not(Accepted::IsKnown)),
-            Err(Error::Ended) => Ok(SignedUp::NotOpen),
+            // Its organization has ended, or the app is being removed at this moment.
+            Err(Error::Ended | Error::Reference) => Ok(SignedUp::NotOpen),
             // They signed out meanwhile, or were disabled.
             Err(Error::NotAllowed(NotAllowed::Permission)) => {
                 Ok(SignedUp::Not(Accepted::SignedOut))
@@ -642,7 +658,72 @@ impl Tx<System> {
     }
 }
 
+/// So many customers of an app are looked into for one address, those first that invited it first.
+const MOST_INVITED: usize = 10;
+
 impl Tx<Anywhere> {
+    /// The customers of the app where an invitation is open for this address that brings the app, and that would let
+    /// them in by it. Only to be told to whoever has shown the address: `person` when they are known.
+    pub(crate) async fn invited_to_customers(
+        self,
+        app: AppId,
+        address: &str,
+        person: Option<PersonId>,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Offered)> {
+        let mut finding = self.enter(System::FindInvitation).await?;
+        let mut ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT organization_id FROM invitations
+            WHERE address_key = lower($1 COLLATE \"C\") AND gives_app = $2
+                AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
+            GROUP BY organization_id ORDER BY min(created_at), organization_id LIMIT $4 + 1",
+        )
+        .bind(address)
+        .bind(app.as_uuid())
+        .bind(now)
+        .bind(MOST_INVITED as i64)
+        .fetch_all(finding.connection())
+        .await?;
+        let mut offered = Offered {
+            are_more: ids.len() > MOST_INVITED,
+            ..Offered::default()
+        };
+        ids.truncate(MOST_INVITED);
+        let mut tx = finding.anywhere();
+        for id in ids {
+            let id = OrganizationId::from_uuid(id);
+            let to = SignsUpTo::Invited(id);
+            let inside = tx.in_organization(id).await?;
+            let (mut inside, is_open) = inside.app_to_sign_up_to(&to, app).await?;
+            let mut invited = None;
+            if is_open.is_some() {
+                (inside, invited) = match person {
+                    None => match inside.brought_by(address, Some(app), now).await? {
+                        (inside, ByAddress::Invited(used)) => (inside, Some(used)),
+                        (inside, _) => (inside, None),
+                    },
+                    Some(person) => {
+                        let stays_out = inside.stays_out(person).await?.is_some()
+                            || inside.who_left(address).await?.is_some();
+                        match stays_out {
+                            true => (inside, None),
+                            false => inside.invited_at(address, Some(app), now).await?,
+                        }
+                    }
+                };
+            }
+            if let Some(used) = invited {
+                offered.all.push(InvitedInto {
+                    id,
+                    title: inside.settings(None).await?.organization.title,
+                    there: inside.invited_there(&used).await?,
+                });
+            }
+            tx = inside.anywhere();
+        }
+        Ok((tx, offered))
+    }
+
     /// Whether whoever signs up had this app at a customer of it that they belong to no more, whether they were ended
     /// there or left. It keeps nobody out: whoever keeps the app is told, since it knows them by the same id as before.
     /// Whoever only belonged there is not known to the app.
@@ -701,15 +782,15 @@ impl Tx<Anywhere> {
                 return Ok((tx.anywhere(), true));
             }
             tx = tx.in_organization(OrganizationId::from_uuid(there)).await?;
-            // What was given to them outlasts their membership.
+            // What they had goes when they are ended. The report on it stays for as long as the log is kept, and
+            // names each app that they could open then or had opened before.
             let had = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = $2
-                    AND (a.membership_id = $3 OR EXISTS (SELECT FROM group_members g
-                        WHERE g.organization_id = $1 AND g.group_id = a.group_id AND g.membership_id = $3)))",
+                "SELECT EXISTS (SELECT FROM departures WHERE organization_id = $1 AND membership_id = $2
+                    AND report -> 'apps' @> $3)",
             )
             .bind(tx.organization())
-            .bind(app.app.id.as_uuid())
             .bind(member)
+            .bind(Json(json!([{ "app": { "id": app.app.id } }])))
             .fetch_one(tx.connection())
             .await?;
             if had {
@@ -908,8 +989,8 @@ impl Tx<InOrganization> {
             .make_invitation(invitation, maker, &to, &new.link, letters_a_day, now)
             .await?;
         // After its first letter, which is one of this organization's.
-        if let Some(app) = counts_for {
-            there.counts_from_now_on(app, None).await?;
+        if let Some(counts) = counts_for {
+            there.counts_from_now_on(counts.app, None).await?;
         }
         let mut tx = there.in_organization(app.owner).await?;
         (tx.word, tx.watched) = (word, watched);
@@ -920,7 +1001,7 @@ impl Tx<InOrganization> {
         let mut tx = Box::pin(tx.knows_whose(by, had_by.as_ref(), new.had_by)).await?;
         let event = Event::OrganizationMade {
             organization: customer,
-            for_app: Some(app.app),
+            for_app: Some(app.app.clone()),
             had_app: false,
             their_id: new.their_id.clone(),
             had_by,
@@ -932,6 +1013,7 @@ impl Tx<InOrganization> {
             address: new.owner.clone(),
             role: Role::Owner,
             groups: Vec::new(),
+            app: Some(app.app.clone()),
             by_hand: new.link.letter.is_none(),
             handed: new.link.handed,
             by_app: None,
@@ -1080,6 +1162,33 @@ impl Tx<InOrganization> {
         customer.ok_or_else(|| missing(Thing::Customer))
     }
 
+    /// The app, when whoever signs up gets into this organization like this.
+    async fn app_to_sign_up_to(
+        mut self,
+        to: &SignsUpTo,
+        app: AppId,
+    ) -> Result<(Self, Option<ForApp>)> {
+        if to.brings(app).is_none() {
+            let app = self.app_that_takes_people(app).await?;
+            return Ok((self, app));
+        }
+        let here = OrganizationId::from_uuid(self.organization());
+        let is_customer: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM app_organizations
+                WHERE served_organization_id = $1 AND app_id = $2 AND made_for_app)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        if !is_customer {
+            return Ok((self, None));
+        }
+        let finding = self.enter(System::FindApp).await?;
+        let (tx, app) = finding.app_for_customers(app).await?;
+        Ok((tx.in_organization(here).await?, app))
+    }
+
     /// The app, when it takes whoever signs up into this organization, which was made for it and has kept it open,
     /// and when it is on.
     async fn app_that_takes_people(&mut self, app: AppId) -> Result<Option<ForApp>> {
@@ -1175,6 +1284,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn brought_by(
         mut self,
         address: &str,
+        brings: Option<AppId>,
         now: OffsetDateTime,
     ) -> Result<(Self, ByAddress)> {
         let here = OrganizationId::from_uuid(self.organization());
@@ -1200,7 +1310,7 @@ impl Tx<InOrganization> {
             }
             AddressOf::Nobody => {}
         }
-        let (tx, invitation) = tx.invited_at(address, now).await?;
+        let (tx, invitation) = tx.invited_at(address, brings, now).await?;
         let brought = match (invitation, left) {
             (Some(used), left) if left.is_none_or(|left| used.brings_back(left)) => {
                 ByAddress::Invited(used)
@@ -1246,6 +1356,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(Self, SignedUp)> {
         let here = OrganizationId::from_uuid(self.organization());
+        let brings = new.to.brings(new.app);
         let mut invited = None;
         let (mut tx, member) = match &new.who {
             WhoSignsUp::New {
@@ -1257,11 +1368,12 @@ impl Tx<InOrganization> {
                 let Some(address) = address else {
                     return Ok((tx, SignedUp::NotShown));
                 };
-                let (tx, brought) = tx.brought_by(&address, now).await?;
+                let (tx, brought) = tx.brought_by(&address, brings, now).await?;
                 match brought {
                     ByAddress::Known => return Ok((tx, SignedUp::Not(Accepted::IsKnown))),
                     ByAddress::WasThere => return Ok((tx, SignedUp::HasLeft)),
                     ByAddress::Invited(used) => invited = Some(used),
+                    ByAddress::Nobody if brings.is_some() => return Ok((tx, SignedUp::NotOpen)),
                     ByAddress::Nobody if !app.rules.takes(&address) => {
                         return Ok((tx, SignedUp::WrongDomain));
                     }
@@ -1315,7 +1427,10 @@ impl Tx<InOrganization> {
                 if inside.who_left(address).await?.is_some() {
                     return Ok((inside, SignedUp::HasLeft));
                 }
-                (inside, invited) = inside.invited_at(address, now).await?;
+                (inside, invited) = inside.invited_at(address, brings, now).await?;
+                if invited.is_none() && brings.is_some() {
+                    return Ok((inside, SignedUp::NotOpen));
+                }
                 if invited.is_none() {
                     let why_not;
                     (inside, why_not) = inside
@@ -1340,11 +1455,11 @@ impl Tx<InOrganization> {
             Some(used) => tx.use_up(used, member.clone(), now).await?,
             None => None,
         };
+        let person = match &new.who {
+            WhoSignsUp::New { person, .. } => *person,
+            WhoSignsUp::Known { by, .. } => by.person(),
+        };
         if app.rules.waits_for_a_yes() && invited.is_none() {
-            let person = match &new.who {
-                WhoSignsUp::New { person, .. } => *person,
-                WhoSignsUp::Known { by, .. } => by.person(),
-            };
             tx = tx.has_to_wait(member.id, person, &app.app, now).await?;
         } else if brought != Some(app.app.id) {
             // An invitation that brings this app has given it, with its role, and they have it once.
@@ -1365,7 +1480,35 @@ impl Tx<InOrganization> {
             app: app.app.clone(),
         };
         tx.record(actor, &event).await?;
+        if let Some(agreed) = &new.agreed {
+            // The terms are the app's organization's, so it is written down there.
+            let owners = tx.in_organization(app.owner).await?;
+            let owners = owners.notes_what_was_agreed(app.app.id, person, agreed, now);
+            tx = owners.await?.in_organization(here).await?;
+        }
         Ok((tx, SignedUp::Joined(here)))
+    }
+
+    async fn notes_what_was_agreed(
+        mut self,
+        app: AppId,
+        person: PersonId,
+        agreed: &Agreed,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        sqlx::query(
+            "INSERT INTO agreements (organization_id, app_id, person_id, agreed_at, terms_address, privacy_address)
+            VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(person.as_uuid())
+        .bind(now)
+        .bind(&agreed.terms)
+        .bind(&agreed.privacy)
+        .execute(self.connection())
+        .await?;
+        Ok(self)
     }
 
     /// Nobody here has heard of them, so until somebody has let them into an app, whatever would open one to them waits
@@ -1403,7 +1546,7 @@ impl Tx<InOrganization> {
         }
         let mut owner = tx.in_organization(app.owner).await?;
         let counts_for = owner.counts_for().await?;
-        let counts_for = counts_for.unwrap_or(app.app.id.as_uuid());
+        let counts_for = counts_for.map_or(app.app.id.as_uuid(), |counts| counts.app);
         let mut tx = owner.in_organization(here).await?;
         let by = (app.app.id, person, address.as_str());
         tx.counts_from_now_on(counts_for, Some(by)).await?;
@@ -1450,7 +1593,7 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<AsPerson> {
-    async fn counts_as_theirs(&mut self, address: &str) -> Result<bool> {
+    pub(crate) async fn counts_as_theirs(&mut self, address: &str) -> Result<bool> {
         let counts = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL
                 AND address_key = lower($2 COLLATE \"C\"))",
@@ -1709,6 +1852,7 @@ pub(crate) mod tests {
             name: "Robin Vega".to_owned(),
             parts: NameParts::default(),
             who,
+            agreed: None,
         }
     }
 
@@ -2428,7 +2572,7 @@ pub(crate) mod tests {
                 answered.unwrap();
             }
             let member = &a.member;
-            let stands = store.as_who_they_are(member.person, a.app, id).await;
+            let stands = store.as_who_they_are(member.person, a.app, Some(id)).await;
             assert_eq!(stands, Ok(AsWhoTheyAre::GoesByOwner), "{what}");
             let theirs = full(store, member.person, member.session).await;
             let address = format!(
@@ -2448,7 +2592,11 @@ pub(crate) mod tests {
                 assert_eq!(all(&fixture).await, now_there, "{what}");
             }
             // Whoever has a place elsewhere alone signs up.
-            let stands = async || store.as_who_they_are(b.member.person, a.app, id).await;
+            let stands = async || {
+                store
+                    .as_who_they_are(b.member.person, a.app, Some(id))
+                    .await
+            };
             assert_eq!(stands().await, Ok(AsWhoTheyAre::MaySignUp));
             let other = full(store, b.member.person, b.member.session).await;
             let to = SignsUpTo::Customer(id);

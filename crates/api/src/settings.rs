@@ -1,7 +1,10 @@
 //! What a change of a setting comes to, in sentences for someone who never saw its name. The words for
 //! each are here and nowhere else.
 
-use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, host_in};
+use hallkeep_core::{
+    Change, NEED_APPROVAL, RolesToTake, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
+    host_in,
+};
 
 use crate::plans::words::{count, listed, quoted};
 
@@ -37,7 +40,30 @@ pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {
 }
 
 /// The word that lets everybody who signs up make an organization of their own, said to whoever is asked for a yes.
-pub const APART: &str = " Whoever asks for this says that the app keeps its customers apart by \"organization\". If it does not, whoever was ended at one customer gets back what they had there once they have made another.";
+pub const APART: &str = " Whoever asks for this says that the app keeps its customers apart by \"organization\". If it does not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.";
+
+/// Of the roles of an app that has each who signs up make an organization of their own.
+pub const NO_ROLE_OF_OTHERS: &str = "So no role may open anything of another customer, or of yours. Your own people are those of your organization's id.";
+pub const TAKES_THIS_ROLE: &str =
+    "Whoever signs up to this app owns their organization, and can give themselves this role too.";
+
+/// What whoever signs up to such an app becomes there, with the roles that it has now.
+pub fn every_role(app: &str, roles: Option<&RolesToTake>) -> String {
+    let named = roles.map(|roles| {
+        let mut named: Vec<_> = roles.first.iter().map(|role| quoted(&role.title)).collect();
+        if roles.more > 0 {
+            named.push(format!("{} more", roles.more));
+        }
+        named
+    });
+    let named = named.filter(|named| !named.is_empty());
+    let these = named.map_or_else(String::new, |named| {
+        format!(" In {} these are: {}.", quoted(app), listed(&named))
+    });
+    format!(
+        "Whoever signs up owns their organization, and can give themselves every role that the app has.{these} {NO_ROLE_OF_OTHERS}"
+    )
+}
 
 /// Whose addresses can sign up to an app, by the domains with a space between two.
 fn at_domains(domains: &str) -> String {
@@ -77,6 +103,13 @@ fn one(change: &Change) -> (String, Option<String>) {
         "audit_kept_days" => {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
             return (now, Some(time(from, 24 * 60)));
+        }
+        SIGN_UP_OPEN => {
+            let now = match on {
+                true => "People whom nobody invited can sign up by themselves.",
+                false => "Nobody new can sign up. Whoever has signed up stays.",
+            };
+            return (now.to_owned(), None);
         }
         SIGN_UP_DOMAINS => {
             let now = format!("{} can sign up.", at_domains(to));

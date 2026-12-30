@@ -234,6 +234,13 @@ fn one_step(is: &mut Setup, step: &Step) {
                 .changed(&change, |_| panic!("a file holds no pictures"))
                 .0;
         }
+        Step::ChangeSignUp(app, change, opens) => {
+            let there = &mut own(is, app).sign_up;
+            there.is_on |= opens;
+            there.rules.domains = change.domains.unwrap_or(there.rules.domains.clone());
+            there.rules.waits = change.waits.unwrap_or(there.rules.waits);
+        }
+        Step::StopSignUp(app) => own(is, app).sign_up.is_on = false,
         Step::FreeOutsideIds(groups) => {
             for id in groups {
                 is.groups.get_mut(&id).unwrap().group.external_id = None;
@@ -322,6 +329,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     provisioning: None,
                     open_to: Vec::new(),
                     look: Box::default(),
+                    sign_up: SignUpThere::default(),
                 }),
                 owner_title: None,
                 roles: BTreeMap::new(),
@@ -367,6 +375,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     provisioning: None,
                     open_to: Vec::new(),
                     look: Box::default(),
+                    sign_up: SignUpThere::default(),
                 }),
                 owner_title: None,
                 roles: BTreeMap::new(),

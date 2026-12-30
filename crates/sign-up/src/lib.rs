@@ -20,3 +20,48 @@ pub struct Domains {
     pub throwaway: Throwaway,
     pub shared: Shared,
 }
+
+impl Domains {
+    /// Whether nobody can have this domain to themselves: an ending under which others are sold, a mail service for
+    /// anybody, a domain whose addresses are thrown away, or what is below one of these. The list that ships counts
+    /// here also where the operator did not turn it on for sign-ups, and a line of theirs that takes a domain back
+    /// still does.
+    pub fn is_for_anybody(&self, domain: &str) -> bool {
+        domains::bought(domain).is_none()
+            || self.shared.has(domain)
+            || self.throwaway.with_what_ships().has(domain)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_has_a_domain_for_anybody_to_themselves() {
+        let own = Domains {
+            throwaway: Throwaway::with("thrown.example\n!mailinator.com").unwrap(),
+            shared: Shared::with("provider.example").unwrap(),
+        };
+        for domain in [
+            "co.uk",
+            "gmail.com",
+            "mail.gmail.com",
+            "provider.example",
+            "home.provider.example",
+            "thrown.example",
+            "a.thrown.example",
+            "yopmail.com",
+        ] {
+            assert!(own.is_for_anybody(domain), "{domain}");
+        }
+        for domain in [
+            "lakeside.example",
+            "lakeside.co.uk",
+            "notgmail.com",
+            "mailinator.com",
+        ] {
+            assert!(!own.is_for_anybody(domain), "{domain}");
+        }
+    }
+}

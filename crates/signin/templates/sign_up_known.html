@@ -2,25 +2,27 @@
 {% block script %}{% include "times.html" %}{% if theirs.makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Sign up to {{ takes.app.title }}{% endblock %}
 {% block question %}Sign up to {{ takes.app.title }} as {{ name }}?{% endblock %}
-{% block more %}<p class="lede">{% if let Some(what) = invited %}You are invited to {{ takes.into_title }}{% if let Some(what) = what %}, as {{ what }}{% endif %}. {% endif %}{% if let Some((_, address)) = address %}{{ takes.into_title }} will show <b class="address">{{ address }}</b> as yours.{% if theirs.code_is_enough %} Whoever reads its mail can get in there as you.{% endif %} {% endif %}{{ takes.owner_title }} sees who here uses {{ takes.app.title }}.{% if waits %} It does not open at once: somebody at {{ takes.into_title }} says yes first.{% endif %} The server of {{ takes.app.title }} may invite people here, and give and take access to {{ takes.app.title }}.</p>{% endblock %}
+{% block more %}<p class="lede">{% if comes_into.makes_own %}You make an organization of your own, and can invite others to it. {% endif %}{% if let Some(who) = says_who %}You are invited to {{ self.called() }}, a customer of {{ takes.owner_title }}'s app {{ takes.app.title }}. Nobody has checked this name. {{ who }} {% else if let Some(what) = invited %}You are invited to {{ self.called() }}{% if let Some(what) = what %}, as {{ what }}{% endif %}. {% endif %}{% if let Some((_, address)) = address %}{{ self.called() }} will show <b class="address">{{ address }}</b> as yours.{% if theirs.code_is_enough %} Whoever reads its mail can get in there as you.{% endif %} {% endif %}{{ takes.owner_title }} sees {% if comes_into.makes_own %}what it is called, and who there uses {{ takes.app.title }}{% else %}who there uses {{ takes.app.title }}{% endif %}.{% if waits %} It does not open at once: somebody at {{ self.called() }} says yes first.{% endif %} The server of {{ takes.app.title }} may invite people there, and give and take access to {{ takes.app.title }}.</p>{% endblock %}
 {% block note %}You have not signed up yet. Not for you? Close this page.{% endblock %}
 {% block answer %}
-{% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not signed up yet, and nothing was changed. Look at the list again.</p>
-{% endif %}{% if let Some(to) = signs_in_first %}<p class="big">Sign in again first, so that it is surely you. You come back to this page.</p>
+{% if comes_into.has_changed %}<p class="note" role="alert"><b>Something here has changed</b>You have not signed up yet. Look again at which organization you would come into.</p>
+{% endif %}{% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not signed up yet, and nothing was changed. Look at the list again.</p>
+{% endif %}{% include "terms_moved.html" %}{% if let Some(to) = signs_in_first %}<p class="big">Sign in again first, so that it is surely you. You come back to this page.</p>
 <div class="stack"><a class="b yes" href="{{ to }}">Sign in again</a></div>
 {% else if theirs.makes_passkey %}<form method="post" action="{{ frame.issuer }}/sign-up/as-i-am" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-up/as-i-am" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
 {% call same() %}{% endcall %}
-<p>{{ takes.into_title }} lets people in with a passkey, and you have none yet.</p>
-{% include "name_parts.html" %}
+<p>{{ self.called() }} lets people in with a passkey, and you have none yet.</p>
+{% include "sign_up_place.html" %}{% include "name_parts.html" %}
 {% if theirs.is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
-{% endif %}{% include "trouble.html" %}
+{% endif %}{% include "agrees.html" %}{% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey and sign up<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
 {% else %}<form method="post" action="{{ frame.issuer }}/sign-up/as-i-am/join"><input type="hidden" name="form" value="{{ frame.form }}">{% call same() %}{% endcall %}
-{% include "theirs.html" %}{% include "name_parts.html" %}
+{% include "theirs.html" %}{% include "sign_up_place.html" %}{% include "name_parts.html" %}
 {% if theirs.is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
-{% endif %}<div class="stack"><button class="b yes">Sign up as {{ name }}</button></div></form>
+{% endif %}{% include "agrees.html" %}<div class="stack"><button class="b yes">Sign up as {{ name }}</button></div></form>
+{% endif %}{% if let Some(to) = comes_into.chooses %}<p class="other"><a href="{{ to }}">Choose another, or make one of my own</a></p>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
 <div class="stack">
@@ -29,4 +31,4 @@
 <p><a href="{{ frame.issuer }}{{ asked.at("/sign-up") }}&amp;new">I have never signed in here</a></p>
 </details>
 {% endblock %}
-{% macro same() %}{% include "going.html" %}<input type="hidden" name="session" value="{{ session }}">{% if let Some((id, _)) = address %}<input type="hidden" name="with" value="{{ id }}">{% endif %}{% endmacro %}
+{% macro same() %}{% include "going.html" %}<input type="hidden" name="into" value="{{ comes_into.said }}"><input type="hidden" name="session" value="{{ session }}">{% if let Some((id, _)) = address %}<input type="hidden" name="with" value="{{ id }}">{% endif %}{% endmacro %}

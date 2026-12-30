@@ -306,14 +306,26 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
                 // Whether to switch it is said by today's ids, and never without looking at somebody.
                 let looked_at = said["known_again"].as_u64().unwrap() > 0;
                 let opens_in_both = said["both"].as_u64().unwrap() > 0;
+                // A group can have another name here. Who is in it is the same.
+                let needs = said["needs"].as_array().into_iter().flatten();
+                let needs: Vec<_> = needs.map(|one| one["code"].as_str().unwrap()).collect();
+                assert!(!needs.contains(&"members"), "{said:#}");
                 let switch = match new.is_empty() {
                     false => "no",
-                    true if looked_at && opens_in_both => "yes",
+                    true if looked_at && opens_in_both && needs.is_empty() => "yes",
+                    true if looked_at && opens_in_both => "needs_more",
                     true => "not_known",
                 };
                 assert_eq!(said["switch"], switch, "{said:#}");
                 let (is_yes, one) = both.checks(key, &[of.name]);
                 assert_eq!((is_yes, &one["apps"][0]), (switch == "yes", said));
+                if switch == "needs_more" {
+                    // Once somebody has noted all that it needs, it is a yes.
+                    let mut typed = vec![of.name];
+                    typed.extend(needs.iter().flat_map(|code| ["--noted", code]));
+                    let (is_yes, one) = both.checks(key, &typed);
+                    assert!(is_yes && one["apps"][0]["switch"] == "yes", "{one:#}");
+                }
                 *switches.entry(switch).or_insert(0) += 1;
             } else {
                 assert_ne!(said["switch"], "yes", "{said:#}");
@@ -345,7 +357,8 @@ async fn a_whole_company_comes_over_and_every_app_knows_them_again() {
         "{pairs} pairs of a person and an app: {differ} differ as announced, not here: {not_here:?}"
     );
     println!("Whether to switch them: {switches:?}");
-    assert!(switches.contains_key("yes"), "{switches:?}");
+    let known_again = ["yes", "needs_more"].map(|one| switches.get(one).copied().unwrap_or(0));
+    assert!(known_again.iter().sum::<i32>() > 0, "{switches:?}");
 
     // Two have each other's sign-in names by now. The next yes puts both right, and the ids that are made of them.
     let two = [20, 21].map(|at| (numbers[at], company[at].login.clone()));

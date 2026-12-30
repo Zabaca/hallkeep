@@ -13,6 +13,7 @@ export const area: Area = {
   title: words.settings,
   place: "more",
   order: 30,
+  customer: { order: 20, title: words.customerSignIn },
   needs: "read",
   screen: () => import("./Settings.tsx"),
   things: {

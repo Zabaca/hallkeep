@@ -39,6 +39,8 @@ pub enum Takes {
     /// Some of these.
     Some(&'static [&'static str]),
     Addresses,
+    /// What stands after the @ of addresses.
+    Domains,
     Networks,
     Host,
     /// People by their addresses.
@@ -329,6 +331,11 @@ pub const SECTIONS: &[Section] = &[
             ),
             setting("look", Takes::Table, "How its sign-in pages look."),
             setting(
+                "sign_up",
+                Takes::Table,
+                "Who can sign up to it by themselves. Without this the file leaves that alone.",
+            ),
+            setting(
                 "front_check",
                 Takes::Table,
                 "The front check of an app that knows nothing of sign-ins.",
@@ -403,6 +410,27 @@ pub const SECTIONS: &[Section] = &[
                 "plain_json",
                 Takes::Flag,
                 "Whether it wants application/json, and not application/scim+json.",
+            ),
+        ],
+    },
+    Section {
+        at: "apps.*.sign_up",
+        what: "Who can sign up to the app by themselves. What is left out stays as it is.",
+        settings: &[
+            setting(
+                "open",
+                Takes::Flag,
+                "Whether people whom nobody invited can. The first time it is false here, and the file is applied, so that the other two hold from the start. Then it is turned on once by hand, with \"hallkeep app sign-up NAME --owner ADDRESS\": that makes the organization that they go into and invites its owner, which no file does. From then on true fits.",
+            ),
+            setting(
+                "domains",
+                Takes::Domains,
+                "Only addresses at these domains, each meant exactly. An empty list means every address.",
+            ),
+            setting(
+                "waits",
+                Takes::Flag,
+                "Whether whoever signs up waits until somebody there gives them access.",
             ),
         ],
     },
@@ -785,6 +813,9 @@ pub const COVERED: &[(&str, &str)] = &[
         "change_app_look.privacy_address",
         "apps.*.look.privacy_address",
     ),
+    ("let_people_sign_up.domains", "apps.*.sign_up.domains"),
+    ("let_people_sign_up.waits", "apps.*.sign_up.waits"),
+    ("stop_sign_up", "apps.*.sign_up.open"),
     ("change_person.given_name", "people.*.given_name"),
     ("change_person.family_name", "people.*.family_name"),
 ];
@@ -880,11 +911,16 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("refuse_offer", "It is an answer, given once."),
     (
         "let_people_sign_up.owner",
-        "The first time it makes an organization and invites its owner, which no file does. A file does not say yet whether people can sign up.",
+        "The first time it makes an organization and invites its owner, which no file does. After that a file says whether people can sign up.",
     ),
-    ("let_people_sign_up.domains", "As for letting them."),
-    ("let_people_sign_up.waits", "As for letting them."),
-    ("stop_sign_up", "As for letting them."),
+    (
+        "let_people_sign_up.own",
+        "What it takes is somebody's word on the app, given each time that it is turned on. So it is turned on by hand.",
+    ),
+    (
+        "let_people_sign_up.keeps_apart",
+        "It is somebody's word on the app, given each time, and nothing that stays.",
+    ),
     (
         "make_customer",
         "Customers come and go by the thousand, each made with an invitation to its owner. A file is one organization's setup.",
@@ -982,7 +1018,15 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     ("change_outside_login", "As for adding one."),
     ("read_outside_login_metadata", "It only looks."),
+    (
+        "remove_outside_account",
+        "It mends one mistake, and no file says which account somebody has.",
+    ),
     ("remove_outside_login", "As for adding one."),
+    (
+        "turn_on_outside_login",
+        "It takes an owner who reads what it does, and who is there.",
+    ),
     (
         "turn_off_outside_login",
         "As for adding one. It cannot wait for a file either.",
@@ -993,4 +1037,13 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It says what a change would do and sets nothing.",
     ),
     ("apply_plan", "It is how a file is used."),
+    (
+        "add_domain.domain",
+        "A domain counts once a record is set in its DNS, with a value that Hallkeep gives when it is added, so a file cannot set one up by itself.",
+    ),
+    (
+        "check_domain",
+        "It looks for that record, and sets nothing up.",
+    ),
+    ("remove_domain", "As for adding one."),
 ];

@@ -51,8 +51,9 @@
 <ul>
 {% for account in accounts %}<li><strong class="address"><bdi>{{ account.called() }}</bdi></strong>
 <p class="soft small">Through {{ account.login.name }} at {{ account.place }}. Connected on {{ self::day(account.connected_at) }}, {% if let Some(at) = account.last_used_at %}last used on {{ self::day(at) }}{% else %}not used since{% endif %}.{% if !account.lets_in %} It gets nobody in now: that login is turned off, or you do not belong there any more.{% endif %}</p>
-<details><summary>Take it off<span class="unseen"> ({{ account.called() }} at {{ account.place }})</span></summary>
-<form method="post" action="{{ frame.issuer }}/ways-in/accounts/{{ account.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you take it off, it signs you in no more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.</p><button class="b">Take this account off</button></form>
+{% if self.is_the_only_way(account) %}<p>Nothing else of yours gets you in at {{ account.place }}. <a href="{{ frame.issuer }}/passkeys/new">Add a passkey</a>, so that you still get in once that login is turned off.</p>
+{% endif %}<details><summary>Take it off<span class="unseen"> ({{ account.called() }} at {{ account.place }})</span></summary>
+<form method="post" action="{{ frame.issuer }}/ways-in/accounts/{{ account.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you take it off, it signs you in no more, you are signed out of Hallkeep everywhere else, and your sign-ins to the apps of {{ account.place }} end, also here. An app may keep you signed in until you sign out in it too.</p><button class="b">Take this account off</button></form>
 </details></li>
 {% endfor %}</ul>
 {% endif %}<h2>Email</h2>

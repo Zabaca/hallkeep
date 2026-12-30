@@ -350,8 +350,13 @@ code {
 }
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   margin-top: var(--space-5);
+}
+/* A button here can say a name that somebody chose, of any length and without a space. */
+.stack .b {
+  overflow-wrap: anywhere;
 }
 .other {
   margin-top: var(--space-5);
@@ -609,6 +614,9 @@ noscript .trouble {
 }
 .accent .note {
   background: var(--in-accent);
+}
+.note + form {
+  margin-top: var(--space-5);
 }
 .note b {
   display: block;

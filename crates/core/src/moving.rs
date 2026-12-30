@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Acting, Management, MembershipId, MoveId, Named, PersonId, Rules};
+use crate::{Acting, ApprovalFailure, Management, MembershipId, MoveId, Named, PersonId, Rules};
 
 /// How long what would be brought is kept. In that time an owner says yes to it and it is brought.
 pub const MOVE_LASTS: Duration = Duration::days(1);
@@ -43,8 +44,8 @@ pub struct Move {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveShown {
     pub of: Move,
-    /// Whether they signed in lately enough to say yes.
-    pub lately: bool,
+    /// Whether they signed in lately enough to say yes, or what they are to do first.
+    pub lately: Result<(), ApprovalFailure>,
     /// By which everybody who comes signs in here.
     pub rules: Rules,
 }
@@ -158,6 +159,9 @@ pub enum KnownAgain {
     NoneKept,
     /// The app was told of them through this organization already, and by another one. That stays.
     ToldAlready,
+    /// The same, and with another sign-in name than they have there by now. That name stays when the app is added
+    /// anew too, since the one before may still be told it.
+    ToldAnotherName,
     /// Nothing was sent of them, and they came from there. So the app may know them by something.
     FromThere,
     /// Nothing was sent of them, and they never came from there.
@@ -172,6 +176,7 @@ impl KnownAgain {
             Self::Another => "another",
             Self::NoneKept => "none_kept",
             Self::ToldAlready => "told_already",
+            Self::ToldAnotherName => "told_another_name",
             Self::FromThere => "from_there",
             Self::OnlyHere => "only_here",
         }
@@ -195,6 +200,38 @@ pub struct IdsLookedAt {
     /// was never told what they let go of.
     pub together: BTreeSet<String>,
     pub refused: BTreeMap<String, MoveRefused>,
+}
+
+/// Of those who came from another login server and have access to an app, how many it would not know again. They are the
+/// numbers of [`KnownAgain`], as far as this server knows them alone: whether an id that is kept is still the one
+/// there, only the other one says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdsMissing {
+    /// No id is kept, and one still can be.
+    pub missing: usize,
+    /// They opened it from here before one was kept, so it has them as somebody new.
+    pub told: usize,
+    pub of: usize,
+    /// Nobody at all has access to it yet, so these are all who came: each can get it once it has a secret.
+    pub before_access: bool,
+}
+
+impl IdsMissing {
+    /// How many it knows again.
+    pub fn known(self) -> usize {
+        self.of.saturating_sub(self.missing + self.told)
+    }
+
+    /// Whether it gets no secret like this. Of an app that nobody is known to again it can still be put right for
+    /// those who have not opened it, unless more have: then it is in use, and most likely never was elsewhere.
+    pub fn is_to_be_put_right(self) -> bool {
+        self.known() == 0 && self.missing > 0 && self.missing >= self.told
+    }
+
+    /// Whether there is something to say of it. Of an app that all opened from here there is not.
+    pub fn is_something(self) -> bool {
+        self.missing > 0 || (self.told > 0 && self.known() > 0)
+    }
 }
 
 /// What came of bringing somebody.
@@ -224,7 +261,7 @@ pub enum MoveRefused {
     )]
     BelongsElsewhere,
     #[error(
-        "It is the address of a member who has not said here that it is theirs. Ask them to sign in and say so, and bring them then."
+        "It is the address of a member here, and it is not shown that it is theirs. Ask them to sign in and to say so, which takes a letter. If they typed it here themselves and you know that it is theirs, \"hallkeep vouch ADDRESS --yes\" does as well, at Hallkeep's own machine. Where an admin wrote it, only they can say so. Then bring them."
     )]
     NotSaid,
     #[error(
@@ -254,11 +291,11 @@ pub enum MoveRefused {
     )]
     UsesSaml,
     #[error(
-        "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there."
+        "They opened this app through Hallkeep already, or have an account in it from here, and it knows them by another id. With this one they would be somebody else there. What works is to add the app anew: docs/moving says how, under \"An app that was told of somebody too early\"."
     )]
     OpenedAlready,
     #[error(
-        "The app was told another id of them already, or can have been, and keeps their things under it."
+        "The app was told another id of them already, or can have been, and keeps their things under it. If that one is wrong, add the app anew: docs/moving says how, under \"An app that was told of somebody too early\"."
     )]
     HasAnother,
     #[error(

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Browser, Page, TestInfo } from "@playwright/test";
 import { Device } from "../device.ts";
-import { expect, type Hallkeep, listen, setUp, test } from "../hallkeep.ts";
+import { test as base, expect, Hallkeep, listen, setUp } from "../hallkeep.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const folder = `${root}examples/app`;
@@ -26,6 +26,46 @@ process.on("SIGUSR2", () => {
 });
 `;
 
+const freePort = () => execFileSync(`${root}scripts/free-ports`, ["1"], { encoding: "utf8" }).trim();
+
+/** Its letters go to the mail server of the example, as in the demo. */
+const test = base.extend<{ mailPort: string }>({
+  mailPort: async ({ browser: _ }, use) => use(freePort()),
+  hallkeep: async ({ mailPort }, use, info) => {
+    const hallkeep = await Hallkeep.start({ HALLKEEP_MAIL_PORT: mailPort });
+    await use(hallkeep);
+    if (info.status !== info.expectedStatus) await writeFile(info.outputPath("program.txt"), await hallkeep.evidence());
+    await hallkeep.stop();
+  },
+});
+
+/** The mail server of the example, and what it printed. */
+class Mail {
+  said = "";
+  private constructor(private readonly process: ChildProcess) {}
+
+  static async start(port: string): Promise<Mail> {
+    const child = spawn("bun", ["mail.ts", port], { cwd: folder, stdio: ["ignore", "pipe", "inherit"] });
+    const mail = new Mail(child);
+    child.stdout.on("data", (text) => {
+      mail.said += text;
+    });
+    await expect.poll(() => mail.said).toContain("sent to nobody");
+    return mail;
+  }
+
+  async linkFor(address: string): Promise<string> {
+    const found = () => new RegExp(`A letter for ${address}\\n +(https?://\\S+)`).exec(this.said)?.[1] ?? "";
+    await expect.poll(found).not.toBe("");
+    return found();
+  }
+
+  async stop() {
+    this.process.kill("SIGTERM");
+    await once(this.process, "exit");
+  }
+}
+
 /** Notes as `examples/app/try` starts it, and the links that it prints. */
 class Notes {
   private constructor(
@@ -35,14 +75,13 @@ class Notes {
     private readonly said: string,
   ) {}
 
-  static async start(hallkeep: Hallkeep, info: TestInfo): Promise<Notes> {
-    const port = execFileSync(`${root}scripts/free-ports`, ["1"], { encoding: "utf8" }).trim();
-    const url = `http://127.0.0.1:${port}`;
+  static async start(hallkeep: Hallkeep, mailPort: string, info: TestInfo): Promise<Notes> {
+    const url = `http://127.0.0.1:${freePort()}`;
     const file = info.outputPath("notes.env");
     const database = new URL(process.env.HALLKEEP_TEST_DATABASE_URL as string);
     database.pathname = hallkeep.database.options.database;
     // Not in step with it: what stands in front of Hallkeep is in this process, and would wait too.
-    const fill = ["fill.ts", hallkeep.address, `${root}target/debug/hallkeep`, url, file];
+    const fill = ["fill.ts", hallkeep.address, `${root}target/debug/hallkeep`, url, file, mailPort];
     const env = { ...process.env, HALLKEEP_DATABASE_URL: database.href };
     const { stdout: said } = await promisify(execFile)("bun", fill, { cwd: folder, env, timeout: 60_000 });
     const lines = (await readFile(file, "utf8")).trim().split("\n");
@@ -122,9 +161,9 @@ const text = (page: Page) => page.getByLabel("A new note");
 const keep = (page: Page) => page.getByRole("button", { name: "Keep it" });
 const remove = (page: Page) => page.getByRole("button", { name: /^Remove the note/ });
 
-test("Notes keeps two customers apart, and does what each role may", async ({ hallkeep, page, device: _, browser }, info) => {
+test("Notes keeps two customers apart, and does what each role may", async ({ hallkeep, mailPort, page, device: _, browser }, info) => {
   await setUp(hallkeep, page);
-  const notes = await Notes.start(hallkeep, info);
+  const notes = await Notes.start(hallkeep, mailPort, info);
   try {
     // One Ana with one passkey, at both.
     const [atLakeside = "", atHarbor = ""] = notes.linksOf("Ana Duarte");
@@ -210,10 +249,10 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
       const body = method === "POST" ? JSON.stringify({ text: "By the API </script>" }) : null;
       return (await fetch(`${notes.url}/api${path}`, { method, headers, body })).status;
     };
-    const names = await hallkeep.database`SELECT id, name FROM organizations`;
-    const idOf = (name: string) => names.find((one) => one.name === name)!.id as string;
-    const baker = await notes.token(ana, hallkeep, idOf("lakeside-bakery"));
-    const seller = await notes.token(ana, hallkeep, idOf("harbor-books"));
+    const customers = await hallkeep.database`SELECT id, name, title FROM organizations`;
+    const customer = (title: string) => customers.find((one) => one.title === title) as unknown as { id: string; name: string };
+    const baker = await notes.token(ana, hallkeep, customer("Lakeside Bakery").id);
+    const seller = await notes.token(ana, hallkeep, customer("Harbor Books").id);
     expect(await api("GET", lakeside, "nothing")).toBe(401);
     expect(await api("GET", lakeside, baker)).toBe(200);
     expect(await api("POST", lakeside, baker)).toBe(201);
@@ -227,7 +266,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await ana.goto(`${notes.url}${lakeside}`);
     await expect(remove(ana)).toHaveCount(2);
     await expect(ana.getByRole("button", { name: "Remove the note: The oven is" })).toHaveCount(1);
-    hallkeep.manage("lakeside-bakery");
+    hallkeep.manage(customer("Lakeside Bakery").name);
     await hallkeep.agentsWaitForNobody();
     hallkeep.run("group", "remove-member", "editors", "--person", "ana@example.com");
     await remove(ana).last().click();
@@ -289,7 +328,7 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await text(theo).fill("New shelves on Monday");
     await keep(theo).click();
     await expect(remove(theo)).toHaveCount(1);
-    hallkeep.manage("harbor-books");
+    hallkeep.manage(customer("Harbor Books").name);
     hallkeep.run("group", "remove-member", "editors", "--person", "theo@example.com");
     await notes.turn();
     await remove(theo).click();
@@ -351,9 +390,102 @@ test("Notes keeps two customers apart, and does what each role may", async ({ ha
     await expect(remove(theo)).toHaveCount(1);
     await hallkeep.database`UPDATE oidc_connections SET tell_sign_out_address = NULL`;
     for (const group of ["staff", "editors"]) hallkeep.run("group", "remove-member", group, "--person", "theo@example.com");
+    // He has it by himself too, since he came in as the owner of a customer of Notes.
+    const his = JSON.parse(hallkeep.run("access", "list", "--person", "theo@example.com", "--json"));
+    for (const { id } of his.items) hallkeep.run("access", "remove", id);
     await remove(theo).click();
     await expect(theo).toHaveURL((url) => url.origin === hallkeep.address);
   } finally {
+    await notes.stop();
+  }
+});
+
+test("whoever writes notes invites a colleague, who only reads", async ({ hallkeep, mailPort, page, device: _, browser }, info) => {
+  await setUp(hallkeep, page);
+  const notes = await Notes.start(hallkeep, mailPort, info);
+  const mail = await Mail.start(mailPort);
+  try {
+    const customers = await hallkeep.database`SELECT id, name, title FROM organizations`;
+    const customer = (title: string) => customers.find((one) => one.title === title) as unknown as { id: string; name: string };
+    const [lakeside, harbor] = [customer("Lakeside Bakery"), customer("Harbor Books")];
+    const colleagues = (of: { id: string }) => `/o/${of.id}/colleagues`;
+    const invited = async () => (await hallkeep.database`SELECT organization_id FROM invitations WHERE address IN ('mina@example.com', 'x@example.com')`).map((one) => one.organization_id);
+
+    const [atLakeside = "", atHarbor = ""] = notes.linksOf("Ana Duarte");
+    const ana = await comesIn(browser, atLakeside);
+    await ana.goto(atHarbor);
+    await ana.getByRole("button", { name: "Join as Ana Duarte" }).click();
+    await expect(ana).not.toHaveURL(atHarbor);
+    await ana.goto(`${notes.url}/o/${lakeside.id}/notes`);
+    await expect(ana.getByRole("heading", { name: "Notes of Lakeside Bakery" })).toBeVisible();
+
+    const field = (page: Page) => page.getByLabel("The email address of somebody who is to read the notes here");
+    const press = (page: Page) => page.getByRole("button", { name: "Invite them" }).click();
+    await field(ana).evaluate((one: HTMLInputElement) => {
+      one.type = "text";
+    });
+    await field(ana).fill("mina at example");
+    await press(ana);
+    await expect(ana.getByRole("alert")).toContainText("no email address");
+    await expect(field(ana)).toHaveValue("mina at example");
+
+    await field(ana).fill("mina@example.com");
+    await press(ana);
+    await expect(ana.getByRole("heading", { name: "They can read the notes here" })).toBeVisible();
+    await expect(ana.getByText("If mina@example.com is new at Lakeside Bakery, a letter with a link is on its way")).toBeVisible();
+    // The link is hers alone: Notes is not given it, and shows only whom it went to.
+    expect(await ana.content()).not.toContain("/invitation/");
+
+    const link = await mail.linkFor("mina@example.com");
+    const mina = await (await browser.newContext()).newPage();
+    await Device.in(mina.context(), mina);
+    await mina.goto(link);
+    await mina.getByLabel("Your name").fill("Mina Okafor");
+    await mina.getByRole("button", { name: /^Make your passkey/ }).click();
+    await expect(mina).not.toHaveURL(link);
+    await mina.goto(`${notes.url}/o/${lakeside.id}/notes`);
+    await expect(mina.getByText("Mina Okafor, who reads the notes here")).toBeVisible();
+    await expect(keep(mina)).toHaveCount(0);
+    await expect(field(mina)).toHaveCount(0);
+    expect(await sends(mina, colleagues(lakeside), { address: "x@example.com" })).toBe(403);
+
+    // The other customer is out of reach for an editor of this one, and for whoever only reads there.
+    expect(await sends(ana, colleagues(harbor), { address: "x@example.com" })).toBe(409);
+    expect(await sends(ana, colleagues(lakeside), { address: "x@example.com" }, "same-site")).toBe(404);
+    expect(await invited()).toEqual([lakeside.id]);
+
+    // What an admin there takes away, Notes does not give back.
+    const june = await comesIn(browser, notes.linksOf("June Abara")[0]!);
+    hallkeep.manage(lakeside.name);
+    await hallkeep.agentsWaitForNobody();
+    hallkeep.run("person", "end", "mina@example.com", "--yes");
+    await ana.goto(`${notes.url}/o/${lakeside.id}/notes`);
+    await field(ana).fill("mina@example.com");
+    await press(ana);
+    await expect(ana.getByRole("alert")).toContainText("Only an admin of your organization can let them in.");
+
+    // The way to their own pages, for whoever is an admin there.
+    await june.goto(`${notes.url}/o/${lakeside.id}/notes`);
+    await june.getByRole("link", { name: "who belongs to it, and who writes" }).click();
+    await expect(june).toHaveURL(`${hallkeep.address}/console/${lakeside.id}/people`);
+    await expect(june.getByRole("button", { name: /Ana Duarte/ })).toBeVisible();
+
+    // No page, and nothing that Notes prints for a browser, has its key.
+    for (const path of ["/", `/o/${lakeside.id}/notes`, `/o/${lakeside.id}/search`, "/search.js", "/back.js"]) {
+      const answer = await ana.context().request.get(`${notes.url}${path}`);
+      expect(await answer.text()).not.toContain(notes.settings.NOTES_KEY);
+    }
+    expect(notes.settings.NOTES_KEY).toMatch(/^hk_key_/);
+
+    // A role that was taken away a moment ago invites nobody any more.
+    await ana.goto(`${notes.url}/o/${lakeside.id}/notes`);
+    hallkeep.run("group", "remove-member", "editors", "--person", "ana@example.com");
+    await field(ana).fill("x@example.com");
+    await press(ana);
+    await expect(ana.getByRole("heading", { name: "You read the notes here" })).toBeVisible();
+    expect(await invited()).toEqual([lakeside.id]);
+  } finally {
+    await mail.stop();
     await notes.stop();
   }
 });

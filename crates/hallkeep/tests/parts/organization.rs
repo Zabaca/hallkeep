@@ -68,6 +68,7 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/sign-up            manage
     ],
     held: 20,
     headers: &[
+        "let_people_sign_up If-Match",
         "add_app_role Idempotency-Key",
         "change_app_role If-Match",
         "change_organization If-Match",

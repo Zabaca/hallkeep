@@ -12,8 +12,8 @@
 //! Text that a person typed, such as a reason, is not looked through.
 
 use hallkeep_core::{
-    Acting, AppId, ApprovalFailure, Event, InvitationFilter, InvitationKind, KeptByApp,
-    MembershipId, Mention, NameKept, Named, OrganizationFailure, Page, Permission, Role, Through,
+    Acting, AppId, Event, InvitationFilter, InvitationKind, KeptByApp, MembershipId, Mention,
+    NameKept, Named, OrganizationFailure, Page, Permission, Role, Through,
 };
 use sqlx::Row;
 use sqlx::types::Json;
@@ -230,10 +230,9 @@ impl Store {
                 return Ok((tx, ()));
             }
             // It cannot be undone, so whoever is signed in shows that it is them now.
-            if let Through::Session { person, session } = by.through()
-                && !tx.signed_in_lately(person, session, OffsetDateTime::now_utc()).await?
-            {
-                return Err(ApprovalFailure::SignInAgain.into());
+            if let Through::Session { person, session } = by.through() {
+                let now = OffsetDateTime::now_utc();
+                tx.signed_in_lately(person, session, now).await??;
             }
             // The log and the reports. It reads the address, so it comes before the membership loses it.
             sqlx::query("SELECT forget_in_the_log($1, $2)")
@@ -310,13 +309,13 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::Connected;
     use hallkeep_core::{
         Acting, Departures, Invitations, Management, MemberChange, MembershipId,
         OrganizationFailure, Organizations,
     };
     use hallkeep_core::{
-        CameAs, Connections, Mention, Ref, ReportLine, RequestFault, SamlApps, Ticking,
+        ApprovalFailure, CameAs, Connected, Connections, Mention, Ref, ReportLine, RequestFault,
+        SamlApps, Ticking,
     };
     use serde_json::{Value, json};
     use sqlx::AssertSqlSafe;
@@ -488,7 +487,8 @@ mod tests {
         let (who, by) = (a.member.membership, operator(a));
         renamed(&fixture, who, 0).await;
         renamed(&fixture, who, 1).await;
-        // Their own page, something that they did for another, and the invitation that made them a member.
+        // Their own page, something that they did for another, the invitation that made them a member, and the account
+        // elsewhere by which they came.
         let written = format!(
             "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, actor_name, person_id, details)
             VALUES
@@ -501,7 +501,9 @@ mod tests {
                 (gen_random_uuid(), '{org}', now() - interval '40 days', 'invitation_accepted', 'person', '{who}',
                     '{name}', NULL, '{{\"invitation\": \"{id}\", \"member\": {{\"id\": \"{who}\"}}}}');
             SET session_replication_role = replica;
-            UPDATE known_elsewhere SET id_there = '{address}', name_there = '{name}' WHERE membership_id = '{who}'",
+            UPDATE known_elsewhere SET id_there = '{address}', name_there = '{name}' WHERE membership_id = '{who}';
+            UPDATE outside_people SET address = '{address}'
+                WHERE person_id = '{person}' AND organization_id = '{org}'",
             org = a.organization,
             person = a.member.person.as_uuid(),
             other = a.admin.membership,
@@ -533,6 +535,14 @@ mod tests {
             .run("DELETE FROM app_accounts; DELETE FROM jobs")
             .await;
         assert!(still_say(&fixture).await.len() > 5);
+        let accounts = format!(
+            "SELECT string_agg(subject || ' ' || coalesce(address, 'none'), ', ') FROM outside_people
+            WHERE person_id = '{}' AND organization_id = '{}'",
+            a.member.person.as_uuid(),
+            a.organization
+        );
+        let account = fixture.database.value(&accounts).await;
+        assert!(account.ends_with(ADDRESSES[0]), "{account}");
         // Another organization has its own say about the same person.
         let elsewhere = format!(
             "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_name, person_id, details)
@@ -561,6 +571,11 @@ mod tests {
         assert!(wiki.has_given_id);
 
         store.remove_name(&by, who).await.unwrap();
+        // By its id there the account stays theirs, and is nobody new.
+        assert_eq!(
+            fixture.database.value(&accounts).await,
+            account.replace(ADDRESSES[0], "none")
+        );
         assert_eq!(what_apps_call_them(&fixture).await, called);
         assert_eq!(rows_of(&fixture, "audit_log", &other).await, there);
         let left = still_say(&fixture).await;

@@ -4,8 +4,9 @@
 //! invitation whose link they hold, or by an address that they have shown by digits of ours.
 
 use hallkeep_core::{
-    Actor, Connected, Event, InvitedThere, JoinsBy, LetsIn, MayJoin, Method, Named, NewByAccount,
-    OrganizationId, OutsideAccount, OutsideNew, PersonId, ShownCode, StaysOut, UnknownAccount,
+    Actor, Connected, Event, JoinedAs, JoinsBy, LetsIn, MayJoin, MeansVersion, MembershipId,
+    Method, Named, NewByAccount, Opens, OrganizationId, OutsideAccount, OutsideLogin, OutsideNew,
+    PersonId, ShownCode, StaysOut, UnknownAccount,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -16,6 +17,7 @@ use crate::customers::ByAddress;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::{Brings, Used};
 use crate::scope::{InOrganization, System, Tx};
+use crate::sessions::hold;
 use crate::sign_ups::{SHOWN_LASTS, rules_in};
 
 /// Whom an account and what came beside it bring here.
@@ -26,6 +28,8 @@ struct Brought {
     /// It went there in a letter of ours, and what was in it came back.
     has_shown: bool,
     invited: Option<Used>,
+    /// Whose the account is from before, and their place here.
+    back: Option<(PersonId, MembershipId)>,
 }
 
 impl OutsideNew for Store {
@@ -63,14 +67,15 @@ impl OutsideNew for Store {
     ) -> Result<MayJoin> {
         let here = unknown.login.organization();
         let may = self.in_organization(here, |tx| async move {
-            let (tx, brought) = tx.brought_by_account(unknown, account, by, now).await?;
+            let (mut tx, brought) = tx.brought_by_account(unknown, account, by, now).await?;
             let may = match brought {
                 Ok(brought) => MayJoin::Yes {
+                    is_back: brought.back.is_some(),
                     address: brought.address,
-                    invited: brought.invited.map(|used| InvitedThere {
-                        role: used.role,
-                        name: used.name,
-                    }),
+                    invited: match &brought.invited {
+                        Some(used) => Some(tx.invited_there(used).await?),
+                        None => None,
+                    },
                 },
                 Err(why) => MayJoin::No(why),
             };
@@ -87,7 +92,7 @@ impl OutsideNew for Store {
         unknown: &UnknownAccount,
         new: &NewByAccount<'_>,
         now: OffsetDateTime,
-    ) -> Result<std::result::Result<(), StaysOut>> {
+    ) -> Result<std::result::Result<JoinedAs, StaysOut>> {
         let here = unknown.login.organization();
         let turn = self.turn_to_sign_up(here).await?;
         let joined = self.change_in(here, None, |mut tx| async move {
@@ -179,17 +184,18 @@ impl Tx<InOrganization> {
             return Ok((waiting.in_organization(here).await?, Err(why)));
         }
         let (mut tx, whose) = waiting.whose_account(here, account).await?;
+        let mut left = None;
         if let Some(whose) = whose {
             // Also where the login was removed and made again, and whatever address they have there now.
-            let why = match tx.place_of(whose).await? {
-                Some((_, None)) => StaysOut::IsKnown,
-                _ => StaysOut::HasLeft,
+            left = match tx.place_of(whose).await? {
+                Some((_, None)) => return Ok((tx, Err(StaysOut::IsKnown))),
+                Some((place, Some(ended_at))) if link.is_some() => Some((whose, place, ended_at)),
+                _ => return Ok((tx, Err(StaysOut::HasLeft))),
             };
-            return Ok((tx, Err(why)));
         }
         let Some(link) = link else {
             let address = shown.unwrap_or_default();
-            let (tx, brought) = tx.brought_by(&address, now).await?;
+            let (tx, brought) = tx.brought_by(&address, None, now).await?;
             let invited = match brought {
                 ByAddress::Known => return Ok((tx, Err(StaysOut::IsKnown))),
                 ByAddress::WasThere => return Ok((tx, Err(StaysOut::WasThere))),
@@ -205,6 +211,7 @@ impl Tx<InOrganization> {
                 address,
                 has_shown: true,
                 invited,
+                back: None,
             };
             return Ok((tx, Ok(brought)));
         };
@@ -217,13 +224,76 @@ impl Tx<InOrganization> {
         if !shown.as_ref().is_none_or(is_of_it) {
             return Ok((tx, Err(StaysOut::NotShown)));
         }
+        let (mut tx, mut back) = (tx, None);
+        if let Some((person, place, ended_at)) = left {
+            if !used.brings_back(ended_at) {
+                return Ok((tx, Err(StaysOut::LinkOver)));
+            }
+            let may;
+            (tx, may) = tx
+                .may_come_back(person, unknown.login, account, &used.address)
+                .await?;
+            if !may {
+                return Ok((tx, Err(StaysOut::HasLeft)));
+            }
+            back = Some((person, place));
+        } else {
+            let takes;
+            (tx, takes) = tx.takes_in_new(&used, now).await?;
+            if !takes {
+                return Ok((tx, Err(StaysOut::LinkOver)));
+            }
+        }
         let brought = Brought {
             login,
             address: used.address.clone(),
             has_shown: used.by_mail || shown.is_some(),
             invited: Some(used),
+            back,
         };
         Ok((tx, Ok(brought)))
+    }
+
+    /// Whether this account alone brings back whose it is. It is their only way in, and they belong nowhere else, so
+    /// nothing is left to ask them about and whoever runs the login gets nothing of another organization. And the
+    /// address that was invited is theirs, not somebody else's by now.
+    async fn may_come_back(
+        self,
+        person: PersonId,
+        login: OutsideLogin,
+        account: &OutsideAccount,
+        address: &str,
+    ) -> Result<(Self, bool)> {
+        let here = login.organization();
+        let mut finding = self.enter(System::FindPerson).await?;
+        let holder = finding.person_at(address).await?;
+        let mut own = finding.as_person(person).await?;
+        let stands: Option<bool> = sqlx::query_scalar(
+            "SELECT p.disabled_at IS NULL
+                AND EXISTS (SELECT FROM person_emails e WHERE e.person_id = p.id
+                    AND e.address_key = lower($2 COLLATE \"C\") AND e.given_up_at IS NULL
+                    AND (e.given OR e.verified_at IS NOT NULL))
+                AND EXISTS (SELECT FROM outside_people o WHERE o.person_id = p.id
+                    AND o.organization_id = $3 AND o.login_id = $4 AND o.issuer = $5 AND o.subject = $6)
+            FROM people p WHERE p.id = $1",
+        )
+        .bind(own.person())
+        .bind(address)
+        .bind(here.as_uuid())
+        .bind(login.id.as_uuid())
+        .bind(&account.issuer)
+        .bind(&account.subject)
+        .fetch_optional(own.connection())
+        .await?;
+        let belongs_nowhere = own.belongs_to().await?.is_empty();
+        let opens = own.ways_in().await?.besides(&[], address);
+        // The account itself is one of them.
+        let has_only_this = matches!(&opens[..], [Opens::Account(_)]);
+        let may = stands == Some(true)
+            && belongs_nowhere
+            && has_only_this
+            && holder.is_none_or(|holder| holder == person);
+        Ok((own.in_organization(here).await?, may))
     }
 
     async fn joins_by_account(
@@ -231,9 +301,17 @@ impl Tx<InOrganization> {
         unknown: &UnknownAccount,
         new: &NewByAccount<'_>,
         now: OffsetDateTime,
-    ) -> Result<(Self, std::result::Result<(), StaysOut>)> {
+    ) -> Result<(Self, std::result::Result<JoinedAs, StaysOut>)> {
         let here = OrganizationId::from_uuid(self.organization());
-        let judged = self.brought_by_account(unknown, new.account, new.by, now);
+        let finding = self.enter(System::SignIn).await?;
+        let (mut tx, whose) = finding.whose_account(here, new.account).await?;
+        if let Some(whose) = whose {
+            // Whoever gives them something, takes something away or disables them waits, or was before this.
+            let mut own = tx.as_person(whose).await?;
+            hold(whose).fetch_optional(own.connection()).await?;
+            tx = own.in_organization(here).await?;
+        }
+        let judged = tx.brought_by_account(unknown, new.account, new.by, now);
         let (tx, brought) = judged.await?;
         let brought = match brought {
             Ok(brought) => brought,
@@ -249,6 +327,11 @@ impl Tx<InOrganization> {
         let tx = waiting.in_organization(here).await?;
         if taken.rows_affected() == 0 {
             return Ok((tx, Err(StaysOut::Over)));
+        }
+        if let (Some((person, place)), Some(used)) = (brought.back, &brought.invited) {
+            let back = tx.comes_back(person, place, used, new.parts.clone(), now);
+            let (tx, version) = back.await?;
+            return Ok((tx, Ok(JoinedAs { person, version })));
         }
         let brings = Brings {
             person: new.person,
@@ -293,7 +376,12 @@ impl Tx<InOrganization> {
         let address = new.their_address.map(str::to_owned);
         tx.record(actor, &Event::OutsideLoginConnected { login, address })
             .await?;
-        Ok((tx, Ok(())))
+        // Nobody new has lost anything.
+        let joined = JoinedAs {
+            person: new.person,
+            version: MeansVersion::default(),
+        };
+        Ok((tx, Ok(joined)))
     }
 
     /// Where an app signs people up into this organization, whoever comes by a login of it meets that app's domains too.
@@ -354,7 +442,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.prepare(ends.to_owned()).await;
     let done = tests::joins(store, &unknown, "outside-new", JoinsBy::Digits(shown)).await;
     let done = match done {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(_)) => Ok(()),
         Ok(Err(StaysOut::Over)) => Err(Error::NotAllowed(NotAllowed::Permission)),
         Ok(Err(why)) => panic!("{why:?}"),
         Err(error) => Err(error),
@@ -371,28 +459,47 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use hallkeep_core::{
-        Acting, CodeFor, Failure, Holder, JobId, MailedCode, Management, Means, MembershipId,
-        NameParts, NewJob, OutsideLogin, OutsideLoginFailure, OutsideLogins, OutsidePeople, Ref,
-        Risk, Whose, Work,
+        Acting, CodeFor, Departures, Failure, Holder, Invitations, JobId, MailedCode, Management,
+        Means, NameParts, NewInvitation, NewJob, Organizations, OutsideLogin, OutsideLoginFailure,
+        OutsideLogins, OutsidePeople, Ref, Risk, Role, Sessions, Whose, Work,
     };
+    use sqlx::{AssertSqlSafe, Executor};
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::approvals::waits;
-    use crate::manage::tests::key_by;
+    use crate::manage::tests::{inside, key_by};
     use crate::outside_people::tests::{account, came};
     use crate::testing::{Fixture, Side};
 
     /// Turns the login on for everybody who comes by it, and gives it as it is from then on.
     pub(crate) async fn open(fixture: &Fixture, side: &Side) -> OutsideLogin {
         let (of, id) = (side.organization, side.outside.id);
-        let open = format!(
-            "UPDATE outside_logins SET disabled_at = NULL, lets_in = 'everybody', only_claim = 'hd',
-                only_is = 'northwind.example' WHERE id = '{id}';
-            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\", \"outside_login\"]}}'
-                WHERE id = '{of}'"
+        let owns = format!(
+            "organization_id = '{of}' AND membership_id = '{}' AND role_id = '{}'",
+            side.member.membership, side.roles.owner
         );
-        fixture.database.run(open).await;
+        let ready = format!(
+            "UPDATE outside_logins SET disabled_at = now(), client_id = 'hallkeep', lets_in = 'everybody',
+                only_claim = 'hd', only_is = 'northwind.example' WHERE id = '{id}';
+            INSERT INTO outside_secrets (organization_id, login_id, sealed) VALUES ('{of}', '{id}', 'sealed')
+                ON CONFLICT DO NOTHING;
+            UPDATE outside_logins SET tried_at = now() WHERE id = '{id}';
+            UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}'
+                WHERE id = '{of}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{of}', '{}', '{}') ON CONFLICT DO NOTHING",
+            side.member.membership, side.roles.owner
+        );
+        fixture.database.run(ready).await;
+        // By the way that the program has, so that nothing here rests on what it would refuse.
+        let by = inside(&fixture.store, side, &side.member).await;
+        let is = format!("SELECT version::text FROM outside_logins WHERE id = '{id}'");
+        let is = fixture.database.value(is).await.parse().unwrap();
+        let on = fixture.store.turn_on_outside_login(&by, id, is).await;
+        assert!(on.unwrap().on);
+        let no_owner = format!("DELETE FROM membership_roles WHERE {owns}");
+        fixture.database.run(no_owner).await;
         let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{id}'");
         let edition = fixture.database.value(edition).await;
         OutsideLogin::of(of, id, edition.parse().unwrap())
@@ -443,7 +550,7 @@ pub(crate) mod tests {
         unknown: &UnknownAccount,
         subject: &str,
         by: JoinsBy,
-    ) -> Result<std::result::Result<(), StaysOut>> {
+    ) -> Result<std::result::Result<JoinedAs, StaysOut>> {
         let account = account(subject);
         let new = NewByAccount {
             person: PersonId::new(),
@@ -486,7 +593,7 @@ pub(crate) mod tests {
                 });
             }
             let done = at_once.join_all().await;
-            let is_in = done.iter().filter(|done| **done == Ok(Ok(()))).count();
+            let is_in = done.iter().filter(|done| matches!(done, Ok(Ok(_)))).count();
             let is_known = done
                 .iter()
                 .filter(|done| **done == Ok(Err(StaysOut::IsKnown)));
@@ -518,7 +625,7 @@ pub(crate) mod tests {
             fixture.database.run(change.clone()).await;
             let by = JoinsBy::Digits(shown);
             let done = joins(store, &unknown, "kims", by).await;
-            assert_eq!(done, Ok(expected), "{change}");
+            assert_eq!(done.unwrap().map(drop), expected, "{change}");
         }
     }
 
@@ -541,7 +648,7 @@ pub(crate) mod tests {
             let unknown = came(store, login).await;
             let shown = shows(&fixture, &unknown, "kim@example.com").await;
             let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
-            assert_eq!(done, Ok(Ok(())));
+            done.unwrap().unwrap();
             let kim = "SELECT id FROM memberships WHERE address = 'kim@example.com'";
             let kim = fixture.database.value(kim).await;
             let has = format!("SELECT count(*) FROM access WHERE membership_id = '{kim}'");
@@ -586,7 +693,7 @@ pub(crate) mod tests {
             let unknown = came(store, login).await;
             let by = JoinsBy::Link { link, shown: None };
             let done = joins(store, &unknown, role, by).await;
-            assert_eq!(done, Ok(Ok(())), "{role}");
+            assert_eq!(done.unwrap().map(drop), Ok(()), "{role}");
             let has = format!(
                 "SELECT coalesce(string_agg(r.key::text, ' '), 'none') FROM memberships m
                 JOIN membership_roles h ON h.membership_id = m.id JOIN roles r ON r.id = h.role_id
@@ -683,7 +790,7 @@ pub(crate) mod tests {
             };
             let by = JoinsBy::Link { link, shown };
             let done = joins(store, &unknown, &format!("kims-{n}"), by).await;
-            assert_eq!(done, Ok(expected), "{n}");
+            assert_eq!(done.unwrap().map(drop), expected, "{n}");
             let is = format!(
                 "SELECT count(*) FROM person_emails WHERE address = '{address}' AND verified_at IS NOT NULL"
             );
@@ -741,5 +848,383 @@ pub(crate) mod tests {
         let left = "SELECT count(*) FROM email_codes WHERE account_id = ";
         let left = format!("{left}'{}'", unknown.id);
         assert_eq!(fixture.database.value(left).await, "0");
+    }
+
+    const KIMS: &str = "kim@example.com";
+
+    /// Somebody who has nothing but an account, and was ended.
+    struct Ended {
+        fixture: Fixture,
+        login: OutsideLogin,
+        person: PersonId,
+        place: MembershipId,
+    }
+
+    async fn ended() -> Ended {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let login = open(&fixture, a).await;
+        let unknown = came(store, login).await;
+        let shown = shows(&fixture, &unknown, KIMS).await;
+        let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+        let person = done.unwrap().unwrap().person;
+        let place = format!("SELECT id FROM memberships WHERE address = '{KIMS}'");
+        let place = fixture.database.value(place).await.parse().unwrap();
+        let place = MembershipId::from_uuid(place);
+        let operator = Acting::operator(a.organization);
+        let group = Ref::Id(a.group);
+        store.add_to_group(&operator, &group, place).await.unwrap();
+        let admin = store.give_role(&operator, place, Role::Admin).await;
+        admin.unwrap();
+        // Another one's, which they could have seen while they were an admin.
+        invites(&fixture, "other@example.com", 1).await;
+        let end = store.end_membership(&operator, place, OffsetDateTime::now_utc());
+        end.await.unwrap();
+        Ended {
+            fixture,
+            login,
+            person,
+            place,
+        }
+    }
+
+    async fn invites(fixture: &Fixture, address: &str, link: u8) {
+        let new = NewInvitation {
+            role: Role::Helper,
+            ..crate::invitations::tests::new(address, [link; 32])
+        };
+        let by = Acting::operator(fixture.a.organization);
+        let made = fixture
+            .store
+            .invite(&by, &new, None, OffsetDateTime::now_utc());
+        made.await.unwrap();
+    }
+
+    fn link(link: u8) -> JoinsBy {
+        JoinsBy::Link {
+            link: [link; 32],
+            shown: None,
+        }
+    }
+
+    /// With a link, in a browser of its own: as the page is asked first, and then by the button.
+    async fn opens(
+        ended: &Ended,
+        subject: &str,
+        by: JoinsBy,
+    ) -> std::result::Result<JoinedAs, StaysOut> {
+        let store = &ended.fixture.store;
+        let unknown = came(store, ended.login).await;
+        let now = OffsetDateTime::now_utc();
+        let whose = account(subject);
+        let may = store.may_join_by_account(&unknown, &whose, by, now);
+        let may = may.await.unwrap();
+        let done = joins(store, &unknown, subject, by).await.unwrap();
+        match (&may, &done) {
+            (MayJoin::Yes { is_back, .. }, Ok(joined)) => {
+                assert_eq!(*is_back, joined.person == ended.person);
+            }
+            (MayJoin::No(why), Err(not)) => assert_eq!(why, not),
+            _ => panic!("the page says {may:?}, and then {done:?}"),
+        }
+        done
+    }
+
+    /// Whoever is invited back comes in by the account that is all they have: the same person in the same place, with
+    /// what the invitation says and nothing of what they had, and whoever else was signed in as them is out.
+    #[tokio::test]
+    async fn an_account_brings_back_whoever_is_invited_back() {
+        let kim = ended().await;
+        let (fixture, person) = (&kim.fixture, kim.person);
+        let store = &fixture.store;
+        let now = OffsetDateTime::now_utc();
+        let by = hallkeep_core::SignedInBy::EmailCode;
+        let other = store.start_session(person, by, [90; 32], now).await;
+        other.unwrap().unwrap();
+        invites(fixture, KIMS, 2).await;
+        let joined = opens(&kim, "kims", link(2)).await.unwrap();
+        assert_eq!(joined.person, person);
+        let operator = Acting::operator(fixture.a.organization);
+        let is = store.person(&operator, kim.place).await.unwrap();
+        assert_eq!((is.ended_at, is.name.as_str()), (None, "Kim"));
+        assert_eq!(is.roles, std::collections::BTreeSet::from([Role::Helper]));
+        assert!(is.groups.is_empty(), "{:?}", is.groups);
+        let open = format!(
+            "SELECT count(*) FROM sessions WHERE person_id = '{}' AND revoked_at IS NULL",
+            person.as_uuid()
+        );
+        assert_eq!(fixture.database.value(open).await, "0");
+        // Their session begins with the number that they have now, and the account signs them in from then on.
+        let by = hallkeep_core::SignedInBy::OutsideLogin(kim.login);
+        let kims = account("kims");
+        let known = store.person_of_account(kim.login, &kims, now);
+        assert_eq!(known.await, Ok(Some((person, joined.version))));
+        let shown = hallkeep_core::JustShown {
+            version: joined.version,
+            ..by.into()
+        };
+        let session = store.start_session(person, shown, [91; 32], now).await;
+        session.unwrap().unwrap();
+        assert_eq!(opens(&kim, "kims", link(2)).await, Err(StaysOut::IsKnown));
+    }
+
+    /// Refusal R60: nobody comes back by an account without an invitation that is for them, made since they left and
+    /// open, nor where it is not all they have, or the address is somebody else's by now. They stay ended, and the
+    /// invitation stays as it was.
+    #[tokio::test]
+    async fn an_account_brings_nobody_back_but_whoever_is_invited_back() {
+        let id = Uuid::now_v7();
+        let has_left = StaysOut::HasLeft;
+        for (what, change, expected) in [
+            ("nothing", "SELECT 1", None),
+            (
+                "taken back",
+                "UPDATE invitations SET revoked_at = now()",
+                Some(StaysOut::LinkOver),
+            ),
+            (
+                "over",
+                "UPDATE invitations SET expires_at = now() - interval '1 minute'",
+                Some(StaysOut::LinkOver),
+            ),
+            (
+                "used",
+                "UPDATE invitations SET used_at = now()",
+                Some(StaysOut::LinkOver),
+            ),
+            (
+                "made before",
+                "UPDATE invitations SET created_at = now() - interval '1 day'",
+                Some(StaysOut::LinkOver),
+            ),
+            (
+                "another one's",
+                "UPDATE invitations SET address = 'robin@example.com'",
+                Some(has_left),
+            ),
+            (
+                "another one's, and theirs was never shown",
+                "UPDATE invitations SET address = 'robin@example.com' WHERE address = 'kim@example.com';
+                UPDATE person_emails SET verified_at = NULL WHERE person_id = '$KIM'",
+                Some(has_left),
+            ),
+            (
+                "disabled",
+                "UPDATE people SET disabled_at = now() WHERE id = '$KIM'",
+                Some(has_left),
+            ),
+            (
+                "taken off",
+                "UPDATE outside_people SET login_id = NULL",
+                Some(has_left),
+            ),
+            (
+                "another account",
+                "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+                SELECT '$ID', organization_id, person_id, login_id, issuer, 'another', now() FROM outside_people WHERE person_id = '$KIM'",
+                Some(has_left),
+            ),
+            (
+                "taken off, and another account",
+                "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+                SELECT '$ID', organization_id, person_id, login_id, issuer, 'another', now() FROM outside_people WHERE person_id = '$KIM';
+                UPDATE outside_people SET login_id = NULL WHERE subject = 'kims'",
+                Some(has_left),
+            ),
+            (
+                "another way in",
+                "INSERT INTO passwords (person_id, hash) VALUES ('$KIM', '$argon2id$')",
+                Some(has_left),
+            ),
+            (
+                "another address",
+                "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES ('$ID', '$KIM', 'kim@another.example', now())",
+                Some(has_left),
+            ),
+            (
+                "given up",
+                "UPDATE person_emails SET verified_at = NULL, given_up_at = now() WHERE person_id = '$KIM'",
+                Some(has_left),
+            ),
+            (
+                "somebody else's",
+                "UPDATE person_emails SET verified_at = NULL WHERE person_id = '$KIM';
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES ('$ID', '$OTHER', 'KIM@example.com', now())",
+                Some(has_left),
+            ),
+            (
+                "elsewhere",
+                "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('$ID', '$B', '$KIM', 'Kim', 'kim@example.com')",
+                Some(has_left),
+            ),
+        ] {
+            let kim = ended().await;
+            let fixture = &kim.fixture;
+            invites(fixture, KIMS, 2).await;
+            let change = change
+                .replace("$KIM", &kim.person.as_uuid().to_string())
+                .replace("$OTHER", &fixture.a.member.person.as_uuid().to_string())
+                .replace("$B", &fixture.b.organization.to_string())
+                .replace("$ID", &id.to_string());
+            fixture.database.run(change).await;
+            let rows = format!(
+                "SELECT (SELECT m::text FROM memberships m WHERE id = '{}')
+                    || (SELECT string_agg(i::text, ' ' ORDER BY id) FROM invitations i)
+                    || (SELECT string_agg(p::text, ' ' ORDER BY id) FROM people p)",
+                kim.place
+            );
+            let before = fixture.database.value(&rows).await;
+            // The one from before they left is somebody else's, and was open all the time.
+            let first = opens(&kim, "kims", link(1)).await;
+            assert_eq!(first, Err(StaysOut::LinkOver), "{what}");
+            // By digits there is no way back, also where an invitation waits.
+            let unknown = came(&fixture.store, kim.login).await;
+            let shown = shows(fixture, &unknown, KIMS).await;
+            let done = joins(&fixture.store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+            assert_eq!(done, Ok(Err(has_left)), "{what}");
+            let done = opens(&kim, "kims", link(2)).await;
+            if let Some(expected) = expected {
+                assert_eq!(done, Err(expected), "{what}");
+                assert_eq!(fixture.database.value(&rows).await, before, "{what}");
+            } else {
+                assert_eq!(done.map(|joined| joined.person), Ok(kim.person));
+            }
+        }
+    }
+
+    /// Refusal R60: whoever is given another way in at that very moment does not come back by the account alone.
+    #[tokio::test]
+    async fn what_somebody_gets_meanwhile_counts_as_they_come_back() {
+        let kim = ended().await;
+        let (fixture, person) = (&kim.fixture, kim.person.as_uuid());
+        invites(fixture, KIMS, 2).await;
+        let unknown = came(&fixture.store, kim.login).await;
+        let mut other = fixture.database.superuser().await;
+        let gets = format!(
+            "BEGIN; SELECT FROM people WHERE id = '{person}' FOR UPDATE;
+            INSERT INTO passwords (person_id, hash) VALUES ('{person}', '$argon2id$')"
+        );
+        other.execute(AssertSqlSafe(gets)).await.unwrap();
+        let store = fixture.store.clone();
+        let done = tokio::spawn(async move { joins(&store, &unknown, "kims", link(2)).await });
+        fixture.database.until_one_waits().await;
+        other.execute("COMMIT").await.unwrap();
+        assert_eq!(done.await.unwrap(), Ok(Err(StaysOut::HasLeft)));
+    }
+
+    /// Refusal R60: of many who open one invitation at once, by the account of whoever left and by others, one is let in.
+    #[tokio::test]
+    async fn of_many_who_come_back_at_once_one_does() {
+        for others in [false, true] {
+            let kim = ended().await;
+            let store = &kim.fixture.store;
+            invites(&kim.fixture, KIMS, 2).await;
+            let mut at_once = JoinSet::new();
+            for n in 0..10_u8 {
+                let mut unknown = came(store, kim.login).await;
+                unknown.browser = [100 + n; 32];
+                unknown.id = Uuid::now_v7();
+                let kept = store.keep_unknown_account(&unknown, None, OffsetDateTime::now_utc());
+                kept.await.unwrap();
+                let store = store.clone();
+                let subject = match others && n % 2 == 0 {
+                    true => format!("other-{n}"),
+                    false => "kims".to_owned(),
+                };
+                at_once.spawn(async move { joins(&store, &unknown, &subject, link(2)).await });
+            }
+            let done = at_once.join_all().await;
+            let is_in = done.iter().filter(|done| matches!(done, Ok(Ok(_))));
+            assert_eq!(is_in.count(), 1, "{done:?}");
+            assert!(done.iter().all(Result::is_ok), "{done:?}");
+        }
+    }
+
+    /// Refusals R58 and R60: what an admin took away is not an app's to give back. Its key is asked by an address, and
+    /// Kim left with another one, which the key is not told. Its invitation brings Kim back by the account no more than
+    /// by any other way.
+    #[tokio::test]
+    async fn an_invitation_of_an_apps_key_brings_nobody_back_by_an_account() {
+        use hallkeep_core::{Customers, InvitesToApp, MemberChange, NewLink, decide_for_customer};
+
+        let fixture = Fixture::create().await;
+        let (store, a, b, now) = (
+            &fixture.store,
+            &fixture.a,
+            &fixture.b,
+            OffsetDateTime::now_utc(),
+        );
+        let login = open(&fixture, a).await;
+        let unknown = came(store, login).await;
+        let shown = shows(&fixture, &unknown, KIMS).await;
+        let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+        let person = done.unwrap().unwrap().person;
+        let place = format!("SELECT id FROM memberships WHERE address = '{KIMS}'");
+        let place = fixture.database.value(place).await.parse().unwrap();
+        let place = MembershipId::from_uuid(place);
+        // The first organization was made for an app of the second.
+        let made_for = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title, made_for_app,
+                served_name, served_title)
+            VALUES ('{}', '{}', '{}', 'B', true, 'a', 'A')",
+            b.organization, b.app, a.organization
+        );
+        fixture.database.run(made_for).await;
+        let owner = Acting::operator(b.organization);
+        crate::customers::tests::key(store, &owner, Role::Admin, Some(&[b.app]), 9).await;
+
+        let admin = Acting::operator(a.organization);
+        let renamed = MemberChange {
+            address: Some("kim.lind@example.com".to_owned()),
+            ..MemberChange::default()
+        };
+        let renamed = store.change_person(&admin, place, None, &renamed).await;
+        renamed.unwrap();
+        store.end_membership(&admin, place, now).await.unwrap();
+
+        let key = decide_for_customer(store, [9; 32], b.app, a.organization, now).await;
+        let key = key.unwrap().unwrap();
+        let new = InvitesToApp {
+            address: KIMS.to_owned(),
+            address_mark: [1; 32],
+            role: None,
+            link: NewLink {
+                hash: [81; 32],
+                letter: None,
+                handed: false,
+            },
+        };
+        let invited = store.invite_to_app(&key, &new, OffsetDateTime::now_utc());
+        invited.await.unwrap();
+        let kim = Ended {
+            fixture,
+            login,
+            person,
+            place,
+        };
+        for stays_elsewhere in [false, true] {
+            if stays_elsewhere {
+                let elsewhere = format!(
+                    "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT gen_random_uuid(), '{}', person_id, name, address FROM memberships WHERE id = '{}'",
+                    kim.fixture.b.organization,
+                    place.as_uuid()
+                );
+                kim.fixture.database.run(elsewhere).await;
+            }
+            for account in ["kims", "one that nobody has"] {
+                let done = opens(&kim, account, link(81)).await;
+                assert_eq!(done, Err(StaysOut::LinkOver), "{account} {stays_elsewhere}");
+            }
+        }
+        let is_out = format!(
+            "SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{}'",
+            place.as_uuid()
+        );
+        assert_eq!(kim.fixture.database.value(is_out).await, "true");
     }
 }

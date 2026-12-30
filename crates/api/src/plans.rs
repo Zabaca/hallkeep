@@ -7,8 +7,8 @@ use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
-    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, SamlSetup,
-    Thing, Wanted, without_marks,
+    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, SIGN_UP_OPEN,
+    SamlSetup, Thing, Wanted, without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -135,6 +135,11 @@ pub struct PlanToMake {
     /// with `allow_remove`.
     #[schema(nullable = false, example = false)]
     let_go: Option<bool>,
+    /// Whether an app that is here gets the secret in the file though no id is kept by which it knows people who came
+    /// from another login server: it never was there, or is to take everybody for somebody new. Without it, false,
+    /// and such a plan is `ids_not_kept`. An app that the file adds is a new one, and a note says what comes first.
+    #[schema(nullable = false, example = false)]
+    without_ids: Option<bool>,
     /// The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
     /// their hashes are kept.
     #[schema(nullable = false, example = json!({}))]
@@ -449,6 +454,8 @@ impl PlanShown {
         notes.extend(words::of_saml(&tells, is_done));
         notes.extend(words::of_accounts(&tells));
         notes.extend(words::of_new_apps(&tells, is_done));
+        let ids = tells.ids_missing.iter();
+        notes.extend(ids.map(|(app, ids)| crate::apps::ids_missing(Some(app), *ids)));
         if tells.needs_owner && plan.applied_at.is_none() && asked_by != Role::Owner {
             notes.push(Note::new(
                 "owner_needed",
@@ -680,6 +687,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         Ok(let_go)
     });
     let let_go = let_go.unwrap_or(false);
+    let without_ids = body.may("without_ids", flag).unwrap_or(false);
     let secrets = body.may("secrets", secrets).unwrap_or_default();
     let made = || Some((name?, sent?));
     let (name, sent) = body.done(made())?;
@@ -698,6 +706,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             takes_over,
             let_go,
             once,
+            without_ids,
             ..wanted
         })
     };
@@ -705,6 +714,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
     let plan = plan.map_err(not_planned)?;
+    can_be_written_to(&call, &plan)?;
     let (place, waits) = match call.by.actor() {
         Actor::Agent(_) if !plan.tells.is_empty() => {
             drop(place);
@@ -724,6 +734,15 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         _ => (place, None),
     };
     shown(place, &call, plan, waits).await
+}
+
+/// A plan that lets people sign up is one for a server that can write to them, as by itself.
+fn can_be_written_to<S>(call: &Call<S>, plan: &Plan) -> Result<(), Problem> {
+    let mut changes = plan.tells.changes.iter().flat_map(|entry| &entry.changes);
+    if changes.any(|one| one.field == SIGN_UP_OPEN && one.to == "true") && !call.post.has_server() {
+        return Err(crate::sign_ups::no_mail_server());
+    }
+    Ok(())
 }
 
 /// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
@@ -869,6 +888,9 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let place = call.desks.applying.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
     let plan = plan.map_err(|error| not_applied(no_plan(error)))?;
+    if plan.applied_at.is_none() {
+        can_be_written_to(&call, &plan)?;
+    }
     // The key is made beforehand, since that can take a second and nobody is to wait for it.
     let applied = if plan.applied_at.is_none() && plan.tells.adds_saml() {
         let key = crate::saml_keys::new_key(&call).await?;
@@ -972,7 +994,9 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
         | "remove_app_role"
         | "change_app_look"
         | "change_provisioning"
-        | "remove_provisioning" => Some(Pointed::App(app()?)),
+        | "remove_provisioning"
+        | "let_people_sign_up"
+        | "stop_sign_up" => Some(Pointed::App(app()?)),
         "grant_access" => {
             let app: Ref<AppId> = rules::reference(sent("app")?, AppId::from_uuid)?;
             Some(Pointed::App(app))
@@ -1025,7 +1049,7 @@ pub async fn warning<S: Storage>(
             })
             .collect();
         format!(
-            "The configuration file {file} sets this. Change it there as well: the next plan of that file changes back whatever it says otherwise, and lists what is more than it says."
+            "The configuration file {file} sets this. If it says anything of what was changed, change it there as well: the next plan of that file changes that back, leaves what it says nothing of, and lists what is more than it says."
         )
     });
     Ok(warns.and_then(|text| HeaderValue::from_str(&text).ok()))

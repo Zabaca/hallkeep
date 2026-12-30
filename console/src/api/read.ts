@@ -227,6 +227,8 @@ export interface ReadList<T> {
   more: (() => Promise<unknown>) | undefined;
   /** How many there are in all, on every page. Only the lists that say so. */
   total: number | undefined;
+  /** Reads what is shown of it once more, for a list that changes while somebody looks at it. */
+  fresh?: () => Promise<unknown>;
 }
 
 /** The most that the API gives at once. */
@@ -279,7 +281,7 @@ export const useList = <P extends ListPath>(
   params: Params<P>,
   query?: Omit<Query<P>, "limit" | "after">,
   page: number = PAGE,
-): ReadList<Item<P>> => {
+): Required<Pick<ReadList<Item<P>>, "fresh">> & ReadList<Item<P>> => {
   const api = useApi();
   const { caller } = useOrganization();
   const key = keyOf(caller.id, path, params, query, page);
@@ -301,6 +303,7 @@ export const useList = <P extends ListPath>(
     load: load.state === "ready" ? ready(load.value.value.items) : load,
     more: load.state === "ready" && load.value.value.more ? more : undefined,
     total: load.state === "ready" ? load.value.value.total : undefined,
+    fresh: reading.fresh,
   };
 };
 

@@ -383,6 +383,9 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
     }
 }
 
+/// Before a new app has the secret that Hallkeep has of it.
+const IDS_FIRST: &str = "Was the app at the other login server? Then put the secret into it only after \"hallkeep import authentik people\" with --move was given once more, which keeps the ids by which it knows people, and \"hallkeep import authentik check\" says yes. Let nobody open it from here before.";
+
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
 pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
     // With one, the request to send is whole.
@@ -429,9 +432,25 @@ pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
                 first_named(secret)
             ),
             format!(
-                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied, or refer to one in the file.",
-                app(secret)
+                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied{}",
+                app(secret),
+                // One in the file goes to the app before any id can be kept.
+                if tells.some_came {
+                    format!(". {IDS_FIRST}")
+                } else {
+                    ", or refer to one in the file.".to_owned()
+                }
             ),
+        ));
+    }
+    if tells.some_came && !tells.with_secret.is_empty() {
+        notes.push(Note::new(
+            "secret_before_ids",
+            format!(
+                "These new apps get the secret in the file, and know nobody yet who came from another login server: {}.",
+                first_named(&tells.with_secret)
+            ),
+            IDS_FIRST,
         ));
     }
     if !key.is_empty() {
@@ -682,6 +701,21 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             Code::AppNotFound,
             "No app of another organization with this id is open here.".to_owned(),
             "\"GET /api/v1/organizations/{organization}/apps-from-others\" lists those that are, with their ids. The organization's own apps are under [apps.NAME].".to_owned(),
+        ),
+        Misfit::SignUpBegunByHand(app) => (
+            Code::SignUpByHand,
+            "The first time, turning this on makes an organization for whoever signs up and invites its owner. A file does not do that.".to_owned(),
+            format!("Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on once by hand, with \"POST /api/v1/organizations/{{organization}}/apps/{app}/sign-up\" and an \"owner\", or \"hallkeep app sign-up {app} --owner ADDRESS\". After that \"open = true\" fits."),
+        ),
+        Misfit::SignUpOwnByHand => (
+            Code::SignUpByHand,
+            "Whoever signs up to this app makes an organization of their own. Turning that on takes somebody's word each time that the app keeps its customers apart, and a file does not give it.".to_owned(),
+            "Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on by hand. After that \"open = true\" fits.".to_owned(),
+        ),
+        Misfit::NobodySaysYes => (
+            Code::NobodySaysYes,
+            "Whoever signs up to this app makes an organization of their own, and nobody else is there to say yes to them.".to_owned(),
+            "Leave this out, or have everybody go into one organization first.".to_owned(),
         ),
         Misfit::NoHost => (
             Code::SettingMissing,

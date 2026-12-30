@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Has somebody come in by SAML from login servers that others wrote, with a real browser and the real program: each
+# is set up as docs/saml-login says, knows nothing of Hallkeep but what that says of itself, and is gone afterwards.
+#
+#   scripts/test-saml-servers                    Keycloak, SimpleSAMLphp and authentik
+#   scripts/test-saml-servers keycloak           one of them
+#
+# With SAML_ANSWERS=<folder> each answer that they send is kept there. Needs bun, Docker, openssl, 3 GB of memory for
+# authentik, and Postgres like scripts/check.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+[ "$#" -gt 0 ] || set -- keycloak simplesamlphp authentik
+# All by what is in them. scripts/test-outside and scripts/test-authentik have the same.
+keycloak=quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+authentik=ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+postgres=postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+name="hallkeep-saml-server-$$"
+SERVER_FILES="$(mktemp -d)"
+export SERVER_FILES
+finish() {
+  docker rm --force --volumes "$name" "$name-worker" "$name-postgres" >/dev/null 2>&1 || true
+  docker network rm "$name" >/dev/null 2>&1 || true
+  docker image rm "$name" >/dev/null 2>&1 || true
+  rm -rf "$SERVER_FILES"
+}
+trap finish EXIT
+
+# starts <port inside> <what docker run is given...>: the server, whose port is then SERVER_PORT.
+starts() {
+  local inside="$1"
+  shift
+  docker run --detach --name "$name" --publish "127.0.0.1::$inside" "$@" >/dev/null
+  SERVER_PORT="$(docker port "$name" "$inside/tcp" | head -n 1 | cut -d: -f2)"
+  export SERVER_PORT
+}
+
+# answers <path> <what its answer has> [<header>]
+answers() {
+  local tries=0
+  until curl --silent --fail --max-time 10 --header "${3:-accept: */*}" "http://127.0.0.1:$SERVER_PORT$1" | grep --quiet "$2"; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 240 ]; then
+      docker logs --tail 40 "$name" 2>&1 | cut -c1-400 >&2
+      echo "scripts/test-saml-servers: it did not start." >&2
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
+start_keycloak() {
+  starts 8080 --volume "$PWD/tests/outside/keycloak:/opt/keycloak/data/import:ro" \
+    --env KC_HOSTNAME=https://keycloak.northwind.example --env KC_PROXY_HEADERS=xforwarded \
+    --env KC_BOOTSTRAP_ADMIN_USERNAME=admin --env KC_BOOTSTRAP_ADMIN_PASSWORD=only-for-this-test \
+    "$keycloak" start-dev --import-realm
+  answers /realms/northwind/protocol/saml/descriptor EntityDescriptor
+}
+
+start_simplesamlphp() {
+  local settings="$PWD/tests/saml/servers/simplesamlphp" to=/srv/simplesamlphp/config
+  # The program as scripts/test-saml-apps has it, with other settings.
+  docker build --quiet --tag "$name" tests/saml/simplesamlphp >/dev/null
+  openssl req -x509 -newkey rsa:2048 -nodes -days 9 -subj /CN=simplesamlphp.northwind.example \
+    -keyout "$SERVER_FILES/server.key" -out "$SERVER_FILES/server.crt" 2>/dev/null
+  # It runs as somebody else in there.
+  chmod 755 "$SERVER_FILES"
+  chmod 644 "$SERVER_FILES/server.key"
+  starts 80 --volume "$settings/config.php:$to/config.php:ro" \
+    --volume "$settings/authsources.php:$to/authsources.php:ro" \
+    --volume "$settings/saml20-idp-hosted.php:/settings/saml20-idp-hosted.php:ro" \
+    --volume "$SERVER_FILES:/given:ro" "$name"
+  answers / ''
+}
+
+start_authentik() {
+  docker network create "$name" >/dev/null
+  docker run --detach --name "$name-postgres" --network "$name" --tmpfs /var/lib/postgresql:size=1g \
+    --env POSTGRES_USER=authentik --env POSTGRES_DB=authentik --env POSTGRES_HOST_AUTH_METHOD=trust \
+    "$postgres" -c fsync=off >/dev/null
+  cat >"$SERVER_FILES/env" <<END
+AUTHENTIK_POSTGRESQL__HOST=$name-postgres
+AUTHENTIK_POSTGRESQL__NAME=authentik
+AUTHENTIK_POSTGRESQL__USER=authentik
+AUTHENTIK_POSTGRESQL__PASSWORD=not-asked-for
+AUTHENTIK_SECRET_KEY=only-for-this-test
+AUTHENTIK_BOOTSTRAP_TOKEN=only-for-this-test
+AUTHENTIK_BOOTSTRAP_PASSWORD=only-for-this-test
+AUTHENTIK_BOOTSTRAP_EMAIL=admin@example.com
+AUTHENTIK_WEB__BASE_URL=https://authentik.northwind.example
+AUTHENTIK_ERROR_REPORTING__ENABLED=false
+AUTHENTIK_DISABLE_UPDATE_CHECK=true
+AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
+END
+  docker run --detach --name "$name-worker" --network "$name" --env-file "$SERVER_FILES/env" --shm-size 512m \
+    "$authentik" worker >/dev/null
+  starts 9000 --network "$name" --env-file "$SERVER_FILES/env" --shm-size 512m "$authentik" server
+  # What the worker makes for a new one is there bit by bit.
+  local token='authorization: Bearer only-for-this-test'
+  answers '/api/v3/flows/instances/?page_size=100' default-provider-authorization-implicit-consent "$token"
+  answers '/api/v3/flows/instances/?page_size=100' default-provider-invalidation-flow "$token"
+  answers '/api/v3/flows/instances/?page_size=100' default-authentication-flow "$token"
+  answers '/api/v3/propertymappings/provider/saml/?page_size=100' identity/claims/emailaddress "$token"
+}
+
+for server in "$@"; do
+  case "$server" in
+    keycloak | simplesamlphp | authentik) "start_$server" ;;
+    *) echo "scripts/test-saml-servers: there is keycloak, simplesamlphp and authentik, and no $server." >&2; exit 2 ;;
+  esac
+  scripts/test-browser -c saml-servers.config.ts "$server"
+  docker rm --force --volumes "$name" >/dev/null
+done

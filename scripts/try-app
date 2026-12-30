@@ -65,29 +65,28 @@ export FILES
 files=()
 for file in $FILES; do files+=(-f "$file"); done
 
-# Only what was not here before this run is removed after it.
+# Only what was not here before this run is removed after it. The image of Hallkeep is ours whoever built it: it can be
+# here from a trial before that nobody took down.
 new=()
+[ -n "${HK35_KEEP_HALLKEEP:-}" ] || new+=(hk35-hallkeep)
 while read -r image; do
-  docker image inspect "$image" >/dev/null 2>&1 || new+=("$image")
+  [ "$image" = hk35-hallkeep ] || docker image inspect "$image" >/dev/null 2>&1 || new+=("$image")
 done < <(docker compose "${files[@]}" config --images | sort -u)
 
 # All that stands, each by its name, in one command.
 take_down() {
-  local mine="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" gone=()
-  for image in ${new[@]+"${new[@]}"}; do
-    [ "$image" = hk35-hallkeep ] && [ -n "${HK35_KEEP_HALLKEEP:-}" ] || gone+=("$image")
-  done
+  local mine="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
   echo "docker rm --force --volumes $(docker ps --all --filter "$mine" --format '{{.Names}}' | sort | xargs) &&"
   echo "  docker volume rm $(docker volume ls --quiet --filter "$mine" | sort | xargs) &&"
   echo "  docker network rm $(docker network ls --filter "$mine" --format '{{.Name}}' | sort | xargs) &&"
-  [ ${#gone[@]} = 0 ] || echo "  docker image rm ${gone[*]} &&"
   echo "  rm -rf $TRIES"
+  [ ${#new[@]} = 0 ] || echo "docker image rm ${new[*]}"
 }
 
 finish() {
   local ended=$?
   if [ -n "$stops" ] && [ "$ended" = 0 ]; then
-    { printf '\nTo take all of it down:\n'; take_down | sed 's/^/  /'; } >>"$TRIES/at-hand.txt"
+    { printf '\nTo take all of it down. An image that another trial still uses stays, and goes with that one:\n'; take_down | sed 's/^/  /'; } >>"$TRIES/at-hand.txt"
     printf '\n'
     cat "$TRIES/at-hand.txt"
     printf '\nThis stands in %s too.\n' "$TRIES/at-hand.txt"
@@ -99,7 +98,6 @@ finish() {
   fi
   docker compose "${files[@]}" down --volumes --remove-orphans || true
   for image in ${new[@]+"${new[@]}"}; do
-    [ "$image" = hk35-hallkeep ] && [ -n "${HK35_KEEP_HALLKEEP:-}" ] && continue
     docker image rm "$image" >/dev/null || true
   done
   rm -rf "$TRIES"

@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress};
 use hallkeep_core::{
-    AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, SamlCertificate,
-    SamlConnection, SamlNaming, SamlNamingChange, Spot, Wanted, WantedAccess, WantedApp,
-    WantedAppRole, WantedFrontCheck, WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization,
-    WantedPerson, WantedProvisioning, WantedRole, WantedRules, WantedSaml, Who, mail_address,
+    AppId, At, Effort, Holder, MOST_SIGN_UP_DOMAINS, MembershipId, Method, NoAddress, Role,
+    RulesChange, SamlCertificate, SamlConnection, SamlNaming, SamlNamingChange, Spot, Wanted,
+    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedLook,
+    WantedOpenedApp, WantedOrganization, WantedPerson, WantedProvisioning, WantedRole, WantedRules,
+    WantedSaml, WantedSignUp, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -586,6 +587,7 @@ impl<'t> Reader<'t> {
             takes_over: None,
             let_go: false,
             once: false,
+            without_ids: false,
             organization,
             rules,
             roles,
@@ -1061,6 +1063,20 @@ impl<'t> Reader<'t> {
         })
     }
 
+    fn sign_up(&mut self, app: &mut Part<'_>) -> Option<WantedSignUp> {
+        let mut part = self.table(app, "sign_up", "apps.*.sign_up")?;
+        let fewer = "Name fewer, or leave the list empty and let whoever signs up wait for a yes.";
+        let most = (MOST_SIGN_UP_DOMAINS, fewer);
+        let domains = self.texts(&mut part, "domains", most, values::domain);
+        let wanted = WantedSignUp {
+            open: self.flag(&mut part, "open"),
+            domains: domains.map(|list| list.is.into_iter().collect()),
+            waits: self.flag(&mut part, "waits"),
+        };
+        self.done(part);
+        Some(wanted)
+    }
+
     fn rules(&mut self, mut part: Part<'_>) -> WantedRules {
         let methods = self.may(&mut part, "methods", |reader, at, spot, value| {
             let list = reader.each(at, spot, value, |reader, at, spot, value| {
@@ -1222,6 +1238,7 @@ impl<'t> Reader<'t> {
             roles: self.app_roles(&mut part),
             access: self.access(&mut part),
             look: self.look(&mut part, "apps.*.look").map(Box::new),
+            sign_up: self.sign_up(&mut part),
             front_check,
             saml,
             provisioning,

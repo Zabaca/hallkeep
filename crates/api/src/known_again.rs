@@ -91,6 +91,7 @@ pub struct IsKnownAgain {
     person: Uuid,
     /// `same`: the app is told the same from here. `another`: another one is kept for them. `none_kept`: none
     /// is kept yet. `told_already`: the app was told another through this organization already, and that stays.
+    /// `told_another_name`: so it was, and with another sign-in name, which stays when the app is added anew too.
     /// `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else. Of whoever was sent
     /// alone: `from_there`, they came from there, or `only_here`, they did not.
     #[schema(example = "same")]

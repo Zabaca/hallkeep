@@ -7,15 +7,30 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role, Thing,
+    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, IdsMissing, KeyRefused, LETTERS_TO_ONE_IN_A_DAY,
+    MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role,
+    Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
+use crate::plans::words::{called, count};
 use crate::route::Parameter;
+
+/// What to do before an app gets a secret with which it would know nobody again.
+const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now.";
+/// The same where somebody opened it from here already.
+const TOLD_LAST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
+
+/// Of those whom an app would not know again, who opened it from here before an id was kept.
+pub(crate) fn told(ids: IdsMissing) -> String {
+    match ids.told {
+        0 => String::new(),
+        told => format!(" {told} of them opened it from here already, as somebody new."),
+    }
+}
 
 /// Declares [`Code`] with what each one answers.
 macro_rules! codes {
@@ -97,6 +112,13 @@ codes! {
     LeaveDateDecided "leave_date_decided" FORBIDDEN "Somebody else set your date",
     OwnAmongOthers "own_among_others" CONFLICT "You are among them",
     SomeRefused "some_refused" CONFLICT "Some of them are refused",
+    // 42g
+    DomainNotFound "domain_not_found" NOT_FOUND "There is no such domain here",
+    DomainForAnybody "domain_for_anybody" UNPROCESSABLE_ENTITY "Nobody has this domain to themselves",
+    DomainAddedBefore "domain_added_before" CONFLICT "The organization has this domain already",
+    TooManyDomains "too_many_domains" CONFLICT "There are too many domains",
+    DomainLookedJustNow "domain_looked_just_now" TOO_MANY_REQUESTS "It was looked at just now",
+    DomainLookedOften "domain_looked_often" TOO_MANY_REQUESTS "It was looked at too often",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -123,6 +145,7 @@ codes! {
     TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
     GoesForGood "goes_for_good" CONFLICT "Something goes with it that nobody can make again",
+    IdsNotKept "ids_not_kept" CONFLICT "The app would know nobody again",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
     MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
@@ -179,6 +202,7 @@ codes! {
     TooManyOffers "too_many_offers" CONFLICT "Too many offers wait for an answer",
     AlreadyOpen "already_open" CONFLICT "The app is open to the organization already",
     NotOpenHere "not_open_here" CONFLICT "The app is closed to its own organization",
+    NotTheCustomersApp "not_the_customers_app" CONFLICT "The invitation cannot give this app",
     OpeningNotFound "opening_not_found" NOT_FOUND "The app is not open to that organization",
     SeveralApps "several_apps" CONFLICT "Several apps have this short name",
 
@@ -225,6 +249,7 @@ codes! {
     // 41
     HasToKeepApart "has_to_keep_apart" CONFLICT "The app has to keep its customers apart",
     NobodySaysYes "nobody_says_yes" CONFLICT "There would be nobody to say yes",
+    SignUpByHand "sign_up_by_hand" CONFLICT "People signing up is turned on by hand here",
     MadeBySigningUp "made_by_signing_up" CONFLICT "The organization was made by signing up",
 
     // 25b
@@ -261,7 +286,12 @@ codes! {
 
     // 44
     OutsideLoginNotFound "outside_login_not_found" NOT_FOUND "There is no such outside login here",
+    OutsideAccountNotFound "outside_account_not_found" NOT_FOUND "This person has no such account",
+    OutsideAccountIsYours "outside_account_is_yours" CONFLICT "It is your own account",
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
+    OutsideLoginByOwner "outside_login_by_owner" FORBIDDEN "Only an owner turns an outside login on",
+    OutsideLoginNotTried "outside_login_not_tried" CONFLICT "Nobody has tried this outside login as it is now",
+    OutsideLoginSecondStep "outside_login_second_step" CONFLICT "An outside login and a second step do not go together yet",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",
     TooManyOutsideLogins "too_many_outside_logins" CONFLICT "The organization has too many outside logins",
@@ -520,9 +550,12 @@ impl Problem {
                 "customer of the app",
                 "apps/{app}/customers",
             ),
+            // 42g
+            Thing::Domain => (Code::DomainNotFound, "domain", "domains"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
+            Thing::Domain => "name",
             Thing::Person
             | Thing::Access
             | Thing::Key
@@ -872,6 +905,24 @@ impl From<Failure> for Problem {
                     crate::log::kinds_of(&goes)
                 ),
             ),
+            Failure::IdsNotKept(app, ids) => Self::new(
+                Code::IdsNotKept,
+                format!(
+                    "{} from another login server{}, and no id is kept by which it knows them.{} With a new login it would take each of them for somebody new, or let nobody in. No secret was made or changed.",
+                    count(ids.of, "person came", "people came"),
+                    match (ids.before_access, called(&app.title, &app.name)) {
+                        (true, app) => format!(". Nobody has access to {app} yet"),
+                        (false, app) if ids.of == 1 => format!(" and has access to {app}"),
+                        (false, app) => format!(" and have access to {app}"),
+                    },
+                    told(ids),
+                ),
+                if ids.told == 0 {
+                    KEEP_THE_IDS.to_owned()
+                } else {
+                    format!("{KEEP_THE_IDS} {TOLD_LAST}")
+                },
+            ),
             Failure::Gone => Self::new(
                 Code::RemovedMeanwhile,
                 "Nothing was changed.",
@@ -954,6 +1005,7 @@ impl From<Failure> for Problem {
             Failure::Provisioning(why) => why.into(),
             Failure::OutsideLogin(why) => why.into(),
             Failure::SignUp(why) => why.into(),
+            Failure::Domain(why) => why.into(),
         }
     }
 }

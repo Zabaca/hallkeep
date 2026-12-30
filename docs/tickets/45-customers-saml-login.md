@@ -141,7 +141,7 @@ Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, ch
 
 ## Result of 45e-1, the try
 
-Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to their own server and comes back, and is shown who came, what kind of name, which certificate signed and which others never did. Nobody is signed in, connected or let in by it, and nobody can sign in by such a login yet: that is 45e-2.
+Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to their own server and comes back, and is shown who came, what kind of name, which certificate signed and which others never did. Nobody is signed in, connected or let in by it.
 
 | What 45e-2 and 45g have to know | |
 |---|---|
@@ -155,11 +155,110 @@ Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to 
 
 - **A try is taken out and its assertion written down in one transaction,** and that it was tried in the next. If the program ends in between, somebody tries once more.
 - **The time of the post is kept to the second,** and both readings use that same time, so the clock alone never makes the second one say something else than the first.
-- **Why an answer was refused is told only while something waits at the login,** and only to somebody who may try it. Everybody else, and an admin afterwards, reads that the sign-in is over.
 - **A certificate that a change names by its fingerprint and that somebody took away meanwhile** refuses the change as too old, and does not come back by it.
 - **An issuer with `{` in it is refused:** it is the one from a file for everybody, with a place to fill in.
 
-**Not done, or not checked:** the memory of two readings in a container of 256 MB, which 45e-2 measures, when strangers can make somebody wait. No real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
+**Not done, or not checked:** no real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
+
+## Result of 45e-2, the sign-in
+
+Built 2026-12-29. Whoever goes on with a login by SAML comes back signed in for that one organization, connects an account, or reads what came of it, on 44's pages. Such a login still cannot be turned on but by SQL.
+
+| What 45f to 45i have to know | |
+|---|---|
+| One walk from "who came" on | `coming::came_in` takes an account and what is known of it, whichever way the server speaks. `coming::not_in` says why nobody came in, `FaultOf` of which kind the fault is |
+| An account | Has `by_saml` as a part of who it is, so a server that speaks both ways can call two people the same |
+| In the audit log | A fault by SAML has `saml_` before its name, since the crates `outside` and `saml` call some of theirs the same. `api` uses `hallkeep-saml` to tell it in words |
+| In the store | `begin_saml_sign_in`, `saml_begun` (read only). `saml_waits` and `keep_saml_answer` take a sign-in only while its login stands as it did when it was begun |
+
+**Decided here**
+
+- **Why an answer was refused is told in the browser that set off with its request, to whoever set off, and to nobody else.** Anybody can post an answer that is refused, and send an admin the address that says why; "turn encryption off" would then be a stranger's word on our page. The reason goes sealed in the address, for ten minutes, with the request that the answer named. An answer that names none is told only of the faults that ask for no change here: it cannot be read, or its times are wrong. Everybody else reads "One more step", where the login is on.
+- **So where they were going is known again after a refusal,** other than section 1 says. Only of an answer that names no request is it lost.
+- **An assertion is remembered for ten minutes at the least,** also when it counts for less: another answer with it can be kept already, and its browser can come back as late as the request waits.
+- **A name of more than 255 bytes is refused** by the crate, before the store would.
+- **A sign-in by SAML takes three of what a network may begin** (leaving, the answer, the way back or the refusal), where one by OpenID Connect takes one. Kept: a network has 1,000 at once and five more each second.
+
+**Somebody new,** 44's part 3, goes the same way by SAML: tried with an invitation. With digits and "everybody" it was not tried by SAML; it is the same code from the account on.
+
+**Measured, in a release build,** with answers of 192 KB that take the longest to refuse:
+
+| | |
+|---|---|
+| An honest answer beside 0, 1, 4, 20 and 60 networks that post three at a time without end, on a Mac | at most 38, 172, 51, 164 and 503 ms; none of 25 was told to come again |
+| Memory in a container of 256 MB, 60 networks, six kinds, 20 seconds each, 11,000 answers read | 96 MiB at most, 50 before; never ended or restarted |
+| One such answer | 18 ms of a processor, the worst kind |
+
+Each network has one place in the line, so the wait grows with the networks: 3 seconds, after which somebody is told that many are signing in, would take some 350 of them at that speed.
+
+**Not done, or not checked:** no real server and no real browser; that is 45f's. Memory while passwords are checked too was not measured. Whether networks of IPv6, of which one machine can have many, need a tighter limit was not looked at.
+
+## Result of 45f-1, real servers and the guide
+
+Built 2026-12-29. Somebody signs in from a real Keycloak, SimpleSAMLphp and authentik, in a real browser, with each set up as [docs/saml-login](../saml-login/README.md) says. The nights are cut off as 45f-2, below.
+
+| What is here | |
+|---|---|
+| The walk in three browsers | `tests/browser/journeys/outside-saml.spec.ts`, over https, from another site and from one under our own domain: the try, a refusal, a stranger's page, the sign-in |
+| Real servers | `scripts/test-saml-servers`, by hand or as the last part of `scripts/test-saml`; `tests/browser/saml-servers` |
+| The guide | [docs/saml-login](../saml-login/README.md), one page with a part for each of seven servers, in place of a page for each: the steps are the same for all of them |
+| The words of the API | A login says which of three things is missing, then that nobody tried it |
+
+**What the three did**
+
+| Server | As it comes, once it has our metadata | What an admin has to do |
+|---|---|---|
+| Keycloak 26.8.4 | It turns people away ("Invalid requester"): it wants signed requests from whatever is imported, though our metadata says that we do not sign | Turn "Client signature required" off. Then the name is a persistent one |
+| SimpleSAMLphp 2.5.6 | A new name at each sign-in, though our metadata asks for one that stays. Refused, and the page says what to set | A persistent name, two settings |
+| authentik 2026.11.1 | It works, with a persistent name | Nothing |
+
+- Keycloak's new key is refused until its certificate is here, then taken. Its encrypted answer is refused with what to turn off, and a name that is an address is taken with the sentence of section 8.
+- authentik's three ways of signing all work. Its tile ends at "One more step", and one press later somebody is in without typing anything.
+- A persistent name of SimpleSAMLphp has a qualifier with our ID in it, which no real answer had before: it is in `tests/saml/sent` as the ninth.
+
+**Known now, which the paper did not know:** Entra ID gives the kind of name that its admin set when a request names none (Microsoft's page on claims). Its metadata without `?appid=` is the whole directory's.
+
+**Not done, or not checked**
+
+- Nobody has signed in from Entra ID, Okta, Google or AD FS. The guide says so beside each.
+- A certificate that changes while the login is on: nothing but the title can change then, so that is 45g's.
+- `ForceAuthn` at a real server, and one Keycloak realm by OpenID Connect and by SAML at once.
+- The new scripts have run on a Mac only. The time limit of the job `saml` went from 30 to 45 minutes unmeasured.
+
+**45f-2** is below. The weekly job on `samael`'s issues and the one try of Shibboleth are rows of their own in [later.md](../later.md).
+
+## Result of 45f-2, the nights alone
+
+Built 2026-12-29: what section 7 asks for, but for the eight hours themselves. Nobody has run them yet.
+
+Somebody starts them by hand, for the end of a day, once what they are to count for is on `main`:
+
+```sh
+gh workflow run fuzz.yml -R Zabaca/hallkeep --ref main -f targets="saml_answer saml_signed saml_their_metadata"
+```
+
+- **Four rounds of two hours, a machine for each target.** A round begins with the inputs that the last one kept. More than four names are refused. All rounds are one run at one commit, and its summary says for which state of `crates/saml` and of the lock file it counts.
+- **Never beside the mutants** (`scripts/turn`). A round waits until no run of theirs is under way. They wait for the round that is, and then go first. Such a run does not count as the usual night, which comes after it.
+- **What a target took is counted,** without what it was given to begin with. One that took nothing is red, in a usual night too. A round that finds something is red whatever the next ones do, and so is a round that is missing.
+- **`saml_signed`.** Its lines say what the server signs, and what whoever carries the answer puts in the place of what: a forged assertion, the signed one again, its signature, a comment inside a name. Either the assertion is signed, or all of the answer. The name, the IDs, the address and the kind of name have to come out letter for letter, and nothing may come out that was signed for another app or address, or is too old.
+- What is found is sealed by the same steps as in a usual night.
+- **All that 45g and 45h need of `crates/saml` is in already,** so that the eight hours count for what will be switched on: a certificate says whether it is an authority's (`CA:TRUE`).
+
+**Tried on a Mac:** four rounds of 20 seconds each, with the real fuzzer.
+
+| Target | Tried | Of those taken | Found |
+|---|---|---|---|
+| `saml_answer` | 305,231 | 253 | Nothing |
+| `saml_signed` | 51,731 | 17,761 | Nothing |
+| `saml_their_metadata` | 1,401,252 | 3,103 | Nothing |
+
+`saml_signed` ran for eight minutes besides: 292,308 answers, 99,308 of them taken, nothing found, and its memory stayed under 500 MB. With a reader put in on purpose that takes the name from the document as it came, it found the fault after 18 seconds, from one honest answer. Each line of the scripts that decides was broken by hand, ten of them, and `scripts/test-fuzz-night` noticed each.
+
+**Not done, or not checked**
+
+- The workflow has not run on GitHub. `actionlint` takes it.
+- **The bytes of a few hundred that were taken, against `xmlsec1`:** by hand after the eight hours, with `scripts/compare-saml-nights`. Whoever has the key opens what the run kept, and the script writes down each answer that is taken, mixes more out of those, and wants 300 at least. After fourteen minutes of the fuzzer on a Mac it had 332, and `xmlsec1` had hashed the very bytes of each.
+- What `saml_signed` makes up is text. It signs no assertion with two names or a second statement in it.
 
 ## On paper (2026-12-29), agreed
 
@@ -322,7 +421,7 @@ PR 233 shares 180 minutes between all targets. There are 12, so **`saml_answer` 
 - **`saml_signed`, a new target.** A fuzzer cannot sign, so altered answers seldom come past the signature. This one makes up what an assertion says and what stands around it, signs it with a key that is thrown away, and holds what comes out against what was signed. A reader's trial of that kind (45b, four million) found nothing and is not in the repository.
 - **`saml_their_metadata`** (45c), since an admin pastes what somebody else sent.
 
-It has shown enough when all four targets went through without a find, each took some, and the bytes of a few hundred that were taken are those that `xmlsec1` hashed. What it cannot show is that a person is who they say: that is for the readers and for 50.
+It has shown enough when all three targets went through without a find, each took some, and the bytes of a few hundred that were taken are those that `xmlsec1` hashed. What it cannot show is that a person is who they say: that is for the readers and for 50.
 
 **The weekly job** reads `samael`'s open issues and those closed since it last ran, and turns red for one that it has not seen. It cannot tell which are about reading, so somebody looks and enters the number. What an issue says stays out of the public log: only its number is printed.
 

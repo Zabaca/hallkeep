@@ -15,6 +15,7 @@ import { AppList } from "./AppList.tsx";
 import { words as area } from "./area.words.ts";
 import { doing, endsSoon, type Key, lessened, mostOf, sameReach, working } from "./does.ts";
 import { madeInPlace } from "./keys.ts";
+import { Unasked } from "./Unasked.tsx";
 import { whenUsed } from "./used.ts";
 import "./agents.css";
 
@@ -224,6 +225,7 @@ const May = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) => {
   return (
     <>
       {what()}
+      <Unasked apps={apps.map((app) => app.id)} />
       {changes && waits === true && <p>{words.waits}</p>}
       {changes && waits === false && (
         <p>

@@ -9,6 +9,7 @@ export const area: Area = {
   title: words.people,
   place: "bar",
   order: 20,
+  customer: { order: 10 },
   needs: "read",
   screen: () => import("./People.tsx"),
   things: {
