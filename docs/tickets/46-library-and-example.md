@@ -229,13 +229,13 @@ Two readers: one tried to mix customers up, with an app written by the README al
 **Result of 46b-5b, first piece: an offer is answered in the console**
 
 - **Where.** On the page of apps, above one's own apps, and only while something is offered. The list of apps waits for that answer, so that it does not move down under a press.
-- **Accepting is one press,** since nobody gets in by it. Before it stands that the other organization learns what this one is called, and that both names are its own words. Then the app's page opens, where somebody is let in.
+- **Accepting is one press,** since nobody gets in by it. Before it stands, as on the page for an agent's yes, that whoever opens the app is made known to the other organization by name and address; also that it learns the name and id of this one, and that both names are its own words. Then the app's page opens, where somebody is let in.
 - **Refusing asks first:** every other offer of that organization goes too, and it can make none for a day. An offer gives the name of its organization and no id, and two can have one name. So the others are listed as "also offered under the name", not as the ones that go.
 - **Whoever may not manage apps** sees what is offered, and no button.
 - **An offer that was answered meanwhile** opens nothing, and the page says so.
 - **The question before a refusal holds the offer it was opened on.** When that one goes meanwhile, the question closes and the page says that nothing was refused.
-- **A double click answers one offer.** The next one moves to where the button was, and the second click accepted it too. So the list takes no press for half a second after it changed.
-- **The names are shown as words.** Hidden marks are taken out where a name is read from the database, as with every title.
+- **A double click answers one offer.** The next one moves to where the button was, and the second click accepted it too. So each that moves up takes no press before it was in view for half a second (`usePressedAnew`, as for the questions of 33g-2), after a yes and after a no.
+- **The names are shown as words, in quote marks,** and a quote mark in one is written as `\"`, so that nobody writes a sentence of ours with their name. Hidden marks are taken out where a name is read from the database, as with every title.
 
 **Left out:** Home does not name an offer that waits, and nobody is told of one by mail.
 
