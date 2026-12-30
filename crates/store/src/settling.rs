@@ -649,8 +649,8 @@ impl Tx<InOrganization> {
         sqlx::query(
             "UPDATE app_accounts k SET
                 seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb,
-                    'closed', $4 = 'have_none' AND $5::jsonb IS NULL AND coalesce(
-                        jsonb_typeof(seen -> 'account') = 'object' OR (seen ->> 'closed')::boolean, false)),
+                    'closed', $4 = 'have_none' AND $5::jsonb IS NULL
+                        AND coalesce((seen ->> 'closed')::boolean, false)),
                 seen_at = now(), waits = n.waits, only_off = only_off AND $4 <> 'have',
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END
@@ -1022,7 +1022,10 @@ impl Store {
                     unsure_since = CASE WHEN $6 THEN unsure_since END,
                     made_id = CASE WHEN $8 OR made_id = $4 THEN $4 END,
                     made_at = CASE WHEN $8 THEN $9 WHEN made_id = $4 THEN made_at END,
-                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END)
+                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END),
+                    -- Without its number nothing else says afterwards that there was one and it is gone.
+                    seen = CASE WHEN $10 AND seen IS NOT NULL THEN seen || jsonb_build_object('closed', true)
+                        ELSE seen END
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
             .bind(tx.organization())
@@ -1035,6 +1038,7 @@ impl Store {
             .bind(is_new)
             // The app was asked for it after this.
             .bind(was.read_at)
+            .bind(matches!(found, Found::Gone))
             .execute(tx.connection())
             .await?;
             Ok((tx, true))

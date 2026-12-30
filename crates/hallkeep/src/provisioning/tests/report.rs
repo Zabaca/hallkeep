@@ -24,7 +24,7 @@ impl World {
     }
 
     /// The same as the report says it now, and whether somebody has a line to tick for it.
-    async fn says_left(&self) -> (AppLeft, bool) {
+    pub(super) async fn says_left(&self) -> (AppLeft, bool) {
         self.says_left_of(self.robin()).await
     }
 
