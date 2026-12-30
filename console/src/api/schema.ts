@@ -928,7 +928,7 @@ export interface paths {
         put?: never;
         /**
          * Makes a new secret for an app, in place of the one it has.
-         * @description The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and nobody opened the app from here yet, it is `ids_not_kept` as long as no id is kept by which the app knows them. When an id is kept for some of them alone, the secret is made, and "notes" says for how many it is not. Needs the permission `manage_apps`.
+         * @description The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and "notes" says how many. Needs the permission `manage_apps`.
          */
         post: operations["new_app_secret"];
         delete?: never;
@@ -6331,6 +6331,13 @@ export interface components {
              *     title = "All staff"
              */
             text: string;
+            /**
+             * @description Whether an app that is here gets the secret in the file though no id is kept by which it knows people who came
+             *     from another login server: it never was there, or is to take everybody for somebody new. Without it, false,
+             *     and such a plan is `ids_not_kept`. An app that the file adds is a new one, and a note says what comes first.
+             * @example false
+             */
+            without_ids?: boolean;
         };
         /** @description One thing that a plan does. */
         PlannedChange: {
@@ -23430,7 +23437,8 @@ export interface operations {
                  *       "once": false,
                  *       "secrets": {},
                  *       "takes_over": "before.toml",
-                 *       "text": "[groups.staff]\ntitle = \"All staff\"\n"
+                 *       "text": "[groups.staff]\ntitle = \"All staff\"\n",
+                 *       "without_ids": false
                  *     }
                  */
                 "application/json": components["schemas"]["PlanToMake"];
