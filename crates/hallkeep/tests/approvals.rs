@@ -3303,6 +3303,7 @@ async fn whom_a_change_of_the_rules_touches_does_not_tell_whether_a_written_addr
     // They have a password and no second step.
     let before = format!(
         "SET session_replication_role = replica;
+        UPDATE outside_logins SET disabled_at = now();
         UPDATE memberships SET created_at = now() - interval '30 days', came_back_at = NULL
             WHERE organization_id = '{org}';
         UPDATE organizations SET rules = '{{\"second_step\": false}}' WHERE id = '{org}';

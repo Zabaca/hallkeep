@@ -1,7 +1,7 @@
 //! What an admin has to know of an outside login before anything of it is saved. The API, the page of a try and
 //! later the console say it alike.
 
-use hallkeep_core::{OnlyIf, OutsideKind};
+use hallkeep_core::{LetsIn, OnlyIf, OutsideKind};
 
 /// Nothing in Hallkeep can stop this, so it is said and not hidden.
 pub const WHOEVER_RUNS_IT: &str =
@@ -33,6 +33,20 @@ pub fn who_could_come(kind: &OutsideKind, only: Option<&OnlyIf>) -> String {
             only.claim, only.is
         ),
     }
+}
+
+/// Whom a login brings in who is new here, and with what. The setting is named as the log keeps it, and what it is
+/// narrowed by comes in its quotes.
+pub fn who_joins(lets_in: &str, only: Option<&str>) -> String {
+    if lets_in != LetsIn::Everybody.as_str() {
+        return "While it is on, somebody new joins by it only with an invitation, and gets what that says.".to_owned();
+    }
+    let of_which = only.map_or_else(String::new, |only| {
+        format!(" of which that server says {only}")
+    });
+    format!(
+        "While it is on, anybody with an account there{of_which} joins by it without an invitation, as a plain member: with no role, no group and no app."
+    )
 }
 
 /// Where the other server learns of us, and where to find what we need of it.
@@ -69,6 +83,12 @@ mod tests {
         }
         let narrowed = who_could_come(&OutsideKind::Google, Some(&only));
         assert!(narrowed.contains("northwind.example") && !narrowed.contains("Everybody"));
+        let narrowed = who_joins("everybody", Some("\"hd: northwind.example\""));
+        assert!(
+            narrowed.contains("there of which that server says \"hd: northwind.example\" joins")
+        );
+        assert!(who_joins("everybody", None).contains("anybody with an account there joins"));
+        assert!(who_joins("here_or_invited", None).contains("only with an invitation"));
         // GitHub signs nothing that could be asked for, whatever stands in the settings.
         assert!(who_could_come(&OutsideKind::GitHub, Some(&only)).starts_with("Everybody"));
     }

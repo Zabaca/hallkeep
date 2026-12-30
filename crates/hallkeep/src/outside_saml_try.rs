@@ -413,6 +413,7 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
         page.contains("Northwind works") && !page.contains("never signed"),
         "{page}"
     );
+    assert!(page.contains("can only try a login by SAML"), "{page}");
 
     // Whoever is known by an address is somebody else one day.
     for name in [

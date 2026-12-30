@@ -126,6 +126,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 pub enum RiskShown {
     /// Someone becomes an owner.
     MakesOwner,
+    /// People come in by an outside login, and whoever runs its server as any of them.
+    BelievesOthers,
     /// Someone becomes an admin.
     MakesAdmin,
     /// An owner or an admin is one no more.
@@ -155,7 +157,7 @@ pub enum RiskShown {
     TakesFromOthers,
     /// An app that more than ten people have gets another secret, another key for its proxy or only new
     /// addresses, or its front check ends. Nobody can sign in to it until it has been told. Or another key
-    /// signs for every app that uses SAML.
+    /// signs for every app that uses SAML, or an outside login by which people come in gets another secret.
     StopsSignIn,
     /// An app gets an address on a host that it did not have, to which people are sent signed in.
     SendsElsewhere,
@@ -181,6 +183,7 @@ impl From<Risk> for RiskShown {
     fn from(risk: Risk) -> Self {
         match risk {
             Risk::MakesOwner => Self::MakesOwner,
+            Risk::BelievesOthers => Self::BelievesOthers,
             Risk::MakesAdmin => Self::MakesAdmin,
             Risk::TakesHighRole => Self::TakesHighRole,
             Risk::HandsLink => Self::HandsLink,
@@ -1064,6 +1067,11 @@ impl From<ApprovalFailure> for Problem {
                 Code::SignInAgain,
                 "This is a change that takes a sign-in from the last 15 minutes. Nothing was changed.",
                 "Sign in again, then make the change once more.",
+            ),
+            ApprovalFailure::SignInByOwnMeans => Self::new(
+                Code::SignInAgain,
+                "This is a change that takes a sign-in from the last 15 minutes by something of your own, such as a passkey. An outside login does not count for it. If you have nothing of your own, somebody else whose role is enough can do this, and the page to sign in says how you get a passkey. Nothing was changed.",
+                "Sign in by something of your own, then make the change once more.",
             ),
             ApprovalFailure::AboutThemselves => Self::new(
                 Code::NotPermitted,

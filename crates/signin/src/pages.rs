@@ -310,6 +310,8 @@ pub struct SignInPage {
     pub signed_out: bool,
     /// Who is signed in, when that was not enough. Somebody else may sit there by now.
     pub name: Option<String>,
+    /// They came by an outside login alone, and what they are about to do takes something of their own.
+    pub takes_own: bool,
     /// What is asked for in place of the password that they have, and where they show it or set it up.
     pub instead: Option<(Next, String)>,
     /// Whether they have one, or may have one when it is not known who they are.
@@ -355,6 +357,7 @@ pub fn preview(of: &Preview) -> Result<String, askama::Error> {
         asked: Asked::default(),
         signed_out: false,
         name: None,
+        takes_own: false,
         instead: None,
         has_passkey: true,
         has_password: false,
@@ -561,6 +564,22 @@ impl WaysInPage {
         } else {
             format!("Taken by {}, but not by {not_by}.", listed(&by))
         })
+    }
+
+    /// Whether nothing else would let them in where this account does once its login is off, and a passkey could.
+    fn is_the_only_way(&self, account: &ConnectedAccount) -> bool {
+        let mut there = self.means.belongs_to.iter();
+        let there = there.find(|row| row.organization == account.organization);
+        let by_another = |one: &ConnectedAccount| {
+            one.lets_in
+                && one.organization == account.organization
+                && one.login.id != account.login.id
+        };
+        account.lets_in
+            && !self.accounts.iter().any(by_another)
+            && there.is_some_and(|row| {
+                row.rules.methods.contains(&Method::Passkey) && !self.means.has.can_meet(&row.rules)
+            })
     }
 
     /// What organizations ask for that did not before, once this is all they have.

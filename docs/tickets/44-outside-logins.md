@@ -434,6 +434,31 @@ Built 2026-12-29, on 2b-1. Nothing of it turns a login on: that is 2b-3 (0083).
 - The table of letters that read the same is short, and grows by hand.
 - Titles from before are not looked at again. 2b-3 does that when one is turned on.
 
+## Result of part 2b-3, turning on
+
+Built 2026-12-29, on 2b-2, with 0083. From here on an organization can use an outside login, by the API.
+
+- `POST /outside-logins/{outside_login}/turn-on` is **an owner's word alone**, with a sign-in by something of their own from the last 15 minutes. An admin's, the operator's and an agent's is not enough. An agent's request waits, also where agents need no yes, and only an owner can say yes to it.
+- **Only as it was read.** `If-Match` has to be there. Whoever is second of two who change it and turn it on at one moment is refused.
+- **Only one that was tried since it was last changed.** The database holds that too (0083), in place of the trigger that let the program turn none on. Its title is looked at again, so one from before that is called Google or GitHub and is not has to get another first. A login by SAML can be tried and not turned on yet (ticket 45).
+- The rules take an outside login from then on, with what they took before.
+- **Not beside a second step.** Where the rules ask for one, no login is turned on, and while one is on the rules ask for none and go on taking it. Each refusal says what to do. Part 5 brings the two together.
+- **The page of the yes says** where the login leads, that whoever runs that server can come in as anybody who is connected, owners too, who set it up as it is and who tried it, and when. Of owners who were connected before it says how many, how many have nothing else, and how many are left out of that because they joined lately or have not said that their address is theirs. The log has none of these counts.
+- **And who joins.** The page of the yes and the API's answer say whom `lets_in` brings in: somebody new only with an invitation, or anybody whose account there is taken, narrowed as it is set. Whoever joins so is a plain member with no role, group or app: there is no setting that gives them more. The page after a try says whether the login is on, and what is next.
+- **Another secret for one that is on** is an owner's word too, and signs nobody out. An agent's waits with the new secret sealed, and nobody is shown it.
+- **"Sign in again" leads somewhere for everybody.** Whoever came by an outside login alone is told, wherever a sign-in from just now is asked for, that it does not count for this, and is led to a page that says how to get a passkey: by a link to their address, or from whoever runs Hallkeep where no mail is sent.
+- Whoever has nothing else that gets them in reads that on their own page of ways in, with the way to add a passkey.
+
+**Other than on paper**
+
+- Since 40-1 an owner who came by an outside login could have the rules take nothing else, and the paper refuses that until part 5. It is refused now, to everybody. No outside login counts for an owner any more when the rules change, however they came.
+
+**Not there yet**
+
+- The console has no button to turn one on or off: part 4. Its page of sign-in rules says that an owner does it by the API.
+- `/ways-in` itself asks for something of one's own, so somebody who has only an outside login does not get to it, and reads the way to a passkey on the page to sign in.
+- An account that went on to a colleague of somebody who was ended cannot be freed by an admin: part 4.
+
 ## From the reading of 40-1 (hk-r16-1, 2026-12-28)
 
 - **Turning a login off or removing it shows what was let in through it:** the agents and the keys that people made in sessions which came by it alone, with whose they are, and ends those that are chosen, in the same step. A proof that ends takes along the session, and an agent rests on the membership: with the login gone, an admin who had come by it was asked to sign in, and the agent that they had let in went on as admin for up to 30 days. Whoever turns off a login because somebody else has its server has to see that. For it, an agent and a key keep which logins stood behind the session that made them.
