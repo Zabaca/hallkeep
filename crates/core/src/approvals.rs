@@ -11,9 +11,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, InUse, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named,
-    OrganizationId, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words,
+    Acting, AgentId, AppId, ApprovalId, Believed, ByName, Change, EntryActor, Event, Gravest,
+    GroupId, HadBy, Holder, InUse, Key, KeyId, Listed, Maker, Management, MembershipId, Mention,
+    Named, OrganizationId, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words,
     origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
@@ -746,6 +746,16 @@ impl Event {
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
             Self::InvitationMade { groups, .. } => names.extend(groups.iter().map(group)),
+            Self::OutsideLoginTurnedOn {
+                before: Some(before),
+                ..
+            } => names.extend(
+                before
+                    .believes
+                    .iter()
+                    .flat_map(Believed::people)
+                    .map(person),
+            ),
             Self::KeyMade {
                 apps: Some(apps), ..
             } => names.extend(apps.iter().map(app)),

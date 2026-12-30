@@ -1,13 +1,15 @@
 //! An organization's outside logins as rows, and the tries of them (ticket 44, part 1). What a login proves of
 //! people is in [`crate::sessions`], and who comes in by one in [`crate::outside_people`]. Nothing here leads there.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
-    Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, InUse, KeyId, LetsIn,
+    Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, InUse, KeyId, LastTry, LetsIn,
     MOST_OUTSIDE_LOGINS, Made, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
     OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginNoted,
-    OutsideLoginSettings, OutsideLoginToTry, OutsideLogins, Permission, Role, SealedOutsideSecret,
-    TheirCertificate, TheirSaml, TheirSamlChange, WAITING_OF_A_PERSON, WhoCameBy,
-    takes_a_known_key,
+    OutsideLoginSettings, OutsideLoginToTry, OutsideLogins, Permission, Role, SamlHistory,
+    SealedOutsideSecret, TheirCertificate, TheirSaml, TheirSamlChange, TurnOnOutside,
+    WAITING_OF_A_PERSON, WhoCameBy, WhoSet, takes_a_known_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -17,6 +19,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::called::{Called, name_in};
 use crate::error::{Error, Result};
+use crate::leave_dates::set_by;
 use crate::organization::expected;
 use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
@@ -159,9 +162,9 @@ impl OutsideLogins for Store {
         &self,
         by: &Acting,
         login: OutsideLoginId,
-        version: i64,
+        read: &TurnOnOutside,
     ) -> Result<OutsideLoginSettings> {
-        self.turn_on(by, login, version).await
+        self.turn_on(by, login, read).await
     }
 
     async fn turn_off_outside_login(
@@ -314,6 +317,19 @@ fn member(row: &PgRow, id: &str, name: &str) -> Result<Option<Named<MembershipId
     }))
 }
 
+/// Whoever set something, by the columns that say so of a certificate and of the address.
+fn who_set(row: &PgRow) -> Result<WhoSet> {
+    let name: Option<Called> = row.try_get("set_by_name")?;
+    Ok(WhoSet {
+        by: set_by(
+            row.try_get("set_by_membership")?,
+            row.try_get("set_by_agent")?,
+            name.map(|Called(name)| name),
+        ),
+        on_word_of: member(row, "on_word_of", "on_word_of_name")?,
+    })
+}
+
 /// Another login that leads to the same server is nothing that a program can know beforehand.
 fn same_server(why: sqlx::Error) -> Error {
     let is_there = why.as_database_error().and_then(|why| why.constraint())
@@ -344,6 +360,7 @@ pub(crate) fn kind(row: &PgRow) -> Result<OutsideKind> {
             certificates: Vec::new(),
             address_in: row.try_get("address_in")?,
             name_in: row.try_get("name_in")?,
+            history: Box::default(),
         }),
         _ => return Err(unknown()),
     })
@@ -480,11 +497,18 @@ impl Tx<InOrganization> {
         if by_saml.is_empty() {
             return Ok(());
         }
+        self.add_history(logins, &by_saml).await?;
         let rows = sqlx::query(
             "SELECT c.login_id, c.certificate, c.fingerprint::bytea, c.key_hash::bytea, c.ends_at, c.added_at,
-                c.last_signed_at, c.last_tried_by, t.name::text AS tried_name
+                c.last_signed_at, c.last_tried_by, t.name::text AS tried_name,
+                c.added_by_membership AS set_by_membership, c.added_by_agent AS set_by_agent,
+                coalesce(m.name::text, a.name::text) AS set_by_name,
+                c.added_on_word_of AS on_word_of, w.name::text AS on_word_of_name
             FROM outside_certificates c
             LEFT JOIN memberships t ON t.organization_id = c.organization_id AND t.id = c.last_tried_by
+            LEFT JOIN memberships m ON m.organization_id = c.organization_id AND m.id = c.added_by_membership
+            LEFT JOIN agents a ON a.organization_id = c.organization_id AND a.id = c.added_by_agent
+            LEFT JOIN memberships w ON w.organization_id = c.organization_id AND w.id = c.added_on_word_of
             WHERE c.organization_id = $1 AND c.login_id = ANY ($2)
             ORDER BY c.added_at, c.fingerprint",
         )
@@ -504,9 +528,61 @@ impl Tx<InOrganization> {
                 key: row.try_get("key_hash")?,
                 ends_at: row.try_get("ends_at")?,
                 added_at: row.try_get("added_at")?,
+                added_by: Some(who_set(&row)?),
                 last_signed_at: row.try_get("last_signed_at")?,
                 last_tried_by: member(&row, "last_tried_by", "tried_name")?,
             });
+        }
+        let named = logins.iter().filter_map(|login| login.kind.saml());
+        let named: BTreeSet<_> = named.flat_map(TheirSaml::names).collect();
+        let known = self.people_known(&Vec::from_iter(named)).await?;
+        for login in logins {
+            if let OutsideKind::Saml(server) = &mut login.kind {
+                let names: BTreeSet<_> = server.names().collect();
+                let of_it = known.iter().filter(|one| names.contains(&one.id));
+                server.history.people = of_it.cloned().collect();
+            }
+        }
+        Ok(())
+    }
+
+    /// Who set the address of each, who tried it last, and when it was turned on.
+    async fn add_history(
+        &mut self,
+        logins: &mut [OutsideLoginSettings],
+        by_saml: &[Uuid],
+    ) -> Result<()> {
+        let rows = sqlx::query(
+            "SELECT l.id, l.turned_on_at, l.sign_in_set_at, l.tried_with::bytea, l.tried_by,
+                t.name::text AS tried_name, l.sign_in_set_by_membership AS set_by_membership,
+                l.sign_in_set_by_agent AS set_by_agent, coalesce(m.name::text, a.name::text) AS set_by_name,
+                l.sign_in_set_on_word_of AS on_word_of, w.name::text AS on_word_of_name
+            FROM outside_logins l
+            LEFT JOIN memberships t ON t.organization_id = l.organization_id AND t.id = l.tried_by
+            LEFT JOIN memberships m ON m.organization_id = l.organization_id AND m.id = l.sign_in_set_by_membership
+            LEFT JOIN agents a ON a.organization_id = l.organization_id AND a.id = l.sign_in_set_by_agent
+            LEFT JOIN memberships w ON w.organization_id = l.organization_id AND w.id = l.sign_in_set_on_word_of
+            WHERE l.organization_id = $1 AND l.id = ANY ($2)",
+        )
+        .bind(self.organization())
+        .bind(by_saml)
+        .fetch_all(self.connection())
+        .await?;
+        for row in rows {
+            let of: Uuid = row.try_get("id")?;
+            let login = logins.iter_mut().find(|login| login.id.as_uuid() == of);
+            let Some(OutsideKind::Saml(server)) = login.map(|login| &mut login.kind) else {
+                continue;
+            };
+            let is_set = row.try_get::<Option<OffsetDateTime>, _>("sign_in_set_at")?;
+            let with: Option<[u8; 32]> = row.try_get("tried_with")?;
+            let by = member(&row, "tried_by", "tried_name")?;
+            *server.history = SamlHistory {
+                sign_in_set_by: is_set.map(|_| who_set(&row)).transpose()?,
+                last_try: with.map(|with| LastTry { by, with }),
+                turned_on_at: row.try_get("turned_on_at")?,
+                people: Vec::new(),
+            };
         }
         Ok(())
     }
@@ -685,7 +761,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.prepare(ready).await;
     let is = format!("SELECT version::text FROM outside_logins WHERE id = '{there}'");
     let is = walk.fixture.database.value(is).await.parse().unwrap();
-    let done = store.turn_on_outside_login(by, there, is).await;
+    let done = store
+        .turn_on_outside_login(by, there, &TurnOnOutside::at(is))
+        .await;
     walk.did("turn_on", done).await;
     let off = "UPDATE outside_logins SET disabled_at = now()";
     walk.prepare(off.to_owned()).await;
@@ -794,6 +872,7 @@ mod tests {
             added_at: None,
             last_signed_at: None,
             last_tried_by: None,
+            added_by: None,
         }
     }
 

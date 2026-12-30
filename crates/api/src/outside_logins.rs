@@ -1,15 +1,15 @@
-//! An organization's outside logins, as an admin sets them up and turns them off (tickets 44 and 45). None can be turned
-//! on yet, and trying one is a page of its own: that takes a person with a browser.
+//! An organization's outside logins, as an admin sets them up and turns them on and off (tickets 44 and 45). Trying one is a
+//! page of its own: that takes a person with a browser.
 
 use axum::http::Method;
 use hallkeep_config::values::uuid;
 use hallkeep_core::{
-    AgentId, GOOGLE_COMPANY, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN, MOST_THEIR_CERTIFICATES,
-    Made, NewOutsideLogin, OnlyIf, OutsideKind, OutsideLetIn, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, SamlSetup,
-    SealedOutsideSecret, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, host_in,
-    outside_returns_to, outside_saml_answers_at, outside_saml_id, outside_tried_at,
-    shown_fingerprint,
+    Acting, Actor, AgentId, Before, GOOGLE_COMPANY, InTry, LetsIn, MOST_OUTSIDE_LOGINS, MOST_SHOWN,
+    MOST_THEIR_CERTIFICATES, Made, MembershipId, NewOutsideLogin, OnlyIf, OutsideKind,
+    OutsideLetIn, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
+    Permission, SamlHistory, SamlSetup, SealedOutsideSecret, TakenBecause, TheirCertificate,
+    TheirSaml, TheirSamlChange, TurnOnOutside, WhoSet, host_in, outside_returns_to,
+    outside_saml_answers_at, outside_saml_id, outside_tried_at, shown_fingerprint,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -23,7 +23,7 @@ use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::AgentShown;
+use crate::approvals::{AgentShown, words};
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
@@ -31,7 +31,7 @@ use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, no_version};
 use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
-use crate::shown::Note;
+use crate::shown::{ActorShown, Note, Who};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -120,7 +120,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             turn_on,
         )
-        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it.")
+        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. With SAML that is each certificate and the address where people sign in, with who set it and when. The last try has to be their own, or an owner's when an agent asks. A certificate that did not sign it, and has not the key of the one that did, is taken out before or named in `kept_certificates`.")
+        .takes::<TurnOnSent>()
         .at_a_version_only()
         .tells_version(),
         Route::inside(
@@ -292,6 +293,15 @@ struct BySamlShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
     sign_in_set_at: Option<OffsetDateTime>,
+    /// Who set it. Null until it is set.
+    #[schema(required = true)]
+    sign_in_set_by: Option<ActorShown>,
+    /// Of an agent: who said yes to it, or otherwise whose key it had.
+    #[schema(required = true)]
+    sign_in_set_on_word_of: Option<Who>,
+    /// True when it was set since the login was last turned on, or that never was.
+    #[schema(example = false)]
+    sign_in_is_new: bool,
     /// The attribute that holds the email address of whoever comes, by the name that the other server gives it.
     #[schema(required = true, example = "mail")]
     address_attribute: Option<String>,
@@ -301,6 +311,49 @@ struct BySamlShown {
     /// What answers are taken by, the oldest first. Whoever has the key to one of them can come in as anybody who uses
     /// this login.
     certificates: Vec<TheirCertificateShown>,
+    /// The last try of the login as it is now. Whoever turns it on has to have made it. Null when nobody tried it since
+    /// it was changed.
+    #[schema(required = true)]
+    last_try: Option<LastTryShown>,
+    /// Since when it is on, or was the last time.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true, example = json!(null))]
+    turned_on_at: Option<OffsetDateTime>,
+    /// Who set the address or a certificate, or whose word it was. Look at them before you turn it on: whoever has the
+    /// key to a certificate can come in as anybody who is connected, an owner too.
+    people: Vec<SetterShown>,
+}
+
+/// Somebody went to the other server and came back.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginLastTry)]
+struct LastTryShown {
+    #[schema(required = true)]
+    by: Option<Who>,
+    /// The fingerprint of the certificate that signed.
+    #[schema(example = "AB:CD:EF")]
+    certificate: String,
+}
+
+/// Who has set something of a login by SAML.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginSetter)]
+struct SetterShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "Robin Vega")]
+    name: String,
+    #[schema(example = "robin@example.com")]
+    address: String,
+    /// What they were called in the last 30 days, the last first.
+    #[schema(example = json!([]))]
+    names_before: Vec<String>,
+    /// The addresses that they had in the last 30 days.
+    #[schema(example = json!([]))]
+    addresses_before: Vec<String>,
+    /// Whether it is whoever asks.
+    #[schema(example = false)]
+    is_you: bool,
 }
 
 /// A certificate that the other server signs with.
@@ -316,10 +369,49 @@ struct TheirCertificateShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
     added_at: Option<OffsetDateTime>,
-    /// When an answer was last taken by it. Null when none ever was.
+    #[schema(required = true)]
+    added_by: Option<ActorShown>,
+    /// Of an agent: who said yes to it, or otherwise whose key it had.
+    #[schema(required = true)]
+    added_on_word_of: Option<Who>,
+    /// True when it was added since the login was last turned on, or that never was.
+    #[schema(example = false)]
+    is_new: bool,
+    /// What the last try shows of it. Null when nobody tried the login since it was changed.
+    #[schema(required = true)]
+    in_last_try: Option<InTryShown>,
+    /// It says that it may sign other certificates (`CA:TRUE`). Many servers say so of their own. When it is an
+    /// authority's, take it out: whoever has the authority's key comes in by it too.
+    #[schema(example = false)]
+    is_authority: bool,
+    /// When an answer was last taken by it, in anybody's try too. That shows nothing for a certificate. Null when none ever was.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = json!(null))]
     last_signed_at: Option<OffsetDateTime>,
+}
+
+/// What a try shows of a certificate.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[schema(as = OutsideLoginCertificateTried, example = "signed")]
+#[serde(rename_all = "snake_case")]
+enum InTryShown {
+    /// It signed.
+    Signed,
+    /// Another one with the same key signed.
+    SameKey,
+    /// Nothing, so nothing shows that it is that server's.
+    Nothing,
+}
+
+/// How to turn it on.
+#[derive(ToSchema)]
+#[schema(as = OutsideLoginTurnOn, example = json!({}))]
+#[allow(dead_code, reason = "it describes what `turn_on` reads")]
+struct TurnOnSent {
+    /// Of a login by `saml`: the fingerprints of those certificates that stay though they did not sign the last try, and
+    /// have not the key of the one that did. Take the others out before.
+    #[schema(max_items = 10, nullable = false)]
+    kept_certificates: Option<Vec<String>>,
 }
 
 /// What the metadata of another login server says that a login by SAML needs.
@@ -563,7 +655,8 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         OutsideKind::GitHub => (KindShown::GitHub, None),
         OutsideKind::OpenId { .. } => (KindShown::OpenId, None),
         OutsideKind::Saml(server) => {
-            let shown = BySamlShown::of(server, outside_saml_id(origin, login.id));
+            let ours = outside_saml_id(origin, login.id);
+            let shown = BySamlShown::of(server, ours, call.saml.as_ref(), reader(&call.by));
             (KindShown::Saml, Some(shown))
         }
     };
@@ -599,22 +692,73 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
 }
 
 impl BySamlShown {
-    fn of(server: TheirSaml, our_id: String) -> Self {
-        let each = server.certificates.into_iter();
-        let certificates = each.map(|one| TheirCertificateShown {
-            fingerprint: shown_fingerprint(&one.fingerprint),
-            ends_at: one.ends_at,
-            added_at: one.added_at,
-            last_signed_at: one.last_signed_at,
+    fn of(
+        server: TheirSaml,
+        our_id: String,
+        setup: &dyn SamlSetup,
+        reader: Option<MembershipId>,
+    ) -> Self {
+        let whose = |set: Option<WhoSet>| {
+            let (by, word) = set.map(|set| (set.by, set.on_word_of)).unzip();
+            let word = word.flatten();
+            let word = word.map(|one| Who::of(one, MembershipId::as_uuid));
+            (by.map(ActorShown::from), word)
+        };
+        let is_new = |at: Option<OffsetDateTime>| at.is_some_and(|at| server.is_new(at));
+        let each = server.certificates.iter();
+        let certificates = each.map(|one| {
+            let (added_by, added_on_word_of) = whose(one.added_by.clone());
+            TheirCertificateShown {
+                fingerprint: shown_fingerprint(&one.fingerprint),
+                ends_at: one.ends_at,
+                added_at: one.added_at,
+                added_by,
+                added_on_word_of,
+                is_new: is_new(one.added_at),
+                in_last_try: server.in_last_try(one).map(|is| match is {
+                    InTry::Signed => InTryShown::Signed,
+                    InTry::SameKey => InTryShown::SameKey,
+                    InTry::Nothing => InTryShown::Nothing,
+                }),
+                is_authority: setup.is_authority(&one.der),
+                last_signed_at: one.last_signed_at,
+            }
+        });
+        let certificates = certificates.collect();
+        let sign_in_is_new = is_new(server.sign_in_set_at);
+        let SamlHistory {
+            sign_in_set_by,
+            last_try,
+            turned_on_at,
+            people,
+        } = *server.history;
+        let (sign_in_set_by, sign_in_set_on_word_of) = whose(sign_in_set_by);
+        let were = |all: Vec<Before>| all.into_iter().map(|one| one.was).collect();
+        let people = people.into_iter().map(|one| SetterShown {
+            id: one.id,
+            name: one.name,
+            address: one.at.into_iter().next().unwrap_or_default(),
+            names_before: were(one.before),
+            addresses_before: were(one.was_at),
+            is_you: reader.is_some_and(|you| you.as_uuid() == one.id),
         });
         Self {
             our_id,
             sign_in_host: server.sign_in.as_deref().map(|at| host_in(at).to_owned()),
             sign_in_address: server.sign_in,
             sign_in_set_at: server.sign_in_set_at,
+            sign_in_set_by,
+            sign_in_set_on_word_of,
+            sign_in_is_new,
             address_attribute: server.address_in,
             name_attribute: server.name_in,
-            certificates: certificates.collect(),
+            certificates,
+            last_try: last_try.map(|last| LastTryShown {
+                by: last.by.map(|one| Who::of(one, MembershipId::as_uuid)),
+                certificate: shown_fingerprint(&last.with),
+            }),
+            turned_on_at,
+            people: people.collect(),
         }
     }
 }
@@ -1190,12 +1334,67 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&was))
 }
 
-async fn turn_on<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
-    let read = call.version.ok_or_else(no_version)?;
-    let on = call
-        .storage
-        .turn_on_outside_login(&call.by, wanted(&call)?, read);
-    let login = on.await.map_err(failed)?;
+/// The person who asks, by their place in the organization.
+fn reader(by: &Acting) -> Option<MembershipId> {
+    match by.actor() {
+        Actor::Person(member) => Some(member),
+        _ => None,
+    }
+}
+
+fn authorities(server: &TheirSaml, setup: &dyn SamlSetup) -> Vec<[u8; 32]> {
+    let all = server.certificates.iter();
+    let all = all.filter(|one| setup.is_authority(&one.der));
+    all.map(|one| one.fingerprint).collect()
+}
+
+/// A refusal with what the login believes as it is now, since whoever turns it on answers for that.
+async fn with_what_it_believes<S: Storage>(call: &Call<S>, mut why: Problem) -> Problem {
+    if [Code::VersionOld, Code::OutsideLoginCertificateDoubted].contains(&why.code)
+        && let Ok(login) = there(call).await
+        && let Some(server) = login.kind.saml()
+        && let Some(believed) = server.believes(&authorities(server, call.saml.as_ref()))
+    {
+        let says = words::who_is_believed(&believed, reader(&call.by));
+        why.detail = format!("{} {}", why.detail, says.join(" "));
+    }
+    why
+}
+
+async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let version = call.version.ok_or_else(no_version)?;
+    let mut body = std::mem::take(&mut call.body);
+    let is = there(&call).await?;
+    let server = is.kind.saml();
+    let has = server.map_or(&[][..], |server| &server.certificates);
+    let kept = body.may("kept_certificates", |value| {
+        let fewer = "Name only those that the login has.";
+        each(value, MOST_THEIR_CERTIFICATES, fewer, |one| {
+            let named = text(one)?.trim();
+            let mut all = has.iter();
+            let one = all.find(|one| shown_fingerprint(&one.fingerprint) == named);
+            one.map_or_else(
+                || {
+                    wrong(
+                        "The login has no certificate with this fingerprint.",
+                        "Read the login again, and give the \"fingerprint\" of each as it is there.",
+                    )
+                },
+                |one| Ok(one.fingerprint),
+            )
+        })
+    });
+    let kept = body.done(Some(kept))?.unwrap_or_default();
+    let read = TurnOnOutside {
+        version,
+        kept,
+        authorities: server.map_or_else(Vec::new, |server| authorities(server, call.saml.as_ref())),
+    };
+    let on = call.storage.turn_on_outside_login(&call.by, is.id, &read);
+    let login = match on.await {
+        Ok(login) => login,
+        Err(why) => return Err(with_what_it_believes(&call, failed(why)).await),
+    };
     let version = login.version;
     Ok(Answer::of(&shown(&call, login)).at_version(version))
 }
@@ -1286,8 +1485,23 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::NotTried => Self::new(
                 Code::OutsideLoginNotTried,
-                "Nobody has gone there and come back with it as it is now, so nobody knows that it works, or it speaks SAML, which this version of Hallkeep can only try. It stays off.",
-                "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on. One that speaks SAML stays off.",
+                "Nobody has gone there and come back with it as it is now, so nobody knows that it works. It stays off.",
+                "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on.",
+            ),
+            OutsideLoginFailure::OnlyToTry => Self::new(
+                Code::OutsideLoginNotTried,
+                "It speaks SAML, which this version of Hallkeep can only try. It stays off.",
+                "Nothing is to be done about that.",
+            ),
+            OutsideLoginFailure::TriedByAnother => Self::new(
+                Code::OutsideLoginTriedByAnother,
+                "Somebody else made the last try. Whoever could put a certificate of their own there can also try it with that one, so only a try of your own shows which is that server's. When an agent asks, it has to be a try of an owner. It stays off.",
+                "Open its \"try_address\" in your browser, and go there and back with an account of your own. Then turn it on, before anybody else tries it.",
+            ),
+            OutsideLoginFailure::NotKept => Self::new(
+                Code::OutsideLoginCertificateDoubted,
+                "It has a certificate that did not sign the last try, and nobody said that it is to stay. It stays off.",
+                "Take out each that you do not know, with \"PATCH /api/v1/organizations/{organization}/outside-logins/{outside_login}\", and try it again. Name those that are to stay in \"kept_certificates\".",
             ),
             OutsideLoginFailure::SecondStep => Self::new(
                 Code::OutsideLoginSecondStep,
@@ -1532,6 +1746,7 @@ mod tests {
             added_at: None,
             last_signed_at: Some(NOW),
             last_tried_by: None,
+            added_by: None,
         }
     }
 

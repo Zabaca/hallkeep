@@ -120,6 +120,10 @@ impl<R: ReadsMetadata> SamlSetup for Setup<R> {
         read.map_err(|why| why.to_string())
     }
 
+    fn is_authority(&self, der: &[u8]) -> bool {
+        Certificate::from_der(der).is_ok_and(|one| one.is_authority())
+    }
+
     fn certificate_text(&self, der: &[u8]) -> Result<SamlCertificateText, String> {
         let read = Certificate::from_der(der).and_then(|one| text(&one));
         read.map_err(|why| why.to_string())
@@ -196,6 +200,7 @@ fn theirs(certificate: &Certificate) -> Result<TheirCertificate, Refusal> {
         added_at: None,
         last_signed_at: None,
         last_tried_by: None,
+        added_by: None,
     })
 }
 

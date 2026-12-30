@@ -262,6 +262,8 @@ codes! {
     OutsideLoginIsOn "outside_login_is_on" CONFLICT "People sign in by this outside login",
     OutsideLoginByOwner "outside_login_by_owner" FORBIDDEN "Only an owner turns an outside login on",
     OutsideLoginNotTried "outside_login_not_tried" CONFLICT "Nobody has tried this outside login as it is now",
+    OutsideLoginTriedByAnother "outside_login_tried_by_another" CONFLICT "Whoever turns this outside login on has to have tried it last",
+    OutsideLoginCertificateDoubted "outside_login_certificate_doubted" CONFLICT "A certificate of this outside login did not sign the last try",
     OutsideLoginSecondStep "outside_login_second_step" CONFLICT "An outside login and a second step do not go together yet",
     OutsideLoginWasUsed "outside_login_was_used" CONFLICT "People have signed in by this outside login",
     NoOwnerLeft "no_owner_left" CONFLICT "No owner could sign in any more",

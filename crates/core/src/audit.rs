@@ -2534,6 +2534,8 @@ mod tests {
                         tried_by: Some(Maker::Operator),
                         tried_at: OffsetDateTime::UNIX_EPOCH,
                         owners: None,
+                        believes: None,
+                        reader: None,
                     })),
                 },
                 json!({

@@ -254,6 +254,26 @@ Built 2026-12-29, migration 0079. 45g grew past 1,500 lines, so it is two parts.
 - How long an answer takes beside a flood was not measured again after the last of these.
 - No real server changed its certificate against this.
 
+## Result of 45g-2, what whoever turns it on is shown
+
+Built 2026-12-29, without a migration. The database still keeps such a login off, and says so once all else is right.
+
+| What 45h and 45i have to know | |
+|---|---|
+| The list | `saml` of a login has who set the address and each certificate, on whose word an agent did, when, whether that was since it was last on (`is_new`), and what the last try shows of each certificate (`in_last_try`: `signed`, `same_key`, `nothing`). `people` has the address of whoever is named, what they were called in the last 30 days, and which one is you |
+| Turning it on | Takes the version that was read, an owner who made the last try themselves, and in `kept_certificates` each certificate that the try shows nothing of. Nothing is filled in for them: the form of 45i ticks none beforehand |
+| Refused | `outside_login_tried_by_another`, `outside_login_certificate_doubted`, or `version_old`. The last two say the list as it is now |
+| An agent | Names the same, and waits for an owner. The last try has to be by somebody who is an owner now. The page of the yes has the list, what the try shows nothing of first, and the yes is for that list: another try, name or certificate, and it is asked for anew |
+| 45h | Drops the trigger, and with it `OutsideLoginFailure::OnlyToTry`, `stays_off` in the store and the note `only_to_try`. The guide gets its last step: try it last yourself, read the list, turn it on |
+
+**Decided here**
+
+- **When a certificate last signed shows nothing for it,** since whoever put a false one there can sign with it in a try of their own. Only the last try counts, and whose it was.
+- **One with the key of the certificate that signed needs no word,** since whoever has that key is that server.
+- **`CA:TRUE` is said and refuses nothing.** Many servers say it of their own certificate.
+
+**Not done, or not checked:** nobody has read the list on a page yet but on that of a yes. What the log has of a switch is the certificates by their fingerprints, and not which of them were kept with a word.
+
 ## Result of 45f-2, the nights alone
 
 Built 2026-12-29: what section 7 asks for, but for the eight hours themselves. Nobody has run them yet.

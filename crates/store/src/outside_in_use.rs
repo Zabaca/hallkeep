@@ -16,15 +16,15 @@ use crate::error::{Error, Result};
 use crate::manage::tests::{agent, inside, key_by};
 use crate::testing::{Fixture, Member, Side};
 
-fn now() -> OffsetDateTime {
+pub(crate) fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
 }
 
-fn failed<T>(why: OutsideLoginFailure) -> Result<T> {
+pub(crate) fn failed<T>(why: OutsideLoginFailure) -> Result<T> {
     Err(why.into())
 }
 
-fn certificate(of: u8, key: u8) -> TheirCertificate {
+pub(crate) fn certificate(of: u8, key: u8) -> TheirCertificate {
     TheirCertificate {
         der: vec![of],
         fingerprint: digest(&SHA256, &[of]).as_ref().try_into().unwrap(),
@@ -33,25 +33,26 @@ fn certificate(of: u8, key: u8) -> TheirCertificate {
         added_at: None,
         last_signed_at: None,
         last_tried_by: None,
+        added_by: None,
     }
 }
 
 /// How the login stands before something is changed of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Is {
+pub(crate) enum Is {
     On,
     /// It is off, and somebody is connected.
     Connected,
     Off,
 }
 
-struct Tried {
-    fixture: Fixture,
-    login: OutsideLoginId,
+pub(crate) struct Tried {
+    pub fixture: Fixture,
+    pub login: OutsideLoginId,
 }
 
 impl Tried {
-    async fn create() -> Self {
+    pub async fn create() -> Self {
         let fixture = Fixture::create().await;
         let of = fixture.a.organization;
         let login = "SELECT id FROM outside_logins WHERE by_saml AND organization_id";
@@ -64,7 +65,7 @@ impl Tried {
     }
 
     /// Two certificates of the server's own, of which the first one signed, and how it stands. Tried a moment ago.
-    async fn set(&self, is: Is) {
+    pub async fn set(&self, is: Is) {
         let (of, id) = (self.fixture.a.organization, self.login);
         let mut sql = format!("DELETE FROM outside_certificates WHERE login_id = '{id}';");
         for one in 1..3 {
@@ -103,7 +104,7 @@ impl Tried {
         self.fixture.database.run(sql).await;
     }
 
-    async fn is(&self) -> OutsideLoginSettings {
+    pub async fn is(&self) -> OutsideLoginSettings {
         let (store, a) = (&self.fixture.store, &self.fixture.a);
         let by = inside(store, a, &a.admin).await;
         let all = store.outside_logins(&by).await.unwrap();
@@ -140,7 +141,7 @@ impl Tried {
         changed.await.map(|is| of(&is.kind))
     }
 
-    async fn make_owner(&self, side: &Side, member: &Member) {
+    pub async fn make_owner(&self, side: &Side, member: &Member) {
         let sql = format!(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
             side.organization, member.membership, side.roles.owner

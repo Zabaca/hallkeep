@@ -412,7 +412,8 @@ pub(crate) mod tests {
         let by = inside(&fixture.store, side, &side.member).await;
         let is = format!("SELECT version::text FROM outside_logins WHERE id = '{id}'");
         let is = fixture.database.value(is).await.parse().unwrap();
-        let on = fixture.store.turn_on_outside_login(&by, id, is).await;
+        let is = hallkeep_core::TurnOnOutside::at(is);
+        let on = fixture.store.turn_on_outside_login(&by, id, &is).await;
         assert!(on.unwrap().on);
         let no_owner = format!("DELETE FROM membership_roles WHERE {owns}");
         fixture.database.run(no_owner).await;
