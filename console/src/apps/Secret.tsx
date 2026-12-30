@@ -7,7 +7,7 @@ import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { heldTo } from "./held-to.ts";
-import { keep, saved, unsure, useMade } from "./made.ts";
+import { keep, lacksIds, saved, unsure, useMade } from "./made.ts";
 import { words } from "./Secret.words.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
@@ -93,7 +93,8 @@ export const NewSecret = ({
             const said = isKnown ? { without_ids: true } : undefined;
             const request = api.post(path, { app: app.id }, undefined, { version }, said);
             const made = await orLost(app.id, "secret", request);
-            keep(app.id, "secret", made.value.settings?.client_secret ?? null);
+            const { settings, notes } = made.value;
+            keep(app.id, "secret", settings?.client_secret ?? null, lacksIds(notes));
             readAgain();
           }).catch(inThePage),
       }}
@@ -161,7 +162,12 @@ const Place = ({
   /** Whether what is around it shows the secret. If not, the secret stands by itself above it. */
   holds?: boolean | undefined;
 }) => {
-  const { value, known } = useMade(app, what);
+  const { value, known, warning } = useMade(app, what);
+  const warns = warning !== undefined && (
+    <p>
+      <b>{warning.detail}</b> {warning.fix}
+    </p>
+  );
   const text = words[what];
   // What waits for them now, and without it the row of what they just saved.
   const [kept, setKept] = useState(false);
@@ -178,6 +184,7 @@ const Place = ({
     };
     return (
       <SecretOnce label={text.name} value={value} onKept={onKept} inside={holds}>
+        {warns}
         {inside?.(value)}
       </SecretOnce>
     );
@@ -200,6 +207,7 @@ const Place = ({
           </dd>
         </div>
       </dl>
+      {warns}
     </div>
   );
 };

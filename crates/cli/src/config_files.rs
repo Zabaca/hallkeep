@@ -81,6 +81,10 @@ pub struct PlanToMake {
     /// file can set it from then on. Without this it stays this file's until it is removed
     #[arg(long, conflicts_with = "allow_remove")]
     let_go: bool,
+    /// Give an app that is here the secret in the file though it would know nobody again who came from another login
+    /// server: it never was there, or is to take everybody for somebody new
+    #[arg(long)]
+    without_ids: bool,
     /// What the file is called in Hallkeep, when that is not its own name. Give the same each time:
     /// what a file sets is kept under its name
     #[arg(long, value_name = "NAME")]
@@ -343,6 +347,7 @@ impl PlanToMake {
             "text": text,
             "allow_remove": self.allow_remove,
             "let_go": self.let_go,
+            "without_ids": self.without_ids,
             "secrets": secrets,
         });
         if let (Some(before), Some(body)) = (&self.takes_over, body.as_object_mut()) {

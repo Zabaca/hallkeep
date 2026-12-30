@@ -7,15 +7,30 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role, Thing,
+    AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, IdsMissing, KeyRefused, LETTERS_TO_ONE_IN_A_DAY,
+    MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role,
+    Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
+use crate::plans::words::{called, count};
 use crate::route::Parameter;
+
+/// What to do before an app gets a secret with which it would know nobody again.
+const KEEP_THE_IDS: &str = "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true.";
+/// The same where somebody opened it from here already.
+const TOLD_FIRST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so add it anew first: \"hallkeep import authentik check\" says how.";
+
+/// Of those whom an app would not know again, who opened it from here before an id was kept.
+pub(crate) fn told(ids: IdsMissing) -> String {
+    match ids.told {
+        0 => String::new(),
+        told => format!(" {told} of them opened it from here already, as somebody new."),
+    }
+}
 
 /// Declares [`Code`] with what each one answers.
 macro_rules! codes {
@@ -873,17 +888,19 @@ impl From<Failure> for Problem {
                     crate::log::kinds_of(&goes)
                 ),
             ),
-            Failure::IdsNotKept(of) => Self::new(
+            Failure::IdsNotKept(app, ids) => Self::new(
                 Code::IdsNotKept,
                 format!(
-                    "{} from another login server and can open this app, and no id is kept by which it knows them. With a new login it would take each of them for somebody new, or let nobody in. No secret was made.",
-                    if of == 1 {
-                        "1 person came".to_owned()
-                    } else {
-                        format!("{of} people came")
-                    }
+                    "{} from another login server and can open {}, and no id is kept by which it knows them.{} With a new login it would take each of them for somebody new, or let nobody in. No secret was made or changed.",
+                    count(ids.of, "person came", "people came"),
+                    called(&app.title, &app.name),
+                    told(ids),
                 ),
-                "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids=true\".",
+                if ids.told == 0 {
+                    KEEP_THE_IDS.to_owned()
+                } else {
+                    format!("{TOLD_FIRST} {KEEP_THE_IDS}")
+                },
             ),
             Failure::Gone => Self::new(
                 Code::RemovedMeanwhile,

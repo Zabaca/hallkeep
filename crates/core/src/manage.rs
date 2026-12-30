@@ -606,9 +606,8 @@ pub enum Failure {
     /// So much goes for good with an app that is to be removed, and not all of it is of a kind that whoever removes
     /// it knew of.
     GoesForGood(ForGood),
-    /// Nobody opened the app from here yet, so many who came from another login server can, and it would know none of
-    /// them again.
-    IdsNotKept(usize),
+    /// The app would get a secret, and know nobody again who came from another login server.
+    IdsNotKept(Mention<AppId>, IdsMissing),
     /// The app cannot keep a secret.
     AppIsPublic,
     /// An app without a secret has to use PKCE.
@@ -822,6 +821,14 @@ pub trait Management: Storage<Error: Into<Failure>> {
         without_ids: bool,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(App, Option<IdsMissing>), Self::Error>> + Send;
+
+    /// None unless [`Self::new_app_secret`] would refuse the app a secret as it is, for the ids that it lacks.
+    fn app_lacks_ids(
+        &self,
+        by: &Acting,
+        app: AppId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<IdsMissing>, Self::Error>> + Send;
 
     fn grants(
         &self,

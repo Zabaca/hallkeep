@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AllKnownAgain, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout,
-    AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, HereAlready, IdAtApp,
-    IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets, MembershipId,
-    Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
+    Acting, Actor, AllKnownAgain, App, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout,
+    AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, Failure, HereAlready,
+    IdAtApp, IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets,
+    MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
     OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing, Through, WhyLoginStays,
     WhyStays, can_be_called, who_waits_in_vain,
 };
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::called::{Called, if_name_in};
 use crate::error::{Error, Result, Taken};
-use crate::manage::missing;
+use crate::manage::{ForSecret, app_named, missing};
 use crate::scope::{AsPerson, InOrganization, Tx};
 use crate::sessions::hold;
 use crate::{Store, System};
@@ -1295,11 +1295,12 @@ impl Tx<InOrganization> {
         Ok((self, known))
     }
 
-    /// How many of those who came from there and can open the app would be new to it, and none once somebody opened it
-    /// from here: then it is in use. Nor for one that is open to other organizations, for which no ids are kept.
+    /// How many of those who came from there it would not know again: of whoever can open the app `after` a plan, or
+    /// can now. None when it knows all, and for one that is open to other organizations, for which no ids are kept.
     pub(crate) async fn ids_missing(
         &mut self,
         app: AppId,
+        after: Option<&[MembershipId]>,
         now: OffsetDateTime,
     ) -> Result<Option<IdsMissing>> {
         self.only_by_index().await?;
@@ -1309,8 +1310,6 @@ impl Tx<InOrganization> {
             FROM known_elsewhere k
             JOIN memberships m ON m.organization_id = k.organization_id AND m.id = k.membership_id
             WHERE k.organization_id = $1 AND k.place = 'authentik' AND m.ended_at IS NULL
-                AND NOT EXISTS (SELECT FROM app_sessions WHERE organization_id = $1 AND app_id = $2)
-                AND NOT EXISTS (SELECT FROM last_opened WHERE organization_id = $1 AND app_id = $2)
                 AND NOT EXISTS (SELECT FROM app_organizations
                     WHERE organization_id = $1 AND app_id = $2 AND served_organization_id <> $1)",
         )
@@ -1321,12 +1320,53 @@ impl Tx<InOrganization> {
         if came.is_empty() {
             return Ok(None);
         }
-        let ids: Vec<Uuid> = came.iter().map(|(id, _)| *id).collect();
-        let can_open = self.who_opens(app, &ids, now).await?;
-        let kept = came.iter().filter(|(id, _)| can_open.contains(id));
-        let missing = kept.filter(|(_, is_kept)| !is_kept).count();
-        let of = can_open.len();
-        Ok((of > 0).then_some(IdsMissing { missing, of }))
+        let can_open: HashSet<Uuid> = match after {
+            Some(after) => after.iter().map(|id| id.as_uuid()).collect(),
+            None => {
+                let ids: Vec<Uuid> = came.iter().map(|(id, _)| *id).collect();
+                self.who_opens(app, &ids, now).await?
+            }
+        };
+        let came: Vec<_> = came
+            .into_iter()
+            .filter(|(id, _)| can_open.contains(id))
+            .collect();
+        let lack = came.iter().filter(|(_, is_kept)| !is_kept);
+        let lack: Vec<Uuid> = lack.map(|(id, _)| *id).collect();
+        let told = self.told_here(app, &lack).await?.len();
+        let ids = IdsMissing {
+            missing: lack.len() - told,
+            told,
+            of: came.len(),
+        };
+        Ok(Some(ids).filter(|ids| ids.is_something()))
+    }
+
+    /// Whether an app gets a secret, which is what it is switched with, by whichever way it is given one. Where it
+    /// would know nobody again it does not, unless that is right `without_ids`.
+    pub(crate) async fn ids_for_a_secret(
+        &mut self,
+        app: &App,
+        asked: &ForSecret<'_>,
+    ) -> Result<Option<IdsMissing>> {
+        let ids = self.ids_missing(app.id, asked.after, asked.now).await?;
+        match ids {
+            Some(ids) if ids.is_to_be_put_right() && !asked.without_ids => {
+                Err(Failure::IdsNotKept(app_named(app), ids).into())
+            }
+            _ => Ok(ids),
+        }
+    }
+
+    /// Whether somebody is here who came from another login server.
+    pub(crate) async fn some_came(&mut self) -> Result<bool> {
+        let some = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM known_elsewhere k
+                JOIN memberships m ON m.organization_id = k.organization_id AND m.id = k.membership_id
+                WHERE k.organization_id = $1 AND k.place = 'authentik' AND m.ended_at IS NULL)",
+        );
+        let some = some.bind(self.organization());
+        Ok(some.fetch_one(self.connection()).await?)
     }
 
     /// Those of them that are new, when all of them can be kept. Otherwise the first who cannot, and why.
@@ -2588,13 +2628,22 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
         }
-        let refused = |of| Err(Failure::IdsNotKept(of).into());
+        let named = store.app(&person, &app).await.unwrap();
+        let named = crate::manage::app_named(&named);
+        let refused = |missing, told| {
+            let ids = IdsMissing {
+                missing,
+                told,
+                of: 2,
+            };
+            Err(Failure::IdsNotKept(named.clone(), ids).into())
+        };
         let before = "SELECT client_secret_hash::text || version FROM oidc_connections JOIN apps ON id = app_id
             WHERE app_id";
         let before = format!("{before} = '{}'", a.app.as_uuid());
         let was = database.value(&before).await;
         for by in [&person, &agent, &Acting::operator(a.organization)] {
-            assert_eq!(secret(by, false).await, refused(2));
+            assert_eq!(secret(by, false).await, refused(2, 0));
         }
         // An agent asks for a yes to that as well, and whoever says it reads so.
         let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) =
@@ -2627,18 +2676,29 @@ pub(crate) mod tests {
         database
             .run(format!("{closed} = '{}'", b.organization.as_uuid()))
             .await;
-        assert_eq!(secret(&person, false).await, refused(2));
+        assert_eq!(secret(&person, false).await, refused(2, 0));
         // Of some alone, it is said of how many.
         assert_eq!(moving.keep(&[("1", "kim")], false).await, Ok(()));
-        let one_of_two = Some(IdsMissing { missing: 1, of: 2 });
+        let one_of_two = Some(IdsMissing {
+            missing: 1,
+            told: 0,
+            of: 2,
+        });
         assert_eq!(secret(&person, false).await, Ok(one_of_two));
         assert_eq!(secret(&person, true).await, Ok(None));
         let forgotten = "SET session_replication_role = replica; DELETE FROM app_person_ids";
         database.run(forgotten).await;
-        assert_eq!(secret(&person, false).await, refused(2));
+        assert_eq!(secret(&person, false).await, refused(2, 0));
         let opened = crate::oidc::tests::opened(store, a.app, &a.member, None).await;
         assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
+        // One who came in too early does not make it an app that is in use.
+        assert_eq!(secret(&person, false).await, refused(1, 1));
+        let lacks = store.app_lacks_ids(&person, a.app, now()).await;
+        assert!(lacks.unwrap().is_some());
+        let opened = crate::oidc::tests::opened(store, a.app, &a.shared, None).await;
+        assert_eq!(opened, Ok(hallkeep_core::CodeIssued::Issued));
         assert_eq!(secret(&person, false).await, Ok(None), "it is in use");
+        assert_eq!(store.app_lacks_ids(&person, a.app, now()).await, Ok(None));
     }
 
     /// Refusal: an organization does not learn who of its members belongs to another one as well. Whoever opened its app

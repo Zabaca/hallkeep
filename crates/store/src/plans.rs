@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
+use crate::manage::{ByPlan, ForSecret, app_named, each, group_named, id_and_name, missing};
 use crate::saml::{Becomes, InPlan, SamlShares};
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 use crate::tokens::{Ended, Gives};
@@ -58,6 +58,7 @@ impl Plans for Store {
                 Some(_) => NamesThen::Others,
             };
             let to_count = (planned.to_count(), planned.say_again());
+            let get_secrets = planned.get_secrets;
             // Those who are named beside them.
             let mut named = planned.named;
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
@@ -71,16 +72,46 @@ impl Plans for Store {
                 applied_at: None,
             };
             let (asked, tells) = (json(&asked)?, json(&plan.tells)?);
-            Ok(((plan, planned.seen, named, asked, tells), to_count))
+            Ok((
+                (plan, planned.seen, named, asked, tells),
+                to_count,
+                get_secrets,
+            ))
         });
-        let ((mut plan, seen, named, saved, mut tells), to_count) = made.await?;
-        if !to_count.0.is_empty() {
-            let ((changes, say_again), told) = (&to_count, &plan.tells.saml);
-            let saml = self.read(by, |mut tx| async move {
-                let saml = tx.count_saml(changes, say_again, told.clone()).await?;
-                Ok((tx, saml))
+        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets) = made.await?;
+        let then = &plan.tells;
+        let is_new = !then.with_secret.is_empty() || !then.without_secret.is_empty();
+        if !to_count.0.is_empty() || !get_secrets.is_empty() || is_new {
+            let ((changes, say_again), get_secrets) = (&to_count, &get_secrets);
+            let asked = self.read(by, |mut tx| async move {
+                let some_came = is_new && tx.some_came().await?;
+                let mut ids_missing = Vec::new();
+                for (id, after) in get_secrets {
+                    let app = tx.app(&Ref::Id(*id)).await?;
+                    let asked = ForSecret {
+                        without_ids: wanted.without_ids,
+                        after: Some(after),
+                        now,
+                    };
+                    let ids = tx.ids_for_a_secret(&app, &asked).await?;
+                    ids_missing.extend(ids.map(|ids| (app.name.clone(), ids)));
+                }
+                let saml = match changes.is_empty() {
+                    true => then.saml.clone(),
+                    false => {
+                        let told = then.saml.clone();
+                        tx.count_saml(changes, say_again, told).await?
+                    }
+                };
+                Ok((tx, (saml, some_came, ids_missing)))
             });
-            plan.tells.saml = saml.await?;
+            let (saml, some_came, ids_missing) = asked.await?;
+            plan.tells = Tells {
+                saml,
+                some_came,
+                ids_missing,
+                ..plan.tells
+            };
             (plan, tells) = apart(move || {
                 let tells = json(&plan.tells)?;
                 Ok((plan, tells))
@@ -257,6 +288,8 @@ impl Store {
             tx.expects_many_rows().await?;
             let (marks, named, made) = (planned.marks, planned.named, planned.made);
             let mut work = Work::new(by, &judged, &was, now);
+            work.without_ids = wanted.without_ids;
+            work.get_secrets = planned.get_secrets;
             let steps = tx.own_role_last(by, planned.steps).await?;
             let first = steps.iter().position(takes_ways).unwrap_or(steps.len());
             let (before, after) = steps.split_at(first);
@@ -409,6 +442,9 @@ struct Work<'a> {
     apps: HashMap<AppId, Mention<AppId>>,
     groups: HashMap<GroupId, Mention<GroupId>>,
     roles: HashMap<RoleId, String>,
+    /// As [`Planned::get_secrets`] and [`Wanted::without_ids`].
+    get_secrets: BTreeMap<AppId, Vec<MembershipId>>,
+    without_ids: bool,
     /// What each step that takes something away shows for the sign-ins to apps.
     ended: Vec<Ended>,
     /// The apps with SAML of which nobody was told yet who else has their id.
@@ -430,6 +466,8 @@ impl<'a> Work<'a> {
                 .map(|(id, one)| (*id, group_named(&one.group)))
                 .collect(),
             roles: roles.map(|role| (role.id, role.name.clone())).collect(),
+            get_secrets: BTreeMap::new(),
+            without_ids: false,
             ended: Vec::new(),
             shares: Vec::new(),
         }
@@ -683,7 +721,12 @@ impl<'a> Work<'a> {
                 tx.end_front_check(taking, by, &Ref::Id(id), None).await?;
             }
             Step::NewSecret(id, hash) => {
-                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash, None)
+                let asked = ForSecret {
+                    without_ids: self.without_ids,
+                    after: self.get_secrets.get(&id).map(Vec::as_slice),
+                    now,
+                };
+                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash, &asked)
                     .await?;
             }
             Step::NewProxyKey(id, hash) => {

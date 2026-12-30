@@ -383,6 +383,9 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
     }
 }
 
+/// Before a new app has the secret that Hallkeep has of it.
+const IDS_FIRST: &str = "Was the app at the other login server? Then put the secret into it only after \"hallkeep import authentik people\" with --move was given once more, which keeps the ids by which it knows people, and \"hallkeep import authentik check\" says yes. Let nobody open it from here before.";
+
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
 pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
     // With one, the request to send is whole.
@@ -429,9 +432,25 @@ pub fn of_new_apps(tells: &Tells, is_done: bool) -> Vec<Note> {
                 first_named(secret)
             ),
             format!(
-                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied, or refer to one in the file.",
-                app(secret)
+                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied{}",
+                app(secret),
+                // One in the file goes to the app before any id can be kept.
+                if tells.some_came {
+                    format!(". {IDS_FIRST}")
+                } else {
+                    ", or refer to one in the file.".to_owned()
+                }
             ),
+        ));
+    }
+    if tells.some_came && !tells.with_secret.is_empty() {
+        notes.push(Note::new(
+            "secret_before_ids",
+            format!(
+                "These new apps get the secret in the file, and know nobody yet who came from another login server: {}.",
+                first_named(&tells.with_secret)
+            ),
+            IDS_FIRST,
         ));
     }
     if !key.is_empty() {

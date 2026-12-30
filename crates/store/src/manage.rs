@@ -517,8 +517,6 @@ impl Tx<InOrganization> {
         Ok(ended)
     }
 
-    /// With `asked`, whether it is right without the ids that another login server had for people: a file is written by
-    /// whoever has the secret already, and is not held to that.
     pub(crate) async fn new_app_secret(
         &mut self,
         _: &TakingAway,
@@ -526,32 +524,30 @@ impl Tx<InOrganization> {
         app: &Ref<AppId>,
         version: Option<i64>,
         secret: &[u8; 32],
-        asked: Option<(bool, OffsetDateTime)>,
+        asked: &ForSecret<'_>,
     ) -> Result<(App, Option<IdsMissing>)> {
         let app = self.app_to_change(app, version).await?;
         if of_oidc(&app)?.public {
             return Err(Failure::AppIsPublic.into());
         }
-        let missing = match asked {
-            Some((_, now)) => self.ids_missing(app.id, now).await?,
-            None => None,
-        };
-        let nobody = missing.filter(|ids| ids.missing == ids.of);
-        let without_ids = asked.is_some_and(|(without_ids, _)| without_ids);
-        if let Some(ids) = nobody
-            && !without_ids
-        {
-            return Err(Failure::IdsNotKept(ids.of).into());
-        }
+        let missing = self.ids_for_a_secret(&app, asked).await?;
         self.set_app_secret(app.id, secret).await?;
         let event = Event::AppSecretMade {
             app: app_named(&app),
-            without_ids: nobody.is_some(),
+            without_ids: missing.is_some_and(IdsMissing::is_to_be_put_right),
         };
         self.record(by.actor(), &event).await?;
-        let missing = missing.filter(|ids| ids.missing > 0 && !without_ids);
+        let missing = missing.filter(|_| !asked.without_ids);
         Ok((self.app(&Ref::Id(app.id)).await?, missing))
     }
+}
+
+/// What decides on a secret beside the app that gets it.
+pub(crate) struct ForSecret<'a> {
+    pub without_ids: bool,
+    /// Whoever can open the app once a plan is done. None by itself: whoever can now.
+    pub after: Option<&'a [MembershipId]>,
+    pub now: OffsetDateTime,
 }
 
 /// For what an app that uses SAML has nothing of.
@@ -848,10 +844,27 @@ impl Management for Store {
         now: OffsetDateTime,
     ) -> Result<(App, Option<IdsMissing>)> {
         self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
-            let asked = Some((without_ids, now));
-            let made = tx.new_app_secret(&taking, by, app, version, &secret, asked);
+            let asked = ForSecret {
+                without_ids,
+                after: None,
+                now,
+            };
+            let made = tx.new_app_secret(&taking, by, app, version, &secret, &asked);
             let made = made.await?;
             Ok((tx, made, Ended::no_access()))
+        })
+        .await
+    }
+
+    async fn app_lacks_ids(
+        &self,
+        by: &Acting,
+        app: AppId,
+        now: OffsetDateTime,
+    ) -> Result<Option<IdsMissing>> {
+        self.read(by, |mut tx| async move {
+            let ids = tx.ids_missing(app, None, now).await?;
+            Ok((tx, ids.filter(|ids| ids.is_to_be_put_right())))
         })
         .await
     }

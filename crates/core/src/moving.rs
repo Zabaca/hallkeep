@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -201,12 +202,34 @@ pub struct IdsLookedAt {
     pub refused: BTreeMap<String, MoveRefused>,
 }
 
-/// Of those who came from another login server and can open an app that nobody has opened from here yet: for how
-/// many no id is kept by which it knows them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Of those who came from another login server and can open an app, how many it would not know again. They are the
+/// numbers of [`KnownAgain`], as far as this server knows them alone: whether an id that is kept is still the one
+/// there, only the other one says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdsMissing {
+    /// No id is kept, and one still can be.
     pub missing: usize,
+    /// They opened it from here before one was kept, so it has them as somebody new.
+    pub told: usize,
     pub of: usize,
+}
+
+impl IdsMissing {
+    /// How many it knows again.
+    pub fn known(self) -> usize {
+        self.of.saturating_sub(self.missing + self.told)
+    }
+
+    /// Whether it gets no secret like this. Of an app that nobody is known to again it can still be put right for
+    /// those who have not opened it, unless more have: then it is in use, and most likely never was elsewhere.
+    pub fn is_to_be_put_right(self) -> bool {
+        self.known() == 0 && self.missing > 0 && self.missing >= self.told
+    }
+
+    /// Whether there is something to say of it. Of an app that all opened from here there is not.
+    pub fn is_something(self) -> bool {
+        self.missing > 0 || (self.told > 0 && self.known() > 0)
+    }
 }
 
 /// What came of bringing somebody.
