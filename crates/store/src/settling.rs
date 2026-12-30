@@ -15,7 +15,7 @@ use hallkeep_core::provisioning::{
     Settled, ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
-    Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
+    Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId, Role,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -231,19 +231,25 @@ impl Tx<InOrganization> {
             told: None,
         };
         // Whether somebody outside uses the same workspace is not looked for. A person says it, of the connection.
-        let nobody_said = with.is_some_and(|with| !with.own_workspace);
+        let nobody_said = with.as_ref().is_some_and(|with| !with.own_workspace);
+        let mut not_said_of = BTreeSet::new();
+        if with.is_some_and(|with| with.own_workspace && !with.said_by_owner) {
+            let roles = self.highest_of_each(members).await?;
+            let owners = roles.into_iter().filter(|(_, role)| *role == Role::Owner);
+            not_said_of.extend(owners.map(|(id, _)| id));
+        }
         let all: Vec<_> = people
             .iter()
             .map(|(_, person, id)| (PersonId::from_uuid(*person), id.as_deref()))
             .collect();
         let (now, still_have) = self.anywhere().still_have(at, &all).await?;
         let members = people.iter().map(|(id, ..)| MembershipId::from_uuid(*id));
-        let is_used = |has| match has {
-            true => StillUsed::Yes,
-            false if nobody_said => StillUsed::Perhaps,
-            false => StillUsed::No,
+        let is_used = |(id, has)| match has {
+            true => (id, StillUsed::Yes),
+            false if nobody_said || not_said_of.contains(&id) => (id, StillUsed::Perhaps),
+            false => (id, StillUsed::No),
         };
-        let have = members.zip(still_have.into_iter().map(is_used)).collect();
+        let have = members.zip(still_have).map(is_used).collect();
         Ok((now.in_organization(owner).await?, have))
     }
 

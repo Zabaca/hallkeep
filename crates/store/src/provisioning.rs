@@ -7,7 +7,7 @@ use hallkeep_core::provisioning::{
 };
 use hallkeep_core::{
     Acting, AppId, Event, Failure, InvitationId, MayTry, MembershipId, OrganizationId, Permission,
-    Ref,
+    Ref, Role,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -135,7 +135,7 @@ impl Provisioning for Store {
         version: Option<i64>,
         closes: Option<u32>,
     ) -> Result<ProvisionedApp> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let id = tx.hold_app(app).await?;
             expected(version, tx.app_version(id).await?)?;
             tx.hold_connection(id).await?;
@@ -144,15 +144,18 @@ impl Provisioning for Store {
             if was.own_workspace == closes.is_some() {
                 return Ok((tx, was));
             }
-            if closes.is_some_and(|closes| closes != was.closed_when_said) {
-                return Err(ProvisioningFailure::ClosesOthers(was.closed_when_said).into());
+            let closed = was.closed_by_word_of(own.role());
+            if closes.is_some_and(|closes| closes != closed) {
+                return Err(ProvisioningFailure::ClosesOthers(closed).into());
             }
             sqlx::query(
-                "UPDATE provisioning SET own_workspace = $3 WHERE organization_id = $1 AND app_id = $2",
+                "UPDATE provisioning SET own_workspace = $3, said_by_owner = $4
+                WHERE organization_id = $1 AND app_id = $2",
             )
             .bind(tx.organization())
             .bind(id.as_uuid())
             .bind(closes.is_some())
+            .bind(closes.is_some() && own.reaches(Role::Owner))
             .execute(tx.connection())
             .await?;
             if closes.is_some() {
@@ -425,7 +428,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn own_connection(&mut self, app: AppId) -> Result<Option<OwnConnection>> {
         let row = sqlx::query(
             "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
-                c.place, c.own_workspace, a.needs_full_name
+                c.place, c.own_workspace, c.said_by_owner, a.needs_full_name
             FROM provisioning c
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
@@ -442,6 +445,7 @@ impl Tx<InOrganization> {
                 needs_full_name: row.try_get("needs_full_name")?,
                 place: row.try_get("place")?,
                 own_workspace: row.try_get("own_workspace")?,
+                said_by_owner: row.try_get("said_by_owner")?,
             })
         };
         row.as_ref().map(read).transpose()
@@ -573,9 +577,30 @@ impl Tx<InOrganization> {
                 forgotten: 0,
                 own_workspace: row.try_get("own_workspace")?,
                 closed_when_said: many("closed_when_said")?,
+                of_owners: 0,
             })
         };
-        row.as_ref().map(read).transpose()
+        let mut found = row.as_ref().map(read).transpose()?;
+        if let Some(is) = found.as_mut().filter(|is| is.closed_when_said > 0) {
+            is.of_owners = self.owners_who_wait_for_that(app).await?;
+        }
+        Ok(found)
+    }
+
+    async fn owners_who_wait_for_that(&mut self, app: AppId) -> Result<u32> {
+        let whom: Vec<Uuid> = sqlx::query_scalar(concat!(
+            "SELECT membership_id FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND ",
+            waits_only_for_whose!(),
+            " AND NOT only_off"
+        ))
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let whom: Vec<_> = whom.into_iter().map(MembershipId::from_uuid).collect();
+        let roles = self.highest_of_each(&whom).await?;
+        let owners = roles.values().filter(|role| **role == Role::Owner);
+        Ok(u32::try_from(owners.count()).unwrap_or(u32::MAX))
     }
 
     /// Whoever waits for nothing but that somebody says whose the workspace is, is looked at once more. What was shown and
@@ -783,6 +808,7 @@ mod tests {
             needs_full_name: false,
             place: Uuid::nil(),
             own_workspace: true,
+            said_by_owner: true,
         }
     }
 

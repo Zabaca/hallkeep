@@ -66,7 +66,7 @@ impl World {
     /// Whether the workspace at the app is the organization's alone, as somebody has said, or nobody.
     async fn said_whose(&self, is_said: bool) {
         self.run(&format!(
-            "UPDATE provisioning SET own_workspace = {is_said} WHERE organization_id = '{}'",
+            "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said} WHERE organization_id = '{}'",
             self.fixture.a.organization
         ))
         .await;

@@ -6,7 +6,7 @@ use hallkeep_core::provisioning::{
 };
 use hallkeep_core::{
     Acting, ApprovalFailure, Doing, Failure, Invitations, Jobs, Management, MemberChange, Met,
-    NotAllowed, Organizations, Ref, Risk, Thing, Whose, Work,
+    NotAllowed, Organizations, Ref, Risk, Role, Thing, Whose, Work,
 };
 use time::Duration;
 
@@ -83,7 +83,8 @@ impl Setup {
     }
 
     async fn said_whose(&self, is_said: bool) {
-        let say = format!("UPDATE provisioning SET own_workspace = {is_said}");
+        let say =
+            format!("UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said}");
         self.fixture.database.run(say).await;
     }
 
@@ -1388,6 +1389,70 @@ async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
     assert_eq!(database.value(open).await, "0");
 }
 
+/// Refusal R40. An admin's word on whose the workspace is goes for nobody who is an owner, or was one when they left. It is said
+/// with how many it closes, and theirs are not among those. An owner says it for everybody.
+#[tokio::test]
+async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, kim) = (a.member.membership, a.shared.membership);
+    let (store, app) = (setup.store(), Ref::Id(a.app));
+    setup.said_whose(false).await;
+    setup.fixture.database.run(format!(
+        r#"INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{0}', '{kim}', '{2}');
+        INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+            SELECT '{0}', '{1}', one, 1, '{{ "should": "have_none" }}', now(), '{{ "step": {{ "close": {{
+                "account": {{ "id": "7", "is_open": true }}, "by": "external_id", "how": "deactivate", "strange": [] }} }} }}', now()
+            FROM unnest('{{{robin}, {kim}}}'::uuid[]) one"#,
+        a.organization, a.app, a.roles.owner
+    ))
+    .await;
+    let used = async || {
+        let account = AccountThere {
+            id: Some("7"),
+            addresses: &[],
+        };
+        let mut both = Vec::new();
+        for one in [robin, kim] {
+            let whom = [one];
+            let is = store.still_used(a.organization, a.app, one, &whom, &account);
+            both.push(is.await.unwrap());
+        }
+        both
+    };
+    let is = store.provisioning(&setup.by, &app).await.unwrap().unwrap();
+    assert_eq!((is.closed_when_said, is.of_owners), (2, 1));
+    let closed = [Role::Admin, Role::Owner].map(|role| is.closed_by_word_of(role));
+    assert_eq!(closed, [1, 2]);
+    assert_eq!(used().await, [StillUsed::Perhaps; 2]);
+
+    let owner = Acting::operator(a.organization);
+    let says = async |by: &Acting, closes| {
+        let said = store.say_whose_workspace(by, &app, None, closes).await;
+        said.map(|is| is.own_workspace)
+    };
+    let closes = |many| Err(ProvisioningFailure::ClosesOthers(many).into());
+    assert_eq!(says(&setup.by, Some(2)).await, closes(1));
+    assert_eq!(says(&setup.by, Some(1)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+    // Nor when they have left.
+    let left = format!(
+        "SET session_replication_role = replica; DELETE FROM membership_roles WHERE membership_id = '{kim}';
+        UPDATE memberships SET ended_at = now() WHERE id = '{kim}'"
+    );
+    setup.fixture.database.run(left).await;
+    assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+
+    assert_eq!(says(&setup.by, None).await, Ok(false));
+    assert_eq!(says(&owner, Some(1)).await, closes(2));
+    assert_eq!(says(&owner, Some(2)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No; 2]);
+    // What an owner said before does not count for another word.
+    assert_eq!(says(&setup.by, None).await, Ok(false));
+    assert_eq!(says(&setup.by, Some(1)).await, Ok(true));
+    assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+}
+
 /// Refusal R40. Whether somebody outside the organization uses the same workspace of an app is not looked for. For as long
 /// as nobody has said that nobody does, the answer is that it cannot be told, and what another organization is connected to,
 /// and knows, changes nothing about it. Whoever still has the app is known to use it all the same.
@@ -1438,7 +1503,7 @@ async fn whose_a_workspace_is_nobody_but_a_person_says() {
         }
         for (is_said, is) in [(false, Perhaps), (true, No)] {
             run(format!(
-                "UPDATE provisioning SET own_workspace = {is_said} WHERE organization_id = '{}'",
+                "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said} WHERE organization_id = '{}'",
                 a.organization
             ))
             .await;

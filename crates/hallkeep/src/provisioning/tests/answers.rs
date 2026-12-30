@@ -873,27 +873,7 @@ async fn an_account_that_is_not_theirs_is_left_alone_and_nobody_is_asked_again()
 #[tokio::test]
 async fn a_preview_from_before_deletes_no_account_that_is_not_theirs() {
     for quirks in [STRICT, KEEPS_NO_ID] {
-        let peer = StandIn::new(quirks);
-        let world = World::new(peer_ways(&quirks)).await;
-        world.closing(Closes::Delete).await;
-        world.works(&peer).await;
-        let robins = id_of(&peer, ROBIN).await;
-        world.said_whose(false).await;
-        world.loses(Loses::Organization).await;
-        world.hours(&peer).await;
-        // A yes to turning it off, which the app refuses, so that deleting it takes one of its own.
-        let asked = world.asked_of("member").await;
-        world.yes_to(&[&asked]).await.unwrap();
-        let refuses = Way::new(&peer, async |_, method| {
-            if method == Method::Get {
-                None
-            } else {
-                says(400)
-            }
-        });
-        world.hours(&refuses).await;
-        world.said_whose(true).await;
-        world.hours(&peer).await;
+        let (peer, world, robins) = deletes_by_a_yes(&quirks).await;
         let preview = world.reads(&peer).await;
         world.agrees(preview, Part::Usual).await;
         let asked = world.asked_of("member").await;
@@ -910,6 +890,144 @@ async fn a_preview_from_before_deletes_no_account_that_is_not_theirs() {
         world.agrees(preview, Part::Usual).await;
         world.hours(&peer).await;
         assert!(is_open(&peer, &robins).await, "{:?}", quirks.external_ids);
+    }
+}
+
+/// An app that deletes the account of Robin, who has left, only by a yes, since it did not turn it off after another one.
+async fn deletes_by_a_yes(quirks: &Quirks) -> (StandIn, World, String) {
+    let peer = StandIn::new(*quirks);
+    let world = World::new(peer_ways(quirks)).await;
+    world.closing(Closes::Delete).await;
+    world.works(&peer).await;
+    let robins = id_of(&peer, ROBIN).await;
+    world.said_whose(false).await;
+    world.loses(Loses::Organization).await;
+    world.hours(&peer).await;
+    let asked = world.asked_of("member").await;
+    world.yes_to(&[&asked]).await.unwrap();
+    let refuses = Way::new(&peer, async |_, method| {
+        if method == Method::Get {
+            None
+        } else {
+            says(400)
+        }
+    });
+    world.hours(&refuses).await;
+    world.said_whose(true).await;
+    world.wants().await;
+    world.hours(&peer).await;
+    (peer, world, robins)
+}
+
+/// How somebody says that accounts are deleted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Says {
+    ByName,
+    ToAPreview,
+    WhoseTheWorkspaceIs,
+}
+
+/// Refusal R40. An account that waits to be deleted is somebody else's in the app by now, and the yes comes right after that. It
+/// was to the account as it was read, so this one stays, whether our id for whoever left is still in it or not.
+#[tokio::test]
+async fn an_account_that_went_to_somebody_else_right_before_a_yes_is_not_deleted() {
+    let admins = "admin-a@example.com";
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        for how in [Says::ByName, Says::ToAPreview, Says::WhoseTheWorkspaceIs] {
+            // Nothing happens to it, or it goes to somebody else with our id for Robin in it, or without.
+            for goes in [None, Some(true), Some(false)] {
+                let (peer, world, robins) = if how == Says::WhoseTheWorkspaceIs {
+                    let peer = StandIn::new(quirks);
+                    let world = World::new(peer_ways(&quirks)).await;
+                    world.closing(Closes::Delete).await;
+                    world.works(&peer).await;
+                    let robins = id_of(&peer, ROBIN).await;
+                    world.said_whose(false).await;
+                    world.loses(Loses::Organization).await;
+                    world.hours(&peer).await;
+                    (peer, world, robins)
+                } else {
+                    deletes_by_a_yes(&quirks).await
+                };
+                let asked = world.asked_of("member").await;
+                let mut preview = None;
+                if how == Says::ToAPreview {
+                    let read = world.reads(&peer).await;
+                    world.agrees(read, Part::Usual).await;
+                    preview = Some(read);
+                }
+                let delete = (how != Says::WhoseTheWorkspaceIs).then_some(YesTo::Delete);
+                assert_eq!(asked.answer, delete.or(Some(YesTo::TurnOff)), "{how:?}");
+                if let Some(keeps_id) = goes {
+                    peer.removes(&id_of(&peer, admins).await);
+                    let mut to = json!({ "userName": admins, "emails": [{ "value": admins }] });
+                    if !keeps_id {
+                        to["externalId"] = Value::Null;
+                    }
+                    peer.alter(&robins, to).await;
+                }
+                match how {
+                    Says::ByName => world.yes_to(&[&asked]).await.unwrap(),
+                    Says::ToAPreview => world.agrees(preview.unwrap(), Part::Deletions).await,
+                    Says::WhoseTheWorkspaceIs => world.said_whose(true).await,
+                }
+                world.wants().await;
+                world.hours(&peer).await;
+                world.is_a_day_later().await;
+                world.is_night(&peer).await;
+                world.hours(&peer).await;
+                let all = peer.all().await;
+                let is_there = all.iter().any(|one| one["id"] == robins.as_str());
+                let case = format!("{:?} {how:?} {goes:?}", quirks.external_ids);
+                assert_eq!(is_there, goes.is_some(), "{case}");
+            }
+        }
+    }
+}
+
+/// Refusal R40. The word of an admin on whose the workspace is goes for no account of an owner, about which a person is asked as
+/// before. An owner's does.
+#[tokio::test]
+async fn an_admins_word_on_a_workspace_closes_no_account_of_an_owner() {
+    for closing in [Closes::Delete, Closes::Deactivate] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(closing).await;
+        world.works(&peer).await;
+        let robins = id_of(&peer, ROBIN).await;
+        let a = &world.fixture.a;
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{0}', '{1}', '{3}'), ('{0}', '{2}', '{3}')",
+            a.organization, a.member.membership, a.admin.membership, a.roles.owner
+        );
+        world.run(&owner).await;
+        world.said_whose(false).await;
+        let by = Acting::operator(a.organization);
+        let left = end_membership(world.store(), &by, a.member.membership);
+        left.await.unwrap();
+        world.hours(&peer).await;
+        world
+            .run("UPDATE provisioning SET own_workspace = true, said_by_owner = false")
+            .await;
+        for _ in 0..2 {
+            world.wants().await;
+            world.hours(&peer).await;
+            assert!(is_open(&peer, &robins).await, "{closing:?}");
+            let asked = world.asked_of("member").await;
+            assert_eq!(asked.answer, Some(YesTo::TurnOff), "{closing:?}");
+            world.is_a_day_later().await;
+            world.is_night(&peer).await;
+        }
+        world.said_whose(true).await;
+        world.wants().await;
+        world.hours(&peer).await;
+        let all = peer.all().await;
+        let left = all.iter().find(|one| one["id"] == robins.as_str());
+        assert!(
+            left.is_none_or(|one| one["active"] == false),
+            "{closing:?} {left:?}"
+        );
     }
 }
 

@@ -5786,6 +5786,18 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
         .await
         .good();
     assert_eq!(back["own_workspace"], false);
+
+    // For an owner's account only an owner says it.
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.member.membership, a.roles.owner
+    );
+    run(owner).await;
+    let (_, closes, not_said) = note().await;
+    assert_eq!(closes, 0);
+    let not_said = not_said.unwrap()["detail"].to_string();
+    let words = "deletes none. Owners' accounts wait for an owner's word.";
+    assert!(not_said.contains(words), "{not_said}");
 }
 
 /// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to
@@ -5901,7 +5913,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
     let first_look = "Look in the app first whether anybody still works with it";
     for is_said in [false, true] {
         run(format!(
-            "UPDATE provisioning SET own_workspace = {is_said};
+            "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said};
             UPDATE app_accounts SET waits = '{theirs}', seen = '{{ \"should\": \"have\" }}' WHERE membership_id = '{robin}'"
         ))
         .await;
@@ -5911,7 +5923,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
         assert_eq!(fix.contains(first_look), !is_said, "{fix}");
     }
     // Once it is said whose the workspace is, nothing else is to be looked at.
-    run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
+    run("UPDATE provisioning SET own_workspace = true, said_by_owner = true".to_owned()).await;
     run(format!(
         "UPDATE app_accounts SET waits = '{}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'",
         json!({ "step": close })
