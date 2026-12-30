@@ -1346,8 +1346,12 @@ async fn an_organization_is_looked_after_with_the_command_alone() {
         .bad(7, "rules_nobody_meets");
     has(&said, &["--idle-minutes"]);
     owner
-        .types("rules change --method outside_login")
+        .types("rules change --method password")
         .bad(6, "rules_shut_out_owners");
+    // Everybody through the outside login is for an owner to do, signed in (ticket 44).
+    owner
+        .types("rules change --method outside_login")
+        .bad(4, "only_outside_by_owner");
     let said = owner
         .types("rules change --method passkey --method telepathy")
         .bad(7, "request_wrong");

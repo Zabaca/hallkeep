@@ -149,6 +149,11 @@ crates/cli/src/run.rs: hallkeep group add-member {name}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
+crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
+crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login set {0}
 crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/ending.rs: hallkeep end-organization {}
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
