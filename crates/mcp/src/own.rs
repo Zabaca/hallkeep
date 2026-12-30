@@ -206,6 +206,8 @@ const WORDS: &[&str] = &[
     "departure_ticked",
     "departure_unticked",
     "details",
+    "domain_joins_changed",
+    "domain_not_proven",
     "done",
     "email",
     "email_code",

@@ -613,6 +613,15 @@ const HELD: &[(&str, Held)] = &[
     ),
     ("sign_ups::who_takes_people", Together(&[TAKES_PEOPLE])),
     ("sign_ups::as_who_they_are", Not("someone who is signed in")),
+    ("sign_ups::joins_by_domain", Not("someone who is signed in")),
+    (
+        "sign_ups::lets_in_at",
+        Not("someone who has shown that an address is theirs"),
+    ),
+    (
+        "customers::app_of_sign_up",
+        Not("someone who has shown that an address is theirs"),
+    ),
     (
         "sign_ups::code_to_sign_up_was_right",
         After(&[Try::EmailCode], &[SHOWN]),

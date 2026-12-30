@@ -79,6 +79,44 @@ fn refused(why: DomainFailure) -> Error {
 }
 
 impl Tx<InOrganization> {
+    async fn turn_joining(
+        &mut self,
+        by: &Acting,
+        domain: &DomainName,
+        joins: bool,
+        now: OffsetDateTime,
+    ) -> Result<OwnDomain> {
+        self.key_is_for(by, AppId::from_uuid(uuid::Uuid::nil()))
+            .await?;
+        let was = self.domain_row(domain).await?.0;
+        if was.joins == joins {
+            return Ok(was);
+        }
+        if joins {
+            if !was.is_proven(now) {
+                return Err(refused(DomainFailure::NotProven));
+            }
+            // It opens the organization to people, so whoever is signed in shows that it is them now.
+            if let Through::Session { person, session } = by.through()
+                && !self.signed_in_lately(person, session, now).await?
+            {
+                return Err(ApprovalFailure::SignInAgain.into());
+            }
+        }
+        sqlx::query("UPDATE domains SET joins = $3 WHERE organization_id = $1 AND domain = $2")
+            .bind(self.organization())
+            .bind(domain.as_str())
+            .bind(joins)
+            .execute(self.connection())
+            .await?;
+        let event = Event::DomainJoinsChanged {
+            domain: domain.as_str().to_owned(),
+            joins,
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(self.domain_row(domain).await?.0)
+    }
+
     /// Held until the change is saved.
     async fn domain_row(&mut self, domain: &DomainName) -> Result<(OwnDomain, bool)> {
         let found = self.find_domain(domain).await?;
@@ -327,37 +365,18 @@ impl Domains for Store {
         joins: bool,
         now: OffsetDateTime,
     ) -> Result<OwnDomain> {
-        self.change(by, Permission::ChangeOrganization, |mut tx, _| async move {
-            tx.key_is_for(by, AppId::from_uuid(uuid::Uuid::nil()))
-                .await?;
-            let was = tx.domain_row(domain).await?.0;
-            if was.joins == joins {
-                return Ok((tx, was));
-            }
-            if joins {
-                if !was.is_proven(now) {
-                    return Err(refused(DomainFailure::NotProven));
-                }
-                // It opens the organization to people, so whoever is signed in shows that it is them now.
-                if let Through::Session { person, session } = by.through()
-                    && !tx.signed_in_lately(person, session, now).await?
-                {
-                    return Err(ApprovalFailure::SignInAgain.into());
-                }
-            }
-            sqlx::query("UPDATE domains SET joins = $3 WHERE organization_id = $1 AND domain = $2")
-                .bind(tx.organization())
-                .bind(domain.as_str())
-                .bind(joins)
-                .execute(tx.connection())
-                .await?;
-            let event = Event::DomainJoinsChanged {
-                domain: domain.as_str().to_owned(),
-                joins,
-            };
-            tx.record(by.actor(), &event).await?;
-            let is = tx.domain_row(domain).await?.0;
-            Ok((tx, is))
+        if joins {
+            return self
+                .change(by, Permission::ChangeOrganization, |mut tx, _| async move {
+                    let is = tx.turn_joining(by, domain, true, now).await?;
+                    Ok((tx, is))
+                })
+                .await;
+        }
+        // It takes a way in, and so goes past a full line.
+        self.take_away(by, Permission::ChangeOrganization, |mut tx, _| async move {
+            let is = tx.turn_joining(by, domain, false, now).await?;
+            Ok((tx, is, Ended::no_access()))
         })
         .await
     }
@@ -434,7 +453,6 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::manage::tests::inside;
     use crate::testing::Fixture;

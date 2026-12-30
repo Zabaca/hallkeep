@@ -1116,6 +1116,7 @@ impl Event {
                 .any(|change| ["host", "proxy_networks"].contains(&change.field.as_str()))
             }
             Self::AppOfferAnswered { accepted, .. } => !accepted,
+            Self::DomainJoinsChanged { joins, .. } => !joins,
             Self::ApprovalAnswered { approved, .. } => !approved,
             Self::SessionEnded
             | Self::RoleTaken { .. }
@@ -1209,7 +1210,6 @@ impl Event {
             | Self::DomainProven { .. }
             | Self::DomainLost { .. }
             | Self::DomainRemoved { .. }
-            | Self::DomainJoinsChanged { .. }
             // 34c. Taking a date back takes nothing from anybody, and a held one is only said.
             | Self::LeaveDateTakenBack { .. }
             | Self::LeaveDateHeld { .. }
@@ -2744,6 +2744,10 @@ mod tests {
         };
         let app = json!({ "app": mention });
         for (kind, told) in [
+            (
+                "domain_joins_changed",
+                json!({ "domain": "lakeside.example", "joins": false }),
+            ),
             ("session_ended", json!({})),
             ("role_taken", json!({ "from": named, "role": "admin" })),
             ("membership_ended", json!({ "member": named, "roles": [] })),
