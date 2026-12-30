@@ -94,10 +94,13 @@ command -v cargo-mutants >/dev/null || {
   exit 1
 }
 
-# A mutant can take the end from a loop that keeps what it reads, and fill the machine within seconds,
-# long before a time limit. Here it gets no more than 4 GiB and fails, which counts as caught. macOS has
-# no such limit: there it is scripts/memory-guard.
-[ "$(uname)" != Linux ] || ulimit -d $((4 * 1024 * 1024))
+# A mutant can take the end from a loop that keeps what it reads, and fill the machine within seconds, long before a
+# time limit. By scripts/limited a test gets no more than 4 GiB here and fails, which counts as caught. macOS has no
+# such limit: there it is scripts/memory-guard.
+if [ "$(uname)" = Linux ]; then
+  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$PWD/scripts/limited"
+  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="$PWD/scripts/limited"
+fi
 
 # Each mutant is a build in which one line changed. The cache action in CI turns this off, and then
 # that build takes three times as long.
