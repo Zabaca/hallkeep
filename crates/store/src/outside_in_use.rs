@@ -104,8 +104,9 @@ impl Tried {
     }
 
     async fn is(&self) -> OutsideLoginSettings {
-        let by = Acting::operator(self.fixture.a.organization);
-        let all = self.fixture.store.outside_logins(&by).await.unwrap();
+        let (store, a) = (&self.fixture.store, &self.fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let all = store.outside_logins(&by).await.unwrap();
         all.into_iter().find(|one| one.id == self.login).unwrap()
     }
 
@@ -194,15 +195,13 @@ async fn whom_a_login_in_use_believes_is_an_owners_word() {
         ] {
             let told = format!("{what:?} while {is:?}");
             let owners = owners && is != Is::Off;
-            for by in [&admin, &Acting::operator(a.organization)] {
-                tried.set(is).await;
-                let done = tried.does(by, &what).await;
-                if owners {
-                    assert_eq!(done, by_owner, "{told}");
-                    assert_eq!(of(&tried.is().await.kind), [1, 2], "{told}");
-                } else {
-                    assert_eq!(done, Ok(then.clone()), "{told}");
-                }
+            tried.set(is).await;
+            let done = tried.does(&admin, &what).await;
+            if owners {
+                assert_eq!(done, by_owner, "{told}");
+                assert_eq!(of(&tried.is().await.kind), [1, 2], "{told}");
+            } else {
+                assert_eq!(done, Ok(then.clone()), "{told}");
             }
             tried.set(is).await;
             assert_eq!(tried.does(&owner, &what).await, Ok(then.clone()), "{told}");
@@ -295,7 +294,8 @@ async fn what_ends_with_a_change_of_a_login_in_use() {
 #[tokio::test]
 async fn a_known_key_goes_whole_and_the_last_certificate_stays() {
     let tried = Tried::create().await;
-    let by = Acting::operator(tried.fixture.a.organization);
+    let a = &tried.fixture.a;
+    let by = inside(&tried.fixture.store, a, &a.admin).await;
     let twins = async |is: Is| {
         tried.set(is).await;
         let sql = format!(

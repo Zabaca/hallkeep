@@ -127,13 +127,13 @@ Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, ch
 | Our side | `outside_saml_id` and `outside_saml_answers_at` in `core`. The metadata is at the id itself, without a sign-in and without a look into the database. It says the same of a login that does not exist |
 | Their side | `OutsideKind::Saml(TheirSaml)`. The issuer can come later, once, and is one login's in the organization. `POST .../outside-logins/metadata` reads a file or a link and saves nothing |
 | Certificates | A list of up to ten in `saml.certificates`, all that there are to be; one that is there is named by its fingerprint and stays as it was added. Each row has the hash of its public key (`key_hash`), and two with one key are a note on the login |
-| Who set what | Written with each certificate and with the address, by membership or agent, and when, by the database. The API shows when and not yet who: that is 45g's list |
+| Who set what | Written with each certificate and with the address, by membership or agent, and when, by the database. The API shows when and not yet who: that is the list of 45g-2. Since 45g-1 also on whose word an agent did it |
 | The version | Goes up with every certificate that comes or goes, so a switch that names the version it was shown is refused when one did in between. The edition stays, so nobody is signed out |
 | 0078 has for the walk | `saml_seen`, and three kinds of row in `outside_begun`: `saml_try`, `saml_sign_in`, and `saml_answer`, one for each of the others. No `state` finds them. Nothing writes them yet |
 
 **Decided here**
 
-- **While the login is on, or somebody is connected by it, the certificates and the address are changed by nobody,** owners included. 45g opens that to an owner by means from just now.
+- **While the login is on, or somebody is connected by it, the certificates and the address were changed by nobody.** Since 45g-1 an owner may.
 - **A change holds the login's row**, for every kind of outside login, as the switch does.
 - **A title is asked for.** The server has no name yet when our side is made, and "SAML" on a button tells nobody anything.
 - **The address where people sign in goes through the rule for links** (`link_address`), so a host that a browser reads in another way than it is written is refused. An address of numbers that says what it is stands, since a server inside a company can have one. Its host stands by itself in the answers of the API, in the log and in what somebody says yes to.
@@ -158,7 +158,7 @@ Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to 
 - **A certificate that a change names by its fingerprint and that somebody took away meanwhile** refuses the change as too old, and does not come back by it.
 - **An issuer with `{` in it is refused:** it is the one from a file for everybody, with a place to fill in.
 
-**Not done, or not checked:** no real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
+**Not done, or not checked:** no real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is the list of 45g-2.
 
 ## Result of 45e-2, the sign-in
 
@@ -221,11 +221,38 @@ Built 2026-12-29. Somebody signs in from a real Keycloak, SimpleSAMLphp and auth
 **Not done, or not checked**
 
 - Nobody has signed in from Entra ID, Okta, Google or AD FS. The guide says so beside each.
-- A certificate that changes while the login is on: nothing but the title can change then, so that is 45g's.
+- A certificate that changes while the login is on, at a real server. The program lets it change since 45g-1.
 - `ForceAuthn` at a real server, and one Keycloak realm by OpenID Connect and by SAML at once.
 - The new scripts have run on a Mac only. The time limit of the job `saml` went from 30 to 45 minutes unmeasured.
 
 **45f-2** is below. The weekly job on `samael`'s issues and the one try of Shibboleth are rows of their own in [later.md](../later.md).
+
+## Result of 45g-1, a certificate that changes while people come in
+
+Built 2026-12-29, migration 0079. 45g grew past 1,500 lines, so it is two parts. **45g-2 is the list that whoever turns a login on is shown,** with who set each certificate and the address, and the owner's own try. Nothing can be turned on before it.
+
+| | |
+|---|---|
+| A new certificate, or another address to sign in at | An owner who has just signed in, or an agent with an owner's yes, while the login is on or somebody is connected. Nobody is signed out |
+| One that goes | An owner or an admin, with `saml.taken_because`. `replaced` ends nothing. `key_may_be_known` takes each certificate with that key and gives the login a new edition, so everybody who came by it signs in again. Nothing that it signed counts from then on, an answer that waits neither |
+| The last one | Stays while the login is on: turning it off is quicker |
+| The attributes for address and name | May change while it is on: nobody is known by them |
+| 60 days before the last one ends | A note on the login, `certificate_ends`, and a sentence on Home for whoever may change it. It has no link: the page is 45i's |
+| After a try | The page names each certificate that did not sign it, when it last signed and in whose try, and which one has the key of the one that did |
+| The log | By which certificate somebody came (`outside_login_connected`, `outside_login_used`), why one went, and whether anybody was connected |
+
+**Decided here**
+
+- **One goes past the changes that wait,** as whatever takes something away.
+- **A new certificate with a key that is said to be known is refused** in the same change.
+- **A change leaves the login on** and takes away that it was tried, so whoever turns it on the next time tries it again.
+- **Each site has one place in the line** (a /48 of IPv6), where each network had one.
+
+**Not done, or not checked**
+
+- That a key was known to somebody is not kept: who adds a certificate with it a year later is told nothing.
+- How long an answer takes beside a flood was not measured again after the last of these.
+- No real server changed its certificate against this.
 
 ## Result of 45f-2, the nights alone
 

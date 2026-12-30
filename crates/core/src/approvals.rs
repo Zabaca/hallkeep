@@ -2082,6 +2082,17 @@ mod tests {
             changes: vec![change(field, "", "given")],
             set_up: crate::OutsideLoginNoted { on, ..at_google() },
         };
+        let taken_away = |because: &str| Event::OutsideLoginChanged {
+            login: google(),
+            changes: vec![
+                change("taken_because", "", because),
+                change("certificates", "A, B", "B"),
+            ],
+            set_up: crate::OutsideLoginNoted {
+                connected: true,
+                ..at_google()
+            },
+        };
         assert!(in_use(true, "client_secret").always_waits());
         assert!(!in_use(true, "title").always_waits());
         assert!(!in_use(false, "client_secret").always_waits());
@@ -2203,6 +2214,17 @@ mod tests {
             ),
             (in_use(true, "title"), None, admin),
             (in_use(false, "client_secret"), None, admin),
+            (
+                in_use(true, "certificates"),
+                Some(Risk::BelievesOthers),
+                owner,
+            ),
+            (taken_away("replaced"), Some(Risk::StopsSignIn), admin),
+            (
+                taken_away("key_may_be_known"),
+                Some(Risk::ChangesSignInRules),
+                admin,
+            ),
             (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
             (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
