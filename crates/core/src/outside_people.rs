@@ -9,6 +9,7 @@ use std::fmt;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::id::made_at;
 use crate::{
     AppId, BegunTry, CameFrom, FullySignedIn, KnownServer, MeansVersion, MembershipId, Named,
     OrganizationId, OutsideLogin, OutsideLoginId, OutsideLoginToTry, PersonId, Place, Storage,
@@ -40,6 +41,13 @@ pub struct OutsideButton {
     /// Which one it is where it is open to the customers that the page is for. They bring an account of their own, and
     /// what the login is called at its organization is not told.
     pub for_customers: Option<KnownServer>,
+}
+
+impl OutsideButton {
+    /// Whether that server can say that somebody signed in there just now. Google and GitHub do not.
+    pub fn says_when(&self) -> bool {
+        self.host.is_some()
+    }
 }
 
 /// A login that is turned on, with what it takes to send somebody there and to believe them when they are back.
@@ -78,6 +86,14 @@ pub struct BegunSignIn {
     pub state: [u8; 32],
     pub login: OutsideLogin,
     pub sealed: Vec<u8>,
+}
+
+impl BegunSignIn {
+    /// When they set off, to the millisecond. What is sealed has whole seconds, and could be before the request that
+    /// they set off for.
+    pub fn set_off_at(&self) -> OffsetDateTime {
+        made_at(self.id)
+    }
 }
 
 /// What somebody was sent to an outside login for. The one never becomes the other.

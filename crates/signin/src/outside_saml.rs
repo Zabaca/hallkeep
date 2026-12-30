@@ -30,10 +30,10 @@ use hallkeep_keys::{RandomToken, Sealed, TokenKind, outside_begun_place, text_pr
 use hallkeep_outside::{
     Fault as Theirs, WHOEVER_RUNS_IT, Whose as WhoseThere, found_at, they_learn, who_could_come,
 };
-use hallkeep_saml::Certificate;
 use hallkeep_saml::outside::{
     Begun, Fault, LONGEST_POSTED, Login, Returned, Said, SetUp, Whose, seems_to_answer,
 };
+use hallkeep_saml::{CLOCKS_APART, Certificate};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -320,7 +320,8 @@ pub async fn go<S: Storage>(
     })
 }
 
-/// Sends somebody off who comes to sign in. With `another` they are asked there who they are, whoever is signed in.
+/// Sends somebody off who comes to sign in. With `another`, and for an app that asks for a new sign-in, they are asked
+/// there who they are, whoever is signed in (`ForceAuthn`).
 pub async fn leaves<S: Storage>(
     app: &App<S>,
     here: &Here,
@@ -330,7 +331,8 @@ pub async fn leaves<S: Storage>(
 ) -> Result<Response, Problem> {
     let now = OffsetDateTime::now_utc();
     let ready = app.saml.login(&here.site.issuer, &way.login.settings);
-    let (begun, to) = match ready.and_then(|ready| ready.begin(now, another)) {
+    let again = another || going.asks_anew();
+    let (begun, to) = match ready.and_then(|ready| ready.begin(now, again)) {
         Ok(begun) => begun,
         Err(fault) => return coming::not_in(app, here, way, Some(&going), fault.into()).await,
     };
@@ -600,6 +602,7 @@ async fn signs_in<S: Storage>(
     mut posted: Answer,
     now: OffsetDateTime,
 ) -> Result<Response, Problem> {
+    let set_off_at = begun.set_off_at();
     let Leaver {
         way,
         begun,
@@ -614,6 +617,12 @@ async fn signs_in<S: Storage>(
         Ok(said) => said,
         Err(fault) => return coming::not_in(app, here, &way, Some(&going), fault.into()).await,
     };
+    // Not every server heeds `ForceAuthn`. Whoever was asked anew has signed in there since they set off.
+    let is_old = said.signed_in_at() < set_off_at - CLOCKS_APART;
+    if is_old && going.asks_anew() {
+        let why = Fault::NotAsAsked.into();
+        return coming::not_in(app, here, &way, Some(&going), why).await;
+    }
     // Before anybody is signed in. If the program ends in between, they sign in once more.
     if !posted.counts(app, &said, now).await? {
         return coming::over(here, Theirs::Over);
@@ -624,7 +633,10 @@ async fn signs_in<S: Storage>(
         by_saml: true,
     };
     let came = || Ok(coming::Came::by_saml(&said, going.clone()));
-    let came_in = coming::came_in(app, (here, &there), &way, &going, None, &account, came);
+    // Their clock can be behind ours, and they did it after they set off.
+    let signed_in_at = Some(said.signed_in_at().max(set_off_at));
+    let account = (&account, signed_in_at);
+    let came_in = coming::came_in(app, (here, &there), &way, &going, None, account, came);
     Ok(came_in.await?.0)
 }
 

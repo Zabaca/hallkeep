@@ -367,6 +367,13 @@ impl<S: Storage, P: Pages> App<S, P> {
             Decision::Granted(granted) if !recent(granted.auth_time()) => {
                 self.sign_in(headers, &turn).await
             }
+            Decision::Granted(granted)
+                if !session
+                    .last_shown_to(granted.place().organization, wanted.is_about_when())
+                    .is_some_and(recent) =>
+            {
+                self.sign_in(headers, &turn).await
+            }
             Decision::Granted(granted) => {
                 let (_, way) = how(granted.proofs());
                 if wanted.takes_way(way) {
@@ -547,7 +554,10 @@ impl<S: Storage, P: Pages> App<S, P> {
         let only = turn.asked.wanted.organization.map_or("", |_| "&only=1");
         let through = through.map(|id| format!("&through={id}{only}"));
         let through = through.unwrap_or_default();
-        let to = |request| format!("{}{path}?request={request}{through}", turn.issuer);
+        // The sign-in page has to have an outside login's server say when, or its word does not count.
+        let is_anew = path == "/sign-in" && turn.asked.wanted.is_about_when();
+        let again = if is_anew { "&again=1" } else { "" };
+        let to = |request| format!("{}{path}?request={request}{through}{again}", turn.issuer);
         if let Some(returned) = turn.returned {
             return Ok(redirect(&to(returned.request))?);
         }

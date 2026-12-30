@@ -19,17 +19,17 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    AppId, AtApp, BegunSignIn, ByAccount, Connected, FAULT_BY_SAML, GoesInto, NobodyCame,
-    OrganizationId, OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginId, OutsideWay,
-    PendingRequest, PersonId, Proven, Session, SignInRefusal, SignedInBy, Try, UnknownAccount,
-    WhoseLogins,
+    AppId, AtApp, BegunSignIn, ByAccount, Connected, FAULT_BY_SAML, GoesInto, JustShown,
+    NobodyCame, OrganizationId, OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginId,
+    OutsideWay, PendingRequest, PersonId, Proven, Session, SignInRefusal, SignedInBy, Try,
+    UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
 use hallkeep_saml::outside::{Fault as FaultBySaml, Said as SaidBySaml};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -103,6 +103,11 @@ impl Going {
 
     fn another_way(&self, here: &Here) -> String {
         here.link(&self.asked.at(SIGN_IN))
+    }
+
+    /// Whether they were on the way to an app that asks for a new sign-in.
+    pub fn asks_anew(&self) -> bool {
+        self.asked.asks_anew().is_some()
     }
 }
 
@@ -305,6 +310,14 @@ pub struct WayOut {
     pub at: String,
 }
 
+/// The outside logins that a page shows.
+#[derive(Default)]
+pub struct Ways {
+    pub lead: Vec<WayOut>,
+    /// Those that do not say when somebody signed in there, where that is what is asked for.
+    pub without_time: Vec<OutsideButton>,
+}
+
 impl<S: Storage> App<S> {
     /// The outside logins that a page shows. `session` is who is signed in already, and for whom that was not enough.
     /// `wanted_by` is the organization that asks for its own login beside all that they have shown by themselves: then
@@ -316,15 +329,20 @@ impl<S: Storage> App<S> {
         request: Option<&PendingRequest>,
         session: Option<&Session>,
         wanted_by: Option<OrganizationId>,
-    ) -> Result<Vec<WayOut>, Problem> {
+    ) -> Result<Ways, Problem> {
         // These ask for means of one's own, and no outside login is one.
         let wants_own = |request: &PendingRequest| {
             let to = &request.continue_at;
             to == crate::invitations::BACK || to.starts_with(ACCOUNT)
         };
         if asked.own().is_some() || request.is_some_and(wants_own) {
-            return Ok(Vec::new());
+            return Ok(Ways::default());
         }
+        // Whoever has shown something of their own for it does not have to sign in anew there as well.
+        let asked = match wanted_by {
+            Some(_) => &asked.at_any_time(),
+            None => asked,
+        };
         let app = request.and_then(|request| request.app.as_ref());
         let of = match (wanted_by.or_else(|| asked.through()), app) {
             (Some(organization), _) => WhoseLogins::Organization(organization),
@@ -339,14 +357,24 @@ impl<S: Storage> App<S> {
         shown.retain(|button| {
             wanted_by.is_some() || !proofs.iter().any(|proof| {
                 let is_it = matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(by)) if by.id == button.login);
-                is_it && now - proof.at < FRESH_FOR
+                is_it && match asked.asks_anew() {
+                    None => now - proof.at < FRESH_FOR,
+                    Some(since) => proof.is_anew && proof.at >= since,
+                }
             })
         });
+        let anew = asked.asks_anew().is_some();
+        let (shown, without_time): (Vec<_>, Vec<_>) = shown
+            .into_iter()
+            .partition(|button| !anew || button.says_when());
         let way = |button: OutsideButton| WayOut {
             at: here.link(&asked.at(&way_to(button.login))),
             button,
         };
-        Ok(shown.into_iter().map(way).collect())
+        Ok(Ways {
+            lead: shown.into_iter().map(way).collect(),
+            without_time,
+        })
     }
 
     pub fn seal(
@@ -492,6 +520,12 @@ pub async fn not_in<S: Storage>(
     let (login, place) = (&way.login.settings.title, &way.place);
     let (title, detail) = match (fault.whose(), fault) {
         (Whose::Ours, _) => return Err(Problem::failed(fault)),
+        (_, FaultOf::OpenId(Fault::CannotSay | Fault::NoTime)) => (
+            format!("{login} does not say when you signed in"),
+            format!(
+                "What you are opening asks for a new sign-in, and {login} would have to say that you made one. Your account is fine. Sign in another way, or give an admin of {place} the number below."
+            ),
+        ),
         (_, FaultOf::OpenId(Fault::NotAgreed)) => (
             format!("Nothing was sent from {login}"),
             "You said no there, or closed the page.".to_owned(),
@@ -586,6 +620,7 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let wants = AskedThere {
         choose,
+        no_longer_ago: going.asked.asks_anew().map(|_| Duration::ZERO),
         ..AskedThere::default()
     };
     let (to, begun) = match used.begin(&server, wants, browser(&here)?, now) {
@@ -620,7 +655,7 @@ pub async fn comes<S: Storage, O: Sends>(
     returned: Returned,
     now: OffsetDateTime,
 ) -> Result<Response, Problem> {
-    let login = begun.login;
+    let (login, set_off_at) = (begun.login, begun.set_off_at());
     let Some(way) = app.way_as_it_was(login).await? else {
         return over(here, Fault::Over);
     };
@@ -654,8 +689,11 @@ pub async fn comes<S: Storage, O: Sends>(
         subject: said.who().subject().to_owned(),
         by_saml: false,
     };
+    // Their clock can be behind ours, and they did it after they set off.
+    let signed_in_at = said.signed_in_at().map(|at| at.max(set_off_at));
     let came = || Came::of(&said, going.clone());
-    let (page, is_in) = came_in(app, (here, &there), &way, &going, to, &account, came).await?;
+    let account = (&account, signed_in_at);
+    let (page, is_in) = came_in(app, (here, &there), &way, &going, to, account, came).await?;
     if is_in {
         others.let_in(of_way(here, &way));
     }
@@ -664,6 +702,7 @@ pub async fn comes<S: Storage, O: Sends>(
 
 /// Signs in whoever is known by this account, or asks whose it is. `there` is the browser as it set off, whose cookie
 /// can be an app's request's own and gone soon. `came` is asked only of an account that nobody is known by.
+/// `signed_in_at` is when the server says that they signed in there, where it is one that is asked to do so anew.
 /// With the answer goes whether they are signed in.
 pub async fn came_in<S: Storage>(
     app: &App<S>,
@@ -671,7 +710,7 @@ pub async fn came_in<S: Storage>(
     way: &OutsideWay,
     going: &Going,
     to: Option<ToApp>,
-    account: &OutsideAccount,
+    (account, signed_in_at): (&OutsideAccount, Option<OffsetDateTime>),
     came: impl FnOnce() -> Result<Came, Fault>,
 ) -> Result<(Response, bool), Problem> {
     let login = way.proves();
@@ -713,8 +752,13 @@ pub async fn came_in<S: Storage>(
         return Ok((page, false));
     };
     let is_taken = by.taken_from().is_some();
-    let by = SignedInBy::OutsideLogin(by);
-    let shown = there.shown(app, person, by, None, version, now).await?;
+    // That it was asked for is sealed with what was sent, and nobody comes back without it then. Nobody is sent to Google
+    // or GitHub for it: they do not say.
+    let by = JustShown {
+        anew_at: going.asked.asks_anew().and(signed_in_at),
+        ..JustShown::new(SignedInBy::OutsideLogin(by), version)
+    };
+    let shown = there.shown(app, person, by, None, now).await?;
     let why = match shown {
         Ok(cookie) => {
             let onward = app.goes_to(there, &going.asked).await?;

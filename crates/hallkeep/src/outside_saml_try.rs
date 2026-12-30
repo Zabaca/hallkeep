@@ -66,6 +66,8 @@ pub struct Says {
     pub back_to: String,
     pub name: String,
     pub issued: OffsetDateTime,
+    /// When they say that whoever it is signed in there. None says when the answer was made.
+    pub signed_in: Option<OffsetDateTime>,
 }
 
 fn at(time: OffsetDateTime) -> String {
@@ -83,10 +85,12 @@ impl Says {
             back_to,
             name,
             issued,
+            signed_in,
         } = self;
+        let signed_in = at(signed_in.unwrap_or(*issued));
         let (issued, until) = (at(*issued), at(*issued + Duration::minutes(4)));
         format!(
-            r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{assertion}" IssueInstant="{issued}" Version="2.0"><saml:Issuer>{them}</saml:Issuer>{signature}<saml:Subject>{name}<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="{asked}" NotOnOrAfter="{until}" Recipient="{back_to}"></saml:SubjectConfirmationData></saml:SubjectConfirmation></saml:Subject><saml:Conditions><saml:AudienceRestriction><saml:Audience>{us}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="{issued}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="mail"><saml:AttributeValue>robin@northwind.example</saml:AttributeValue></saml:Attribute><saml:Attribute Name="cn"><saml:AttributeValue>Robin &lt;Vega&gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>"#
+            r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{assertion}" IssueInstant="{issued}" Version="2.0"><saml:Issuer>{them}</saml:Issuer>{signature}<saml:Subject>{name}<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="{asked}" NotOnOrAfter="{until}" Recipient="{back_to}"></saml:SubjectConfirmationData></saml:SubjectConfirmation></saml:Subject><saml:Conditions><saml:AudienceRestriction><saml:Audience>{us}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="{signed_in}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="mail"><saml:AttributeValue>robin@northwind.example</saml:AttributeValue></saml:Attribute><saml:Attribute Name="cn"><saml:AttributeValue>Robin &lt;Vega&gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>"#
         )
     }
 
@@ -213,6 +217,7 @@ impl Saml {
             back_to: format!("{ISSUER}{}", answers_at(self.login.id)),
             name: format!(r#"<saml:NameID Format="{PERSISTENT}">Robin-0042</saml:NameID>"#),
             issued: OffsetDateTime::now_utc() - Duration::seconds(1),
+            signed_in: None,
         }
     }
 

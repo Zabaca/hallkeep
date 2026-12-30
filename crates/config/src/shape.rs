@@ -907,6 +907,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("end_key", "As for making one."),
     ("renew_key", "As for making one."),
     (
+        "change_rules.owners_with_passkey",
+        "Whoever names them is an owner who is signed in and has just shown that they get in. A file shows nothing.",
+    ),
+    (
         "change_organization.agents_need_approval",
         "Only a person changes it, signed in. A file is mostly applied by an agent, and is never the way around that.",
     ),

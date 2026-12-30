@@ -584,7 +584,10 @@ impl Tx<InOrganization> {
             _ => None,
         };
         let rules = match &person {
-            Some(_) => Some(self.rules(None).await?.rules),
+            Some(person) => {
+                let rules = self.rules(None).await?.rules;
+                Some(self.rules_of_member(&rules, person.id).await?)
+            }
             None => None,
         };
         let attempt = match entry {

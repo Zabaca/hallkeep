@@ -58,14 +58,21 @@ const NOT_ENOUGH: Told = Told {
     status: StatusCode::FORBIDDEN,
     code: "means_not_enough",
     title: "You need someone's help to go on",
-    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you. You then get a link by email. If nobody there can, or no mail is sent here, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you.",
+    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you, and if you belong to several, an admin of each. You then get a link by email. If nobody there can, or no mail is sent here, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you.",
 };
 
 const LAST_WAY_IN: Told = Told {
     status: StatusCode::CONFLICT,
     code: "last_way_in",
     title: "This is your last way in",
-    detail: "Nothing was removed. Without it you could not sign in any more. Add another way first, such as a passkey, and then remove this one.",
+    detail: "Nothing was removed. Without it you could not sign in any more, or not to every organization of yours. Add another way first, such as a passkey, and then remove this one.",
+};
+
+const LAST_NAMED_OWNER: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "last_named_owner",
+    title: "Without this passkey no owner gets in when the outside login is away",
+    detail: "Nothing was removed. Everybody in one of your organizations comes through its outside login, and you are the last owner who can come in with a passkey instead. Add another passkey first. Or name another owner in the sign-in rules there, one who has a passkey. Then remove this one.",
 };
 
 const GONE: Told = Told {

@@ -62,6 +62,10 @@ pub enum Fault {
         "This server does not say when or how somebody signed in there, so that cannot be asked of it."
     )]
     CannotSay,
+    #[error(
+        "The other server does not say when somebody signed in there, and an app that asks for a new sign-in needs that. Have it send \"auth_time\" in the ID token."
+    )]
+    NoTime,
 
     // The other server is away, or is not what it should be. Nobody here can mend it.
     #[error("The other server did not answer, or has a fault of its own.")]
@@ -177,7 +181,8 @@ impl Fault {
             | Self::AnotherIssuer
             | Self::UnfitAddress
             | Self::CannotDo
-            | Self::CannotSay => Whose::Admin,
+            | Self::CannotSay
+            | Self::NoTime => Whose::Admin,
             Self::NoAnswer
             | Self::TooMuch
             | Self::Unreadable

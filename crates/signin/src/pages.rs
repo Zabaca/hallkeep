@@ -7,9 +7,9 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OwnAddress,
-    OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId, SetUp, Show,
-    ToShow,
+    AskedState, CodeFor, ConnectedAccount, Has, Home, Look, Method, Next, OfApp, OutsideButton,
+    OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions, Preview, RecoveryNeeds, SessionId,
+    SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -320,6 +320,8 @@ pub struct SignInPage {
     /// Where they make a passkey, when they have none and it would do as well as what is asked for.
     pub new_passkey: Option<String>,
     pub outside: Vec<WayOut>,
+    /// Those that would be there if they said when somebody signed in.
+    pub without_time: Vec<OutsideButton>,
     /// They have shown all that they can by themselves, and what they are opening asks for one of these besides.
     pub is_shown: bool,
     pub takes_password: bool,
@@ -366,6 +368,7 @@ pub fn preview(of: &Preview) -> Result<String, askama::Error> {
         takes_code: false,
         takes_new: false,
         outside: Vec::new(),
+        without_time: Vec::new(),
         is_shown: false,
         preview: true,
     }

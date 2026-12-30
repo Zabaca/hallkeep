@@ -616,6 +616,7 @@ fn rules(rules: &Value) -> Value {
     json!({
         "ways_to_sign_in": shown(rules, "/methods", |method| own(text(method, ""))),
         "about_these_ways": ways,
+        "owners_with_passkey": rules.get("owners_with_passkey"),
         "second_step": rules.get("second_step"),
         "idle_minutes": rules.get("idle_minutes"),
         "longest_hours": rules.get("longest_hours"),

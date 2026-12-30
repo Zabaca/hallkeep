@@ -915,6 +915,37 @@ async fn an_app_that_asks_for_a_way_to_sign_in_gets_it_or_no_name() {
     }
 }
 
+/// Refusal R60: an app wants them to sign in anew. An outside login is that only where its server was asked for it and
+/// says so, and for its own organization alone.
+#[tokio::test]
+async fn an_outside_login_is_a_new_sign_in_where_its_server_says_so() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let mut begun = Vec::new();
+    for _ in 0..2 {
+        let asks = app.asking("ForceAuthn=\"true\"", "");
+        let sign_in = browser.get(&asks).await.onward();
+        assert!(
+            sign_in.starts_with("/sign-in?") && sign_in.ends_with("&again=1"),
+            "{sign_in}"
+        );
+        begun.push((sign_in.replace("/sign-in", "/saml/continue"), sign_in));
+    }
+    server.comes_by_an_outside_login().await;
+    assert_eq!(browser.get(&begun[0].0).await.onward(), begun[0].1);
+    let anew = "UPDATE session_proofs SET is_anew = true WHERE method = 'outside_login'";
+    server.database.run(anew).await;
+    app.answer(&browser.get(&begun[0].0).await);
+    // An app that asks after they signed in there asks for another.
+    let asks = app.asking("ForceAuthn=\"true\"", "");
+    let later = browser.get(&asks).await.onward();
+    let back = later.replace("/sign-in", "/saml/continue");
+    assert_eq!(browser.get(&back).await.onward(), later);
+    server.came_by_anothers().await;
+    assert_eq!(browser.get(&begun[1].0).await.onward(), begun[1].1);
+}
+
 /// Refusal R48. An app that cannot be told to ask for less is answered with what is so, and with nothing that it
 /// asked for in vain. Nothing else is let through by that: not what the organization's rules do not take, and
 /// not what does not hold against the app.

@@ -6,7 +6,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 use time::Duration;
 
-use crate::Method;
+use crate::{MembershipId, Method};
 
 /// An organization's sign-in rules. They are checked against what a session proved each time an app
 /// or the organization itself is opened, so a change holds from the next moment on.
@@ -17,8 +17,13 @@ use crate::Method;
 #[serde(default, deny_unknown_fields)]
 pub struct Rules {
     /// The sign-in methods that count here. With only [`Method::OutsideLogin`] in it, everyone has
-    /// to come through the organization's own outside login.
+    /// to come through the organization's own outside login, but for these owners.
     pub methods: BTreeSet<Method>,
+    /// The owners who come in with a passkey of theirs as well, where the rules take nothing but an outside login:
+    /// its server can be away. See [`Rules::for_member`]. It is left out where there are none, since a version that
+    /// does not know it lets nobody in.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub owners_with_passkey: BTreeSet<MembershipId>,
     /// Whether a password or an emailed code needs a second step. The other methods never do.
     pub second_step: bool,
     /// How long someone may be away before they have to sign in again. The type keeps it under 46
@@ -35,6 +40,7 @@ impl Default for Rules {
     fn default() -> Self {
         Self {
             methods: BTreeSet::from([Method::Passkey, Method::Password]),
+            owners_with_passkey: BTreeSet::new(),
             second_step: true,
             idle_minutes: 24 * 60,
             longest_hours: 7 * 24,
@@ -69,6 +75,8 @@ struct Pieces {
     #[serde(default)]
     methods: Said<BTreeSet<Method>>,
     #[serde(default)]
+    owners_with_passkey: Said<BTreeSet<MembershipId>>,
+    #[serde(default)]
     second_step: Said<bool>,
     #[serde(default)]
     idle_minutes: Said<u16>,
@@ -100,6 +108,7 @@ impl Rules {
         };
         Self {
             methods,
+            owners_with_passkey: pieces.owners_with_passkey.or(usual.owners_with_passkey),
             second_step: pieces.second_step.or(usual.second_step),
             idle_minutes: pieces.idle_minutes.or(usual.idle_minutes),
             longest_hours: pieces.longest_hours.or(usual.longest_hours),
@@ -114,6 +123,21 @@ impl Rules {
             unread: true,
             ..Self::default()
         }
+    }
+
+    /// These rules as they hold for one member: an owner who is named takes a passkey along, where everybody else has
+    /// to come through the outside login. **Whoever judges a person by the rules of an organization judges by
+    /// these.** Whoever is no owner any more is as everybody else.
+    pub fn for_member(mut self, id: MembershipId, is_owner: bool) -> Self {
+        if is_owner && self.take_only_outside() && self.owners_with_passkey.contains(&id) {
+            self.methods.insert(Method::Passkey);
+        }
+        self
+    }
+
+    /// Whether these are what [`Rules::for_member`] gave an owner who is named.
+    pub fn are_of_a_named_owner(&self) -> bool {
+        !self.owners_with_passkey.is_empty() && !self.take_only_outside()
     }
 
     /// Whether something in them could not be read, so that nobody gets in.
@@ -192,6 +216,37 @@ mod tests {
     use serde_json::{Value, from_str, json, to_value};
 
     use super::*;
+
+    /// Refusal R19: only where the rules take nothing but an outside login, only for whoever is named, and only while
+    /// they are an owner. A passkey is all that it adds.
+    #[test]
+    fn an_owner_who_is_named_takes_a_passkey_along() {
+        let (named, other) = (MembershipId::new(), MembershipId::new());
+        let rules = |methods: &[Method]| Rules {
+            methods: methods.iter().copied().collect(),
+            owners_with_passkey: BTreeSet::from([named]),
+            ..Rules::default()
+        };
+        let only = rules(&[Method::OutsideLogin]);
+        let takes = |rules: &Rules, id, is_owner| rules.clone().for_member(id, is_owner).methods;
+        let with_passkey = BTreeSet::from([Method::OutsideLogin, Method::Passkey]);
+        assert_eq!(takes(&only, named, true), with_passkey);
+        assert_eq!(takes(&only, named, false), only.methods);
+        assert_eq!(takes(&only, other, true), only.methods);
+        for beside in [Method::Password, Method::OutsideLoginOfApp] {
+            let more = rules(&[Method::OutsideLogin, beside]);
+            assert_eq!(takes(&more, named, true), more.methods);
+        }
+
+        let stored = serde_json::to_value(&only).unwrap();
+        assert_eq!(Rules::read(&stored), only);
+        // A version from before knows no such word, so it is not there without need.
+        let stored = serde_json::to_value(Rules::default()).unwrap();
+        assert!(stored.get("owners_with_passkey").is_none(), "{stored}");
+        let broken =
+            serde_json::json!({"methods": ["outside_login"], "owners_with_passkey": "all"});
+        assert!(Rules::read(&broken).are_unread());
+    }
 
     #[test]
     fn what_an_organization_does_not_say_is_the_usual() {

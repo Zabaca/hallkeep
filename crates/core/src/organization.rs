@@ -9,10 +9,10 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    AccessId, Acting, AllKnownAgain, AppId, AskedAgain, Change, Group, GroupId, KeyLowered, Listed,
-    Made, Member, MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once,
-    OrganizationId, Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage,
-    Touches, Words,
+    AccessId, Acting, AllKnownAgain, AppId, AskedAgain, Change, Group, GroupId, Has, KeyLowered,
+    Listed, Made, Member, MembershipId, Mention, Method, Missing, NEED_APPROVAL, OfferId, Once,
+    OrganizationId, Page, Proven, Reason, Ref, Role, RoleId, Rules, RulesFault, SIGNED_IN_LATELY,
+    SessionRow, SignedInBy, Storage, Touches, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -85,6 +85,9 @@ pub struct RulesNow {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RulesChange {
     pub methods: Option<BTreeSet<Method>>,
+    /// Only for rules that take nothing but an outside login. Where they take more, none is left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owners_with_passkey: Option<BTreeSet<MembershipId>>,
     pub second_step: Option<bool>,
     pub idle_minutes: Option<u16>,
     pub longest_hours: Option<u16>,
@@ -128,6 +131,7 @@ impl Rules {
     ) -> Result<(Self, Vec<Change>), OrganizationFailure> {
         let RulesChange {
             methods,
+            owners_with_passkey,
             second_step,
             idle_minutes,
             longest_hours,
@@ -143,6 +147,21 @@ impl Rules {
         let mut changes = Vec::new();
         let mut set = Setter(&mut changes);
         set.methods("methods", &mut becomes.methods, methods);
+        let named = if becomes.take_only_outside() {
+            owners_with_passkey.clone()
+        } else if owners_with_passkey
+            .as_ref()
+            .is_some_and(|some| !some.is_empty())
+        {
+            return Err(OnlyOutside::NotTheRule.into());
+        } else {
+            Some(BTreeSet::new())
+        };
+        set.members(
+            "owners_with_passkey",
+            &mut becomes.owners_with_passkey,
+            &named,
+        );
         set.switch("second_step", &mut becomes.second_step, *second_step);
         set.number("idle_minutes", &mut becomes.idle_minutes, *idle_minutes);
         set.number("longest_hours", &mut becomes.longest_hours, *longest_hours);
@@ -159,6 +178,73 @@ impl Rules {
             None => Ok((becomes, changes)),
         }
     }
+}
+
+/// What keeps an organization from having everybody come through its outside login. None says of another owner what
+/// they have to sign in with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlyOutside {
+    /// It takes an owner who is signed in, and nobody can ask for it.
+    ByOwner,
+    /// They are not among those whom they name.
+    NameYourself,
+    /// They have no passkey.
+    NoPasskey,
+    /// They did not come by it a few minutes ago at most.
+    ComeByItFirst,
+    /// This one is no owner here.
+    NoOwner(MembershipId),
+    /// The rules take more than an outside login, so nobody has to be named.
+    NotTheRule,
+}
+
+impl From<OnlyOutside> for OrganizationFailure {
+    fn from(why: OnlyOutside) -> Self {
+        Self::OnlyOutside(why)
+    }
+}
+
+/// Whoever has everybody come through the outside login: what they have, and what they showed.
+#[derive(Clone, Copy, Debug)]
+pub struct SaysOnlyOutside<'a> {
+    pub member: MembershipId,
+    pub has: &'a Has,
+    pub session: &'a SessionRow,
+}
+
+/// Whether they may have everybody come through the outside login, or change which owners need not. `owners` are all
+/// who are owners now. `is_new` says that the rules took something else so far:
+/// after that the login may be away, and they come to change the names just then.
+pub fn may_take_only_outside(
+    rules: &Rules,
+    maker: SaysOnlyOutside<'_>,
+    organization: OrganizationId,
+    owners: &BTreeSet<MembershipId>,
+    is_new: bool,
+    now: OffsetDateTime,
+) -> Result<(), OnlyOutside> {
+    let named = &rules.owners_with_passkey;
+    if !owners.contains(&maker.member) {
+        return Err(OnlyOutside::ByOwner);
+    }
+    if !named.contains(&maker.member) {
+        return Err(OnlyOutside::NameYourself);
+    }
+    if let Some(other) = named.iter().find(|one| !owners.contains(one)) {
+        return Err(OnlyOutside::NoOwner(*other));
+    }
+    if maker.has.passkeys == 0 {
+        return Err(OnlyOutside::NoPasskey);
+    }
+    let came_lately = maker.session.proofs.iter().any(|proof| {
+        matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(by))
+            if by.organization() == organization && by.taken_from().is_none())
+            && now - proof.at < SIGNED_IN_LATELY
+    });
+    if is_new && !came_lately {
+        return Err(OnlyOutside::ComeByItFirst);
+    }
+    Ok(())
 }
 
 /// Whether what a session proved would be enough for these rules, and otherwise what is missing. For
@@ -560,6 +646,9 @@ pub enum OrganizationFailure {
     RulesShutOutMaker(Missing),
     /// No owner has the means to get in by them.
     RulesShutOutOwners,
+    /// They take nothing but an outside login, or name owners who need not come through it, and something is missing
+    /// for that.
+    OnlyOutside(OnlyOutside),
     /// They ask for a second step while an outside login is on, by which nobody is asked for one.
     SecondStepWithOutside,
     /// They take no outside login any more while one is on, so that its button would lead nowhere.
@@ -741,6 +830,7 @@ mod tests {
         let nothing = RulesChange::default();
         assert_eq!(usual.changed(&nothing), Ok((usual.clone(), vec![])));
         let change = RulesChange {
+            owners_with_passkey: None,
             methods: Some(BTreeSet::from([Method::Passkey, Method::EmailCode])),
             second_step: Some(false),
             idle_minutes: Some(30),
@@ -807,6 +897,7 @@ mod tests {
         let stored = serde_json::json!({ "methods": ["passkey"], "only_from_the_office": true });
         let unread = Rules::read(&stored);
         let mut change = RulesChange {
+            owners_with_passkey: None,
             methods: Some(BTreeSet::from([Method::Passkey])),
             second_step: Some(true),
             idle_minutes: Some(60),
@@ -842,6 +933,7 @@ mod tests {
                 ..Rules::default()
             };
             let change = RulesChange {
+            owners_with_passkey: None,
                 idle_minutes: becomes.0,
                 longest_hours: becomes.1,
                 methods: becomes.2.map(some),

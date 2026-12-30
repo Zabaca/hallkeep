@@ -108,12 +108,18 @@ shown_id!(
 impl RequestId {
     /// When it was kept, to the millisecond.
     pub fn made_at(self) -> OffsetDateTime {
-        let at = self.0.get_timestamp().map(|at| at.to_unix());
-        let at = at.map(|(seconds, nanos)| i128::from(seconds) * 1_000_000_000 + i128::from(nanos));
-        let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp_nanos(at).ok());
-        at.unwrap_or(OffsetDateTime::UNIX_EPOCH)
+        made_at(self.0)
     }
 }
+
+/// When an id of ours was made, to the millisecond.
+pub(crate) fn made_at(id: Uuid) -> OffsetDateTime {
+    let at = id.get_timestamp().map(|at| at.to_unix());
+    let at = at.map(|(seconds, nanos)| i128::from(seconds) * 1_000_000_000 + i128::from(nanos));
+    let at = at.and_then(|at| OffsetDateTime::from_unix_timestamp_nanos(at).ok());
+    at.unwrap_or(OffsetDateTime::UNIX_EPOCH)
+}
+
 shown_id!(
     /// A login at another server, as an organization set it up.
     OutsideLoginId
