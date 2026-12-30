@@ -1,7 +1,8 @@
 //! A yes to the account of somebody by name.
 
 use hallkeep_core::provisioning::{
-    AsksPeople, Closing as Closes, ExternalIds, Part, ProvisioningFailure, Waiting, YesTo,
+    AsksPeople, Closing as Closes, ExternalIds, Kind, Part, ProvisioningFailure, ShownLine,
+    Waiting, YesTo,
 };
 
 use hallkeep_scim::Unclear;
@@ -30,6 +31,13 @@ impl World {
         let app = self.app();
         let agreed = self.store().agree_to_accounts(&self.by, &app, &all, now());
         agreed.await
+    }
+
+    async fn is_not_theirs(&self, one: &Waiting) -> hallkeep_store::Result<()> {
+        let (app, whom) = (self.app(), (one.member.id, one.read));
+        self.store()
+            .say_not_theirs(&self.by, &app, whom, now())
+            .await
     }
 
     /// An app that is looked after, where this account waits for a person as Robin's.
@@ -803,5 +811,97 @@ async fn whose_an_account_was_outlives_the_connection() {
         anew().await;
         assert_eq!(world.asked().await, [], "{what}");
         assert_eq!(world.value(has).await, format!("admin {id}"), "{what}");
+    }
+}
+
+/// Refusal R40. Somebody says that the account with Robin's address is not Robin's. Nothing is done with it, no other one is
+/// made beside it, and nobody is asked about it night after night. Once it has another address, Robin gets one of their own,
+/// and that one alone is closed when Robin leaves.
+#[tokio::test]
+async fn an_account_that_is_not_theirs_is_left_alone_and_nobody_is_asked_again() {
+    for quirks in [STRICT, LIKE_SLACK, KEEPS_NO_ID] {
+        let what = format!("{:?}", quirks.external_ids);
+        let peer = StandIn::new(quirks);
+        let (world, id) = World::waiting(&quirks, &peer, with_an_office()).await;
+        let before = one(&peer, &id).await;
+        let (many, writes) = (peer.all().await.len(), peer.writes());
+        let asked = world.asked_of("member").await;
+        assert!(asked.names_one, "{what}");
+        world.run("UPDATE provisioning SET puts_right = true").await;
+        world.is_not_theirs(&asked).await.unwrap();
+        for _ in 0..2 {
+            world.hours(&peer).await;
+            assert_eq!(world.robins().await, None, "{what}");
+            world.is_a_day_later().await;
+            world.is_night(&peer).await;
+        }
+        assert_eq!(
+            (peer.writes(), peer.all().await.len()),
+            (writes, many),
+            "{what}"
+        );
+        let preview = world.reads(&peer).await;
+        let lines = world.lines(preview).await;
+        let of_robin =
+            |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.name == "member");
+        let line = lines.iter().find(of_robin).unwrap();
+        assert_eq!(line.kind, Kind::AddressTaken, "{what}");
+        assert!(line.step.as_ref().unwrap().contains(&id), "{what}");
+
+        let other = json!({ "userName": "front@example.com", "emails": [{ "value": "front@example.com" }] });
+        peer.alter(&id, other.clone()).await;
+        world.is_a_day_later().await;
+        world.is_night(&peer).await;
+        world.hours(&peer).await;
+        let robins = id_of(&peer, ROBIN).await;
+        assert_ne!(robins, id, "{what}");
+        assert_eq!(peer.all().await.len(), many + 1, "{what}");
+        world.loses(Loses::Organization).await;
+        world.hours(&peer).await;
+        assert!(!is_open(&peer, &robins).await, "{what}");
+        let mut now = one(&peer, &id).await;
+        for (name, value) in other.as_object().unwrap() {
+            assert_eq!(now[name.as_str()], *value, "{what}");
+            now[name.as_str()] = before[name.as_str()].clone();
+        }
+        assert_eq!(now, before, "{what}");
+    }
+}
+
+/// Refusal R40. The account of whoever left has our id for them, and somebody says that it is not theirs. It is neither
+/// turned off nor deleted by that id, also once it is said that the workspace is the organization's alone, and after another
+/// night. When it goes to somebody else, a person is asked with the name of whoever had it.
+#[tokio::test]
+async fn an_account_that_is_not_theirs_is_not_closed_when_they_leave() {
+    for (quirks, closing) in [(STRICT, Closes::Delete), (KEEPS_NO_ID, Closes::Deactivate)] {
+        let peer = StandIn::new(quirks);
+        let world = World::new(peer_ways(&quirks)).await;
+        world.closing(closing).await;
+        world.works(&peer).await;
+        let robins = id_of(&peer, ROBIN).await;
+        world.said_whose(false).await;
+        world.loses(Loses::Organization).await;
+        world.hours(&peer).await;
+        let (before, writes) = (one(&peer, &robins).await, peer.writes());
+        let asked = world.asked_of("member").await;
+        world.is_not_theirs(&asked).await.unwrap();
+        world.said_whose(true).await;
+        for _ in 0..2 {
+            world.hours(&peer).await;
+            assert_eq!(world.robins().await, None, "{closing:?}");
+            world.is_a_day_later().await;
+            world.is_night(&peer).await;
+        }
+        assert_eq!(peer.writes(), writes, "{closing:?}");
+        assert_eq!(one(&peer, &robins).await, before, "{closing:?}");
+
+        let admins = "admin-a@example.com";
+        peer.removes(&id_of(&peer, admins).await);
+        let to = json!({ "userName": admins, "emails": [{ "value": admins }] });
+        peer.alter(&robins, to).await;
+        world.wants().await;
+        world.hours(&peer).await;
+        let asked = world.asked_of("admin").await;
+        assert_eq!(asked.had_by.unwrap().name, "member", "{closing:?}");
     }
 }

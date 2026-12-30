@@ -728,6 +728,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "agree_to_accounts",
         "It is a yes to what somebody has read, once.",
     ),
+    (
+        "say_account_not_theirs",
+        "It is said of what somebody has read, once.",
+    ),
     ("check_saml_change", "It only looks."),
     ("are_known_again", "It only looks."),
     (
@@ -821,6 +825,18 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     (
         "end_membership",
         "Nobody is put out of the organization because a line is missing in a file.",
+    ),
+    (
+        "end_memberships.people",
+        "Nobody is put out of the organization because a line is missing in a file.",
+    ),
+    (
+        "set_leave_dates.people",
+        "A file says how things are to be. A date is one act, and is over when it has come.",
+    ),
+    (
+        "set_leave_dates.at",
+        "A file says how things are to be. A date is one act, and is over when it has come.",
     ),
     (
         "set_leave_date.at",

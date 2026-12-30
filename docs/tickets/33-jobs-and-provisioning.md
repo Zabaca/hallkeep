@@ -652,7 +652,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- A stranger's account with an old number is asked about for as long as it is open, since nobody can say yet that it is not theirs.
+- A stranger's account with an old number is asked about for as long as it is open, or until somebody says that it is not theirs (33e-1d, second half).
 - Where it cannot be told whether an account is still used, a yes can still give it to somebody else here. Whoever is asked is told to look first (33e-1d).
 - A yes to the question of whoever left can turn off an account that somebody here is asked about. That can be undone in the app.
 
@@ -662,17 +662,17 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Decided here**
 
-- **Whoever says whose the workspace is sends the number that they have read** (`closed_when_said`), and with another number nothing is said (`question_outdated`). It counts whoever waits for nothing else, also those whom the app did not turn off after a yes. It says "up to", since whoever has the app elsewhere is among them and keeps their account.
+- **Whoever says whose the workspace is sends the number that they have read** (`closed_when_said`), and with another number nothing is said (`question_outdated`). It counts whoever waits for nothing else, and nobody whose account somebody has already said yes to turning off, since that one is not deleted by it. It says "up to", since whoever has the app elsewhere is among them and keeps their account.
 - **An agent's word on it always waits for a person,** as with a whole preview, also where agents do everything else at once. The person reads the same sentence, and the number.
 - **It can be taken back,** and then no yes from before counts any more, since each was given to accounts that were thought to be nobody else's. That another token or address took it back is in the log with that change.
-- **A yes to turning off stays one.** Where it was given before the word on the workspace and is done after it, the account is turned off, and not deleted, also in an app that deletes. Whoever has chosen that accounts are deleted reads that such a one stays in the app, turned off.
+- **A yes to turning off stays one.** Where it was given before the word on the workspace and is done after it, the account is turned off, and not deleted, also in an app that deletes. Where the app refuses it, or is away for a day, or somebody turns the account on again there, a person is asked whether it is deleted, and nothing is deleted without that yes. So it is kept beside the account (`only_off`, 0091) how much the last yes was to, and not in the yes, which is over by then. It is forgotten with the next yes, and when they have the app again.
 - **What a yes would mean** (`answer`) is null wherever no yes is taken, and then the reason says what is to be done in the app, and nothing of a yes.
 - **The reason that is a question's own comes before the general one,** that Hallkeep cannot see whether the account is still used. Before both come that somebody still uses it, and that it can be somebody else's. Where an account goes to somebody else here, it is said to look first whether anybody still works with it.
 - **Who may say it** is the lowest role that reaches everybody whom the question names (`needs_role`), also as they were when they left. An admin who cannot reads whom to ask.
 - **An agent sees who waits and what a yes would mean,** and nothing that the app says. It can send a yes with `read`, which a person then allows, and is shown the account.
 - **A file has none of the four** (`LEFT_OUT`): each is a yes to what somebody has read, once.
 
-**Tried:** 15 guards of the word on a workspace and of who waits were taken out one at a time. 12 made a test fail, and for three there is a test now.
+**Tried:** 15 guards of the word on a workspace and of who waits were taken out one at a time. 12 made a test fail, and for three there is a test now. Seven of how much a yes was to: each made one fail.
 
 **Known**
 
@@ -726,3 +726,38 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
 
 **Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.
+
+
+## Result of 33e-1d, second half
+
+**There is:** POST `/apps/{app}/provisioning/waiting/not-theirs` with `person` and `read`. Somebody says of the one account in a question that it is not this person's. The question is over, nothing is done in the app, and the log has who said it.
+
+**Decided here**
+
+- **It is offered wherever the question names one account** (`may_say_not_theirs`), also where no yes is taken, and also while somebody still uses the account: it takes nothing from them. A question about several accounts has no such answer.
+- **It takes the role that a yes to the same question takes,** and is said of the question as it was read. An agent's word waits for a person.
+- **What pointed to them then is kept with it** (`not_theirs`, migration 0088): our id, and each address and name of theirs in the account. The hourly look, the list of each night and the preview ask anew only when something else points to them. Then a person is always asked, also where it is our id, which otherwise needs no word.
+- **The account counts as known for them no more,** and is not closed when they leave. Whose it was stays known (`accounts_once_known`), so they are named when it goes to somebody else.
+- **As long as it has their address, no other one is made for them.** An app would refuse the second one, or have two with one address. The preview counts them under a kind of their own, `address_taken`, and says what to do.
+- **A later yes takes it back,** by name or to a whole preview. So does an account that the app has just made for them with the same id.
+- **It goes with the connection:** at another place the same id can be another account.
+- **It outlasts their name.** Once somebody's name is taken out, the word stays, without the addresses and names that are not kept as theirs anyway. Without it an account with our id would count as theirs again, and be closed.
+- **A connection that was changed since it was read is not tried** (`version_old`). Before, that was seen only when it was saved.
+- **A preview says when its deletions had their yes** (`deletions_agreed_at`), which is a yes of its own.
+- **What a yes would mean is said right after the first yes to a preview.** The preview's own word on who should have an account counts until somebody has been looked at.
+- **Whoever allows an agent's word on a workspace reads that nothing brings back what is deleted,** where the app deletes (`provisioning.deletes` in the log, in the place of `provisioning.closes`).
+
+**The words for the console and the command (33g, 33e-2):**
+
+- The answer: "It is not theirs". Before it is sent: "Nothing is done in {app}. The account stays there as it is, also when {person} leaves. You are asked again only when something else in it points to {person}."
+- Where it has their address, besides: "No other account is made for {person} as long as this one has their address."
+- The kind `address_taken`: "Their address is taken by an account that is not theirs". What to do: "Give the account its own address in {app}, or {person} another one here."
+- Whoever may not say it reads whose role it takes (`needs_role`), as with a yes.
+
+**Tried:** 21 guards were taken out one at a time. 16 made a test fail, for four there is a test now, and one did nothing and is gone.
+
+**Known**
+
+- When our id newly appears in such an account, the reason says that nothing but an address leads to it.
+- An app that gives the id out again for an account with the same address of theirs is not asked about.
+- Of more than 50 such accounts of one person, the first are asked about again.

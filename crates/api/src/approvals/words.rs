@@ -246,6 +246,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
                 YesTo::HandOver => format!("Give {whose} the account of somebody else in {app}"),
                 YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
                 YesTo::Delete => format!("Delete the account of {whose} in {app}"),
+                YesTo::NotTheirs => format!("Say which account is not that of {whose} in {app}"),
             }
         }
         Event::SamlPersonIdChanged {
@@ -610,6 +611,11 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         says.push(losers(asked));
     }
     says.extend(asked.elsewhere.iter().filter_map(elsewhere));
+    // Who leaves is said by name, however many they are.
+    let (leave, others): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|event| matches!(event, Event::MembershipEnded { .. }));
+    says.extend(leave.into_iter().map(|event| shall(event, asked)));
     let others: Vec<_> = others
         .into_iter()
         .map(|event| shall(event, asked))
@@ -1280,6 +1286,9 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::TurnOff => format!("Close the account of {whose} in the app {app}."),
                 YesTo::Delete => format!(
                     "Delete the account of {whose} in the app {app}, with whatever the app deletes along with it. Nothing brings it back."
+                ),
+                YesTo::NotTheirs => format!(
+                    "Say that an account in the app {app} is not that of {whose}. It stays there as it is, also when {whose} leaves."
                 ),
             };
             if beside.is_empty() {
@@ -1977,6 +1986,34 @@ mod tests {
             people: None,
             id: AppId::new().as_uuid(),
             came: None,
+        }
+    }
+
+    /// However many leave at once, each is named where it is read without opening anything.
+    #[test]
+    fn who_leaves_is_never_folded_away() {
+        let ends = |name: String, role| Event::MembershipEnded {
+            member: Named {
+                id: MembershipId::new(),
+                name,
+            },
+            roles: [role].into(),
+            on_date: None,
+        };
+        let mut events: Vec<_> = (0..12)
+            .map(|n| ends(format!("Plain {n}"), Role::Member))
+            .collect();
+        events.push(ends("Kim Lind".to_owned(), Role::Admin));
+        let asked = asked(events);
+        assert_eq!(
+            title(&asked),
+            "End the membership of \"Kim Lind\", and 12 more things"
+        );
+        let (says, folds) = super::parts(&asked, &ops());
+        assert!(folds.is_empty(), "{folds:?}");
+        let says = without_marks(&says.concat());
+        for n in 0..12 {
+            assert!(says.contains(&format!("\"Plain {n}\"")), "{says}");
         }
     }
 
@@ -3222,6 +3259,10 @@ mod tests {
             (
                 answered(YesTo::TurnOff, None, &[called("Kim")]),
                 "Close the account of \"Robin\" in the app \"Wiki\" (wiki). It has an address in it that is that of \"Kim\" here.",
+            ),
+            (
+                answered(YesTo::NotTheirs, None, &[]),
+                "Say that an account in the app \"Wiki\" (wiki) is not that of \"Robin\". It stays there as it is, also when \"Robin\" leaves.",
             ),
         ] {
             assert_eq!(said(&asked), format!("{words} {shown}"));

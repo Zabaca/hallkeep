@@ -16,12 +16,15 @@ use hallkeep_core::{
     MembershipId, Mention, NameKept, Named, OrganizationFailure, Page, Permission, Role, Through,
 };
 use sqlx::Row;
+use sqlx::types::Json;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::Store;
 use crate::called::name_in;
 use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
+use crate::settling::not_theirs;
 
 /// What stands where their name stood, and their address. The function of the database writes the same.
 pub(crate) const SOMEBODY: &str = "somebody who left";
@@ -84,6 +87,37 @@ impl Tx<InOrganization> {
             return Err(OrganizationFailure::InvitedAgain.into());
         }
         Ok(false)
+    }
+
+    /// That an account is not theirs stays, or it would be taken for theirs again and closed. Of what pointed to them in it
+    /// only those names stay that are known as theirs in the app anyway.
+    async fn forget_in_what_is_not_theirs(&mut self, id: MembershipId) -> Result<()> {
+        let rows = sqlx::query(
+            "SELECT app_id, known_as, not_theirs FROM app_accounts
+            WHERE organization_id = $1 AND membership_id = $2 AND not_theirs <> '[]' ORDER BY app_id FOR NO KEY UPDATE",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        for row in &rows {
+            let known_as: Vec<String> = row.try_get("known_as")?;
+            let mut all = not_theirs(row)?;
+            for one in &mut all {
+                one.forget_names(id, &known_as);
+            }
+            sqlx::query(
+                "UPDATE app_accounts SET not_theirs = $4
+                WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
+            )
+            .bind(self.organization())
+            .bind(row.try_get::<Uuid, _>("app_id")?)
+            .bind(id.as_uuid())
+            .bind(Json(all))
+            .execute(self.connection())
+            .await?;
+        }
+        Ok(())
     }
 
     /// What stays of what they were called once their name is taken out. Ids that were made at random, or are
@@ -223,6 +257,7 @@ impl Store {
             .bind(id.as_uuid())
             .execute(tx.connection())
             .await?;
+            tx.forget_in_what_is_not_theirs(id).await?;
             sqlx::query(
                 "UPDATE memberships SET name = $3, address = $4, given_name = NULL, family_name = NULL,
                     external_id = NULL, name_removed_at = clock_timestamp(), version = version + 1
@@ -352,6 +387,32 @@ mod tests {
             all.push(rows_of(fixture, table, "true").await);
         }
         all
+    }
+
+    /// Refusal R40. That an account is not theirs is still so when their name is taken out, and what pointed to them in it goes,
+    /// but for what is known as theirs in the app all the same.
+    #[tokio::test]
+    async fn that_an_account_is_not_theirs_outlasts_their_name() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (who, by) = (a.member.membership, operator(a));
+        store.end_membership(&by, who, now()).await.unwrap();
+        gone_for(&fixture, who, 31).await;
+        let said = format!(
+            "UPDATE app_accounts SET account_id = NULL, known_as = '{{R.Vega}}', wanted = 1, seen_at = now(),
+                seen = '{{ \"should\": \"have_none\", \"wanted\": 1 }}', not_theirs = jsonb_build_array(jsonb_build_object(
+                    'id', '7', 'pointed', jsonb_build_array('member-a@example.com', 'r.vega', '{who}')))
+            WHERE membership_id = '{who}'; DELETE FROM jobs"
+        );
+        fixture.database.run(said).await;
+        store.remove_name(&by, who).await.unwrap();
+        let left = format!(
+            "SELECT not_theirs = jsonb_build_array(jsonb_build_object('id', '7', 'pointed',
+                jsonb_build_array('r.vega', '{who}'))) OR not_theirs = jsonb_build_array(jsonb_build_object('id', '7',
+                'pointed', jsonb_build_array('{who}', 'r.vega')))
+            FROM app_accounts WHERE membership_id = '{who}'"
+        );
+        assert_eq!(fixture.database.value(&left).await, "true");
     }
 
     /// Every other row of the organization that still says what they were called, as text.

@@ -618,7 +618,7 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 
 **First round of the readers** (hk-r13-1 on whether it says yes wrongly, hk-r12-1 on who learns what). Mended as above: whoever was not found there did not hold a yes up (Kim has another name there, and with it another sign-in name and another address); the sign-in name was taken to be the one they sign in with, whatever a mapping makes of it; "it is told the same", which was so of the id and the sign-in name only; an answer told who opened the app through another organization; a key for other apps got answers about this one; and a look over all apps ended with 11 for those that are not here yet.
 
-## 36e-2, the apps there and back: three of ten
+## 36e-2, the apps there and back: all ten
 
 `scripts/try-app --move APP` runs an authentik beside a Hallkeep and the app, all in containers of their own, and goes by the guide alone: two people sign in through authentik and one leaves something, an owner says yes, the ids are kept, `check` says yes, the three settings are changed, both sign in here with the password and the digits that they had there, and then all of it back. Each time what was left has to be there for the one and not for the other, and the app's accounts have to be the same ones. What is said of an app is in `tests/browser/apps/move/APP.ts`, the way in `move.spec.ts`. By hand, 5 to 7 minutes for each, and 3 GB of memory more than without `--move`.
 
@@ -626,14 +626,26 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 |---|---|---|
 | Grafana 13.4.1 | a hash, as when nobody chose otherwise | Yes, by the settings alone |
 | Paperless-ngx 3.6.3 | the address | Yes, by the settings alone; `provider_id` has to stay |
+| Gitea 28.5.0 | the sign-in name | Yes, by the settings alone, once Hallkeep does not ask PKCE of it |
+| Forgejo 17.0.5 | the UUID | The same |
+| Portainer 2.45.6 | a hash, but it goes by the address alone | The same |
+| Nextcloud 35.0.4 with `user_oidc` | a hash | Yes, by the settings alone |
+| Immich 4.0.1 | a hash | Yes, by the settings alone |
+| GitLab 19.7.0 | a hash | Yes, by the settings alone, without `omniauth_auto_link_user` |
+| Home Assistant 2026.12.3 with `auth_oidc` 1.4.0 | a hash | Yes, once its file of accounts is changed, by [a script](../moving/home-assistant.py). It was seen to refuse before that, both ways |
 | Vaultwarden 1.38.0 | a hash | Yes, once its own link to the old issuer is changed. It was seen to refuse before that, both ways |
 
 - *Vaultwarden does not need its database touched,* as the paper had thought. Its admin page takes the link away, person by person, and it links them anew by the address. The database was tried on the way there, the admin page on the way back.
 - *That it is the ids that do it* was tried once by hand: with other ids kept, Grafana refuses ("User sync failed") and Paperless-ngx offers to make a new account.
 - *`check` said yes for Vaultwarden, and it let nobody in.* It compares what the app is told, and no app can be asked what it keeps. So the yes names the guide's table by now, "What each app needs".
+- *Home Assistant is the one that needs its own file changed.* The paper has such an app as "named as that, and no failure of 36", and it is named. As it can be done in a minute, there is a script for it, and the trial goes by that. Without it, and without `require_existing_user`, everybody would silently start from nothing. That follows from how it is written; the trial has the setting on, and sees it refuse.
+- *Three cannot use PKCE,* and were turned away here after the switch ("This app has to use PKCE"). `look` says so by the template, before the switch. It is not turned off by itself, since `look` knows an app by its name alone.
+- *GitLab's first three trials were red twice,* and not by the move: it answers with its old settings, then starts its parts anew and drops what it was asked meanwhile. The trial waits by now until it says "gitlab Reconfigured!", and the guide has it.
+- *GitLab as authentik's own guide sets it up* has `uid_field: 'preferred_username'`, so it goes by the sign-in name. That was tried once by hand, there and back, and works as well: Hallkeep tells whoever came with a sign-in name that one, and `check` compares it.
+- *Of two accounts at Home Assistant the earlier one in its own list is theirs,* there and back. Which login server it is by does not tell. The script goes by that only while the file is in the order in which Home Assistant writes it. Otherwise it names neither.
 - Not tried: somebody who says "Not now" when they are asked whether their address is theirs, groups that give rights in the app, and an authentik 2026.8.
 
-Left: forgejo, gitea, gitlab, home-assistant, immich, nextcloud and portainer. Then somebody who has only the guide.
+Left: somebody who has only the guide. `scripts/try-app --move --stop APP` ends for them once two people are in by authentik, with an empty Hallkeep beside it, and says where everything is and how to take it down. What the guide has to say it does not. In Grafana somebody is an admin by a group there, and the trial goes by that too, there and back.
 
 ## 36d-2c, the name: built
 

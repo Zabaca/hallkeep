@@ -187,14 +187,20 @@ fn waits_of(kept: Option<&str>) -> Option<Waits> {
     serde_json::from_str(kept?).ok()
 }
 
-/// `before` is what it waited for the last time, and `said` whoever leaves with the account that a yes gave them.
-fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
+/// `before` is what it waited for the last time, with `only_off` where the last yes was to no more than turning it off, and
+/// `said` whoever leaves with the account that a yes gave them.
+fn is_waiting(
+    step: &Step,
+    (before, only_off): (Option<&Waits>, bool),
+    said: Option<&Person>,
+) -> bool {
     let waits = matches!(step, Step::Unclear(_))
         || step.waits_for_a_person()
         || deletes(step)
-            && before.is_some_and(|before| {
-                before.is_for_a_person() && !leaving::was_only_whether_used(before, step)
-            });
+            && (only_off
+                || before.is_some_and(|before| {
+                    before.is_for_a_person() && !leaving::was_only_whether_used(before, step)
+                }));
     waits && !leaving::is_said(step, said)
 }
 
@@ -309,6 +315,7 @@ fn person(known: &hallkeep_core::provisioning::KnownAccount, should: Should) -> 
         known_as: known.known_as.clone(),
         other_id: known.other_id.clone(),
         turned_off: None,
+        not_theirs: known.not_theirs.clone(),
         should,
     }
 }
@@ -630,7 +637,9 @@ impl<S: Sends> Accounts<'_, S> {
         }
         // Whatever can be done without a word is done first, and then it is looked at once more.
         let is_asked = !others.is_empty()
-            && (found == Step::Nothing || is_unsure || is_waiting(&found, before, said.as_ref()));
+            && (found == Step::Nothing
+                || is_unsure
+                || is_waiting(&found, (before, to.only_off), said.as_ref()));
         if is_asked {
             let is_only = found == Step::Nothing && others.len() == 1;
             found = leaving::beside_others(&found, person.account.as_ref(), &others);
@@ -660,7 +669,7 @@ impl<S: Sends> Accounts<'_, S> {
                 waits: None,
             }));
         }
-        if found == Step::Nothing {
+        if matches!(found, Step::Nothing | Step::NotTheirs(_)) {
             let waits = Box::pin(self.may_be_there(&app, &person, to, &among)).await?;
             return settled(None, waits);
         }
@@ -685,8 +694,9 @@ impl<S: Sends> Accounts<'_, S> {
             return settled(Some(&Box::pin(taken).await?), None);
         }
         // Somebody can have come, or taken an address, while the app was asked.
-        let is_waiting =
-            |step: &Step| is_asked || is_unsure || is_waiting(step, before, said.as_ref());
+        let is_waiting = |step: &Step| {
+            is_asked || is_unsure || is_waiting(step, (before, to.only_off), said.as_ref())
+        };
         let agreed = agreed.filter(|_| is_waiting(&found));
         // It is turned off for now, and once more when somebody has turned it on again.
         let turns_off = |step: &Step| {
@@ -985,7 +995,9 @@ impl<S: Sends> Accounts<'_, S> {
             ..person.clone()
         };
         let several = match app.look_up(self.sends, &looked_for, among, now()).await? {
-            Step::Make(_) | Step::Unclear(Unclear::NoFullName) => return Ok(None),
+            Step::Make(_) | Step::NotTheirs(_) | Step::Unclear(Unclear::NoFullName) => {
+                return Ok(None);
+            }
             Step::Unclear(Unclear::SeveralAccounts(ids)) => ids,
             step => {
                 let one = step.account().cloned();

@@ -1,7 +1,10 @@
-use hallkeep_core::provisioning::{ConnectionChange, Line, Provisioning, SealedToken, Stopped};
+use hallkeep_core::provisioning::{
+    AsksPeople, ConnectionChange, Line, Provisioning, SealedToken, Stopped, YesTo,
+};
 use hallkeep_core::{
     AppChange, ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
 };
+use serde_json::json;
 use time::Duration;
 
 use super::*;
@@ -188,6 +191,20 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
         (shared.membership, Kind::Match),
     ];
     let id = setup.keep(&kinds).await;
+    // Of each account somebody had said that it is not theirs, and that it is so of another one.
+    setup.fixture.database.run(
+        r#"SET session_replication_role = replica;
+        UPDATE provisioning_steps SET step = jsonb_set(step, '{step}', '{ "matched": { "account": { "id": "7" } } }')
+            WHERE membership_id IS NOT NULL;
+        INSERT INTO app_accounts (organization_id, app_id, membership_id, not_theirs)
+            SELECT p.organization_id, p.app_id, s.membership_id,
+                '[{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }]'
+            FROM provisioning_steps s JOIN provisioning_previews p ON p.id = s.preview_id
+            WHERE s.membership_id IS NOT NULL
+            ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET not_theirs = excluded.not_theirs"#,
+    ).await;
+    let said = "SELECT string_agg(m.name || ' ' || jsonb_path_query_array(not_theirs, '$[*].id')::text, ' ' ORDER BY m.name)
+        FROM app_accounts k JOIN memberships m ON m.id = k.membership_id WHERE k.wanted > 0";
     // What is deleted is no part of an app that nobody has said yes to.
     assert_eq!(setup.agree(id, Part::Deletions).await, old());
     setup.agree(id, Part::Usual).await.unwrap();
@@ -195,6 +212,15 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
         setup.beside().await,
         "admin: step, member: step, shared: agreed"
     );
+    // Whoever says yes to it has read whose it is said to be.
+    let only_shared = r#"admin ["7", "8"] member ["7", "8"] shared ["8"]"#;
+    assert_eq!(setup.value(said).await, only_shared);
+    let said_yes = async || {
+        let look = setup.fixture.store.last_look(&setup.by, &setup.app).await;
+        let last = look.unwrap().last.unwrap();
+        (last.agreed.is_some(), last.deletions_agreed_at.is_some())
+    };
+    assert_eq!(said_yes().await, (true, false));
     // It is rounded to a second.
     let is_for_a_day = "SELECT abs((waits -> 'agreed' ->> 'until')::bigint - extract(epoch FROM waits_since) - 86400)
         <= 1 FROM app_accounts WHERE waits ? 'agreed'";
@@ -203,6 +229,7 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
     assert_ne!(setup.value(looks).await, "0");
 
     setup.agree(id, Part::Deletions).await.unwrap();
+    assert_eq!(said_yes().await, (true, true));
     assert_eq!(
         setup.beside().await,
         "admin: step, member: agreed, shared: agreed"
@@ -214,6 +241,49 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
     assert!(log.contains(r#""counts": {"match": 1}"#), "{log}");
     assert!(log.contains(r#""counts": {"delete": 1}"#), "{log}");
     assert!(!log.contains("example.org"));
+}
+
+/// What a yes to somebody's question means is said right after the first yes to the whole, before anybody is looked at.
+#[tokio::test]
+async fn a_question_from_a_preview_says_at_once_what_a_yes_would_mean() {
+    let setup = Setup::new().await;
+    let (admin, robin) = (setup.a().admin.membership, setup.a().member.membership);
+    let fresh = "SET session_replication_role = replica; DELETE FROM app_accounts";
+    setup.fixture.database.run(fresh).await;
+    let id = setup.keep(&[(admin, Kind::Asks)]).await;
+    let step = json!({ "unclear": { "another_id": { "id": "7", "external_id": "other", "user_name": "a", "name": null,
+        "addresses": [], "is_open": true } } });
+    let is = format!(
+        "SET session_replication_role = replica;
+        UPDATE provisioning_steps SET step = jsonb_set(step, '{{step}}', '{step}') WHERE membership_id = '{admin}'"
+    );
+    setup.fixture.database.run(is).await;
+    // Robin has been looked at, and that stays as it was.
+    setup
+        .fixture
+        .database
+        .run(format!(
+        "INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at)
+        VALUES ('{}', '{}', '{robin}', 4, '{{ \"should\": \"stays\", \"wanted\": 4 }}', now())",
+        setup.a().organization, setup.a().app
+    ))
+        .await;
+    setup.agree(id, Part::Usual).await.unwrap();
+    let asked = setup
+        .fixture
+        .store
+        .accounts_that_wait(&setup.by, &setup.app, None, 10);
+    let asked = asked.await.unwrap();
+    let answers: Vec<_> = asked
+        .iter()
+        .map(|one| (one.member.id, one.answer))
+        .collect();
+    assert_eq!(answers, [(admin, Some(YesTo::TakeOver))]);
+    let robins = format!("SELECT seen FROM app_accounts WHERE membership_id = '{robin}'");
+    assert_eq!(
+        setup.value(&robins).await,
+        r#"{"should": "stays", "wanted": 4}"#
+    );
 }
 
 /// Refusal R40. Each has to be looked at, so the yes covers nobody by name. It is one all the same, and counts once.

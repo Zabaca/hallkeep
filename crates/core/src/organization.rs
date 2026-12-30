@@ -535,6 +535,8 @@ pub enum OrganizationFailure {
     NoLeaveDate,
     /// The time that a date names has come already.
     LeaveDatePassed,
+    /// Whoever ends several is among them, and leaves by themselves instead.
+    OwnAmongOthers,
     /// Somebody else decided the date on which they leave, so they do not take it back or move it.
     LeaveDateDecided,
     /// Shortening the log removes what is older, and only an owner may.

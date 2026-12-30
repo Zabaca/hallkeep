@@ -39,6 +39,9 @@ words!(
         TurnOff = "turn_off",
         /// It is as it should be.
         Fits = "fits",
+        /// They can open the app and none is made for them, since one has their address of which somebody has said that it is
+        /// not theirs.
+        AddressTaken = "address_taken",
         /// They can open the app and nothing is done, since they have not shown that their address is theirs. So the
         /// app may not be told of them.
         NotTold = "not_told",
@@ -112,6 +115,8 @@ pub struct ToRead {
     pub name_there: Option<String>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`](super::Settled::waits) of the last time.
     pub waits: Option<String>,
+    /// As [`ToSettle`](super::ToSettle) has it.
+    pub only_off: bool,
 }
 
 /// One line of a preview.
@@ -152,6 +157,8 @@ pub struct Preview {
     pub left_out: u32,
     /// Who said yes to it, a person or an agent for whom a person did, and when.
     pub agreed: Option<(Uuid, OffsetDateTime)>,
+    /// When somebody said yes to its deletions, which is a yes of its own.
+    pub deletions_agreed_at: Option<OffsetDateTime>,
 }
 
 /// The last look at the accounts in an app.

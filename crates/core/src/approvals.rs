@@ -1218,8 +1218,11 @@ impl Asked {
         let all = if self.plan.is_some() {
             self.all
         } else {
-            let risky = self.events.iter();
-            risky.filter(|event| self.risk_of(event).is_some()).count()
+            // Each one who leaves is a thing to tell, also where that is not risky by itself.
+            let leaves = |event: &&Event| matches!(event, Event::MembershipEnded { .. });
+            let told = self.events.iter();
+            told.filter(|event| leaves(event) || self.risk_of(event).is_some())
+                .count()
         };
         (Some(event), all.saturating_sub(1))
     }
@@ -2768,6 +2771,33 @@ mod tests {
         // Where nobody can be named for it, it is asked about all the same.
         did.events = vec![put_in(&colleague)];
         assert_eq!(did.risks(), [Risk::LetsInStranger].into());
+    }
+
+    /// An agent that asks to end an admin and others is not asked about the admin alone.
+    #[test]
+    fn each_who_leaves_is_a_thing_to_tell() {
+        let ends = |roles: &[Role]| Event::MembershipEnded {
+            member: Named {
+                id: MembershipId::new(),
+                name: "Kim Lind".to_owned(),
+            },
+            roles: roles.iter().copied().collect(),
+            on_date: None,
+        };
+        let mut events: Vec<_> = (0..12).map(|_| ends(&[Role::Member])).collect();
+        events.push(ends(&[Role::Admin]));
+        let did = Did {
+            events,
+            ..Did::default()
+        };
+        let asked = Asked {
+            risks: did.risks(),
+            events: did.events,
+            ..Asked::unreadable()
+        };
+        let admin = asked.events.last();
+        assert_eq!(asked.gravest(), (admin, 12));
+        assert_eq!(asked.asked_for().more, Some(12));
     }
 
     #[test]

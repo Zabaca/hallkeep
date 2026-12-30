@@ -55,7 +55,8 @@ impl Tx<InOrganization> {
                 m.ended_at IS NULL AND may.id IS NOT NULL AND EXISTS (SELECT FROM app_organizations s
                     WHERE s.app_id = $2 AND s.served_organization_id = $1) AS has,
                 k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id,
-                k.waits::text AS waits, coalesce(h.ids, '{}') AS had, m.address::text AS shown
+                coalesce(k.not_theirs, '[]') AS not_theirs, k.waits::text AS waits, k.only_off IS TRUE AS only_off,
+                coalesce(h.ids, '{}') AS had, m.address::text AS shown
             FROM memberships m
             LEFT JOIN may ON may.id = m.id
             LEFT JOIN app_accounts k
@@ -89,6 +90,7 @@ impl Tx<InOrganization> {
                 address: row.try_get("address")?,
                 name_there: row.try_get("name_there")?,
                 waits: row.try_get("waits")?,
+                only_off: row.try_get("only_off")?,
             })
         };
         rows.iter().map(read).collect()
@@ -237,7 +239,7 @@ impl Tx<InOrganization> {
         while let Some(after) = last {
             last = sqlx::query_scalar(
                 "WITH these AS MATERIALIZED (
-                    SELECT membership_id, step -> 'step' AS step,
+                    SELECT membership_id, step -> 'step' AS step, step -> 'should' AS should,
                         step ->> 'kind' = ANY ($4) AS is_covered,
                         step ->> 'should' = 'have_none' AND step ->> 'kind' IN ('asks', 'fits') AS goes_on
                     FROM provisioning_steps
@@ -255,13 +257,19 @@ impl Tx<InOrganization> {
                 -- How `Waits` of the crate `scim` is written, which reads this.
                 beside AS (
                     INSERT INTO app_accounts AS k
-                        (organization_id, app_id, membership_id, wanted, waits, waits_since)
-                    SELECT $1, $9, membership_id, 1, CASE WHEN is_covered
+                        (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+                    SELECT $1, $9, membership_id, 1, jsonb_build_object('should', should), $8, CASE WHEN is_covered
                         THEN jsonb_build_object('agreed', jsonb_build_object('step', step, 'until', $10::bigint))
                         ELSE jsonb_build_object('step', step) END, $8
                     FROM these ORDER BY membership_id
                     ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET
                         wanted = k.wanted + 1,
+                        -- What a yes would mean hangs on it, and nobody has looked at some of them yet.
+                        seen = coalesce(k.seen, excluded.seen), seen_at = coalesce(k.seen_at, excluded.seen_at),
+                        -- A yes is to what somebody has read, also where it was said before that it is not theirs.
+                        not_theirs = CASE WHEN excluded.waits ? 'agreed' THEN jsonb_path_query_array(k.not_theirs,
+                            '$[*] ? (!(@.id == $ids[*]))', jsonb_build_object('ids',
+                                jsonb_path_query_array(excluded.waits, '$.**.id'))) ELSE k.not_theirs END,
                         (waits, waits_since) = (SELECT CASE WHEN goes_on THEN k.waits ELSE excluded.waits END,
                                 CASE WHEN goes_on THEN k.waits_since ELSE excluded.waits_since END
                             FROM (SELECT k.waits IS NOT NULL AND k.membership_id IN
@@ -285,6 +293,15 @@ impl Tx<InOrganization> {
     }
 }
 
+/// When somebody said yes to the deletions of the preview `v`. It is one yes to all of them, so any of them says it.
+macro_rules! deletions_agreed_at {
+    () => {
+        "CASE WHEN v.counts ? 'delete' THEN (SELECT s.agreed_at FROM provisioning_steps s
+            WHERE s.organization_id = v.organization_id AND s.preview_id = v.id AND s.step ->> 'kind' = 'delete'
+            LIMIT 1) END AS deletions_agreed_at"
+    };
+}
+
 fn preview(row: &PgRow) -> Result<Preview> {
     let by: Option<Uuid> = row.try_get("agreed_by")?;
     let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
@@ -299,6 +316,7 @@ fn preview(row: &PgRow) -> Result<Preview> {
         unread: number(unread.into()),
         left_out: number(left_out.into()),
         agreed: by.zip(at),
+        deletions_agreed_at: row.try_get("deletions_agreed_at")?,
     })
 }
 
@@ -332,11 +350,11 @@ impl Previews for Store {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             let last = sqlx::query(
-                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at
-                FROM provisioning_previews
+                concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND expires_at > now()
-                ORDER BY made_at DESC, id DESC LIMIT 1",
+                ORDER BY made_at DESC, id DESC LIMIT 1"),
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
@@ -443,12 +461,12 @@ impl Previews for Store {
             }
             let old = || Error::from(ProvisioningFailure::PreviewOld);
             let shown = sqlx::query(
-                "SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at
+                concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
+                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND id = $3 AND made_at > $4
                     AND NOT EXISTS (SELECT FROM provisioning_steps s WHERE s.organization_id = $1
-                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))",
+                        AND s.preview_id = $3 AND s.agreed_at IS NOT NULL AND s.step ->> 'kind' = ANY ($5))"),
             )
             .bind(tx.organization())
             .bind(app.as_uuid())

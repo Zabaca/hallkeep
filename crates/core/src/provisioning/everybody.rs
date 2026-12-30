@@ -11,6 +11,7 @@ use std::hash::Hash;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::NotTheirs;
 use crate::{AppId, InvitationId, MembershipId, OrganizationId, Storage, mail_address};
 
 /// Somebody here, as an organization knows them.
@@ -55,6 +56,8 @@ pub struct Somebody {
     pub account: Option<String>,
     pub known_as: Vec<String>,
     pub other_id: Option<String>,
+    /// Accounts of which somebody has said that they are not theirs.
+    pub not_theirs: Vec<NotTheirs>,
     /// The app's ids of the accounts that were known as theirs when the app was connected before.
     pub had: Vec<String>,
     /// Whose account is to become theirs, by a yes that counts and that nobody has carried out yet.

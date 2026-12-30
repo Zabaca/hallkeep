@@ -207,8 +207,17 @@ fn one(change: &Change) -> (String, Option<String>) {
         }
         "provisioning.closes" => {
             let now = match to {
-                "1" => "1 account that waits for that is closed by it.".to_owned(),
-                many => format!("Up to {many} accounts that wait for that are closed by it."),
+                "1" => "1 account that waits for that is turned off by it.".to_owned(),
+                many => format!("Up to {many} accounts that wait for that are turned off by it."),
+            };
+            return (now, None);
+        }
+        "provisioning.deletes" => {
+            let now = match to {
+                "1" => "1 account that waits for that is turned off or deleted by it, with whatever the app deletes along with it. Nothing brings it back once it is deleted.".to_owned(),
+                many => format!(
+                    "Up to {many} accounts that wait for that are turned off or deleted by it, with whatever the app deletes along with them. Nothing brings back what is deleted."
+                ),
             };
             return (now, None);
         }
@@ -610,13 +619,25 @@ mod tests {
                 "closes",
                 "0",
                 "3",
-                "Up to 3 accounts that wait for that are closed by it.",
+                "Up to 3 accounts that wait for that are turned off by it.",
             ),
             (
                 "closes",
                 "0",
                 "1",
-                "1 account that waits for that is closed by it.",
+                "1 account that waits for that is turned off by it.",
+            ),
+            (
+                "deletes",
+                "0",
+                "3",
+                "Up to 3 accounts that wait for that are turned off or deleted by it, with whatever the app deletes along with them. Nothing brings back what is deleted.",
+            ),
+            (
+                "deletes",
+                "0",
+                "1",
+                "1 account that waits for that is turned off or deleted by it, with whatever the app deletes along with it. Nothing brings it back once it is deleted.",
             ),
             (
                 "token",

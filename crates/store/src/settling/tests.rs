@@ -208,6 +208,7 @@ impl Setup {
             id: Some(id.to_owned()),
             known_as: Vec::new(),
             other_id: other_id.map(str::to_owned),
+            not_theirs: Vec::new(),
         };
         let kept = self.store().keep_account(own, app, &at, &is);
         kept.await.unwrap();
@@ -553,10 +554,23 @@ async fn an_id_that_is_given_out_again_goes_to_whom_it_was_made_for() {
     let (robin, kim) = (setup.a().member.membership, setup.a().admin.membership);
     setup.keep_said(robin, "7", None).await;
     setup.found().await;
+    // Of the one that had it somebody has said that it is not Kim's. What was read before that is not done.
+    let before = setup.read(kim).await;
+    let not_kims = r#"UPDATE app_accounts SET not_theirs = '[{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }]'"#;
+    setup.fixture.database.run(not_kims).await;
+    assert!(!setup.keep(&before, Found::Made("7")).await);
     let kims = setup.read(kim).await;
     assert!(!setup.keep(&kims, Found::There("7")).await);
     assert!(setup.keep(&kims, Found::Made("7")).await);
     assert_eq!(setup.has("7").await, "admin");
+    let not_theirs = setup.read(kim).await.known.not_theirs;
+    assert_eq!(
+        not_theirs
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect::<Vec<_>>(),
+        ["8"]
+    );
     assert_eq!(setup.read(robin).await.known.id, None);
 }
 
@@ -922,6 +936,7 @@ async fn what_may_have_been_made_is_known_until_it_is_seen() {
         id: Some("7".to_owned()),
         known_as: Vec::new(),
         other_id: None,
+        not_theirs: Vec::new(),
     };
     let kept = store.keep_account(own, app, &is.with, &known).await;
     kept.unwrap();
@@ -1540,6 +1555,36 @@ async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() 
     assert!(!setup.is_said_whose().await);
 }
 
+/// Refusal R40. That somebody has said yes to turning an account off, and to no more, outlasts that yes until its person has
+/// the app again.
+#[tokio::test]
+async fn a_yes_to_no_more_is_over_when_they_have_the_app_again() {
+    let setup = Setup::new().await;
+    setup.settle_all().await;
+    let kim = setup.a().shared.membership;
+    let is = async |set: &str| {
+        let sql = format!("UPDATE app_accounts SET {set} WHERE membership_id = '{kim}'");
+        setup.fixture.database.run(sql).await;
+        let member = setup.read(kim).await;
+        let all = setup
+            .store()
+            .who_is_to_read(setup.a().organization, setup.a().app);
+        let all = all.await.unwrap();
+        let listed = all.iter().find(|one| one.known.member == kim).unwrap();
+        assert_eq!(member.only_off, listed.only_off);
+        member.only_off
+    };
+    let agreed = r#"waits = '{ "agreed": { "step": { "close": { "how": "deactivate" } }, "until": 1 } }', waits_since = now()"#;
+    assert!(!is("wanted = wanted").await);
+    assert!(is(agreed).await);
+    assert!(is("waits = NULL, waits_since = NULL").await);
+    // They have the app all the while, so whatever is done next is done for somebody who has it.
+    is("wanted = wanted + 1").await;
+    setup.begin().await;
+    setup.settle_all().await;
+    assert!(!is("wanted = wanted").await);
+}
+
 /// Refusal R40. Whoever says that the workspace is the organization's alone has read how many accounts are closed by that, and
 /// it is said of no other number. Only those who wait for nothing else are looked at again. When it is taken back, or the token
 /// is another one, that is in the log, and no yes from before counts.
@@ -1600,6 +1645,23 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
         setup.fixture.database.run(is).await;
         assert_eq!(read().await.closed_when_said, closed, "{should}");
     }
+    // Whoever has said yes to turning it off has said no more, whatever became of that since. It is over with the next yes, or
+    // once they have the app again.
+    let only_off = "SELECT only_off FROM app_accounts";
+    let agreed = |step: &Value| json!({ "agreed": { "step": step, "until": 4_000_000_000_u64 } });
+    let no = json!({ "refused": { "why": "The app says no.", "step": only_that } });
+    let delete = closes("delete", "external_id", true, json!([]));
+    for (next, is_only_off, closed) in [
+        (agreed(&only_that), "true", 0),
+        (no.clone(), "true", 0),
+        (json!({ "step": only_that }), "true", 0),
+        (agreed(&delete), "false", 0),
+        (no, "false", 1),
+    ] {
+        waits(kim.membership, next.clone()).await;
+        assert_eq!(setup.value(only_off).await, is_only_off, "{next}");
+        assert_eq!(read().await.closed_when_said, closed, "{next}");
+    }
     let by_address = closes("deactivate", "address", true, json!([]));
     waits(robin.membership, json!({ "step": by_address })).await;
     let agreed = json!({ "agreed": { "step": only_that, "until": 4_000_000_000_u64 } });
@@ -1659,6 +1721,18 @@ async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
     assert_eq!(setup.value(log).await, "2");
     let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
     assert_eq!(setup.value(agreed).await, "0");
+    // Where accounts are deleted, whoever is asked and whoever reads the log is told that.
+    let deletes = "UPDATE provisioning SET closing = 'delete'";
+    setup.fixture.database.run(deletes).await;
+    let closes = Some(read().await.closed_when_said);
+    assert_ne!(closes, Some(0));
+    let said = store.say_whose_workspace(&setup.by, &app, None, closes);
+    said.await.unwrap();
+    let deleted =
+        "SELECT count(*) FROM audit_log WHERE details::text LIKE '%provisioning.deletes%'";
+    assert_eq!(setup.value(deleted).await, "1");
+    let back = store.say_whose_workspace(&setup.by, &app, None, None);
+    back.await.unwrap();
 
     setup.said_whose(true).await;
     let another = token(2);
@@ -1702,7 +1776,22 @@ async fn whose_a_workspace_is_is_said_by_a_person_who_may() {
     let robin = inside(&setup.fixture.store, a, &a.member).await;
     let said = store.say_whose_workspace(&robin, &app, None, Some(0)).await;
     assert_eq!(said, Err(NotAllowed::Permission.into()));
-    assert!(!setup.is_said_whose().await);
+    // Whoever signed in long ago shows that it is them now.
+    for (minutes, said) in [
+        (16, Err(ApprovalFailure::SignInAgain.into())),
+        (1, Ok(true)),
+    ] {
+        let ago = format!(
+            "SET session_replication_role = replica;
+            UPDATE session_proofs SET proven_at = now() - interval '{minutes} minutes'"
+        );
+        setup.fixture.database.run(ago).await;
+        let is = store
+            .say_whose_workspace(&setup.by, &app, None, Some(0))
+            .await;
+        assert_eq!(is.map(|is| is.own_workspace), said, "{minutes}");
+        assert_eq!(setup.is_said_whose().await, minutes == 1);
+    }
 }
 
 /// Refusal R40. Many are asked about at once, and nobody gets the answer that another one's app or account gives.
