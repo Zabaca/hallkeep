@@ -32,12 +32,14 @@ async fn keep(store: &Store, side: &Of, kinds: &[(MembershipId, Kind)]) -> Previ
         kind: kind(one.known.member),
         step: Some("{\"is\": \"a step\"}".to_owned()),
         used: StillUsed::No,
+        not_theirs: one.known.not_theirs.clone(),
     };
     let nobodys = Line {
         member: None,
         kind: Kind::OfNobody,
         step: Some("{\"account\": \"kim@example.org\"}".to_owned()),
         used: StillUsed::No,
+        not_theirs: Vec::new(),
     };
     let new = NewPreview {
         print: [7; 32],
@@ -179,6 +181,49 @@ async fn a_yes_to_what_is_no_longer_so_is_none() {
     assert_eq!(setup.agree(next, Part::Usual).await, old());
 }
 
+/// Refusal R40. When somebody says of an account that it is not theirs, a preview from before is old for a yes that covers
+/// it: that one stays, and what was said too. Whose question was answered so is not asked it again by the preview.
+#[tokio::test]
+async fn a_preview_from_before_covers_no_account_that_is_not_theirs() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (admin, robin, shared) = (&a.admin, &a.member, &a.shared);
+    let kinds = [
+        (admin.membership, Kind::Asks),
+        (robin.membership, Kind::Delete),
+        (shared.membership, Kind::Match),
+    ];
+    let says = async |of: &crate::testing::Member, said: &str| {
+        let sql = format!(
+            "INSERT INTO app_accounts (organization_id, app_id, membership_id, not_theirs)
+                VALUES ('{}', '{}', '{}', '{said}')
+            ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET not_theirs = excluded.not_theirs",
+            a.organization, a.app, of.membership
+        );
+        setup.fixture.database.run(&sql).await;
+    };
+    let said = r#"[{ "id": "7", "pointed": ["robin@example.com"] }]"#;
+    let id = setup.keep(&kinds).await;
+    says(shared, said).await;
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    let untouched = "SELECT count(*) FROM app_accounts WHERE wanted > 0";
+    assert_eq!(setup.value(untouched).await, "0");
+    says(shared, "[]").await;
+    says(admin, said).await;
+    says(robin, said).await;
+    setup.agree(id, Part::Usual).await.unwrap();
+    assert_eq!(setup.beside().await, "shared: agreed");
+    assert_eq!(setup.agree(id, Part::Deletions).await, old());
+    assert_eq!(setup.beside().await, "shared: agreed");
+    let kept = "SELECT count(*) FROM app_accounts WHERE not_theirs #>> '{0,id}' = '7'";
+    assert_eq!(setup.value(kept).await, "2");
+
+    // One that is read after it knows it.
+    let id = setup.keep(&kinds).await;
+    setup.agree(id, Part::Usual).await.unwrap();
+    setup.agree(id, Part::Deletions).await.unwrap();
+}
+
 /// Refusal R40. Whoever has to be looked at waits on, and so does whoever would lose their account for good.
 #[tokio::test]
 async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
@@ -194,8 +239,8 @@ async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
     // Of each account somebody had said that it is not theirs, and that it is so of another one.
     setup.fixture.database.run(
         r#"SET session_replication_role = replica;
-        UPDATE provisioning_steps SET step = jsonb_set(step, '{step}', '{ "matched": { "account": { "id": "7" } } }')
-            WHERE membership_id IS NOT NULL;
+        UPDATE provisioning_steps SET step = step || '{ "step": { "matched": { "account": { "id": "7" } } },
+            "not_theirs": [{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }] }' WHERE membership_id IS NOT NULL;
         INSERT INTO app_accounts (organization_id, app_id, membership_id, not_theirs)
             SELECT p.organization_id, p.app_id, s.membership_id,
                 '[{ "id": "7", "pointed": [] }, { "id": "8", "pointed": [] }]'
@@ -467,6 +512,7 @@ async fn a_yes_for_twenty_thousand_is_in_time() {
         kind: member.map_or(Kind::OfNobody, |_| Kind::Match),
         step: Some("{}".to_owned()),
         used: StillUsed::No,
+        not_theirs: Vec::new(),
     };
     let theirs = there
         .iter()

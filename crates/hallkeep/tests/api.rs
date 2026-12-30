@@ -6382,7 +6382,7 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
         let other = json!({ "address": good, "token": "sesame-of-another" });
         api.patch(&path, other, &person).await.good()
     };
-    let late = json!({ "token": token });
+    let late = json!({ "address": "https://slow.example.com/scim", "token": token });
     let (late, now) = tokio::join!(api.patch(&path, late, &person), meanwhile);
     assert_eq!(late.problem(), "version_old");
     assert_eq!(api.get(&path, &person).await.good(), now);
@@ -6397,6 +6397,17 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     };
     let late = with(version - 1, json!({ "token": token })).await;
     assert_eq!(late.problem(), "version_old");
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
+    assert_eq!(api.get(&path, &person).await.good(), now);
+    // Nor is a token sent alone to an address that whoever sends it may not have read.
+    let alone = api.patch(&path, json!({ "token": token }), &person).await;
+    assert_eq!(alone.problem(), "request_wrong");
+    assert_eq!(alone.json()["field"], "address");
+    assert!(
+        alone.text.contains(good) && alone.text.contains(&format!("\\\"{version}\\\"")),
+        "{}",
+        alone.text
+    );
     assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
     assert_eq!(api.get(&path, &person).await.good(), now);
     with(version, json!({ "closing": "delete" })).await.good();
@@ -6425,7 +6436,7 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     assert_eq!(api.asked.load(Ordering::SeqCst), asked_before + 1);
 
     // No more than so many are tried for one organization, and another one has its own.
-    let give = json!({ "token": token });
+    let give = json!({ "address": good, "token": token });
     for _ in 0..3 {
         api.patch(&path, give.clone(), &person).await.good();
     }

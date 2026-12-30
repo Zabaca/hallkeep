@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::{KnownAccount, Side, StillUsed};
+use super::{KnownAccount, NotTheirs, Side, StillUsed};
 use crate::saml::words;
 use crate::{Acting, AppId, MembershipId, Named, PreviewId, Ref, Storage};
 
@@ -130,6 +130,9 @@ pub struct Line {
     pub step: Option<String>,
     /// Whether somebody still uses the account all the same, or can. Then nothing is done with it, or a person is asked.
     pub used: StillUsed,
+    /// The accounts of which it was known, when this was worked out, that they are not this person's. When somebody has
+    /// said so of another one since, the line is old.
+    pub not_theirs: Vec<NotTheirs>,
 }
 
 /// All that was worked out from one reading of an app's list.

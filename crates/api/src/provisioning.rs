@@ -77,7 +77,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ProvisioningShown>(),
             change,
         )
-        .more("A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it.")
+        .more("A new connection needs `address` and `token`. With another host, the token has to be given again. A token goes with its `address`, or with `If-Match` where the address that is kept is meant. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it.")
         .takes::<ProvisioningToChange>()
         .versioned()
         .tells_version(),
@@ -150,7 +150,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LookShown>(),
             agree,
         )
-        .more("`usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were. When an agent asks, a person has to allow it within that hour.")
+        .more("`usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were, and nobody says of an account that `part` covers that it is not theirs. When an agent asks, a person has to allow it within that hour.")
         .takes::<PartToAgree>(),
         Route::inside(
             Method::GET,
@@ -843,7 +843,7 @@ fn not_said_whose(many: u32, deletes: bool, at: &str) -> Note {
             "Hallkeep cannot see whether anybody outside this organization uses this workspace too. So it asks about the account of whoever loses this app here, and deletes none.{stay}{wait}"
         ),
         format!(
-            "Look in the app who uses it. If this workspace is this organization's alone, say so with \"POST {at}/workspace\". Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them."
+            "Look in the app who uses it. If this workspace is this organization's alone, say so with \"POST {at}/workspace\". Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them. That can be taken back, and what was deleted by then stays gone."
         ),
     )
 }
@@ -1009,6 +1009,21 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     // Whoever has read it before a change does not know to which address this would go by now.
     if call.version.is_some_and(|read| read != version) {
         return Err(Failure::VersionOld(version).into());
+    }
+    // It would go to the address that is kept, whoever has saved that one meanwhile.
+    if let Some(is) =
+        is.filter(|_| token.is_some() && change.address.is_none() && call.version.is_none())
+    {
+        return Err(Fault::new(
+            "address",
+            Code::FieldMissing,
+            format!(
+                "A token alone goes to the address that is kept, {}, and this does not say that it is the one you mean. Nothing was sent there or saved.",
+                is.address
+            ),
+            format!("Send \"address\" with the token, or say what you have read with If-Match: \"{version}\"."),
+        )
+        .into());
     }
     if let Some(token) = &token {
         let place = app_token_place(call.by.organization(), app.id);
@@ -1693,7 +1708,7 @@ impl From<ProvisioningFailure> for Problem {
             }
             ProvisioningFailure::PreviewOld => Self::new(
                 Code::PreviewOutdated,
-                "This is not what would be done any more. It was read more than an hour ago, somebody said yes to it already, or the connection or who can open the app has changed.",
+                "This is not what would be done any more. It was read more than an hour ago, somebody said yes to it already or answered of an account in it whether it is theirs, or the connection or who can open the app has changed.",
                 "Have the app's accounts read again, look at what would be done, and say yes to that.",
             ),
             ProvisioningFailure::QuestionOld => Self::new(

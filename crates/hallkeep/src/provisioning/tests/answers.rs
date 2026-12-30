@@ -868,6 +868,51 @@ async fn an_account_that_is_not_theirs_is_left_alone_and_nobody_is_asked_again()
     }
 }
 
+/// Refusal R40. A yes to the deletions of a preview is to what somebody read before it was said that one of the accounts is
+/// not theirs. That one stays, and what was said of it too.
+#[tokio::test]
+async fn a_preview_from_before_deletes_no_account_that_is_not_theirs() {
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        let peer = StandIn::new(quirks);
+        let world = World::new(peer_ways(&quirks)).await;
+        world.closing(Closes::Delete).await;
+        world.works(&peer).await;
+        let robins = id_of(&peer, ROBIN).await;
+        world.said_whose(false).await;
+        world.loses(Loses::Organization).await;
+        world.hours(&peer).await;
+        // A yes to turning it off, which the app refuses, so that deleting it takes one of its own.
+        let asked = world.asked_of("member").await;
+        world.yes_to(&[&asked]).await.unwrap();
+        let refuses = Way::new(&peer, async |_, method| {
+            if method == Method::Get {
+                None
+            } else {
+                says(400)
+            }
+        });
+        world.hours(&refuses).await;
+        world.said_whose(true).await;
+        world.hours(&peer).await;
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        let asked = world.asked_of("member").await;
+        assert_eq!(asked.answer, Some(YesTo::Delete));
+        world.is_not_theirs(&asked).await.unwrap();
+        let said = world.says_yes(preview, Part::Deletions).await;
+        assert_eq!(said, Err(ProvisioningFailure::PreviewOld.into()));
+        world.hours(&peer).await;
+        assert!(is_open(&peer, &robins).await, "{:?}", quirks.external_ids);
+        let kept = "SELECT count(*) FROM app_accounts WHERE not_theirs <> '[]'";
+        assert_eq!(world.value(kept).await, "1", "{:?}", quirks.external_ids);
+        // The next one knows it.
+        let preview = world.reads(&peer).await;
+        world.agrees(preview, Part::Usual).await;
+        world.hours(&peer).await;
+        assert!(is_open(&peer, &robins).await, "{:?}", quirks.external_ids);
+    }
+}
+
 /// Refusal R40. The account of whoever left has our id for them, and somebody says that it is not theirs. It is neither
 /// turned off nor deleted by that id, also once it is said that the workspace is the organization's alone, and after another
 /// night. When it goes to somebody else, a person is asked with the name of whoever had it.
