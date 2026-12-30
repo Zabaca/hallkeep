@@ -887,6 +887,46 @@ async fn a_file_has_each_make_their_own_with_the_word_on_the_app() {
     assert_eq!(code, "made_by_signing_up", "{}", theirs.body);
 }
 
+/// A file that turns it off and says one organization for all in one go is done, whether there is one to go into, one
+/// that has ended or none: each plan that is taken fits what is there by its turn. And so is the way there.
+#[tokio::test]
+async fn a_file_goes_back_from_each_their_own_in_one_go() {
+    let into = "INSERT INTO organization_ends (organization_id, ended_at)
+        SELECT into_organization_id, now() FROM sign_ups WHERE into_organization_id IS NOT NULL";
+    for (name, has_one, ended) in [
+        ("none", false, false),
+        ("ended", true, true),
+        ("there", true, false),
+    ] {
+        let mut place = Place::new().await;
+        if has_one {
+            let at = format!("{HERE}/apps/notes/sign-up");
+            let on = place.owner.post(&at, &json!({ "owner": KIM })).await;
+            assert_eq!(on.status, 200, "{}", on.body);
+        }
+        let says = "own = true\nopen = true\nkeeps_apart = true";
+        let (_, done) = does(&mut place.owner, says).await;
+        assert_eq!(done.status, 200, "{name}: {}", done.body);
+        if ended {
+            place.run(into).await;
+        }
+        let back = "open = false\nown = false\nwaits = true\ndomains = [\"a.example\"]";
+        let (plan, done) = does(&mut place.owner, back).await;
+        assert_eq!(done.status, 200, "{name}: {}", done.body);
+        assert_eq!(plan["takes_away"], true, "{name}");
+        let is = "SELECT concat_ws(' ', on_since IS NOT NULL, own, waits, domains) FROM sign_ups";
+        assert_eq!(place.value(is).await, "f f t {a.example}", "{name}");
+        // Set while it is turned off, it turns nothing on.
+        let (_, done) = does(
+            &mut place.owner,
+            "open = false\nown = true\nwaits = false\nkeeps_apart = true",
+        )
+        .await;
+        assert_eq!(done.status, 200, "{name}: {}", done.body);
+        assert_eq!(place.value(is).await, "f t f {a.example}", "{name}");
+    }
+}
+
 /// Refusal R26: by an agent's file as well, whatever its organization lets agents do. The page of the yes says what it
 /// says by hand, and a role that comes with the same file is among those that it names.
 #[tokio::test]

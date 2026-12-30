@@ -75,7 +75,7 @@ async fn a_file_lets_people_sign_up_and_stops_it() {
     let kinds = place.value(kinds).await;
     assert_eq!(
         kinds,
-        "sign_up_turned_on sign_up_changed sign_up_turned_off sign_up_turned_on"
+        "sign_up_turned_on sign_up_turned_off sign_up_changed sign_up_turned_on"
     );
 
     let all = plans(&mut place.owner, "domains = []").await;

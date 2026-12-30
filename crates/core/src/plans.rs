@@ -724,18 +724,20 @@ impl Step {
             Self::ChangeApp(..) => 8,
             // Once the app that it may be of is there.
             Self::ChangeLook(..) => 9,
-            Self::ChangeSignUp(..) => 10,
-            Self::ChangeSaml(..) => 11,
-            Self::NewSecret(..) => 12,
-            Self::AddAppRole(..) => 13,
-            Self::ChangeAppRole(..) => 14,
-            Self::ChangeFrontCheck(..) => 15,
-            Self::AddFrontCheck(..) => 16,
-            Self::NewProxyKey(..) => 17,
-            Self::AddMembers(..) => 18,
-            Self::GiveAccess(..) => 19,
-            Self::GiveRole(..) => 20,
-            Self::StopSignUp(_) => 21,
+            // Before what it says for whoever turns it on after that: a rule that needs somebody to own an organization
+            // for them, or that lets in more, is of no concern once nobody can sign up.
+            Self::StopSignUp(_) => 10,
+            Self::ChangeSignUp(..) => 11,
+            Self::ChangeSaml(..) => 12,
+            Self::NewSecret(..) => 13,
+            Self::AddAppRole(..) => 14,
+            Self::ChangeAppRole(..) => 15,
+            Self::ChangeFrontCheck(..) => 16,
+            Self::AddFrontCheck(..) => 17,
+            Self::NewProxyKey(..) => 18,
+            Self::AddMembers(..) => 19,
+            Self::GiveAccess(..) => 20,
+            Self::GiveRole(..) => 21,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
             Self::TakeAccess(..) => 22,
