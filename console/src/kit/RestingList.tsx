@@ -13,14 +13,19 @@ import { MOMENT, usePresses } from "../lib/use-pressed-anew.ts";
 const Rest = createContext<{ rests: boolean; takes: RefObject<boolean> } | undefined>(undefined);
 const always = { current: true };
 
-/** Each line, and where it lies on the page however far that is scrolled. */
+/**
+ * Each line, and where it lies on the page however far that is scrolled. What sticks lies elsewhere on the page after each
+ * scroll, though nothing in it moved: what counts there is where the part of the page lies that it sticks in.
+ */
 const linesOf = (list: HTMLElement) =>
   [...list.children].map((line) => {
     let top = 0;
-    let at = line instanceof HTMLElement ? line : null;
-    const height = at?.offsetHeight ?? 0;
-    for (; at !== null; at = at.offsetParent instanceof HTMLElement ? at.offsetParent : null) {
-      top += at.offsetTop;
+    let at: Element | null = line;
+    const height = line instanceof HTMLElement ? line.offsetHeight : 0;
+    while (at instanceof HTMLElement) {
+      const sticks: boolean = getComputedStyle(at).position === "sticky";
+      if (!sticks) top += at.offsetTop;
+      at = sticks ? at.parentElement : at.offsetParent;
     }
     return { line, top, height };
   });
