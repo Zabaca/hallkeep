@@ -781,3 +781,78 @@ async fn the_key_does_not_give_what_an_admin_there_has_to_say() {
         assert_eq!(there.rows().await, before, "{told_no}");
     }
 }
+
+/// Refusals R43 and R58: whom an admin of the customer invites to the app is not the key's to read, nor the address
+/// that they wrote down.
+#[tokio::test]
+async fn the_key_does_not_read_whom_an_admin_there_invited_to_the_app() {
+    let there = There::start().await;
+    let app = there.api.fixture.a.app.to_string();
+    let key = there.app_key().await;
+    let admin = key_of(&there.api, there.id, None, Role::Admin).await.1;
+    let theirs = format!("/api/v1/organizations/{}/invitations", there.id);
+    let body = json!({ "address": "kim@written.example.com", "app": app });
+    there.api.post(&theirs, body, &admin).await.good();
+    let people = there.api.get(&there.path("/people"), &key).await.good();
+    let owner = json!({ "address": "owner@example.com", "role": null });
+    assert_eq!(people["invitations"], json!([owner]));
+    let body = json!({ "address": "kim@written.example.com" });
+    let same = there
+        .api
+        .post(&there.path("/invitations"), body, &key)
+        .await;
+    assert_eq!(same.problem(), "their_admin_decides", "{}", same.text);
+}
+
+/// Refusal R58: what an admin there ended, the app's key does not invite again, be it theirs or the key's own,
+/// until an admin there invites that address again. One that ran out by itself does not stop it.
+#[tokio::test]
+async fn the_key_invites_nobody_again_whose_invitation_an_admin_there_ended() {
+    let there = There::start().await;
+    let app = there.api.fixture.a.app.to_string();
+    let key = there.app_key().await;
+    let admin = key_of(&there.api, there.id, None, Role::Admin).await.1;
+    let theirs = format!("/api/v1/organizations/{}/invitations", there.id);
+    let invite = there.path("/invitations");
+    for (address, by_the_key, with_the_app) in [
+        ("key@example.com", true, true),
+        ("with@example.com", false, true),
+        ("without@example.com", false, false),
+    ] {
+        let body = json!({ "address": address });
+        if by_the_key {
+            there.api.post(&invite, body.clone(), &key).await.good();
+        } else {
+            let mut body = body.clone();
+            if with_the_app {
+                body["app"] = json!(app);
+            }
+            there.api.post(&theirs, body, &admin).await.good();
+        }
+        let open = there.api.get(&theirs, &admin).await.good();
+        let open = open["items"].as_array().unwrap();
+        let one = open.iter().find(|one| one["address"] == address).unwrap();
+        let one = format!("{theirs}/{}", one["id"].as_str().unwrap());
+        let ended = there.api.request(&Method::DELETE, &one, &admin);
+        there.api.send(ended).await.good();
+        let before = there.rows().await;
+        let again = there.api.post(&invite, body.clone(), &key).await;
+        assert_eq!(again.problem(), "their_admin_decides", "{address}");
+        assert_eq!(there.rows().await, before, "{address}");
+        // Their own new one lifts that. Once it has run out, the key may invite, and after that one too.
+        there.api.post(&theirs, body.clone(), &admin).await.good();
+        for _ in 0..2 {
+            run_out(&there, address).await;
+            there.api.post(&invite, body.clone(), &key).await.good();
+        }
+    }
+}
+
+/// As though the time of every invitation to this address had passed.
+async fn run_out(there: &There, address: &str) {
+    let sql = format!(
+        "DELETE FROM tries; UPDATE invitations SET expires_at = now() - interval '1 minute'
+        WHERE address = '{address}' AND expires_at > now()"
+    );
+    there.api.fixture.database.run(sql).await;
+}

@@ -464,6 +464,14 @@ fn set_up_as(set_up: &SamlSetUp) -> String {
     says.join(" ")
 }
 
+/// Said of a key that is for an app which lets its own key make customers (ticket 42).
+pub fn makes_unasked(app: &str) -> String {
+    format!(
+        "With this key, the server of {} makes new organizations and invites whoever it names as their owner, without asking anybody: that is turned on at the app.",
+        quoted(app)
+    )
+}
+
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
 /// ask for it (`let-in`).
 pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
@@ -1352,6 +1360,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             address,
             role,
             groups,
+            app,
             ..
         } => {
             let groups: Vec<_> = groups.iter().map(of).collect();
@@ -1360,8 +1369,11 @@ fn will(event: &Event, known: &[Known]) -> String {
             } else {
                 format!(" They join the groups {}.", listed(&groups))
             };
+            let opens = app.as_ref().map_or_else(String::new, |app| {
+                format!(" They can open the app {} once they join.", of(app))
+            });
             format!(
-                "Invite {} as {}, who can {}.{into}",
+                "Invite {} as {}, who can {}.{into}{opens}",
                 quoted(address),
                 a(*role),
                 can(*role)
@@ -2958,6 +2970,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role: Role::Owner,
             groups: Vec::new(),
+            app: None,
             by_hand: false,
             handed: false,
             by_app: None,

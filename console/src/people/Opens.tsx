@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Answer } from "../api/client.ts";
 import { useList } from "../api/read.ts";
 import { Line, Lines } from "../app/Lines.tsx";
@@ -18,7 +19,16 @@ const how = (opening: Opening): string =>
     .join(", ");
 
 /** What they can open, and what was given to them that does not open. */
-export const Opens = ({ id }: { id: string }) => {
+export const Opens = ({
+  id,
+  noneHelp = text.noneHelp,
+  children,
+}: {
+  id: string;
+  noneHelp?: string | undefined;
+  /** What can be done about it, under the list. */
+  children?: ReactNode;
+}) => {
   const opens = useList("/people/{person}/apps", { person: id }, { opens: true });
   const not = useList("/people/{person}/apps", { person: id }, { opens: false });
   const refused = not.load.state === "ready" ? not.load.value : [];
@@ -30,7 +40,7 @@ export const Opens = ({ id }: { id: string }) => {
         <Loaded
           of={opens.load}
           what={text.title(undefined, false)}
-          empty={{ title: text.none, children: text.noneHelp }}
+          empty={{ title: text.none, children: noneHelp }}
         >
           {(all) => (
             <Lines label={text.title(undefined, false)}>
@@ -48,6 +58,7 @@ export const Opens = ({ id }: { id: string }) => {
           )}
         </Loaded>
         <More of={opens} />
+        {children}
       </Section>
       {given.length > 0 && (
         <Section title={text.refused}>

@@ -217,7 +217,7 @@ impl Tx<InOrganization> {
     }
 
     /// The invitations that wait and bring the app are told on the first page. There are never more than may
-    /// be open.
+    /// be open. Whom an admin there invited, or an agent there, is not the key's to know of.
     pub(crate) async fn people_of_app(
         self,
         by: &ActingForApp,
@@ -249,6 +249,7 @@ impl Tx<InOrganization> {
             LEFT JOIN roles r ON r.app_id = i.gives_app AND r.id = i.gives_role
             WHERE i.organization_id = $1 AND i.gives_app = $2 AND i.used_at IS NULL
                 AND i.revoked_at IS NULL AND i.expires_at > $3
+                AND i.made_by_membership IS NULL AND i.made_by_agent IS NULL
                 AND ($4::text IS NULL OR i.address_key = lower($4 COLLATE \"C\"))
             ORDER BY i.id",
         )
@@ -266,6 +267,23 @@ impl Tx<InOrganization> {
                 })
             })
             .collect()
+    }
+
+    /// Whether an invitation to this address was ended here, is still kept, and nobody here has invited the address
+    /// again since. The key ends none, so somebody here did. One that ran out by itself does not count.
+    async fn had_one_ended(&mut self, address: &str) -> Result<bool> {
+        let ended = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM invitations e WHERE e.organization_id = $1
+                AND e.address_key = lower($2 COLLATE \"C\") AND e.revoked_at IS NOT NULL
+                AND NOT EXISTS (SELECT FROM invitations n WHERE n.organization_id = $1
+                    AND n.address_key = e.address_key AND n.created_at > e.created_at
+                    AND (n.made_by_membership IS NOT NULL OR n.made_by_agent IS NOT NULL)))",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(ended)
     }
 
     /// Whether the key may not let them in: the organization took the app from them, or said no to their asking for
@@ -359,6 +377,10 @@ impl Tx<InOrganization> {
         let waits = tx.waiting_for_app(app.id, Some(&new.address), now).await?;
         if let Some(waits) = waits.into_iter().next() {
             return Ok((tx, waits));
+        }
+
+        if tx.had_one_ended(&new.address).await? {
+            return Err(Failure::TheirAdminDecides.into());
         }
 
         let customer = hallkeep_core::OrganizationId::from_uuid(tx.organization());

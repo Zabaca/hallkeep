@@ -128,6 +128,7 @@ export const Sentence = ({ entry }: { entry: AuditEntry }) => {
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a sentence never move
         <Fragment key={at}>{part}</Fragment>
       ))}
+      {entry.details.by_app !== undefined && words.byKey(entry.details.by_app.title)}
       <Allowed entry={entry} />
     </>
   );
