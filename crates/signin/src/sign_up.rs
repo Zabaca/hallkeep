@@ -17,9 +17,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use hallkeep_core::{
-    AppId, Attempt, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion, NameParts,
-    NewMeans, NewPasskey, PersonId, Role, ShownCode, SignInRefusal, SignedInBy, SignedUp, SignsUp,
-    SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    AppId, Attempt, ByDomain, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion,
+    NameParts, NewMeans, NewPasskey, OrganizationId, PersonId, Role, ShownCode, SignInRefusal,
+    SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
 };
 use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
@@ -106,6 +106,72 @@ const MADE_MOST: Told = Told {
     detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need removed.",
 };
 
+const GONE: Told = Told {
+    status: StatusCode::CONFLICT,
+    code: "sign_up_no_longer_that_way",
+    title: "You can no longer join that way",
+    detail: "That organization does not let you in by your address any more. You have not signed up. Open the app again.",
+};
+
+/// Which customer of the app is meant, of those that let somebody in by the domain of their address (42g).
+enum Meant<'a> {
+    /// A page is asked for: the only one, or what its address says, and where there are several and it says none,
+    /// a page to choose.
+    Offer(Option<&'a str>),
+    /// A button was pressed. It does what its page showed: it names one, or none.
+    Sent(Option<&'a str>),
+}
+
+enum Picked<'a> {
+    /// The one that the app takes people into.
+    Into,
+    One(&'a ByDomain),
+    Choose,
+    /// The one that was named lets them in no more.
+    Gone,
+}
+
+fn pick<'a>(all: &'a [ByDomain], meant: &Meant<'_>) -> Picked<'a> {
+    let find = |id: &str| all.iter().find(|one| one.organization.to_string() == id);
+    match *meant {
+        Meant::Sent(None) => Picked::Into,
+        Meant::Sent(Some(id)) => find(id).map_or(Picked::Gone, Picked::One),
+        Meant::Offer(id) => match all {
+            [] => Picked::Into,
+            [one] => Picked::One(one),
+            _ => id.and_then(find).map_or(Picked::Choose, Picked::One),
+        },
+    }
+}
+
+/// For whoever can join one of several by their domain.
+#[derive(Template)]
+#[template(path = "sign_up_which.html")]
+struct WhichPage {
+    frame: Frame,
+    /// What each is called, and where choosing it leads.
+    choices: Vec<(String, String)>,
+}
+
+/// `at` is the page that they come back to, with all that it needs in its address.
+fn which_page(here: &Here, takes: &TakesPeople, all: &[ByDomain], at: &str) -> WhichPage {
+    let and = if at.contains('?') { '&' } else { '?' };
+    let choices = all.iter().map(|one| {
+        let to = here.link(&format!("{at}{and}join={}", one.organization));
+        (one.title.clone(), to)
+    });
+    WhichPage {
+        frame: frame_for(here, takes),
+        choices: choices.collect(),
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct Join {
+    #[serde(default)]
+    join: Option<String>,
+}
+
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/sign-up", get(ask::<S>).post(asked::<S>))
@@ -148,6 +214,10 @@ struct NamePage {
     name: String,
     wrong_name: Option<&'static str>,
     typed: Typed,
+    /// The customer that they join by the domain of their address, in place of where the app takes people in.
+    chosen: Option<OrganizationId>,
+    /// Those that they could join so.
+    by_domain: Vec<ByDomain>,
 }
 
 impl NamePage {
@@ -209,6 +279,12 @@ impl<S: Storage> App<S> {
             here.attempt_of_nobody(Try::SignUpOfAll, app),
             here.attempt_of_nobody(Try::SignUpSiteOfAll, None),
         ]
+    }
+
+    /// Whether an organization can have the domain of this address to itself.
+    fn has_to_itself(&self, address: &str) -> bool {
+        hallkeep_core::domain_of(address)
+            .is_some_and(|domain| !self.domains.is_for_anybody(domain.as_str()))
     }
 
     /// Refuses an address that is thrown away.
@@ -314,19 +390,25 @@ impl<S: Storage> App<S> {
         let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
         self.may_try(attempt).await?;
         let may = self.storage.may_sign_up(shown(here, id), now()).await;
-        let (address, takes, invited, waits) = match may.map_err(Problem::stored::<S>)? {
+        let (address, takes, invited, waits, by_domain) = match may.map_err(Problem::stored::<S>)? {
             MaySignUp::Yes {
                 address,
                 takes,
                 invited,
                 waits,
-            } => (address, takes, invited, waits),
+                by_domain,
+            } => (address, takes, invited, waits, by_domain),
             MaySignUp::WrongDomain => return Err(Problem::from(&WRONG_DOMAIN)),
             MaySignUp::NotOpen => return Err(Problem::from(&NOT_OPEN)),
             MaySignUp::NotWithThis => return Err(Problem::from(&NOT_WITH_THIS)),
             MaySignUp::Over => return Err(Problem::from(&OVER)),
         };
         self.storage.it_worked(attempt).await;
+        // A list of the domains that anybody can have an address at can have grown since this one was proven.
+        let by_domain = match self.has_to_itself(&address) {
+            true => by_domain,
+            false => Vec::new(),
+        };
         let name = invited.as_ref().and_then(|one| one.name.clone());
         Ok(NamePage {
             frame: frame_for(here, &takes),
@@ -339,7 +421,28 @@ impl<S: Storage> App<S> {
             waits,
             wrong_name: None,
             typed: Typed::default(),
+            chosen: None,
+            by_domain,
         })
+    }
+}
+
+impl NamePage {
+    /// Has the page be of the customer that they join by their domain, where one is meant. False where they have
+    /// to choose first.
+    fn joins(&mut self, meant: &Meant<'_>) -> Result<bool, Problem> {
+        match pick(&self.by_domain, meant) {
+            Picked::Into => {}
+            Picked::One(one) => {
+                self.takes.into = one.organization;
+                self.takes.into_title.clone_from(&one.title);
+                self.chosen = Some(one.organization);
+                self.waits = false;
+            }
+            Picked::Choose => return Ok(false),
+            Picked::Gone => return Err(Problem::from(&GONE)),
+        }
+        Ok(true)
     }
 }
 
@@ -361,7 +464,10 @@ impl<S: Storage> App<S> {
     ) -> Result<(), Problem> {
         let signs_up = SignsUp {
             app: page.takes.app.id,
-            to: SignsUpTo::Customer(page.takes.into),
+            to: match page.chosen {
+                Some(one) => SignsUpTo::ByDomain(one),
+                None => SignsUpTo::Customer(page.takes.into),
+            },
             name: new.name,
             parts: new.parts,
             who: WhoSignsUp::New {
@@ -550,12 +656,17 @@ async fn name_page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
+    join: Result<Query<Join>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let page = app.may_go_on(&here, id).await?;
-    show(&NamePage {
-        asked: only_the_way(&Asked::of(asked)),
-        ..page
-    })
+    let asked = only_the_way(&Asked::of(asked));
+    let join = join.map(|Query(join)| join).unwrap_or_default().join;
+    let mut page = app.may_go_on(&here, id).await?;
+    // Where the app named the organization that they go through, it is that one.
+    if asked.named().is_none() && !page.joins(&Meant::Offer(join.as_deref()))? {
+        let at = asked.at(&format!("/sign-up/{id}/name"));
+        return show(&which_page(&here, &page.takes, &page.by_domain, &at));
+    }
+    show(&NamePage { asked, ..page })
 }
 
 #[derive(Deserialize)]
@@ -569,6 +680,8 @@ struct Named {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(default)]
+    join: Option<String>,
 }
 
 async fn join<S: Storage>(
@@ -577,7 +690,8 @@ async fn join<S: Storage>(
     Posted(here, asked, typed): Posted<Named>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let page = app.may_go_on(&here, id).await?;
+    let mut page = app.may_go_on(&here, id).await?;
+    page.joins(&Meant::Sent(typed.join.as_deref()))?;
     let name = typed_title(&typed.name);
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let (Ok(name), Some(parts)) = (&name, parts) else {

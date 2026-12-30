@@ -87,6 +87,9 @@ pub enum Step {
         #[serde(default)]
         is_invited: bool,
         keeps: Keeps,
+        /// What the page sent of the customer that lets them in by their domain.
+        #[serde(default)]
+        join: Option<String>,
     },
 }
 

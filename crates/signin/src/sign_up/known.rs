@@ -7,9 +7,9 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Accepted, AsWhoTheyAre, Decision, FullySignedIn, Keeps, NameParts, NewPasskey, OwnAddress,
-    PersonId, Reason, Session, SignedUp, SignsUp, SignsUpTo, TakesPeople, ToSignUp, Try,
-    WhoSignsUp, decide_access,
+    Accepted, AsWhoTheyAre, Decision, FullySignedIn, JoinsByDomain, Keeps, NameParts, NewPasskey,
+    OrganizationId, OwnAddress, PersonId, Reason, Session, SignedUp, SignsUp, SignsUpTo,
+    TakesPeople, ToSignUp, Try, WhoSignsUp, decide_access,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -26,8 +26,8 @@ use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 use super::{
-    IS_KNOWN, MADE_MOST, NOT_OPEN, NOT_WITH_THIS, THROWN_AWAY, WAITS_FOR_MOST, frame_for,
-    invited_as, now, only_the_way, way_to,
+    GONE, IS_KNOWN, MADE_MOST, Meant, NOT_OPEN, NOT_WITH_THIS, Picked, THROWN_AWAY, WAITS_FOR_MOST,
+    frame_for, invited_as, now, only_the_way, pick, way_to, which_page,
 };
 
 const AT: &str = "/sign-up/as-i-am";
@@ -64,6 +64,9 @@ pub struct As {
     /// They have never signed in here, and somebody else is signed in to the browser.
     #[serde(default)]
     new: Option<String>,
+    /// The customer that they chose, of those that let them in by their domain.
+    #[serde(default)]
+    join: Option<String>,
 }
 
 impl As {
@@ -97,6 +100,8 @@ struct KnownPage {
     theirs: Theirs,
     /// Something of it is new since they were asked.
     is_new: bool,
+    /// The customer that they join by the domain of their address, in place of where the app takes people in.
+    chosen: Option<OrganizationId>,
 }
 
 /// Which address they sign up with, when several count as theirs or none does.
@@ -141,6 +146,7 @@ struct Known {
     full: FullySignedIn,
     address: OwnAddress,
     asks: ToSignUp,
+    chosen: Option<OrganizationId>,
 }
 
 impl Known {
@@ -157,6 +163,7 @@ impl Known {
             typed: Typed::default(),
             theirs: Theirs::of(&self.asks.joins, keeps),
             is_new: false,
+            chosen: self.chosen,
             takes: self.takes,
         }
     }
@@ -164,6 +171,9 @@ impl Known {
     fn joins(&self, asked: &Asked) -> Joins {
         let mut fields = asked.fields();
         fields.push(("with", self.address.id.to_string()));
+        if let Some(one) = self.chosen {
+            fields.push(("join", one.to_string()));
+        }
         Joins {
             at: AT.to_owned(),
             to: self.takes.into_title.clone(),
@@ -185,8 +195,9 @@ impl<S: Storage> App<S> {
         here: &Here,
         asked: &Asked,
         with: Option<&str>,
+        meant: Meant<'_>,
     ) -> Result<Result<Known, Response>, Problem> {
-        let takes = self.signs_up_to(here, asked).await?;
+        let mut takes = self.signs_up_to(here, asked).await?;
         self.may_try(here.attempt(Try::NoAccessPage, None)).await?;
         // An outside login says who they are, and whoever runs it would read here what is theirs elsewhere.
         let session = here.session(self).await?;
@@ -226,6 +237,7 @@ impl<S: Storage> App<S> {
                     typed: Typed::default(),
                     theirs: Theirs::default(),
                     is_new: false,
+                    chosen: None,
                 };
                 return show(&page).map(Err);
             }
@@ -251,11 +263,59 @@ impl<S: Storage> App<S> {
             return show(&page).map(Err);
         };
         let address = all.swap_remove(at);
-        let to = SignsUpTo::Customer(takes.into);
-        let asks =
-            self.storage
-                .asked_at_sign_up(&full, app, &to, &address.address, here.browser(), now());
-        match asks.await.map_err(Problem::stored::<S>)? {
+        let asks = |to: SignsUpTo| {
+            let (full, address, browser) = (&full, address.address.as_str(), here.browser());
+            async move {
+                let asked = self
+                    .storage
+                    .asked_at_sign_up(full, app, &to, address, browser, now());
+                asked.await.map_err(Problem::stored::<S>)
+            }
+        };
+        let mut asked_there = asks(SignsUpTo::Customer(takes.into)).await?;
+        let is_invited = asked_there
+            .as_ref()
+            .is_ok_and(|asks| asks.invited.is_some());
+        // Whoever is invited where the app takes people in goes there, and so does whoever goes through an
+        // organization that the app named.
+        let by_domain = match &meant {
+            _ if is_invited || asked.named().is_some() => JoinsByDomain::Nowhere,
+            Meant::Sent(None) => JoinsByDomain::Nowhere,
+            _ if !self.has_to_itself(&address.address) => JoinsByDomain::Nowhere,
+            _ => {
+                let joins = self.storage.joins_by_domain(
+                    person,
+                    app,
+                    &address.address,
+                    here.browser(),
+                    now(),
+                );
+                joins.await.map_err(Problem::stored::<S>)?
+            }
+        };
+        let mut chosen = None;
+        match by_domain {
+            JoinsByDomain::Nowhere if matches!(meant, Meant::Sent(Some(_))) => {
+                return Err(Problem::from(&GONE));
+            }
+            JoinsByDomain::Nowhere => {}
+            JoinsByDomain::ShowAgain => asked_there = Err(SignedUp::ShowAgain),
+            JoinsByDomain::To(all) => match pick(&all, &meant) {
+                Picked::Into => {}
+                Picked::Gone => return Err(Problem::from(&GONE)),
+                Picked::Choose => {
+                    let at = format!("{}&with={}", asked.at("/sign-up"), address.id);
+                    return show(&which_page(here, &takes, &all, &at)).map(Err);
+                }
+                Picked::One(one) => {
+                    takes.into = one.organization;
+                    takes.into_title.clone_from(&one.title);
+                    chosen = Some(one.organization);
+                    asked_there = asks(SignsUpTo::ByDomain(one.organization)).await?;
+                }
+            },
+        }
+        match asked_there {
             // Not for whoever is invited: an admin has chosen that address.
             Ok(asks) if asks.invited.is_none() && self.domains.throwaway.has(&address.address) => {
                 Err(Problem::from(&THROWN_AWAY))
@@ -266,6 +326,7 @@ impl<S: Storage> App<S> {
                 full,
                 address,
                 asks,
+                chosen,
             })),
             Err(SignedUp::GoesByOwner | SignedUp::Not(Accepted::MemberAlready)) => {
                 Ok(Err(no_access(here, asked)))
@@ -312,7 +373,10 @@ impl<S: Storage> App<S> {
     ) -> Result<Option<Onward>, Problem> {
         let signs_up = SignsUp {
             app: new.takes.app.id,
-            to: SignsUpTo::Customer(new.takes.into),
+            to: match new.chosen {
+                Some(one) => SignsUpTo::ByDomain(one),
+                None => SignsUpTo::Customer(new.takes.into),
+            },
             name: new.name.to_owned(),
             parts: new.parts.clone(),
             who: WhoSignsUp::Known {
@@ -349,6 +413,7 @@ struct SaysKnown<'a> {
     is_invited: bool,
     keeps: &'a Keeps,
     passkey: Option<&'a NewPasskey>,
+    chosen: Option<OrganizationId>,
 }
 
 /// Where whoever is signed in has an address shown to be theirs, and comes back to signing up.
@@ -382,7 +447,8 @@ pub async fn page<S: Storage>(
     asked: Asked,
     who: As,
 ) -> Result<Response, Problem> {
-    let known = match app.known(here, &asked, who.with.as_deref()).await? {
+    let meant = Meant::Offer(who.join.as_deref());
+    let known = match app.known(here, &asked, who.with.as_deref(), meant).await? {
         Ok(known) => known,
         Err(instead) => return Ok(instead),
     };
@@ -424,6 +490,8 @@ pub struct Pressed {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(default)]
+    join: Option<String>,
     #[serde(flatten)]
     ticked: Ticked,
 }
@@ -441,7 +509,8 @@ pub async fn page_again<S: Storage>(
     Posted(here, asked, sent): Posted<Pressed>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let known = match app.known(&here, &asked, Some(&sent.with)).await? {
+    let meant = Meant::Sent(sent.join.as_deref());
+    let known = match app.known(&here, &asked, Some(&sent.with), meant).await? {
         Ok(known) => known,
         Err(instead) => return Ok(instead),
     };
@@ -475,7 +544,8 @@ pub async fn join<S: Storage>(
     Posted(here, asked, sent): Posted<Pressed>,
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&asked);
-    let known = match app.known(&here, &asked, Some(&sent.with)).await? {
+    let meant = Meant::Sent(sent.join.as_deref());
+    let known = match app.known(&here, &asked, Some(&sent.with), meant).await? {
         Ok(known) => known,
         Err(instead) => return Ok(instead),
     };
@@ -527,6 +597,7 @@ pub async fn join<S: Storage>(
         is_invited: known.asks.invited.is_some(),
         keeps: &keeps,
         passkey: None,
+        chosen: known.chosen,
     };
     match app
         .signs_up_as_known(&here, &asked, &known.full, &new)
@@ -555,7 +626,8 @@ pub async fn start<S: Storage>(
         ..Asked::default()
     };
     // Whatever is shown in its place, they load the page again for it.
-    let known = app.known(&here, &asked, Some(&sent.with)).await?;
+    let meant = Meant::Sent(sent.join.as_deref());
+    let known = app.known(&here, &asked, Some(&sent.with), meant).await?;
     let known = known.map_err(|_| Problem::SignInAgain)?;
     is_same(&known.session, &sent.session)?;
     let keeps = sent.ticked.keeps();
@@ -578,6 +650,7 @@ pub async fn start<S: Storage>(
         address: known.address.address,
         is_invited: known.asks.invited.is_some(),
         keeps,
+        join: known.chosen.map(|one| one.to_string()),
     };
     app.ask(&here, &step, options).await
 }
@@ -597,6 +670,7 @@ pub async fn finish<S: Storage>(
         address,
         is_invited,
         keeps,
+        join,
     } = app.step(&here, answer.step).await?
     else {
         return Err(Problem::StepOver);
@@ -624,6 +698,9 @@ pub async fn finish<S: Storage>(
         is_invited,
         keeps: &keeps,
         passkey: Some(&passkey),
+        chosen: join
+            .map(|one| one.parse().map_err(|_| Problem::from(&GONE)))
+            .transpose()?,
     };
     let to = app.signs_up_as_known(&here, &asked, &full, &new).await?;
     Ok(go(&to.ok_or(Problem::SignInAgain)?.to, None))

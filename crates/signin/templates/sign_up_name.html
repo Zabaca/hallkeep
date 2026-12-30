@@ -2,10 +2,10 @@
 {% block script %}<script src="/assets/{{ frame.assets }}/scripts/focus.js" defer></script><script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endblock %}
 {% block title %}What are you called?{% endblock %}
 {% block question %}What are you called?{% endblock %}
-{% block more %}<p class="lede">{% if invited.is_some() %}You are invited to {{ takes.into_title }}{% if let Some(what) = self.as_what() %}, as {{ what }}{% endif %}. {% endif %}{{ takes.owner_title }} sees who here uses {{ takes.app.title }}.{% if waits %} It does not open at once: somebody at {{ takes.into_title }} sees your name and address and says yes first.{% endif %} The server of {{ takes.app.title }} may invite people here, and give and take access to {{ takes.app.title }}.</p>{% endblock %}
+{% block more %}<p class="lede">{% if chosen.is_some() %}Your address is at a domain of {{ takes.into_title }}, so you join it. {% endif %}{% if invited.is_some() %}You are invited to {{ takes.into_title }}{% if let Some(what) = self.as_what() %}, as {{ what }}{% endif %}. {% endif %}{{ takes.owner_title }} sees who here uses {{ takes.app.title }}.{% if waits %} It does not open at once: somebody at {{ takes.into_title }} sees your name and address and says yes first.{% endif %} The server of {{ takes.app.title }} may invite people here, and give and take access to {{ takes.app.title }}.</p>{% endblock %}
 {% block answer %}
 <form method="post" action="{{ frame.issuer }}{{ send_to }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}{{ send_to }}" data-form="{{ frame.form }}" novalidate>
-<input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
+<input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}{% if let Some(one) = chosen %}<input type="hidden" name="join" value="{{ one }}">{% endif %}
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>
 {% include "name_parts.html" %}
 <button class="b yes">{% if invited.is_some() %}Join{% else %}Sign up to {{ takes.app.title }}{% endif %}</button>

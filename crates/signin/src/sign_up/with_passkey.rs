@@ -15,7 +15,7 @@ use crate::site::Part;
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
-use super::{IS_KNOWN, SaysNew};
+use super::{IS_KNOWN, Meant, SaysNew};
 
 #[derive(Deserialize)]
 pub struct Fields {
@@ -27,6 +27,8 @@ pub struct Fields {
     given_name: String,
     #[serde(default)]
     family_name: String,
+    #[serde(default)]
+    join: Option<String>,
 }
 
 pub async fn start<S: Storage>(
@@ -35,7 +37,8 @@ pub async fn start<S: Storage>(
     Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     // Before their device makes one that would be for nothing.
-    app.may_go_on(&here, id).await?;
+    let mut page = app.may_go_on(&here, id).await?;
+    page.joins(&Meant::Sent(fields.join.as_deref()))?;
     let name = typed_title(&fields.name);
     let (typed, parts) = Typed::read(&fields.given_name, &fields.family_name);
     let (Ok(name), Some(parts)) = (&name, parts) else {
@@ -59,6 +62,7 @@ pub async fn start<S: Storage>(
         address: String::new(),
         is_invited: false,
         keeps: Keeps::default(),
+        join: fields.join,
     };
     app.ask(&here, &step, options).await
 }
@@ -68,7 +72,7 @@ pub async fn finish<S: Storage>(
     Part(id): Part<Uuid>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let page = app.may_go_on(&here, id).await?;
+    let mut page = app.may_go_on(&here, id).await?;
     let Step::SignUp {
         state,
         request,
@@ -76,6 +80,7 @@ pub async fn finish<S: Storage>(
         person,
         name,
         parts,
+        join,
         ..
     } = app.step(&here, answer.step).await?
     else {
@@ -84,6 +89,7 @@ pub async fn finish<S: Storage>(
     if code != Some(id) {
         return Err(Problem::StepOver);
     }
+    page.joins(&Meant::Sent(join.as_deref()))?;
     let passkeys = &here.site.passkeys;
     let title = "First passkey".to_owned();
     let passkey = app

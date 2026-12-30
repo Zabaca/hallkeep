@@ -1671,6 +1671,11 @@ async fn the_description_is_true() {
             let next = api.fixture.database.value(next).await;
             right.path = right.path.replace(&ids["saml_key"], &next);
         }
+        // Only a domain that is proven lets anybody join.
+        if route.id == "let_join_by_domain" {
+            let seen = "UPDATE domains SET seen_at = now()";
+            api.fixture.database.run(seen).await;
+        }
         if route.id == "turn_off_outside_login" {
             let on = "UPDATE outside_logins SET disabled_at = NULL";
             api.fixture.database.run(on).await;

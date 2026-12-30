@@ -25,6 +25,7 @@ export const words = {
     domain_proven: "found the record of the domain {domain}, which proves it",
     domain_lost: "found no record of the domain {domain} for three days: it is not proven any more",
     domain_removed: "removed the domain {domain}",
+    domain_joins_changed: "changed whether people join by the domain {domain}",
   },
   changed: {
     methods: "the ways to sign in",

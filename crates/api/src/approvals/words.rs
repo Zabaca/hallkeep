@@ -154,6 +154,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::CustomerMakingTurnedOn { app } => {
             format!("Let {} make its own customers", short(&app.title))
         }
+        Event::DomainJoinsChanged { domain, .. } => {
+            format!("Let people with an address at {} join", short(domain))
+        }
         Event::OrganizationMade {
             organization,
             for_app: Some(app),
@@ -1498,6 +1501,13 @@ fn will(event: &Event, known: &[Known]) -> String {
         Event::CustomerMakingTurnedOn { app } => format!(
             "From then on the server of {} makes new organizations and invites whoever it names as their owner, without asking you.",
             of(app)
+        ),
+        Event::DomainJoinsChanged {
+            domain,
+            joins: true,
+        } => format!(
+            "From then on whoever has an address at {} can join without being invited, where an app that this organization is a customer of takes people.",
+            quoted(domain)
         ),
         Event::CustomerMakingTurnedOff { app } => format!(
             "Have the key of the app {} ask a person again before it makes a customer of it.",

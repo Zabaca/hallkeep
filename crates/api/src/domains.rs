@@ -57,6 +57,26 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("Hallkeep asks the name servers of the machine that it runs on, which takes 5 seconds at most. \"found\" says what was there. A change in DNS can take a while to be seen. One domain is looked at once a minute, and an organization has 30 looks and one more every two minutes. Hallkeep also looks once a day by itself. A domain counts as proven while its record was seen in the last three days."),
         Route::inside(
+            Method::POST,
+            "/domains/{own_domain}/joining",
+            "let_join_by_domain",
+            "Lets people with an address at a proven domain join without being invited.",
+            Permission::ChangeOrganization,
+            Shape::of::<DomainShown>(),
+            let_join,
+        )
+        .more("It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, and nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it."),
+        Route::inside(
+            Method::DELETE,
+            "/domains/{own_domain}/joining",
+            "stop_join_by_domain",
+            "Lets nobody join by a domain any more.",
+            Permission::ChangeOrganization,
+            Shape::of::<DomainShown>(),
+            stop_join,
+        )
+        .more("Whoever joined by it stays."),
+        Route::inside(
             Method::DELETE,
             "/domains/{own_domain}",
             "remove_domain",
@@ -113,6 +133,10 @@ pub struct DomainShown {
     #[schema(example = "lakeside.example")]
     domain: String,
     record: RecordShown,
+    /// Whether people with an address there can join without being invited. It counts only while the domain is
+    /// proven.
+    #[schema(example = false)]
+    joins: bool,
     /// Whether the record was seen in the last three days.
     #[schema(example = true)]
     proven: bool,
@@ -141,6 +165,7 @@ impl DomainShown {
                 value: one.value,
             },
             domain: one.domain.to_string(),
+            joins: one.joins,
             added_at: one.added_at,
             looked_at: one.looked_at,
             found: one.found.map(|found| match found {
@@ -194,6 +219,11 @@ impl From<DomainFailure> for Problem {
                 "This domain was looked at within the last minute. Nothing was asked.",
                 60,
             ),
+            DomainFailure::NotProven => Self::new(
+                Code::DomainNotProven,
+                "The record of this domain was not seen in the last three days, so nobody can join by it. Nothing was changed.",
+                "Set the record, then \"POST /api/v1/organizations/{organization}/domains/{own_domain}/check\".",
+            ),
             DomainFailure::LookedOften => wait(
                 Code::DomainLookedOften,
                 "The organization has had its domains looked at too often. Nothing was asked.",
@@ -243,6 +273,30 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .await;
     Ok(Answer::of(&DomainShown::of(
         added.map_err(failed)?,
+        call.now,
+    )))
+}
+
+async fn let_join<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    // The lists of domains that anybody can have an address at can have grown since it was added.
+    if call.records.is_for_anybody(&named(&call)?) {
+        return Err(DomainFailure::ForAnybody.into());
+    }
+    set_joins(call, true).await
+}
+
+async fn stop_join<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    set_joins(call, false).await
+}
+
+async fn set_joins<S: Storage>(call: Call<S>, joins: bool) -> Result<Answer, Problem> {
+    let domain = named(&call)?;
+    let changed = call
+        .storage
+        .set_joins(&call.by, &domain, joins, call.now)
+        .await;
+    Ok(Answer::of(&DomainShown::of(
+        changed.map_err(failed)?,
         call.now,
     )))
 }

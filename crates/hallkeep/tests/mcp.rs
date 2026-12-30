@@ -1729,6 +1729,7 @@ fn about_a_person(
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
         | ("post", "/domains" | "/domains/{own_domain}/check")
         | ("delete", "/domains/{own_domain}")
+        | ("post" | "delete", "/domains/{own_domain}/joining")
         | ("delete", "/keys/{key}" | "/mail" | "/offers/{offer}" | "/saml/keys/{saml_key}") => {
             Vec::new()
         }

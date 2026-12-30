@@ -272,6 +272,7 @@ mod tests {
             looked_at: None,
             found: None,
             seen_at: None,
+            joins: false,
         };
         assert!(!domain.is_proven(at));
         domain.seen_at = Some(at);
