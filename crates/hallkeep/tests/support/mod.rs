@@ -21,7 +21,7 @@ use aws_lc_rs::signature::{
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
+use hallkeep_core::{AppId, Mention, OrganizationId, PendingRequest, Visitor, Waiting};
 use hallkeep_keys::{KeyRing, TokenHash, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{TestDatabase, open};
@@ -144,6 +144,23 @@ impl Server {
                     o.login_id, o.edition
                 FROM sessions s, outside_editions o WHERE s.revoked_at IS NULL"#;
         self.database.run(came).await;
+    }
+
+    /// The outside logins that they came by are now another organization's.
+    pub async fn came_by_anothers(&self) {
+        let other = OrganizationId::new();
+        let made = format!(
+            "INSERT INTO organizations (id, name, title) VALUES ('{other}', 'other', 'The Other Company')"
+        );
+        self.database.run(made).await;
+        let login = self.database.outside_login(other).await;
+        let theirs = format!(
+            "UPDATE session_proofs p SET organization_id = '{other}', outside_login_id = e.login_id,
+                outside_edition = e.edition FROM outside_editions e
+            WHERE p.method = 'outside_login' AND e.login_id = '{}'",
+            login.id
+        );
+        self.database.run(theirs).await;
     }
 
     pub async fn start() -> Self {

@@ -1868,9 +1868,11 @@ async fn an_outside_login_is_no_sign_in_from_just_now() {
     server.database.run(anew).await;
     app.code(&browser.get(&back).await);
     app.code(&browser.get(&quiet).await);
-    server.database.run(old).await;
+    // Whoever runs another organization's server says it for that one alone.
+    server.came_by_anothers().await;
     let page = browser.get(&quiet).await;
     assert_eq!(app.error(&page), "login_required");
+    app.code(&browser.get(&app.asking(&[])).await);
 }
 
 /// Refusal R60: an organization takes its outside login alone, and an app asks for a sign-in from just now, which that

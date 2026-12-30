@@ -986,6 +986,8 @@ async fn an_app_that_is_answered_anyway_is_told_what_is_so_and_nothing_else_is_l
     assert_eq!(browser.get(&back).await.onward(), again);
     run("UPDATE session_proofs SET is_anew = true WHERE method = 'outside_login'").await;
     app.answer(&browser.get(&back).await);
+    server.came_by_anothers().await;
+    assert_eq!(browser.get(&back).await.onward(), again);
     run("DELETE FROM session_proofs WHERE method = 'outside_login'").await;
     let quiet = app.asking("IsPassive=\"true\"", &wants(&[SEVERAL]));
     let nobody = server.browser().get(&quiet).await;
