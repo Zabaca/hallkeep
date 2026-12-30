@@ -21,6 +21,7 @@ import {
   type Line,
   type Look,
   type Provisioning,
+  takesYes,
   yesTo,
 } from "./looked.ts";
 
@@ -221,7 +222,7 @@ const Whose = ({
             {all.map((line, at) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a preview never changes, and an account can be nobody's
               <li key={at}>
-                <Side line={line} app={app.title} />
+                <Side line={line} kind={kind} app={app.title} />
               </li>
             ))}
           </Lines>
@@ -233,7 +234,7 @@ const Whose = ({
 };
 
 /** Whoever it is here, and beside them what the app says. Nobody here wrote that, so it is set apart from our words. */
-const Side = ({ line, app }: { line: Line; app: string }) => {
+const Side = ({ line, kind, app }: { line: Line; kind: Kind; app: string }) => {
   const { person, address, step } = line;
   const account = step?.account ?? null;
   const changes = changesShown(line);
@@ -251,6 +252,12 @@ const Side = ({ line, app }: { line: Line; app: string }) => {
           <bdi>{account.name ?? words.noName}</bdi>{" "}
           <bdi className="soft">{account.user_name || account.addresses.join(", ")}</bdi>
           {!account.open && <span className="soft"> {words.closed}</span>}
+        </p>
+      )}
+      {/* Of an address that is taken, the title says it already. */}
+      {line.said_not_theirs && person !== null && kind !== "address_taken" && (
+        <p>
+          {words.saidNotTheirs(person.name)} {takesYes(kind) && words.takesBack}
         </p>
       )}
       <Changed of={changes} />

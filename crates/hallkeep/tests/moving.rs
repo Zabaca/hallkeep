@@ -480,6 +480,7 @@ async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
         for part in [
             "3 people came from another login server",
             "with --move once more",
+            "of each app that has the short name here that is in its file from there",
             "send it again with --without-ids",
         ] {
             assert!(said.contains(part), "{part}: {said}");
@@ -526,6 +527,39 @@ async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
                 && said.contains("only after \"hallkeep import authentik people\" with --move"),
             "{said}"
         );
+    }
+    // Added by hand it gets its secret too, with the same words, also for a program.
+    let add = [
+        "app",
+        "add",
+        "desk",
+        "--redirect",
+        "https://desk.example.com/back",
+    ];
+    let added = there.types_elsewhere(&key, &add);
+    let more = [
+        "app",
+        "add",
+        "till",
+        "--redirect",
+        "https://till.example.com/back",
+        "--json",
+    ];
+    let as_json: Value = serde_json::from_str(&there.types_elsewhere(&key, &more)).unwrap();
+    let notes = as_json["notes"].as_array().unwrap();
+    let note = notes.iter().find(|note| note["code"] == "ids_missing");
+    let note = note.unwrap_or_else(|| panic!("{as_json:#}")).to_string();
+    for said in [added, note] {
+        for part in [
+            "it would know 0 again. No id is kept for 3",
+            "let nobody open it from here, before",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+    for name in ["desk", "till"] {
+        let removed = ["app", "remove", name, "--for-good"];
+        assert_eq!(there.tries_elsewhere(&key, &removed).0, 0);
     }
     let removed = ["app", "remove", "notes", "--for-good"];
     assert_eq!(there.tries_elsewhere(&key, &removed).0, 0);
@@ -1658,6 +1692,62 @@ async fn a_kept_id_that_is_anothers_by_now_is_not_said_to_be_right() {
         assert_eq!(wiki["kept_otherwise"][0]["now_of"], "Lee Hart");
         assert_eq!(wiki["compare"], json!([]));
     }
+}
+
+/// An app that never was there gets a new secret by the command, though the key has to ask: it is shown with the
+/// question, the one before is good until the yes, and then the new one is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_secret_that_waits_for_a_yes_is_lost_nowhere() {
+    let mut there = Move::of(vec![person(1, "Kim Aziz")]).await;
+    let id = there.agreed().await;
+    there.brings(&id, "");
+    let key = there.key().await;
+    let back = "https://desk.example.com/back";
+    let add = ["app", "add", "desk", "--redirect", back, "--json"];
+    let added: Value = serde_json::from_str(&there.types_elsewhere(&key, &add)).unwrap();
+    let settings = &added["settings"];
+    let [client, old] = ["client_id", "client_secret"].map(|at| settings[at].as_str().unwrap());
+    let http = reqwest::Client::new();
+    let url = format!("{}/oauth/introspect", there.server.base);
+    let works = async |secret: &str| {
+        let asked = http.post(&url).basic_auth(client, Some(secret));
+        let asked = asked.header("content-type", "application/x-www-form-urlencoded");
+        let answer = asked.body("token=nothing").send().await.unwrap();
+        answer.status().as_u16()
+    };
+    let asks = "UPDATE organizations SET agents_need_approval = true";
+    there.server.database.run(asks).await;
+    let mut now = old.to_owned();
+    for answer in ["no", "yes"] {
+        let new = ["app", "new-secret", "desk", "--without-ids"];
+        let (exit, said, _) = there.tries_elsewhere(&key, &new);
+        assert_eq!(exit, 9, "{said}");
+        let word = |begins: &str| {
+            let mut words = said.split_whitespace();
+            let found = words.find(|word| word.starts_with(begins));
+            found
+                .unwrap_or_else(|| panic!("{begins}: {said}"))
+                .to_owned()
+        };
+        assert!(said.contains("until then the one before is"), "{said}");
+        let new = word("hk_app_");
+        assert_eq!((works(&now).await, works(&new).await), (200, 401));
+        let page = word(&format!("{}/approvals/", support::ISSUER));
+        let page = page.strip_prefix(support::ISSUER).unwrap();
+        let (browser, _) = &mut there.owner;
+        let shown = browser.get(page).await;
+        let seen = support::field(&shown.body, "seen");
+        let sent = format!("form={}&answer={answer}&seen={seen}", shown.form_token());
+        let done = browser.submit(page, sent).await;
+        assert_eq!(done.status, 303, "{}", done.body);
+        if answer == "yes" {
+            assert_eq!((works(&now).await, works(&new).await), (401, 200));
+            now = new;
+        } else {
+            assert_eq!((works(&now).await, works(&new).await), (200, 401));
+        }
+    }
+    assert_ne!(now, old);
 }
 
 /// The page of Kim, who signs in with the password and the digits that they had there.

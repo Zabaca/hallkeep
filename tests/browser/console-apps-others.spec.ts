@@ -1,7 +1,7 @@
 // Apps that another organization opened to this one, and as what somebody is let in to an app.
 
 import type { Page } from "@playwright/test";
-import { ask, beside, held, northwind, title } from "./console.ts";
+import { ask, beside, held, northwind, pressedTwice, title } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
 /** Northwind, offered two apps of Lakeside Software: Notes, which knows two roles, and Rota, which has none. */
@@ -121,15 +121,11 @@ test("a double click answers one offer, and not the one that moves up", async ({
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
   await expect(title(page)).toHaveText("Wiki");
   const accept = waiting(page).getByRole("button", { name: "Accept Notes" });
-  const at = await accept.boundingBox();
-  if (at === null) throw new Error("the button is not there");
-  const [x, y] = [at.x + 20, at.y + at.height / 2];
-  await page.mouse.click(x, y);
+  const [x, y] = await pressedTwice(page, accept, 20, 15);
+  // It landed on the other one, or this shows nothing.
   const next = waiting(page).getByRole("button", { name: "Accept Rota" });
-  await expect(waiting(page).getByRole("listitem")).toHaveCount(1);
-  // It lands on the other one, or this shows nothing.
   expect(await next.evaluate((one, [x, y]) => one.contains(document.elementFromPoint(x ?? 0, y ?? 0)), [x, y])).toBe(true);
-  await page.mouse.click(x, y);
+  await expect(waiting(page).getByRole("listitem")).toHaveCount(1);
   await expect(title(page)).toHaveText("Notes");
   await page.waitForTimeout(700);
   const open = await ask<{ items: { id: string }[] }>(page, hallkeep, "GET", "/apps-from-others");
@@ -156,6 +152,27 @@ test("a question about an offer that goes meanwhile closes, and is not about the
   }).toPass({ timeout: 20_000 });
   await expect(page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/)).toBeFocused();
   await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
+});
+
+test("a refusal whose answer is lost is not said to be none", async ({ hallkeep, device: _, page }) => {
+  const { home } = await offeredTwo(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.route("**/offers/*", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await waiting(page).getByRole("button", { name: "Refuse Notes" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Yes, refuse Notes" }).click();
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+  const line = page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/);
+  await expect(line).toBeFocused();
+  await expect(line).toContainText("Hallkeep did not answer when you refused it");
+  await expect(line).not.toContainText("You refused nothing");
 });
 
 test("the names of an offer are words and nothing else", async ({ hallkeep, device: _, page }) => {

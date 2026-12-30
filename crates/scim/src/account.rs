@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use hallkeep_core::provisioning::compared;
+use hallkeep_core::provisioning::{NotTheirs, compared};
 use hallkeep_core::{MembershipId, is_unseen};
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +81,9 @@ pub struct Person {
     /// one that is closed asks for nothing when they should have none.
     #[serde(default)]
     pub turned_off: Option<AccountId>,
+    /// Accounts of which somebody has said that they are not this person's.
+    #[serde(default)]
+    pub not_theirs: Vec<NotTheirs>,
     pub should: Should,
 }
 

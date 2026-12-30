@@ -4,10 +4,12 @@ import { readAgain, useInLists, useList, useRead } from "../../api/read.ts";
 import { Handle } from "../../app/Page.tsx";
 import { useOpen } from "../../frame/use-open.ts";
 import { ActionButton, Button } from "../../kit/Button.tsx";
+import { Confirm } from "../../kit/Confirm.tsx";
 import { Checks } from "../../kit/Form.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
 import { moveFocus } from "../../lib/focus.ts";
 import { ProblemError } from "../../lib/problem.ts";
+import { usePressedAnew } from "../../lib/use-pressed-anew.ts";
 import { moment } from "../../people/moment.ts";
 import { Changed } from "./Changed.tsx";
 import { isUndone, type Provisioning, WAITING_PAGE, type Waiting } from "./looked.ts";
@@ -17,6 +19,8 @@ import {
   alikeTo,
   askedOf,
   byName,
+  hasTheirAddress,
+  isAboveTheirRole,
   placeOf,
   questionOf,
   rowOf,
@@ -24,7 +28,6 @@ import {
   yesOf,
   yesToAll,
 } from "./questions.ts";
-import { usePressedAnew } from "./use-pressed-anew.ts";
 
 /**
  * Whose accounts wait for somebody's word, one question at a time, the oldest first. What the app has refused is no
@@ -74,25 +77,35 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
     setHeld(next);
   };
 
-  /** To all of these or to none, each as it was read. */
-  const agree = async (to: readonly Waiting[]) => {
-    const accounts = to.map(({ person, read }) => ({ person: person.id, read }));
+  /** About all of these or none, each as it was read, and then the next one. */
+  const answer = async (to: readonly Waiting[], send: () => Promise<unknown>, says: string) => {
     try {
-      await api.post("/apps/{app}/provisioning/waiting/yes", params, { accounts });
+      await send();
     } catch (thrown) {
       if (!(thrown instanceof ProblemError)) throw thrown;
       // What is asked now is read, and what stands here says that it is over if it is.
       if (/^(question_outdated|account_stays)$/.test(thrown.problem.code)) readAgain();
       throw new ProblemError(byName(thrown.problem, to));
     }
-    const [only] = to;
-    setSaid(to.length === 1 && only ? words.said(only.person.name) : words.saidAll(to.length));
+    setSaid(says);
     const at = one === undefined ? 0 : placeOf(one, all);
     const left = [...all.slice(at), ...all.slice(0, Math.max(at, 0))];
     goTo(left.find((other) => placeOf(other, to) < 0));
     // Gone at once, or one that was just answered could be the next to be asked.
     inLists(path, (items) => items.filter((other) => placeOf(other, to) < 0), params);
     readAgain();
+  };
+  const asRead = ({ person, read }: Waiting) => ({ person: person.id, read });
+  const agree = (to: readonly Waiting[]) => {
+    const [only] = to;
+    const says = to.length === 1 && only ? words.said(only.person.name) : words.saidAll(to.length);
+    const accounts = to.map(asRead);
+    const send = () => api.post("/apps/{app}/provisioning/waiting/yes", params, { accounts });
+    return answer(to, send, says);
+  };
+  const sayNotTheirs = (of: Waiting) => {
+    const send = () => api.post("/apps/{app}/provisioning/waiting/not-theirs", params, asRead(of));
+    return answer([of], send, words.notTheirsToo.said(of.person.name));
   };
 
   // Where the app has refused all of them, nobody is asked anything.
@@ -121,6 +134,7 @@ export const Questions = ({ is, ask }: { is: Provisioning; ask: () => Promise<un
               isOver={at < 0}
               alike={alikeTo(one, all)}
               agree={agree}
+              sayNotTheirs={() => sayNotTheirs(one)}
               ask={ask}
               goOn={() => {
                 setSaid(undefined);
@@ -154,6 +168,7 @@ const Question = ({
   isOver,
   alike,
   agree,
+  sayNotTheirs,
   ask,
   goOn,
   next,
@@ -168,12 +183,21 @@ const Question = ({
   isOver: boolean;
   alike: Waiting[];
   agree: (to: readonly Waiting[]) => Promise<void>;
+  sayNotTheirs: () => Promise<void>;
   ask: () => Promise<unknown>;
   goOn: () => void;
   next: (() => Promise<void>) | undefined;
 }) => {
   const { show } = useOpen();
   const anew = usePressedAnew(isInPlace, title);
+  /** The dialog of the other answer was open when this was not what is asked any more. */
+  const [gone, setGone] = useState<string>();
+  const goneLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (gone !== undefined) moveFocus(goneLine.current);
+  }, [gone]);
+  const { gone: undone, unsure } = words.notTheirsToo;
+  const onGone = (isUnsure: boolean) => setGone(isUnsure ? unsure(one.person.name) : undone);
   const app = is.app.title;
   const asked = askedOf(one);
   const yes = yesOf(one);
@@ -199,14 +223,16 @@ const Question = ({
       <p className="soft">{words.since(moment(one.since))}</p>
       {isOver ? (
         <>
-          <p role="status">{words.meanwhile}</p>
+          <p ref={goneLine} tabIndex={-1} role="status">
+            {words.meanwhile} {gone}
+          </p>
           <div className="buttons">
             <Button onClick={goOn}>{words.goOn}</Button>
           </div>
         </>
       ) : (
         <>
-          {yes !== undefined && !one.may_answer && <WhoMay role={one.needs_role} />}
+          {isAboveTheirRole(one) && <WhoMay role={one.needs_role} />}
           {yes !== undefined && one.may_answer && (
             <ActionButton
               tone={forGood ? "danger" : "main"}
@@ -224,6 +250,9 @@ const Question = ({
               )}
             </ActionButton>
           )}
+          {one.may_say_not_theirs && (
+            <NotTheirs one={one} app={app} say={sayNotTheirs} onGone={onGone} />
+          )}
           {next !== undefined && (
             <>
               <ActionButton label={words.next} busyLabel={words.asking} action={next} />
@@ -237,6 +266,41 @@ const Question = ({
   );
 };
 
+/** The other answer. The page has no way back from it, so what comes of it is said before. */
+const NotTheirs = ({
+  one,
+  app,
+  say,
+  onGone,
+}: {
+  one: Waiting;
+  app: string;
+  say: () => Promise<void>;
+  onGone: (isUnsure: boolean) => void;
+}) => {
+  const its = words.notTheirsToo;
+  const { name } = one.person;
+  const closes = one.answer === "turn_off" || one.answer === "delete";
+  return (
+    <div className="buttons">
+      <Confirm
+        tone="plain"
+        trigger={its.trigger}
+        title={its.ask(name)}
+        lost={[
+          closes ? its.staysOf(name, app) : its.stays(name, app),
+          its.again(name),
+          ...(!closes && hasTheirAddress(one) ? [its.noOther(name)] : []),
+        ]}
+        isLoss={false}
+        note={its.nothing(app)}
+        yes={{ label: its.yes(name), busyLabel: its.busy, action: say }}
+        no={its.no}
+        onGone={onGone}
+      />
+    </div>
+  );
+};
 type Had = { name: string; address: string };
 
 /** Who it is here and what the app says, before anything can be pressed. */

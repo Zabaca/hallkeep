@@ -100,4 +100,6 @@ pub enum Puzzle {
     ByAddress,
     /// It has an address that is not known as theirs.
     Strange,
+    /// It has their address, and somebody has said that it is not theirs. So none is made beside it.
+    NotTheirs,
 }

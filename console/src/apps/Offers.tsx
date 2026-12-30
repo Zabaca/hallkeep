@@ -11,8 +11,8 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { When } from "../kit/When.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
+import { usePressedAnew } from "../lib/use-pressed-anew.ts";
 import { words } from "./Offers.words.ts";
-import { usePressedAnew } from "./provisioning/use-pressed-anew.ts";
 import "../kit/Requests.css";
 import "../kit/Waiting.css";
 import "./apps.css";
@@ -148,7 +148,9 @@ const Choice = ({ offer, all, onAnswered, onGone }: Answered) => {
           },
         }}
         no={text.no}
-        onGone={() => onGone({ words: text.gone(from, app.title) })}
+        onGone={(isUnsure) =>
+          onGone({ words: text[isUnsure ? "unsure" : "gone"](from, app.title) })
+        }
       />
     </ActionButton>
   );

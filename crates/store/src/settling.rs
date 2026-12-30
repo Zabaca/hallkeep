@@ -11,15 +11,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::provisioning::{
-    AccountThere, Found, KnownAccount, MADE_LATE, OwnConnection, ProvisioningFailure, Settled,
-    ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
+    AccountThere, Found, KnownAccount, MADE_LATE, NotTheirs, OwnConnection, ProvisioningFailure,
+    Settled, ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
-    Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId,
+    AccountDid, Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId,
+    PersonId, Role,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -230,19 +232,25 @@ impl Tx<InOrganization> {
             told: None,
         };
         // Whether somebody outside uses the same workspace is not looked for. A person says it, of the connection.
-        let nobody_said = with.is_some_and(|with| !with.own_workspace);
+        let nobody_said = with.as_ref().is_some_and(|with| !with.own_workspace);
+        let mut not_said_of = BTreeSet::new();
+        if with.is_some_and(|with| with.own_workspace && !with.said_by_owner) {
+            let roles = self.highest_of_each(members).await?;
+            let owners = roles.into_iter().filter(|(_, role)| *role == Role::Owner);
+            not_said_of.extend(owners.map(|(id, _)| id));
+        }
         let all: Vec<_> = people
             .iter()
             .map(|(_, person, id)| (PersonId::from_uuid(*person), id.as_deref()))
             .collect();
         let (now, still_have) = self.anywhere().still_have(at, &all).await?;
         let members = people.iter().map(|(id, ..)| MembershipId::from_uuid(*id));
-        let is_used = |has| match has {
-            true => StillUsed::Yes,
-            false if nobody_said => StillUsed::Perhaps,
-            false => StillUsed::No,
+        let is_used = |(id, has)| match has {
+            true => (id, StillUsed::Yes),
+            false if nobody_said || not_said_of.contains(&id) => (id, StillUsed::Perhaps),
+            false => (id, StillUsed::No),
         };
-        let have = members.zip(still_have.into_iter().map(is_used)).collect();
+        let have = members.zip(still_have).map(is_used).collect();
         Ok((now.in_organization(owner).await?, have))
     }
 
@@ -482,7 +490,7 @@ impl Tx<InOrganization> {
         let owner = OrganizationId::from_uuid(self.organization());
         // What happens after this is counted, so it is read first.
         let row = sqlx::query(
-            "SELECT wanted, account_id, known_as, other_id, unsure_since, only_off,
+            "SELECT wanted, account_id, known_as, other_id, not_theirs, unsure_since, only_off,
                 waits::text, clock_timestamp() AS read_at
             FROM app_accounts WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
         )
@@ -560,6 +568,32 @@ impl Tx<InOrganization> {
         Ok((self, Some(found)))
     }
 
+    /// Writes down that the app has taken what was sent about somebody's account.
+    async fn say_what_was_written(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        let name = sqlx::query_scalar(
+            "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        if let (Some(is), Some(name)) = (self.provisioned(app).await?, name) {
+            let member = Named { id: member, name };
+            let event = Event::AccountWritten {
+                app: is.app,
+                member,
+                did,
+            };
+            self.record(Actor::System, &event).await?;
+        }
+        Ok(())
+    }
+
     /// Writes down that nothing is done with somebody's account, once for as long as that is so.
     async fn say_that_it_stays(&mut self, app: AppId, member: MembershipId) -> Result<()> {
         let row = sqlx::query(
@@ -621,7 +655,9 @@ impl Tx<InOrganization> {
         }
         sqlx::query(
             "UPDATE app_accounts k SET
-                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
+                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb,
+                    'closed', $4 = 'have_none' AND $5::jsonb IS NULL
+                        AND coalesce((seen ->> 'closed')::boolean, false)),
                 seen_at = now(), waits = n.waits, only_off = only_off AND $4 <> 'have',
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END
@@ -923,6 +959,20 @@ impl Store {
     ///
     /// It need not be the one that the app was asked for at first. As long as that one can still come, it stays known
     /// that it can.
+    pub async fn log_account_written(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            tx.say_what_was_written(app, member, did).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
     pub async fn keep_found(
         &self,
         owner: OrganizationId,
@@ -948,7 +998,9 @@ impl Store {
             let held = tx.hold_accounts(app, member, id).await?;
             let own = held.iter().find(|one| one.known.member == member);
             let is_as_read = own.is_some_and(|own| {
-                own.known.id == was.known.id && own.known.other_id == was.known.other_id
+                own.known.id == was.known.id
+                    && own.known.other_id == was.known.other_id
+                    && own.known.not_theirs == was.known.not_theirs
             });
             let mut others = held.iter().filter(|one| one.known.member != member);
             let other = others.clone().find(|one| one.known.id.as_deref() == id);
@@ -979,7 +1031,13 @@ impl Store {
                     unsure_since = CASE WHEN $6 THEN unsure_since END,
                     made_id = CASE WHEN $8 OR made_id = $4 THEN $4 END,
                     made_at = CASE WHEN $8 THEN $9 WHEN made_id = $4 THEN made_at END,
-                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END)
+                    other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END),
+                    -- The app has given its id out again, and this one was made for them.
+                    not_theirs = CASE WHEN $8 THEN jsonb_path_query_array(not_theirs, '$[*] ? (@.id != $id)',
+                        jsonb_build_object('id', $4::text)) ELSE not_theirs END,
+                    -- Without its number nothing else says afterwards that there was one and it is gone.
+                    seen = CASE WHEN $10 AND seen IS NOT NULL THEN seen || jsonb_build_object('closed', true)
+                        ELSE seen END
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
             .bind(tx.organization())
@@ -992,6 +1050,7 @@ impl Store {
             .bind(is_new)
             // The app was asked for it after this.
             .bind(was.read_at)
+            .bind(matches!(found, Found::Gone))
             .execute(tx.connection())
             .await?;
             Ok((tx, true))
@@ -1058,7 +1117,7 @@ impl Store {
     ) -> Result<Vec<KnownAccount>> {
         self.in_organization(owner, |mut tx| async move {
             let rows = sqlx::query(
-                "SELECT membership_id, account_id, known_as, other_id FROM app_accounts
+                "SELECT membership_id, account_id, known_as, other_id, not_theirs FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $2 AND account_id IS NOT NULL
                 ORDER BY seen_at DESC NULLS LAST, membership_id LIMIT $3",
             )
@@ -1118,7 +1177,13 @@ pub(crate) fn known_account(row: &PgRow, member: MembershipId) -> Result<KnownAc
         id: row.try_get("account_id")?,
         known_as: row.try_get("known_as")?,
         other_id: row.try_get("other_id")?,
+        not_theirs: not_theirs(row)?,
     })
+}
+
+pub(crate) fn not_theirs(row: &PgRow) -> Result<Vec<NotTheirs>> {
+    let Json(all) = row.try_get("not_theirs")?;
+    Ok(all)
 }
 
 impl Tx<InOrganization> {
@@ -1130,7 +1195,7 @@ impl Tx<InOrganization> {
         id: Option<&str>,
     ) -> Result<Vec<Held>> {
         let rows = sqlx::query(concat!(
-            "SELECT membership_id, account_id, known_as, other_id, seen_at FROM app_accounts
+            "SELECT membership_id, account_id, known_as, other_id, not_theirs, seen_at FROM app_accounts
                 WHERE organization_id = $1 AND app_id = $2
                     AND (membership_id = $3 OR account_id = $4 OR ",
             waits_about!("ARRAY[$4]"),

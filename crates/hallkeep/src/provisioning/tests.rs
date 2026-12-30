@@ -20,6 +20,7 @@ mod app;
 mod deletions;
 mod leaving;
 mod names;
+mod report;
 mod stays;
 mod yes;
 
@@ -66,7 +67,7 @@ impl World {
     /// Whether the workspace at the app is the organization's alone, as somebody has said, or nobody.
     async fn said_whose(&self, is_said: bool) {
         self.run(&format!(
-            "UPDATE provisioning SET own_workspace = {is_said} WHERE organization_id = '{}'",
+            "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said} WHERE organization_id = '{}'",
             self.fixture.a.organization
         ))
         .await;
@@ -719,6 +720,7 @@ async fn what_waits_for_a_person_is_not_done() {
         id: Some(id.clone()),
         known_as: vec!["member-a@example.com".to_owned()],
         other_id: None,
+        not_theirs: Vec::new(),
     };
     // Whoever says yes has our id written into it.
     let robin = world.robin().membership.to_string();
@@ -1085,6 +1087,7 @@ async fn an_account_that_is_somebody_elses_meanwhile_is_not_deleted() {
             id: Some(id.clone()),
             known_as: vec!["member-a@example.com".to_owned()],
             other_id: None,
+            not_theirs: Vec::new(),
         };
         let world = &world;
         let way = Way::new(&peer, async |asked, _| {

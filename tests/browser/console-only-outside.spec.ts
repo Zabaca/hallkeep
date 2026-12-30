@@ -50,7 +50,7 @@ test("everybody comes through the outside login, but for the owners who are name
   await expect(own).toBeChecked();
   await expect(own).toBeDisabled();
   // Not ready yet: it says what is missing, and has no button.
-  await expect(page5).toContainText("You did not sign in by the outside login within the last 15 minutes");
+  await expect(page5).toContainText("You did not sign in by the organization's own outside login");
   const make = page.getByRole("button", { name: "Make everybody come through Google" });
   await expect(make).toHaveCount(0);
   await shown(page, "only-outside-not-ready");
@@ -72,7 +72,9 @@ test("everybody comes through the outside login, but for the owners who are name
       e.login_id, e.edition
     FROM sessions s, outside_editions e WHERE s.revoked_at IS NULL`;
   await page.goto(`${home}/settings?open=setting.signin`);
-  await expect(page5).toContainText("6 people have never come in by Google. Those not named here have to do so next.");
+  await expect(page5).toContainText(
+    "6 people have never come in by Google. Those not named here have to do so next.",
+  );
   await expect(page5).toContainText(
     "opens only to the owners who are named here, and to whoever also shows something of their own",
   );

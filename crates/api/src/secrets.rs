@@ -7,13 +7,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use hallkeep_core::{Acting, Actor};
 use hallkeep_keys::{RandomToken, TokenKind};
 
-use crate::problem::Problem;
+use crate::problem::{Code, Problem};
 
 /// The one secret that a request makes, if it makes any.
 #[derive(Clone, Default)]
 pub struct Secrets {
     /// Whether an agent asked in so many words for something that lets somebody in, which waits.
     door: Arc<AtomicBool>,
+    /// The change waited, and is made now, with nobody there who could be shown anything.
+    is_made_again: bool,
     /// The hash of the one that was made when it was asked for.
     before: Option<[u8; 32]>,
     made: Arc<Mutex<Option<Made>>>,
@@ -30,6 +32,7 @@ pub struct Made {
 impl Secrets {
     pub fn made_before(hash: Option<[u8; 32]>) -> Self {
         Self {
+            is_made_again: true,
             before: hash,
             ..Self::default()
         }
@@ -51,6 +54,13 @@ impl Secrets {
                 shown: None,
                 kind,
             });
+        }
+        if self.is_made_again {
+            return Err(Problem::new(
+                Code::ChangedMeanwhile,
+                "Another version of Hallkeep wrote down what was asked for, without the secret that belongs to it. Nobody would ever see the one that is made now.",
+                "Say no to it. After that, the agent can ask again.",
+            ));
         }
         let token = RandomToken::new(kind).map_err(Problem::failed)?;
         let made = Made {
@@ -97,5 +107,22 @@ impl Secrets {
     pub fn take(&self) -> Option<Made> {
         let mut place = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         place.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What an older version kept has no hash beside it. Another secret would take the place of the one that works,
+    /// and nobody would ever see it.
+    #[test]
+    fn nothing_is_made_that_nobody_sees_once_somebody_said_yes() {
+        let of_before = Secrets::made_before(None).make(TokenKind::AppSecret);
+        assert_eq!(of_before.err().unwrap().code, Code::ChangedMeanwhile);
+        let made = Secrets::default().make(TokenKind::AppSecret).unwrap();
+        let again = Secrets::made_before(Some(made.hash));
+        let again = again.make(TokenKind::AppSecret).unwrap();
+        assert_eq!((again.hash, again.shown), (made.hash, None));
     }
 }

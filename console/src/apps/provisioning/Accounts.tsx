@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../../api/organization.ts";
-import { type Read, useRead } from "../../api/read.ts";
+import { type Read, readAgain, useRead } from "../../api/read.ts";
 import { Section } from "../../app/Page.tsx";
 import { ActionButton, Button } from "../../kit/Button.tsx";
 import { Loaded } from "../../kit/Loaded.tsx";
@@ -9,11 +9,12 @@ import { moment } from "../../people/moment.ts";
 import { useKept, useWasKept } from "../../save/use-kept.ts";
 import { words } from "./Accounts.words.ts";
 import { ConnectionForm, draftOf } from "./ConnectionForm.tsx";
-import { type Deleted, Deletions } from "./Deletions.tsx";
+import { Deletions } from "./Deletions.tsx";
+import { More, Night, waysDraft } from "./Differs.tsx";
+import { words as differs } from "./Differs.words.ts";
 import { isAsked, type Look, type Provisioning } from "./looked.ts";
 import { Preview } from "./Preview.tsx";
 import { Questions } from "./Questions.tsx";
-import { words as asks } from "./Questions.words.ts";
 import { Standing } from "./Standing.tsx";
 import { LATER, SOON, useNowAndThen } from "./use-now-and-then.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -38,6 +39,9 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   const api = useApi();
   const params = { app: is.app.id };
   const wasKept = useWasKept(draftOf(is.app.id));
+  const waysWereKept = useWasKept(waysDraft(is.app.id));
+  /** What was begun when the page was left. What is typed since then opens nothing by itself. */
+  const [begun] = useState(is.connection !== null && (wasKept || waysWereKept));
   const [settingUp, setSettingUp] = useState(wasKept);
   /** What the API says once, in the answer that forgets accounts. It stays until somebody has read it. */
   const [stays, setStays] = useKept(`accounts-stay.${is.app.id}`);
@@ -49,17 +53,26 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   }, [settingUp]);
   // The form goes when it has done its work, and the focus with it.
   const { state } = is;
+  const { title } = is.app;
   const was = useRef(state);
   useEffect(() => {
-    if (was.current !== state && pressed.current) moveFocus(top.current);
+    const isEnded = was.current !== state && state === "not_connected";
+    if (isEnded) {
+      // Whoever ended it, and also when the answer to that was lost.
+      setSettingUp(false);
+      setStays(differs.stop.gone(title));
+    }
+    if (isEnded || (was.current !== state && pressed.current)) moveFocus(top.current);
     was.current = state;
-  }, [state]);
+  }, [state, title, setStays]);
 
   const own = useOrganization().title;
   const onKept = async (kept: Provisioning) => {
     pressed.current = true;
     const stay = kept.notes.find((note) => note.code === "accounts_stay");
     if (stay !== undefined) setStays(`${stay.detail} ${stay.fix}`);
+    // What was read of the accounts was read with what was there before.
+    readAgain();
     if (kept.state !== "setting_up") return;
     // It is kept whatever comes of this, and the page has a button for it too.
     await api.post("/apps/{app}/provisioning/preview", params, undefined).catch(() => undefined);
@@ -86,7 +99,7 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
   );
   if (state === "not_connected") {
     return (
-      <>
+      <div ref={top} tabIndex={-1} className="stack-tight">
         {left}
         <p>{words.before(is.app.title)}</p>
         <p>{words.closesNone(is.app.title, own)}</p>
@@ -104,13 +117,14 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
             </Button>
           </div>
         )}
-      </>
+      </div>
     );
   }
+  const isStopped = state === "stopped";
   return (
     <div ref={top} tabIndex={-1} className="stack-tight">
       {left}
-      {state === "stopped" ? (
+      {isStopped ? (
         <>
           <Said is={is} code="app_provisioning_stopped" />
           <p>{words.stopped(is.app.title)}</p>
@@ -119,6 +133,7 @@ const Inside = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) =>
       ) : (
         <Connected is={is} read={read} onYes={() => moveFocus(top.current)} />
       )}
+      <More is={is} read={read} open={begun} connecting={!isStopped && connecting} />
     </div>
   );
 };
@@ -145,10 +160,10 @@ const Connected = ({
   const api = useApi();
   const params = { app: is.app.id };
   const look = useRead("/apps/{app}/provisioning/preview", params);
-  const [isGone, setGone] = useState(false);
+  const [gone, setGone] = useState<string>();
   const ask = async () => {
     look.put(await api.post("/apps/{app}/provisioning/preview", params, undefined));
-    setGone(false);
+    setGone(undefined);
   };
   const now = look.load.state === "ready" ? look.load.value : undefined;
   const isReading = now !== undefined && now.under_way !== null;
@@ -161,21 +176,19 @@ const Connected = ({
   useNowAndThen(isReading ? SOON : isDoing ? LATER : undefined, () =>
     Promise.all([read.fresh(), look.fresh()]),
   );
-  /** By the preview: what came of the yes to its deletions, which the preview itself does not say. */
-  const [deleted, setDeleted] = useState<Deleted>();
-  const gone = useRef<HTMLParagraphElement>(null);
+  const goneLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (isGone) moveFocus(gone.current);
-  }, [isGone]);
+    if (gone !== undefined) moveFocus(goneLine.current);
+  }, [gone]);
   return (
     <>
       <Standing is={is} isDoing={isDoing} />
       <Said is={is} code="provisioning_new_token" />
       {is.being_done > 0 && <p>{words.beingDone(is.being_done)}</p>}
       {is.state === "on" && <Asked is={is} ask={ask} />}
-      {isGone && (
-        <p ref={gone} tabIndex={-1} role="status">
-          {asks.deletions.gone}
+      {gone !== undefined && (
+        <p ref={goneLine} tabIndex={-1} role="status">
+          {gone}
         </p>
       )}
       <Loaded of={look.load} what={words.preview} rows={2}>
@@ -188,17 +201,7 @@ const Connected = ({
             look={look}
             deletions={
               now_.last !== null && (
-                <Deletions
-                  is={is}
-                  last={now_.last}
-                  look={look}
-                  deleted={deleted}
-                  onDeleted={(what) => {
-                    setGone(false);
-                    setDeleted(what);
-                  }}
-                  onGone={() => setGone(true)}
-                />
+                <Deletions is={is} last={now_.last} look={look} setGone={setGone} />
               )
             }
           />
@@ -264,6 +267,7 @@ const Looked = ({
         </>
       )}
       {isNew && <p>{words.nothingRead(title)}</p>}
+      {last !== null && last.agreed_at === null && <Night is={is} last={last} />}
       <ActionButton
         tone={isNew ? "main" : "plain"}
         label={isNew ? words.read(title) : words.differs}

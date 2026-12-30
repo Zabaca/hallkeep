@@ -1657,6 +1657,9 @@ fn about_a_person(
             None,
             json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
         )],
+        ("post", "/apps/{app}/provisioning/waiting/not-theirs") => {
+            vec![(None, json!({ "person": person, "read": "A".repeat(43) }))]
+        }
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }
@@ -1730,6 +1733,7 @@ fn about_a_person(
             "/apps/{app}/front-check"
             | "/apps/{app}/front-check/proxy-key"
             | "/apps/{app}/offers"
+            | "/apps/{app}/provisioning/again"
             | "/apps/{app}/provisioning/preview"
             | "/apps/{app}/roles"
             | "/apps/{app}/secret"
@@ -1956,6 +1960,9 @@ async fn two_who_leave_read_the_same_though_one_has_the_app_elsewhere_too() {
             FROM memberships WHERE name IN ('paula', 'quinn')"
     );
     database.run(made).await;
+    // Else the hourly job may read the old log between the two reports, and only the first says that it is not done.
+    let read = "DELETE FROM log_to_read; DELETE FROM told_to_read";
+    database.run(read.to_owned()).await;
     for (who, through) in [("paula", &a), ("quinn", &a), ("quinn", &b)] {
         opens_wiki(&place, who, through).await;
     }

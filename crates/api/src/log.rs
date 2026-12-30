@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
+use hallkeep_core::provisioning::says_tried_again;
 use hallkeep_core::provisioning::{Kind, Part, YesTo};
 use hallkeep_core::{
-    Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId,
-    Event, FAULT_BY_SAML, ForGood, Gravest, GroupId, Holder, KeyId, Listed, Maker, MembershipId,
-    Mention, Named, NotAllowed, NotKept, OrganizationId, OutsideLoginId, OutsideLoginNoted, Page,
-    Permission, PlanId, Proven, RequestFault, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS,
-    SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing, Through, TickedLine, ToldApp,
-    day_and_time, decide_inside, host_in,
+    AccountDid, Actor, Answered, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry,
+    EntryFilter, EntryId, Event, FAULT_BY_SAML, ForGood, Gravest, GroupId, Holder, KeyId, Listed,
+    Maker, MembershipId, Mention, Named, NotAllowed, NotKept, OrganizationId, OutsideLoginId,
+    OutsideLoginNoted, Page, Permission, PlanId, Proven, RequestFault, SIGN_UP_DOMAINS,
+    SIGN_UP_OWN, SIGN_UP_WAITS, SamlAccount, SamlIdHolder, SecondStep, SignInRefusal, Thing,
+    Through, TickedLine, ToldApp, day_and_time, decide_inside, host_in,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1050,9 +1051,12 @@ pub fn accounts(counts: &BTreeMap<Kind, u32>) -> String {
             Kind::TurnOff => ("is turned off", "are turned off"),
             Kind::Delete | Kind::DeleteAtOnce => ("is deleted for good", "are deleted for good"),
             Kind::Fits => ("stays as it is", "stay as they are"),
-            Kind::Asks | Kind::NotTold | Kind::Stays | Kind::OfOthers | Kind::OfNobody => {
-                ("is left alone", "are left alone")
-            }
+            Kind::Asks
+            | Kind::AddressTaken
+            | Kind::NotTold
+            | Kind::Stays
+            | Kind::OfOthers
+            | Kind::OfNobody => ("is left alone", "are left alone"),
         };
         count(usize::try_from(*many).unwrap_or(usize::MAX), one, more)
     });
@@ -1282,6 +1286,10 @@ pub fn did(event: &Event) -> String {
             format!("took {} out of the group {}", member.name, group.title)
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
+        Event::AppChanged { app: one, changes } if says_tried_again(changes) => format!(
+            "had Hallkeep try again what it could not do with accounts in {}",
+            app(one)
+        ),
         Event::AppChanged { app: one, changes } => match changes.as_slice() {
             [only] if only.field == "enabled" => {
                 let how = if only.to == "true" { "on" } else { "off" };
@@ -1609,6 +1617,19 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountWritten {
+            app: one,
+            member,
+            did,
+        } => {
+            let (name, app) = (&member.name, app(one));
+            match did {
+                AccountDid::Made => format!("makes an account for {name} in {app}"),
+                AccountDid::Changed => format!("changes the account of {name} in {app}"),
+                AccountDid::TurnedOff => format!("turns off the account of {name} in {app}"),
+                AccountDid::Deleted => format!("deletes the account of {name} in {app}"),
+            }
+        }
         Event::AccountStays { app: one, member } => format!(
             "leaves the account of {} in {} as it is, because they still have this app",
             member.name,
@@ -1640,6 +1661,9 @@ pub fn did(event: &Event) -> String {
                 },
                 YesTo::TurnOff => format!("had the account of {whose} in {app} closed"),
                 YesTo::Delete => format!("had the account of {whose} in {app} deleted"),
+                YesTo::NotTheirs => {
+                    format!("said that an account in {app} is not that of {whose}")
+                }
             }
         }
         // 10b

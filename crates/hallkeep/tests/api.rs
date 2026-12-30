@@ -1875,6 +1875,16 @@ async fn the_description_is_true() {
                 json!({ "accounts": [{ "person": one["person"]["id"], "read": one["read"] }] }),
             );
         }
+        if route.id == "say_account_not_theirs" {
+            // The yes to it is a question again.
+            let again = "UPDATE app_accounts SET waits = jsonb_build_object('step', waits #> '{agreed,step}')
+                WHERE waits ? 'agreed'";
+            api.fixture.database.run(again).await;
+            let list = right.path.trim_end_matches("/not-theirs");
+            let console = api.console(a.admin.person).await;
+            let one = &api.get(list, &console).await.good()["items"][0];
+            right.body = Some(json!({ "person": one["person"]["id"], "read": one["read"] }));
+        }
         // An agent waits for a person there, also where it waits for nothing else.
         let by = match route.id {
             "let_people_sign_up"
@@ -1888,6 +1898,7 @@ async fn the_description_is_true() {
             | "say_whose_workspace"
             | "agree_to_preview"
             | "agree_to_accounts"
+            | "say_account_not_theirs"
             | "remove_outside_login"
             | "open_outside_login_to_customers"
             | "close_outside_login_to_customers"
@@ -2032,6 +2043,8 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
+        // Only a job writes it, when an app has taken something (`provisioning/tests/report.rs`).
+        "account_written",
         // Only an app's key writes it, whose routes are tried in `at_customer`.
         "customer_invited",
     ];
@@ -2130,12 +2143,13 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
             .map(|note| note["code"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(codes(&app), ["nobody_has_access", "secret_shown_once"]);
+    // There are people here who came from another login server, and it could be theirs.
+    let expected = ["nobody_has_access", "secret_shown_once", "ids_missing"];
+    assert_eq!(codes(&app), expected);
     // The secret is nowhere else.
     let again = api.get(&format!("{APPS}/notes"), &admin).await;
     assert!(!again.text.contains(secret));
     let again = again.good();
-    // There are people here who came from another login server, and it could be theirs.
     let expected = ["nobody_has_access", "secret_not_shown", "ids_missing"];
     assert_eq!(codes(&again), expected);
     assert_eq!(again["settings"]["client_secret"], Value::Null);
@@ -2156,7 +2170,7 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let public = api.post(APPS, public, &admin).await.good();
     assert_eq!(public["settings"]["client_secret"], Value::Null);
     assert_eq!(public["settings"]["client_authentication"], json!(["none"]));
-    assert_eq!(codes(&public), ["nobody_has_access"]);
+    assert_eq!(codes(&public), ["nobody_has_access", "ids_missing"]);
     let refused = api
         .post(&format!("{APPS}/phone/secret"), json!({}), &admin)
         .await;
@@ -2169,7 +2183,8 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let closed = json!({ "name": "closed", "oidc": { "public": true } });
     let closed = api.post(APPS, closed, &admin).await.good();
     assert_eq!(closed["oidc"]["front_check_address"], Value::Null);
-    assert_eq!(codes(&closed), ["nobody_has_access", "no_redirect_address"]);
+    let expected = ["nobody_has_access", "no_redirect_address", "ids_missing"];
+    assert_eq!(codes(&closed), expected);
     let said = api.post(APPS, json!({ "name": "b" }), &admin).await;
     assert_eq!(said.json()["field"], "oidc");
 
@@ -5226,6 +5241,45 @@ async fn several_leave_at_once_or_none_does() {
     );
 }
 
+/// What an app says of an account is told in the report to a person who may manage apps, and to no key.
+#[tokio::test]
+async fn an_agent_reads_nothing_that_an_app_says_in_the_report_on_somebody_who_left() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let (agent, person) = (api.admin(a).await, api.console(a.admin.person).await);
+    let account = r#"{ "id": "their-own-id", "user_name": "office@example.com", "addresses": [], "is_open": true }"#;
+    api.fixture
+        .database
+        .run(format!(
+            "UPDATE provisioning SET agreed_at = now();
+            UPDATE app_accounts SET seen_at = now(), waits_since = now(),
+                seen = jsonb_build_object('should', 'have_none', 'wanted', wanted, 'account', '{account}'::jsonb),
+                waits = jsonb_build_object('step', jsonb_build_object('close', jsonb_build_object(
+                    'account', '{account}'::jsonb, 'by', 'account', 'strange', '[]'::jsonb, 'how', 'deactivate')))
+            WHERE membership_id = '{}'",
+            a.member.membership
+        ))
+        .await;
+    let member = format!("{HERE}/people/{}", a.member.membership);
+    api.send(api.request(&Method::DELETE, &member, &person))
+        .await
+        .good();
+    let after = format!("{member}/departure");
+    let of_app = |report: Value| report["apps"][0].clone();
+    let told = of_app(api.get(&after, &person).await.good());
+    assert_eq!(told["account"], "waits_for_person");
+    assert_eq!(told["account_in_app"]["user_name"], "office@example.com");
+    let kept_back = api.get(&after, &agent).await;
+    assert!(
+        !kept_back.text.contains("office@example.com"),
+        "{}",
+        kept_back.text
+    );
+    let told = of_app(kept_back.good());
+    assert_eq!(told["account"], "waits_for_person");
+    assert_eq!(told["account_in_app"], Value::Null);
+}
+
 /// Whoever may read the log reads the report. What would end is for those who can end it.
 #[tokio::test]
 async fn somebody_who_leaves_is_reported_on_before_and_after() {
@@ -5986,7 +6040,7 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
     assert!(
         waits
             .text
-            .contains("1 account that waits for that is turned off or deleted by it."),
+            .contains("1 account that waits for that is turned off by it."),
         "{}",
         waits.text
     );
@@ -6003,6 +6057,56 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
         .await
         .good();
     assert_eq!(back["own_workspace"], false);
+
+    // For an owner's account only an owner says it.
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.member.membership, a.roles.owner
+    );
+    run(owner).await;
+    let (_, closes, not_said) = note().await;
+    assert_eq!(closes, 0);
+    let not_said = not_said.unwrap()["detail"].to_string();
+    let words = "deletes none. One account of an owner waits for an owner's word.";
+    assert!(not_said.contains(words), "{not_said}");
+    let said = api.post(&say, json!({ "own": true, "closes": 0 }), &person);
+    let said = said.await.good();
+    assert_eq!(
+        (&said["own_workspace"], &said["waiting_for_owner"]),
+        (&json!(true), &json!(1))
+    );
+    let mut notes = said["notes"].as_array().unwrap().iter();
+    let note = notes
+        .find(|one| one["code"] == "owners_accounts_wait")
+        .unwrap();
+    let words = "a person is still asked about each. One waits now.";
+    assert!(note["detail"].as_str().unwrap().ends_with(words), "{note}");
+
+    // An owner says it on top, with how many that closes. The same from an admin changes nothing.
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.shared.membership, a.roles.owner
+    );
+    run(owner).await;
+    let owner = api.console(a.shared.person).await;
+    let reads = async |by| {
+        let is = api.get(&path, by).await.good();
+        let is_told = is["notes"].to_string().contains("owners_accounts_wait");
+        (is["closed_when_said"].clone(), is_told)
+    };
+    assert_eq!(reads(&person).await, (json!(0), true));
+    assert_eq!(reads(&owner).await, (json!(1), true));
+    let says = async |closes: u32, by| {
+        let said = api
+            .post(&say, json!({ "own": true, "closes": closes }), by)
+            .await;
+        said.status
+    };
+    assert_eq!(says(0, &person).await, 200);
+    assert_eq!(says(0, &owner).await, 409);
+    assert_eq!(reads(&owner).await, (json!(1), true));
+    assert_eq!(says(1, &owner).await, 200);
+    assert_eq!(reads(&owner).await, (json!(0), false));
 }
 
 /// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to
@@ -6118,7 +6222,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
     let first_look = "Look in the app first whether anybody still works with it";
     for is_said in [false, true] {
         run(format!(
-            "UPDATE provisioning SET own_workspace = {is_said};
+            "UPDATE provisioning SET own_workspace = {is_said}, said_by_owner = {is_said};
             UPDATE app_accounts SET waits = '{theirs}', seen = '{{ \"should\": \"have\" }}' WHERE membership_id = '{robin}'"
         ))
         .await;
@@ -6128,7 +6232,7 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
         assert_eq!(fix.contains(first_look), !is_said, "{fix}");
     }
     // Once it is said whose the workspace is, nothing else is to be looked at.
-    run("UPDATE provisioning SET own_workspace = true".to_owned()).await;
+    run("UPDATE provisioning SET own_workspace = true, said_by_owner = true".to_owned()).await;
     run(format!(
         "UPDATE app_accounts SET waits = '{}', seen = '{{ \"should\": \"have_none\" }}' WHERE membership_id = '{robin}'",
         json!({ "step": close })
@@ -6228,6 +6332,32 @@ async fn who_waits_is_told_what_a_yes_would_mean() {
     assert!(fix.contains("within an hour"), "{fix}");
     let wrong = api.post(&whole, json!({ "part": "all" }), &person).await;
     assert_eq!(wrong.problem(), "request_wrong");
+
+    // That it is not theirs is said of the one that was read, and then nobody waits.
+    let close = json!({ "step": close });
+    run(format!(
+        "UPDATE app_accounts SET waits = '{close}', waits_since = now(), seen = '{{ \"should\": \"have_none\" }}'
+        WHERE membership_id = '{robin}'"
+    ))
+    .await;
+    let one = first().await;
+    assert_eq!(one["may_say_not_theirs"], true, "{one}");
+    let no = format!("{path}/waiting/not-theirs");
+    let other = json!({ "person": robin.to_string(), "read": "A".repeat(43) });
+    assert_eq!(
+        api.post(&no, other, &person).await.problem(),
+        "question_outdated"
+    );
+    let wrong = json!({ "person": robin.to_string() });
+    assert_eq!(
+        api.post(&no, wrong, &person).await.problem(),
+        "request_wrong"
+    );
+    let body = json!({ "person": robin.to_string(), "read": one["read"] });
+    assert_eq!(api.post(&no, body.clone(), &agent).await.status, 202);
+    let said = api.post(&no, body, &person).await.good();
+    assert_eq!(said["waiting"], 0, "{said}");
+    assert_eq!(first().await, Value::Null);
 }
 
 /// A first and a last name are set and taken away apart from the name, never as empty text, and where an
@@ -6573,10 +6703,35 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
         let other = json!({ "address": good, "token": "sesame-of-another" });
         api.patch(&path, other, &person).await.good()
     };
-    let late = json!({ "token": token });
+    let late = json!({ "address": "https://slow.example.com/scim", "token": token });
     let (late, now) = tokio::join!(api.patch(&path, late, &person), meanwhile);
     assert_eq!(late.problem(), "version_old");
     assert_eq!(api.get(&path, &person).await.good(), now);
+
+    // Whoever has read it before a change has nobody asked, and nothing is saved.
+    let asked_before = api.asked.load(Ordering::SeqCst);
+    let version = now["version"].as_i64().unwrap();
+    let with = async |version: i64, change: Value| {
+        let sent = api.request(&Method::PATCH, &path, &person);
+        let sent = sent.header("if-match", format!("\"{version}\""));
+        api.send(sent.json(&change)).await
+    };
+    let late = with(version - 1, json!({ "token": token })).await;
+    assert_eq!(late.problem(), "version_old");
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
+    assert_eq!(api.get(&path, &person).await.good(), now);
+    // Nor is a token sent alone to an address that whoever sends it may not have read.
+    let alone = api.patch(&path, json!({ "token": token }), &person).await;
+    assert_eq!(alone.problem(), "request_wrong");
+    assert_eq!(alone.json()["field"], "address");
+    assert!(
+        alone.text.contains(good) && alone.text.contains(&format!("\\\"{version}\\\"")),
+        "{}",
+        alone.text
+    );
+    assert_eq!(api.asked.load(Ordering::SeqCst), asked_before);
+    assert_eq!(api.get(&path, &person).await.good(), now);
+    with(version, json!({ "closing": "delete" })).await.good();
 
     // Whoever may not change this app has nobody asked, a key that is good for another app alone too.
     let asked_before = api.asked.load(Ordering::SeqCst);
@@ -6602,7 +6757,7 @@ async fn an_app_is_connected_only_when_it_lets_hallkeep_in() {
     assert_eq!(api.asked.load(Ordering::SeqCst), asked_before + 1);
 
     // No more than so many are tried for one organization, and another one has its own.
-    let give = json!({ "token": token });
+    let give = json!({ "address": good, "token": token });
     for _ in 0..3 {
         api.patch(&path, give.clone(), &person).await.good();
     }

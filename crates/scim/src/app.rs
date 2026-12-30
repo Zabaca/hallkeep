@@ -657,7 +657,8 @@ impl App {
         };
         for account in accounts {
             // Some apps know no such filter and send everybody.
-            let is_led_to = matching::whose(person, &account, &self.ways) != Whose::NotTheirs;
+            let is_led_to = matching::whose(person, &account, &self.ways) != Whose::NotTheirs
+                || matching::is_in_the_way(person, &account, &self.ways);
             if is_led_to && !found.accounts.iter().any(|one| one.id == account.id) {
                 found.accounts.push(account);
             }
@@ -676,7 +677,7 @@ impl App {
         let account = match step {
             Step::Unclear(Unclear::AnotherId(account)) => Some(account),
             // Nothing is done for any of these.
-            Step::Unclear(_) | Step::Nothing => return step.clone(),
+            Step::Unclear(_) | Step::Nothing | Step::NotTheirs(_) => return step.clone(),
             _ => step.account(),
         };
         let accounts = account.map(std::slice::from_ref).unwrap_or_default();

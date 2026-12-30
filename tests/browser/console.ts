@@ -1,7 +1,7 @@
 // The console with something in it, for its tests.
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 export const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -143,4 +143,26 @@ export function pictures(looks: (at: Looking) => Promise<void>) {
       });
     }
   }
+}
+
+/**
+ * Presses a button twice as a double click does, where the first press puts another one in its place. The second comes as
+ * soon as that one stands there: looked for at each frame, since `expect` looks again after up to a whole second, and
+ * by then it would be a press of its own. Without another one there this never ends.
+ */
+export async function pressedTwice(page: Page, button: Locator, dx: number, dy: number) {
+  const box = await button.boundingBox();
+  if (box === null) throw new Error("There is no button.");
+  const at = [box.x + dx, box.y + dy] as const;
+  const first = await button.elementHandle();
+  await page.mouse.click(...at);
+  await page.waitForFunction(
+    ([first, x, y]) => {
+      const there = document.elementFromPoint(x, y)?.closest("button") ?? null;
+      return there !== null && there !== first;
+    },
+    [first, ...at] as const,
+  );
+  await page.mouse.click(...at);
+  return at;
 }

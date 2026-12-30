@@ -652,7 +652,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- A stranger's account with an old number is asked about for as long as it is open, since nobody can say yet that it is not theirs.
+- A stranger's account with an old number is asked about for as long as it is open, or until somebody says that it is not theirs (33e-1d, second half).
 - Where it cannot be told whether an account is still used, a yes can still give it to somebody else here. Whoever is asked is told to look first (33e-1d).
 - A yes to the question of whoever left can turn off an account that somebody here is asked about. That can be undone in the app.
 
@@ -677,7 +677,46 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
-- "It is not theirs" is the second half.
+
+## Result of 33e-1d, second half
+
+**There is:** POST `/apps/{app}/provisioning/waiting/not-theirs` with `person` and `read`. Somebody says of the one account in a question that it is not this person's. The question is over, nothing is done in the app, and the log has who said it.
+
+**Decided here**
+
+- **It is offered wherever the question names one account** (`may_say_not_theirs`), also where no yes is taken, and also while somebody still uses the account: it takes nothing from them. A question about several accounts has no such answer.
+- **It takes the role that a yes to the same question takes,** and is said of the question as it was read. An agent's word waits for a person.
+- **What pointed to them then is kept with it** (`not_theirs`, migration 0088): our id, and each address and name of theirs in the account. The hourly look, the list of each night and the preview ask anew only when something else points to them. Then a person is always asked, also where it is our id, which otherwise needs no word.
+- **The account counts as known for them no more,** and is not closed when they leave. Whose it was stays known (`accounts_once_known`), so they are named when it goes to somebody else.
+- **As long as it has their address, no other one is made for them.** An app would refuse the second one, or have two with one address. The preview counts them under a kind of their own, `address_taken`, and says what to do.
+- **A later yes takes it back,** by name or to a whole preview. So does an account that the app has just made for them with the same id.
+- **It goes with the connection:** at another place the same id can be another account.
+- **A preview from before is old for a yes that covers such an account.** Each line keeps what was said of that person's accounts when it was worked out. When that is no longer the same, the yes to its part is refused and the app is read again. Whoever only waited is not asked the same again by it. A line of a later preview says that somebody had said so (`said_not_theirs`), since a yes to it takes that back.
+- **The word on a workspace goes as far as the role of whoever says it.** After an admin's word a person is still asked about the account of an owner, or of somebody who was one when they left (`said_by_owner`, in 0088 too). `closed_when_said` counts for whoever reads it, and `waiting_for_owner` says how many wait for an owner, also in the answer to the word. An owner can say it on top, with how many that closes, and until then a note says that it does not count for owners.
+- **What an app calls somebody by an address is named among what stays of them** after their name is taken out, also where it is only the id of an account that is not theirs, or that was theirs once.
+- **What the app shows at the last read before an account is deleted counts.** Where it went to somebody else after the yes, it stays and a person is asked anew.
+- **A token goes with its address, or with the version that was read.** Alone it is refused, and the refusal names the address that is kept.
+- **It outlasts their name.** Once somebody's name is taken out, the word stays, without the addresses and names that are not kept as theirs anyway. Without it an account with our id would count as theirs again, and be closed.
+- **A connection that was changed since it was read is not tried** (`version_old`). Before, that was seen only when it was saved.
+- **A preview says when its deletions had their yes** (`deletions_agreed_at`), which is a yes of its own.
+- **What a yes would mean is said right after the first yes to a preview.** The preview's own word on who should have an account counts until somebody has been looked at.
+- **Whoever allows an agent's word on a workspace reads that nothing brings back what is deleted,** where the app deletes (`provisioning.deletes` in the log, in the place of `provisioning.closes`).
+
+**The words for the console and the command (33g, 33e-2):**
+
+- The answer: "It is not theirs". Before it is sent: "Nothing is done in {app}. The account stays there as it is, also when {person} leaves. You are asked again only when something else in it points to {person}."
+- Where it has their address, besides: "No other account is made for {person} as long as this one has their address."
+- The kind `address_taken`: "Their address is taken by an account that is not theirs". What to do: "Give the account its own address in {app}, or {person} another one here."
+- Whoever may not say it reads whose role it takes (`needs_role`), as with a yes.
+
+**Tried:** 21 guards were taken out one at a time. 16 made a test fail, for four there is a test now, and one did nothing and is gone.
+
+**Known**
+
+- When our id newly appears in such an account, the reason says that nothing but an address leads to it.
+- An app that gives the id out again for an account with the same address of theirs is not asked about.
+- Of more than 50 such accounts of one person, the first are asked about again.
+- An account that goes to somebody else in the app after the last read, right as it is deleted, is still deleted.
 
 ## Result of 33g-1
 
@@ -689,7 +728,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **A token that was typed for one address is not sent for another.** When somebody else saved an address meanwhile, the token is typed again.
 - **Up to ten people and accounts stand there by name from the start.** Of more, each number is closed and is read when it is opened, 50 at once.
 - **The tick comes before the yes only where accounts are turned off.** Accounts that are deleted without another word (`delete_at_once`) have their own line, which says how many go in a day and that some of them may have to wait for a yes.
-- **A look that nobody asked for is no question** once the accounts are looked after. It is 33g-3's.
+- **A look that nobody asked for is no question** once the accounts are looked after. The page shows it as what Hallkeep found by itself (33g-3).
 - **A new account is shown without a list of what it gets** where that is only the name and the address on the same line. Our own id is not shown.
 - **That no account is closed yet is said** before "Set it up" and for as long as nobody has said that the workspace is this organization's alone.
 - **Another address says first what it forgets.** While another address stands in the form and accounts are known, the page says that those stay in the app and that nothing here closes them any more. The API says it once, in the answer to the change. The page keeps that sentence, also when it is loaded again, until "I have read this" is pressed. It is kept in the browser where it was changed, so nobody else sees it.
@@ -725,11 +764,8 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- For some seconds after the first yes the API says of an account with an id from elsewhere that nobody can say yes to it, until it was looked at (`seen` is empty). The page reads the questions every 5 seconds for ten minutes after a yes, and shows the yes then.
-- After a page is loaded again within the hour, deletions that had their yes are offered once more. The press says that they had it. The preview has no word on it yet.
 - While who has the app goes on changing, an account that was to be deleted can be only turned off, and somebody is asked about it (`is_never_the_same`). So several who leave at once can bring more questions than the limit of a day alone would.
 - A double click on what opens a dialog can land on a button of that dialog. That is so of all dialogs of the console, and is not mended here.
-- "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
 
 **Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.
 
@@ -748,7 +784,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 - **A token with a secret of Hallkeep's own in it is refused** before anything is sent, such as a key from the file that keeps it.
 - **A new token says where it goes:** `change` with `--new-token` or `--token-file` takes `--address`, or `--if-version`, and else names the address that is kept, before it asks for the token.
-- **The deletions are offered after the other yes only.** `agree --deletions` before it says so. Once their yes is said, `preview` offers them no more: that reads `deletions_agreed_at`, which comes with 33e-3 and until then is never there.
+- **The deletions are offered after the other yes only.** `agree --deletions` before it says so. Once their yes is said, `preview` offers them no more: that reads `deletions_agreed_at`.
 - At the prompt, an empty line is not the end, and whatever is typed after the line is thrown away.
 
 **Tried:** the command test runs connect to remove against an app on this machine, with a person allowing what waits. The prompt for the token was tried in a terminal: nothing shown, 3,000 bytes whole, Ctrl-C gives up, and the terminal is as it was.
@@ -756,4 +792,101 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Known**
 
 - A `lines` or `waiting` list says no reason why somebody is asked about: the API keeps that with the account, and gives a key neither. A person who allows a key's yes is shown the account.
-- The API says "1 App accounts that were looked after" (`accounts_stay`). The words are its own, and are left to whoever next works on that file.
+
+## Result of 33g-2b
+
+**There is:** "It is not theirs" beside the yes, in every question about one account, whether or not it takes a yes. A dialog says before what comes of it. The preview has the line "1 person's address is taken by an account that is not theirs", with what to do. A yes to deletions stands there with its time, also for whoever comes later, and no second one is offered.
+
+**Decided here**
+
+- **The dialog names the address** only where the account has the address that this person has here, and they are to have one: else nothing hinders another account.
+- **Of whoever has lost the app** it says that the account stays though they have lost it. "Also when they leave" would be late.
+- **A dialog where nothing is lost says "What comes of it"** (`isLoss` of `Confirm`). The one on whose the workspace is has it too.
+- **Whose role it takes** is said also of a question without a yes, since "It is not theirs" takes the same role.
+- **The log calls an answer an answer:** "A question about someone's account in an app was answered", since it is no yes any more in each case.
+- **The dialog is about the account that it was opened on.** When that is not what is asked any more, it closes, and the page says that nothing was said of the account. The next question does not come into it.
+- **A second click counts for it as for a yes:** where the next question takes the place of the last, its button opens nothing for half a second.
+- **In an account that goes from another system or person to somebody,** an address is called "not Kim's address here", and no more "not known as Kim's". The API says of such a question nothing about any address, also not which was theirs before.
+- **An admin's word on the workspace leaves out the accounts of owners.** The dialog says so to whoever is no owner, with how many wait now. Afterwards the page says that it was not an owner who said so, with how many wait, and an owner can say it on top there, after reading how many that closes.
+- **What somebody had said of an account stands on its line of a preview:** "Somebody had said that this is not Ana Duarte's account", and that a yes takes it back where one is asked for. The dialog that deletes says it by the name too. A yes to a long preview does not say how many there are: they stand in the numbers that open.
+
+**Known**
+
+- What the app has refused is none of the questions, so "It is not theirs" is not offered there, though the API takes it.
+- The page has no way back from "It is not theirs". A later yes takes it back only when the question comes again.
+
+## Result of 33g-3
+
+**There is:** what the look of each night found, with the lines that open and no yes; "Advanced" at the end of the section, with the address and a new token, what closing is, "Put right each night what differs", and how the app differs from most; "Stop looking after the accounts", which says before what stays open; and a sentence on the accounts in the question before the app is turned off.
+
+**Decided here**
+
+- **What a night found takes no yes.** It is hours old by day. "See what differs now" reads the accounts again, and that takes one. What waits for somebody's word is not counted again there, since it stands above.
+- **A warning stands at "Delete it for good" as soon as it is chosen,** with how many go in a day, and not in a question after "Save": nothing is deleted by saving.
+- **Before it is saved, the page says when a change takes back each yes that is not done yet.** That is so for all of them but what nights do.
+- **`ways.groups` is not shown,** since nothing uses it yet.
+- **Ending it is said from what the page sees,** and not from the answer: so also when somebody else ended it, or the answer to the yes was lost. It stays until somebody has read it.
+- **Turning the app off changes nothing for the accounts,** and the question before it says so. What goes with removing the app stood there already.
+- **A dialog that goes away after its yes got no answer** does not say that nothing was done, but that nobody knows (`onGone` of `Confirm`).
+- **The yes of a question takes only a press that began after the question was in view for half a second** (first round), and shows until then that it takes none. On a narrow screen it lies where the button was that opened it, so a double click said yes to "Stop looking after the accounts" and to deleting three accounts. That is in `Confirm`, for every question of the console, and in `SecretOnce`, where a second press took away a secret that nobody had saved.
+
+**Left out,** since 33f has it: what waits, on Home, and the report on somebody who leaves.
+
+**Known**
+
+- "Close them first" is a sentence and no button: the API has nothing that closes all accounts of an app.
+- What the templates know of an app (`needs`, `habits`) is not shown, since `/templates` does not give it.
+- When the app stops while somebody types a new token under "Advanced", the form moves to the top, and the token has to be typed again. The page says so.
+- The page cannot tell a look at night from one that whoever runs the machine asked for there. It says "by itself" of both.
+
+## Result of 33e-3
+
+**There is:** the table `[apps.NAME.provisioning]` in a file, with `address`, `closing`, `puts_right` and the eight ways beside them. A plan shows what changes in it, an apply does it as the API's change does, and an export writes it for each app that is connected.
+
+**Decided here**
+
+- **A file connects no app and moves none.** Either takes the app's token, which goes into no file and no plan. Where the app is not connected (`app_not_provisioned`), or connected at another address, the plan as a whole is refused at that line and says what to do. The order for a new installation stands in the guide: apply without the table, connect the app, apply with it.
+- **The address is held against the one of the connection letter by letter.** It is there so that a file for one place changes nothing at another.
+- **What is not said stays,** and a missing table changes nothing, with `--allow-remove` too.
+- **The yeses are not in a file:** whose the workspace is, a preview, who waits, and what is not theirs. Each is said by somebody who has looked.
+- **An agent's plan waits for a person where the same change by itself does,** decided at the same place.
+- **A plan that begins to delete accounts says so** in a note (`accounts_deleted`).
+- **A `token` in the table is refused without showing it** (`secret_in_file`).
+- **An export that is read back changes nothing.** It has no token, and a line beside the table says where that is given.
+
+**Known**
+
+- A preview by hand that somebody is looking at is gone after a plan that changes the connection, as after the API's change.
+
+- "It is not theirs" is the second half.
+
+## Result of 33f
+
+**There is:** the report on somebody who leaves says of each app what became of their account there (`account`: `closed`, `being_closed`, `waits_for_person`, `not_sure`, `none_known`, `stays`, or `by_hand` where Hallkeep does nothing in the app), when it was seen closed, what else there is to know (`account_notes`), and the account that the app has, to a person who may manage apps. The log has what the app took about an account (`account_written`: made, changed, turned off, deleted). GET `/provisioning` lists the apps in which something waits or of which nothing is asked any more, POST `/apps/{app}/provisioning/again` tries again what was refused or given up, and the console's Home says both.
+
+**Decided here**
+
+- **"Closed" takes a reading that showed it:** nobody is to have one, nothing waits, the reading is the one that was wanted last, and nothing open was found. Everything else that is not clearly something else is "look in the app".
+- **What was closed stays said** when the app is read again and shows nothing: that is kept beside what was seen.
+- **"Stays" is one word and one sentence** for a customer and for another organization.
+- **Of an account that was turned off where the app deletes** the report says so whatever it shows now, when the last yes was to turning it off and no more.
+- **Two accounts of one person** are counted as they leave, and the report goes on saying it.
+- **A line of the report is there to tick** only where somebody has something to do: not where Hallkeep has done it, is doing it, or waits for a yes.
+- **The accounts are read with what else ends,** in one statement, so the end asks a database that is far away no more than before. Where that half cannot be read, the report says that the accounts were not read.
+- **Trying again is no yes:** it wants the same accounts looked at anew. What takes a yes is asked again, also where one was said and the app then refused: a refusal has no answer.
+- **The log says turned off or deleted only where the app was read after and showed it.** An app can say yes and do nothing.
+- **Before somebody leaves** the report cannot say for certain that an account will be closed, since they may have the app by another way: it says "if they then have the app by no other way". Where nobody has said whose the workspace at the app is, it says that somebody will be asked.
+
+**Left out**
+
+- The command has the report's words and no way to try again: `hallkeep provisioning` is 33e-2's.
+- The link from Home leads to the app's page, whose section on accounts is 33g's.
+
+**Known**
+
+- The log entry is written after the app has answered. A program that is stopped between the two leaves the change without one, and so does a closing after which the app could not be read: the reading that shows it later writes nothing.
+- The API's sentence for whoever waits names a request (`GET .../provisioning/waiting`), which the command has no words for until 33e-2's commands and this are in one.
+
+### Joining the report on leaving with what came after it
+
+The report before a membership ends says that somebody is asked also of an owner where somebody else than an owner has said whose the workspace is. The command has `provisioning again`, names `waiting` where a note names the request, says of a line that somebody had said the account is not theirs, and offers an owner the word on a workspace for as long as only theirs is missing. It has no command for saying that an account is not theirs.

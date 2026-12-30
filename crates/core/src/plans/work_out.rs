@@ -13,7 +13,7 @@ use super::{
     People, PlanEntry, PlanFailure, PlanFault, Planned, SamlPlanned, SamlSaid, Setup, Spot, Step,
     Tells, TemplateLeft, There, ToTake, Wanted, WantedAccess, WantedApp, WantedAppRole,
     WantedFrontCheck, WantedGroup, WantedLook, WantedOpenedApp, WantedOrganization, WantedPerson,
-    WantedRole, WantedSaml, WantedSignUp, Who,
+    WantedProvisioning, WantedRole, WantedSaml, WantedSignUp, Who,
 };
 use crate::manage::Setter;
 use crate::{
@@ -968,6 +968,8 @@ impl Work<'_> {
             // whoever has one that gets another name keeps it.
             Step::AddApp(..)
             | Step::ChangeLook(..)
+            // Only the accounts of its own people are looked after.
+            | Step::ChangeProvisioning(..)
             | Step::ChangeSignUp(..)
             | Step::StopSignUp(_)
             | Step::AddSamlApp(..)
@@ -1151,6 +1153,9 @@ impl Work<'_> {
         if let Some(front_check) = &wanted.front_check {
             self.front_check(id, front_check, &format!("{at}.front_check"));
         }
+        if let Some(provisioning) = &wanted.provisioning {
+            self.provisioning(id, provisioning, &format!("{at}.provisioning"));
+        }
         if let Some(access) = &wanted.access {
             self.access(id, access, &format!("{at}.access"));
         }
@@ -1293,6 +1298,46 @@ impl Work<'_> {
                 roles,
             });
         }
+    }
+
+    /// What a file says of how Hallkeep looks after the accounts in an app. Connecting it and moving it take a token,
+    /// which is tried first, so whoever has that does both by themselves.
+    fn provisioning(&mut self, id: AppId, wanted: &WantedProvisioning, at: &str) {
+        let Some(there) = self.is.apps.get(&id) else {
+            return;
+        };
+        let called = there.row.name.clone();
+        let own = there.own.as_ref();
+        let Some(was) = own.and_then(|own| own.provisioning.as_ref()) else {
+            self.fault(wanted.spot, at, Misfit::NotProvisioned);
+            return;
+        };
+        if let Some(address) = &wanted.address
+            && address.is != was.address
+        {
+            let is = Misfit::ProvisionedElsewhere(was.address.clone());
+            self.fault(address.spot, &format!("{at}.address"), is);
+            return;
+        }
+        let change = wanted.change(was);
+        // Without an address and a token there is nothing in it that could be refused.
+        let Ok((_, changes)) = change.apply(Some(was)) else {
+            return;
+        };
+        if changes.is_empty() {
+            return;
+        }
+        let entry = PlanEntry {
+            changes,
+            ..entry(
+                Does::Change,
+                Kind::App,
+                at.to_owned(),
+                &called.name,
+                &called.title,
+            )
+        };
+        self.tell(Step::ChangeProvisioning(id, Box::new(change)), entry);
     }
 
     /// What a file says of the organization's look or of an app's, as far as it differs from what is
@@ -2650,6 +2695,7 @@ fn there(app: App, secret: Option<[u8; 32]>, here: OrganizationId) -> AppThere {
             secret,
             front_check: None,
             said: SamlSaid::default(),
+            provisioning: None,
             open_to: Vec::new(),
         }),
         owner_title: None,

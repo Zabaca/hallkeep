@@ -17,7 +17,7 @@ fn now() -> OffsetDateTime {
 async fn waits(fixture: &Fixture, side: &Side) -> (MembershipId, Read) {
     let store = &fixture.store;
     let sql = format!(
-        "UPDATE provisioning SET agreed_at = now(), stopped = NULL, own_workspace = true WHERE app_id = '{app}';
+        "UPDATE provisioning SET agreed_at = now(), stopped = NULL, own_workspace = true, said_by_owner = true WHERE app_id = '{app}';
         INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, wanted, waits, waits_since)
         VALUES ('{organization}', '{app}', '{member}', 1, '{{ \"step\": {{ \"matched\": {{
             \"account\": {{ \"id\": \"7\" }}, \"by\": \"address\",
@@ -46,7 +46,12 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let agreed = store
         .agree_to_accounts(by, &Ref::Id(side.app), &[whom], now())
         .await;
-    walk.did("agree_to_accounts", agreed).await;
+    walk.did("answer yes", agreed).await;
+    let whom = waits(walk.fixture, side).await;
+    let said = store
+        .say_not_theirs(by, &Ref::Id(side.app), whom, now())
+        .await;
+    walk.did("answer not theirs", said).await;
 }
 
 /// Refusal R26. Whose an account in an app is, an agent does not say, also where agents do everything else at once. It
@@ -77,6 +82,11 @@ async fn an_agents_yes_to_one_account_waits_for_a_person() {
         panic!("it was done")
     };
     assert_eq!(asked.risks, [Risk::ChangesWhoIsWho].into());
+    let said = store.say_not_theirs(&agent, &app, whom, now()).await;
+    let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) = said else {
+        panic!("it was done")
+    };
+    assert_eq!(asked.risks, [Risk::ChangesWhoIsWho].into());
     let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
     assert_eq!(fixture.database.value(agreed).await, "0");
 
@@ -91,6 +101,12 @@ async fn an_agents_yes_to_one_account_waits_for_a_person() {
     let own = Ref::Id(fixture.b.app);
     let agreed = store.agree_to_accounts(&there, &own, &[whom], now()).await;
     assert!(agreed.is_err());
+    assert!(
+        store
+            .say_not_theirs(&there, &own, whom, now())
+            .await
+            .is_err()
+    );
     // Page by page, and the last one is empty.
     let all = store
         .accounts_that_wait(&admin, &app, None, 1)
@@ -131,7 +147,7 @@ async fn waits_with(fixture: &Fixture, side: &Side, waits: &Value) -> Waiting {
     let (app, member) = (side.app, side.member.membership);
     let waits = waits.to_string().replace('\'', "''");
     let sql = format!(
-        "UPDATE provisioning SET agreed_at = now(), stopped = NULL, own_workspace = true WHERE app_id = '{app}';
+        "UPDATE provisioning SET agreed_at = now(), stopped = NULL, own_workspace = true, said_by_owner = true WHERE app_id = '{app}';
         INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
         VALUES ('{}', '{app}', '{member}', 1, '{{\"should\": \"have\"}}', now(), '{waits}', now())
         ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE
@@ -540,6 +556,11 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
         for waits in shapes(&has(address)) {
             let asked = waits_with(&fixture, a, &waits).await;
             assert_eq!(asked.takes_no_yes(), is_used, "{waits}");
+            // That it is not this person's takes nothing from whoever uses it.
+            let by = inside(&fixture.store, a, &a.admin).await;
+            let (app, whom) = (Ref::Id(a.app), (a.member.membership, asked.read));
+            let said = fixture.store.say_not_theirs(&by, &app, whom, now());
+            assert_eq!(said.await, Ok(()), "{waits}");
         }
     }
     for waits in [
@@ -612,4 +633,95 @@ async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
         let wanted = if may { Ok(()) } else { Err(refused.into()) };
         assert_eq!(said, wanted, "{waits}");
     }
+}
+
+/// Refusal R40. That an account is not somebody's is said of the question that was read, wherever that is about one account,
+/// by whoever could say yes to it. What pointed to them is kept, whose it was stays known, and a later yes takes it back.
+#[tokio::test]
+async fn that_an_account_is_not_theirs_is_said_of_the_question_that_was_read() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (robin, app) = (a.member.membership, Ref::Id(a.app));
+    let admin = inside(store, a, &a.admin).await;
+    let value = async |sql: &str| fixture.database.value(sql).await;
+    let of_robin = async |what: &str| {
+        let sql = format!("SELECT {what} FROM app_accounts WHERE membership_id = '{robin}'");
+        fixture.database.value(&sql).await
+    };
+    let address = "SELECT address FROM memberships WHERE id = ";
+    let address = value(&format!("{address}'{robin}'")).await;
+    let old = || Err(ProvisioningFailure::QuestionOld.into());
+    let account = json!({ "id": "7", "external_id": robin.to_string(), "user_name": "r.vega",
+        "addresses": [address.to_uppercase(), "office@example.com"], "is_open": true });
+    let close =
+        json!({ "close": { "account": account, "by": "account", "strange": [], "how": "delete" } });
+    let several = json!({ "unclear": { "several_accounts": ["7", "8"] } });
+    let asked = asks(&fixture, a, several).await;
+    assert!(!asked.names_one);
+    let said = store
+        .say_not_theirs(&admin, &app, (robin, asked.read), now())
+        .await;
+    assert_eq!(said, old());
+    // Whoever has it is not asked, since nothing is done to them: also where no yes is taken.
+    let unclear = json!({ "unclear": { "no_longer_fits": account } });
+    for waits in [
+        json!({ "step": unclear }),
+        json!({ "may_be_there": account }),
+        json!({ "refused": { "why": "The app says no.", "step": close } }),
+        json!({ "step": close }),
+    ] {
+        let known = "DELETE FROM accounts_once_known; UPDATE app_accounts SET account_id = '7', other_id = '9', wanted = 5,
+            not_theirs = '[{ \"id\": \"5\", \"pointed\": [] }]', known_as = '{r.vega}'";
+        let asked = waits_with(&fixture, a, &waits).await;
+        fixture.database.run(known).await;
+        assert!(asked.names_one, "{waits}");
+        let another = (robin, Read([0; 32]));
+        assert_eq!(
+            store.say_not_theirs(&admin, &app, another, now()).await,
+            old()
+        );
+        let whom = (robin, asked.read);
+        assert_eq!(
+            store.say_not_theirs(&admin, &app, whom, now()).await,
+            Ok(())
+        );
+        let is =
+            "jsonb_build_array(waits, waits_since, account_id, other_id, known_as, wanted = 6)";
+        assert_eq!(
+            of_robin(is).await,
+            "[null, null, null, null, [\"r.vega\"], true]",
+            "{waits}"
+        );
+        let mut pointed = [robin.to_string(), address.clone(), "r.vega".to_owned()];
+        pointed.sort();
+        let kept: Value = serde_json::from_str(&of_robin("not_theirs").await).unwrap();
+        assert_eq!(
+            kept,
+            json!([{ "id": "5", "pointed": [] }, { "id": "7", "pointed": pointed }])
+        );
+        let had =
+            "SELECT string_agg(account_id || ' ' || membership_id, ',') FROM accounts_once_known";
+        assert_eq!(value(had).await, format!("7 {robin}"));
+        assert_eq!(store.say_not_theirs(&admin, &app, whom, now()).await, old());
+    }
+    let log = "SELECT string_agg(DISTINCT details ->> 'answer', ',') FROM audit_log WHERE kind = 'account_answered'";
+    assert_eq!(value(log).await, "not_theirs");
+
+    // Something new points to them, and somebody says yes to it.
+    let matched = json!({ "matched": { "account": account, "by": "address", "strange": [] } });
+    let asked = asks(&fixture, a, matched).await;
+    let agreed = store
+        .agree_to_accounts(&admin, &app, &[(robin, asked.read)], now())
+        .await;
+    assert_eq!(agreed, Ok(()));
+    let left = "not_theirs #>> '{0,id}' || jsonb_array_length(not_theirs)";
+    assert_eq!(of_robin(left).await, "51");
+
+    // Of an owner only an owner says it.
+    gives(&fixture, a, robin, a.roles.owner).await;
+    let asked = asks(&fixture, a, close).await;
+    let said = store
+        .say_not_theirs(&admin, &app, (robin, asked.read), now())
+        .await;
+    assert_eq!(said, Err(NotAllowed::AboveOwnRole.into()));
 }

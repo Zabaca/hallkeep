@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use hallkeep_core::provisioning::{Connection, Ways};
 use hallkeep_core::{
     AppConnection, AppThere, GrantThere, GroupId, Holder, LoginCalled, Look, MembershipId,
     OutsideKind, OutsideLoginSettings, Role, SamlConnection, SamlSaid, Setup, SignUpThere,
@@ -286,6 +287,40 @@ fn outside_login(file: &mut String, called: &LoginCalled, login: &OutsideLoginSe
     line(file, "name_attribute", or_none(server.name_in.as_ref()));
 }
 
+/// How the accounts in an app are looked after. The token that lets Hallkeep in there is nowhere to be read.
+fn provisioned(file: &mut String, app: &str, is: &Connection) {
+    // Each by its name, or one that is added is in no file.
+    let Connection {
+        address,
+        ways,
+        closing,
+        puts_right,
+    } = is;
+    let Ways {
+        external_ids,
+        keeps_user_name,
+        finds_by_external_id,
+        finds_by_address,
+        changes,
+        closed_holds_address,
+        groups,
+        plain_json,
+    } = ways;
+    let _ = write!(file, "\n[apps.{app}.provisioning]\n");
+    file.push_str("# No file connects an app, since that takes its token. Where it is not connected yet, apply this file without\n# this table, connect the app with the token, and then apply the file with it.\n");
+    line(file, "address", quoted(address));
+    line(file, "closing", quoted(closing.as_str()));
+    line(file, "puts_right", puts_right);
+    line(file, "external_ids", quoted(external_ids.as_str()));
+    line(file, "keeps_user_name", keeps_user_name);
+    line(file, "finds_by_external_id", finds_by_external_id);
+    line(file, "finds_by_address", quoted(finds_by_address.as_str()));
+    line(file, "changes", quoted(changes.as_str()));
+    line(file, "closed_holds_address", closed_holds_address);
+    line(file, "groups", groups);
+    line(file, "plain_json", plain_json);
+}
+
 struct Writer<'a> {
     setup: &'a Setup,
     people: BTreeMap<MembershipId, String>,
@@ -294,7 +329,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn beginning(&self) -> String {
         let mut beginning = String::from(
-            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, the mail server, and the secrets of outside logins and who is\n# connected to them. Of the people here only their first and last names are in it.\n",
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys (also the one for\n# SAML), offers to other organizations, the mail server, the secrets of outside logins and who is\n# connected to them, and the tokens with which Hallkeep looks after accounts in apps. Of the people here\n# only their first and last names are in it.\n",
         );
         if self.setup.own_mail_server {
             beginning.push_str(
@@ -471,6 +506,9 @@ impl Writer<'_> {
             if let AppConnection::Saml(saml) = &app.connection {
                 let _ = write!(file, "\n[apps.{}.saml]\n", app.name);
                 by_saml(file, saml, own.said);
+            }
+            if let Some(is) = &own.provisioning {
+                provisioned(file, &app.name, is);
             }
             look(file, &format!("apps.{}.look", app.name), &own.look);
             sign_up(file, &app.name, &own.sign_up);

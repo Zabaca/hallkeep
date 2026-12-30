@@ -275,6 +275,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
                 YesTo::HandOver => format!("Give {whose} the account of somebody else in {app}"),
                 YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
                 YesTo::Delete => format!("Delete the account of {whose} in {app}"),
+                YesTo::NotTheirs => format!("Say which account is not that of {whose} in {app}"),
             }
         }
         Event::SamlPersonIdChanged {
@@ -1394,6 +1395,9 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::Delete => format!(
                     "Delete the account of {whose} in the app {app}, with whatever the app deletes along with it. Nothing brings it back."
                 ),
+                YesTo::NotTheirs => format!(
+                    "Say that an account in the app {app} is not that of {whose}. It stays there as it is, also when {whose} leaves."
+                ),
             };
             if beside.is_empty() {
                 return will;
@@ -1405,7 +1409,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             )
         }
         Event::AppSecretMade { app, without_ids } => format!(
-            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.{}",
+            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one. The agent that asked has that already.{}",
             of(app),
             if *without_ids {
                 " It is asked for without the ids by which the app knows people who came from another login server. If the app was there, it takes each of them for somebody new, and they do not find what is theirs."
@@ -1789,7 +1793,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             settings::say(changes)
         ),
         Event::ProxyKeyMade { app } => format!(
-            "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one.",
+            "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one. The agent that asked has that already.",
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
@@ -3633,6 +3637,10 @@ mod tests {
             (
                 answered(YesTo::TurnOff, None, &[called("Kim")]),
                 "Close the account of \"Robin\" in the app \"Wiki\" (wiki). It has an address in it that is that of \"Kim\" here.",
+            ),
+            (
+                answered(YesTo::NotTheirs, None, &[]),
+                "Say that an account in the app \"Wiki\" (wiki) is not that of \"Robin\". It stays there as it is, also when \"Robin\" leaves.",
             ),
         ] {
             assert_eq!(said(&asked), format!("{words} {shown}"));

@@ -133,9 +133,11 @@ crates/cli/src/problem.rs: hallkeep person end {person}
 crates/cli/src/problem.rs: hallkeep person give-role {person}
 crates/cli/src/problem.rs: hallkeep person show {person}
 crates/cli/src/problem.rs: hallkeep provisioning agree {app}
+crates/cli/src/problem.rs: hallkeep provisioning again {app}
 crates/cli/src/problem.rs: hallkeep provisioning connect {app}
 crates/cli/src/problem.rs: hallkeep provisioning preview {app}
 crates/cli/src/problem.rs: hallkeep provisioning show {app}
+crates/cli/src/problem.rs: hallkeep provisioning waiting {app}
 crates/cli/src/problem.rs: hallkeep provisioning workspace {app}
 crates/cli/src/problem.rs: hallkeep saml change {app} {flag} {value}
 crates/cli/src/problem.rs: hallkeep saml give-id {app}
@@ -199,6 +201,9 @@ crates/mcp/src/requests.rs: hallkeep outside-login set {login}
 crates/mcp/src/requests.rs: hallkeep outside-login show {login}
 crates/mcp/src/requests.rs: hallkeep outside-login turn-off {login}
 crates/mcp/src/requests.rs: hallkeep outside-login turn-on {login}
+crates/mcp/src/requests.rs: hallkeep provisioning connect {app}
+crates/mcp/src/requests.rs: hallkeep provisioning show {app}
+crates/mcp/src/requests.rs: hallkeep provisioning workspace {app}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}

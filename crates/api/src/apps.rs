@@ -9,7 +9,7 @@ use hallkeep_core::{
     App, AppChange, AppConnection, AppId, AppSignIns, AppStanding, IdsMissing, Made, NewApp,
     NotKnown, OidcAddresses, OidcConnection, Permission, Pointed, Ref, Thing, Works,
 };
-use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_keys::TokenKind;
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -112,7 +112,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppInFull>(),
             new_secret,
         )
-        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and \"notes\" says how many.")
+        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and \"notes\" says how many. When it waits for a person, `secret` in that answer is the new one: it is good only once they have said yes, and the one before is good until then.")
         .filtered(&[Parameter {
             name: "without_ids",
             what: "Whether to make it all the same when no id is kept by which the app knows people who came from another login server: it never was there, or is to take everybody for somebody new. Without it, false.",
@@ -457,7 +457,7 @@ pub struct Settings {
 }
 
 impl AppInFull {
-    async fn of<S: Storage>(app: App, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
+    async fn of<S: Storage>(app: App, call: &Call<S>, secret: Option<&str>) -> Self {
         let organization = call.organization();
         let oidc = app.oidc();
         let name = named(&app.name);
@@ -535,12 +535,12 @@ impl AppInFull {
 }
 
 impl Settings {
-    fn of<S>(oidc: &OidcConnection, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
+    fn of<S>(oidc: &OidcConnection, call: &Call<S>, secret: Option<&str>) -> Self {
         let addresses = OidcAddresses::of(&call.issuer);
         Self {
             issuer: call.issuer.to_string(),
             client_id: oidc.client_id.clone(),
-            client_secret: secret.map(|secret| secret.expose().to_owned()),
+            client_secret: secret.map(str::to_owned),
             client_authentication: if oidc.public {
                 vec!["none"]
             } else {
@@ -822,7 +822,6 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);
     let needs_full_name = body.may("needs_full_name", flag).unwrap_or(false);
-    let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
     let such_as = "{\"redirect_addresses\": [\"https://grafana.example.com/login/generic_oauth\"]}";
     let by_saml = body.has("saml");
     if by_saml && body.has("oidc") {
@@ -867,10 +866,10 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         if public && !pkce_required {
             oidc.fault("pkce_required", PKCE_NEEDED.0, PKCE_NEEDED.1);
         }
-        Some(NewApp {
+        let new = NewApp {
             name: String::new(),
             title: String::new(),
-            secret: (!public).then(|| *secret.hash().as_bytes()),
+            secret: None,
             pkce_required,
             redirect_addresses: redirect.unwrap_or_default(),
             logout_addresses: logout.unwrap_or_default(),
@@ -882,7 +881,8 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             tell_sign_out_address,
             needs_full_name: false,
             template: None,
-        })
+        };
+        Some((new, public))
     });
     if by_saml {
         let name = body.done(name)?;
@@ -917,15 +917,23 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         }
         return Ok(Answer::made(&app, before).at_version(version));
     }
-    let new = name.zip(oidc).map(|(name, oidc)| NewApp {
-        title: title.unwrap_or_else(|| name.clone()),
-        name,
-        launch_address,
-        needs_full_name,
-        template,
-        ..oidc
+    let new = name.zip(oidc).map(|(name, (oidc, public))| {
+        let new = NewApp {
+            title: title.unwrap_or_else(|| name.clone()),
+            name,
+            launch_address,
+            needs_full_name,
+            template,
+            ..oidc
+        };
+        (new, public)
     });
-    let new = body.done(new)?;
+    let (mut new, public) = body.done(new)?;
+    let secret = match public {
+        true => None,
+        false => Some(call.secrets.make(TokenKind::AppSecret)?),
+    };
+    new.secret = secret.as_ref().map(|secret| secret.hash);
     let once = call.once.as_ref();
     let made = call.storage.add_app(&call.by, &new, once, call.now).await;
     let made = made.map_err(failed)?;
@@ -933,8 +941,17 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = made.into_inner();
     let version = app.version;
     // The secret made just now is nobody's when the app was there before.
-    let secret = Some(&secret).filter(|_| !before && app.oidc().is_some_and(|oidc| !oidc.public));
-    let mut app = AppInFull::of(app, &call, secret).await;
+    let secret = secret.and_then(|made| made.shown).filter(|_| !before);
+    let ids = call.storage.app_lacks_ids(&call.by, app.id, call.now).await;
+    let mut app = AppInFull::of(app, &call, secret.as_deref()).await;
+    match ids {
+        Ok(ids) => app.notes.extend(ids.map(|ids| ids_missing(None, ids))),
+        // The app is there, and its secret is in this answer alone. The note is asked for again with the app.
+        Err(_) => tracing::warn!(
+            code = "app_ids_not_read",
+            "An app was added, and how many people it would not know again could not be read."
+        ),
+    }
     let filled = filled.and_then(|one| match one {
         OfTemplate::Oidc(filled) => Some(filled),
         OfTemplate::Saml(_) => None,
@@ -1026,15 +1043,21 @@ async fn new_secret<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     let without_ids = without_ids.unwrap_or(false);
     std::mem::take(&mut call.query).done(Some(()))?;
-    let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
-    let hash = *secret.hash().as_bytes();
+    let secret = call.secrets.make(TokenKind::AppSecret)?;
     let app = call
         .storage
-        .new_app_secret(&call.by, &wanted, call.version, hash, without_ids, call.now)
+        .new_app_secret(
+            &call.by,
+            &wanted,
+            call.version,
+            secret.hash,
+            without_ids,
+            call.now,
+        )
         .await;
     let (app, ids) = app.map_err(failed)?;
     let version = app.version;
-    let mut app = AppInFull::of(app, &call, Some(&secret)).await;
+    let mut app = AppInFull::of(app, &call, secret.shown.as_deref()).await;
     app.notes.extend(ids.map(|ids| ids_missing(None, ids)));
     Ok(Answer::of(&app).at_version(version))
 }

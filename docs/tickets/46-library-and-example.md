@@ -247,6 +247,15 @@ Two readers: one tried to mix customers up, with an app written by the README al
 - **Letters are taken by `examples/app/mail.ts`,** on 127.0.0.1, which prints whom each is for and its link, and sends none. `scripts/demo` got one variable for its port, `DEMO_MAIL_PORT`; by itself it has no mail server, as before. When it was started by itself first, Notes runs and says that nobody can be invited.
 - **The link into their own pages** stands on every page of notes, with whom it is for.
 
-**Left out:** signing up as a customer of one's own, which waits for 41's 4b-2.
+**Left out:** signing up as a customer of one's own, which came with 46b-6 below.
 
 **Weak:** the list of such apps does not say whether one listens for sign-outs, so the page names both cases. The line at the top finds one's own apps only, since that list has no search.
+
+**Result of 46b-6: signing up in Notes**
+
+- **"Sign up" stands on the first page,** and is `signUpPath("/")`. Whoever is new shows an address by six digits, says what they and their organization are called, and comes back to Notes, signed in at that organization. Notes makes nothing for it, and is told by the first session.
+- **`fill.ts` turns it on** with `own` and `keeps_apart`, after it has given Notes an address for its terms, and Hallkeep writes down what they agreed to. The address is made up, since Hallkeep takes one with `https` only and Notes has none on a developer's machine.
+- **They own the organization and only read at first.** Hallkeep gives the app without a role, and Notes gives none. So every page for somebody who only reads says where the role is given, and has a link that signs them in anew: without it the new role would count up to five minutes later.
+- **`mail.ts` prints the digits too.** Without a mail server signing up stays off, and `try` says so.
+
+**What is not there:** a role that whoever signs up has from the start. An app where the first person has to be able to work at once would need it at `POST /apps/{app}/sign-up`.

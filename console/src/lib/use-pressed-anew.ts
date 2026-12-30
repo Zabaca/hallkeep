@@ -6,27 +6,39 @@ const MOMENT = 500;
 /**
  * For what takes the place of something that was just pressed. The second click of a double click, or a key that is held,
  * would press the button that stands there by then. So a button in here takes only a press that began after `seen` was in
- * view for a moment.
+ * view for a moment, or this was on the page for one where there is no `seen`. `onTakes` is told when that is.
  */
-export const usePressedAnew = (isInPlace: boolean, seen: RefObject<HTMLElement | null>) => {
+export const usePressedAnew = (
+  isInPlace: boolean,
+  seen?: RefObject<HTMLElement | null> | undefined,
+  onTakes?: (takes: true) => void,
+) => {
   const takes = useRef(!isInPlace);
   /** Whether the last press began when it could be meant. Nothing began where a program presses, as a screen reader does. */
   const isMeant = useRef(true);
   useEffect(() => {
-    if (takes.current || seen.current === null) return;
+    if (takes.current || seen?.current === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const looks = new IntersectionObserver((all) => {
-      if (timer !== undefined || !all.some((one) => one.isIntersecting)) return;
+    const waits = () => {
       timer = setTimeout(() => {
         takes.current = true;
+        onTakes?.(true);
       }, MOMENT);
+    };
+    if (seen === undefined) {
+      waits();
+      return () => clearTimeout(timer);
+    }
+    const looks = new IntersectionObserver((all) => {
+      if (timer !== undefined || !all.some((one) => one.isIntersecting)) return;
+      waits();
     });
     looks.observe(seen.current);
     return () => {
       looks.disconnect();
       clearTimeout(timer);
     };
-  }, [seen]);
+  }, [seen, onTakes]);
   return {
     onPointerDownCapture: () => {
       isMeant.current = takes.current;

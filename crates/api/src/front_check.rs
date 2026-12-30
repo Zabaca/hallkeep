@@ -6,7 +6,7 @@ use hallkeep_core::{
     ASKED_BY_CADDY, ASKED_BY_ENVOY, ASKED_BY_NGINX, ASKED_BY_TRAEFIK, AppId, FrontCheck,
     FrontCheckChange, FrontCheckFailure, Made, NewFrontCheck, OWN_PATH, Permission, Ref, Thing,
 };
-use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_keys::TokenKind;
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -172,7 +172,7 @@ pub struct FrontCheckToChange {
 }
 
 impl FrontCheckShown {
-    fn of<S>(front_check: FrontCheck, call: &Call<S>, key: Option<&RandomToken>) -> Self {
+    fn of<S>(front_check: FrontCheck, call: &Call<S>, key: Option<&str>) -> Self {
         let organization = call.organization();
         let app = named(&front_check.app.name);
         let mut notes = Vec::new();
@@ -201,7 +201,7 @@ impl FrontCheckShown {
         Self {
             app: Short::of(front_check.app, AppId::as_uuid),
             host: front_check.host,
-            proxy_key: key.map(|key| key.expose().to_owned()),
+            proxy_key: key.map(str::to_owned),
             proxy_networks: front_check.proxy_networks,
             refuse_sent_headers: front_check.refuse_sent_headers,
             asks_at: AsksAt {
@@ -249,10 +249,10 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let host = body.need("host", "\"wiki.example.com\"", |value| host(value, &issuer));
     let proxy_networks = body.may("proxy_networks", networks).unwrap_or_default();
     let refuse_sent_headers = body.may("refuse_sent_headers", flag).unwrap_or(true);
-    let key = RandomToken::new(TokenKind::ProxyKey).map_err(Problem::failed)?;
+    let key = call.secrets.make(TokenKind::ProxyKey)?;
     let new = body.done(host.map(|host| NewFrontCheck {
         host,
-        proxy_key: *key.hash().as_bytes(),
+        proxy_key: key.hash,
         proxy_networks,
         refuse_sent_headers,
     }))?;
@@ -266,8 +266,8 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let made = made.into_inner();
     let version = made.version;
     // The key made just now is nobody's when the front check was there before.
-    let key = Some(&key).filter(|_| !before);
-    let shown = FrontCheckShown::of(made, &call, key);
+    let key = key.shown.filter(|_| !before);
+    let shown = FrontCheckShown::of(made, &call, key.as_deref());
     Ok(Answer::made(&shown, before).at_version(version))
 }
 
@@ -304,15 +304,14 @@ async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 
 async fn new_key<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
-    let key = RandomToken::new(TokenKind::ProxyKey).map_err(Problem::failed)?;
-    let hash = *key.hash().as_bytes();
+    let key = call.secrets.make(TokenKind::ProxyKey)?;
     let made = call
         .storage
-        .new_proxy_key(&call.by, &wanted, call.version, hash)
+        .new_proxy_key(&call.by, &wanted, call.version, key.hash)
         .await;
     let made = made.map_err(failed)?;
     let version = made.version;
-    Ok(Answer::of(&FrontCheckShown::of(made, &call, Some(&key))).at_version(version))
+    Ok(Answer::of(&FrontCheckShown::of(made, &call, key.shown.as_deref())).at_version(version))
 }
 
 impl From<FrontCheckFailure> for Problem {

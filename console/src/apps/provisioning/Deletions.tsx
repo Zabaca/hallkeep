@@ -1,26 +1,22 @@
+import { useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { type Read, readAgain, useList } from "../../api/read.ts";
 import { Confirm } from "../../kit/Confirm.tsx";
 import { ProblemError } from "../../lib/problem.ts";
+import { moment } from "../../people/moment.ts";
 import type { Line, Look, Preview, Provisioning } from "./looked.ts";
 import { Counted, PAGE, useIsOver } from "./Preview.tsx";
 import { words } from "./Questions.words.ts";
 
-/** What came of the yes to the deletions of this preview. */
-export interface Deleted {
-  id: string;
-  says: string;
-}
-
 /** So many are named in the dialog. */
 const NAMED = 10;
 
-const nameOf = ({ person, address, step }: Line): string => {
-  const { whose, nobody } = words.deletions;
+const nameOf = ({ person, address, step, said_not_theirs }: Line): string => {
+  const { whose, nobody, saidNotTheirs } = words.deletions;
   const account = step?.account;
-  return person === null
-    ? whose(account?.name ?? nobody, account?.user_name ?? null)
-    : whose(person.name, address);
+  if (person === null) return whose(account?.name ?? nobody, account?.user_name ?? null);
+  const name = whose(person.name, address);
+  return said_not_theirs ? saidNotTheirs(name) : name;
 };
 
 /** What a preview would delete: the names, and a yes of its own, which counts after the one to the rest. */
@@ -28,41 +24,40 @@ export const Deletions = ({
   is,
   last,
   look,
-  deleted,
-  onDeleted,
-  onGone,
+  setGone,
 }: {
   is: Provisioning;
   last: Preview;
   look: Read<Look>;
-  deleted: Deleted | undefined;
-  onDeleted: (deleted: Deleted) => void;
-  /** The dialog was open, and what it asked about is no more what would be deleted. */
-  onGone: () => void;
+  /** What is said when the dialog was open and what it asked about was no more what would be deleted. */
+  setGone: (said: string | undefined) => void;
 }) => {
   const api = useApi();
   const say = words.deletions;
   const many = last.counts.delete;
   const isOver = useIsOver(last.good_until);
-  if (deleted?.id === last.id) return <p role="status">{deleted.says}</p>;
+  /** By its id: the API has said that it is not what would be deleted any more. */
+  const [outdated, setOutdated] = useState<string>();
+  if (last.deletions_agreed_at !== null)
+    return <p role="status">{say.said(many, moment(last.deletions_agreed_at))}</p>;
+  if (outdated === last.id) return <p role="status">{say.old}</p>;
   if (many === 0 || isOver || is.state !== "on") return null;
   const agree = async () => {
+    setGone(undefined);
     const at = { app: is.app.id, preview: last.id };
     const path = "/apps/{app}/provisioning/preview/{preview}/yes";
-    let says: string = say.said;
     try {
       // Where nothing else is to be done, the yes to the rest was never asked for. The API wants it first.
       if (last.agreed_at === null) await api.post(path, at, { part: "usual" });
       look.put(await api.post(path, at, { part: "deletions" }));
     } catch (thrown) {
-      if (!(thrown instanceof ProblemError) || thrown.problem.code !== "preview_outdated") {
-        // The first of the two may have been taken.
-        readAgain();
-        throw thrown;
-      }
-      says = say.old;
+      const isOld = thrown instanceof ProblemError && thrown.problem.code === "preview_outdated";
+      if (isOld) setOutdated(last.id);
+      // The first of the two may have been taken.
+      readAgain();
+      if (!isOld) throw thrown;
+      return;
     }
-    onDeleted({ id: last.id, says });
     readAgain();
   };
   return (
@@ -78,7 +73,13 @@ export const Deletions = ({
       )}
       <div className="buttons">
         {/* By its preview: with another one it goes, or a yes would be to accounts that nobody has read there. */}
-        <Ask key={last.id} app={is.app} last={last} agree={agree} onGone={onGone} />
+        <Ask
+          key={last.id}
+          app={is.app}
+          last={last}
+          agree={agree}
+          onGone={(isUnsure) => setGone(isUnsure ? say.unsure : say.gone)}
+        />
       </div>
     </>
   );
@@ -93,7 +94,7 @@ const Ask = ({
   app: Provisioning["app"];
   last: Preview;
   agree: () => Promise<void>;
-  onGone: () => void;
+  onGone: (isUnsure: boolean) => void;
 }) => {
   const say = words.deletions;
   const many = last.counts.delete;

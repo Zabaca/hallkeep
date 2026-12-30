@@ -186,9 +186,11 @@ pub fn beside_others(step: &Step, known: Option<&AccountId>, others: &[(AccountI
 
 /// What they wait with. It has to name the account, since nothing else does: `is_known` says whether something does.
 ///
-/// Why the app did not do it the last time stays with it, for as long as it is the same question.
+/// Why the app did not do it the last time stays with it, for as long as it is the same question and nobody has had it
+/// tried again. A refusal has no answer, so then it is a question once more.
 pub fn question(step: Step, before: Option<&Waits>, is_known: bool) -> Waits {
     if let Some(Waits::Refused(undone) | Waits::GivenUp(undone)) = before
+        && !undone.again
         && undone.step.as_ref() == Some(&step)
         && let Some(before) = before
     {

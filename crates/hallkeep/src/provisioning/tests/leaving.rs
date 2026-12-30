@@ -1,7 +1,7 @@
 //! Somebody leaves while a person was asked about an account for them, or has said that it is theirs.
 
-use hallkeep_core::PreviewId;
 use hallkeep_core::provisioning::{Closing as Closes, Kind, Part, ShownLine};
+use hallkeep_core::{AccountState, PreviewId};
 use hallkeep_scim::Unclear;
 
 use super::yes::{TWICE, there};
@@ -443,6 +443,9 @@ async fn an_account_that_went_to_another_is_not_closed_with_robin() {
             assert!(is_open(&peer, &id).await, "{what}");
             let (_, kind, _) = world.shown(&peer).await;
             assert_eq!(kind, Kind::Fits, "{what}");
+            // It is open, and the report does not say that it was closed.
+            let (app, _) = world.says_left().await;
+            assert_ne!(app.account_state(), AccountState::Closed, "{what}");
         }
     }
 }

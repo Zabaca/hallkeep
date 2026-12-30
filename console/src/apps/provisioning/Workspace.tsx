@@ -14,7 +14,7 @@ import { words } from "./Questions.words.ts";
  */
 export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provisioning> }) => {
   const api = useApi();
-  const own = useOrganization().title;
+  const { title: own, role } = useOrganization();
   const say = words.workspace;
   const app = is.app.title;
   const deletes = is.connection?.closing === "delete";
@@ -32,39 +32,50 @@ export const Workspace = ({ is, read }: { is: Provisioning; read: Read<Provision
       }
       readAgain();
     });
+  /** Said, but by nobody whose word counts for the accounts of owners. */
+  const isOnTop = is.notes.some((note) => note.code === "owners_accounts_wait");
+  const isOwner = role === "owner";
+  const yes = (
+    <Confirm
+      tone="plain"
+      trigger={isOnTop ? say.ownersToo : say.trigger}
+      title={say.ask(own)}
+      lost={[
+        ...(is.closed_when_said > 0 ? [say.waiting(is.closed_when_said, deletes)] : []),
+        (isOnTop ? say.fromOwners : say.from)(app, own, deletes),
+        ...(!isOwner && is.waiting_for_owner > 0 ? [say.ownersWait(is.waiting_for_owner)] : []),
+        ...(isOwner ? [] : [say.ownersStay]),
+      ]}
+      isLoss={false}
+      note={say.look(app)}
+      yes={{
+        label: say.yes(own),
+        busyLabel: say.busy,
+        action: () => send({ own: true, closes: is.closed_when_said }),
+      }}
+      no={say.no}
+    />
+  );
   if (is.own_workspace) {
     return (
       <>
         <p>{say.said(own, app, deletes)}</p>
-        <ActionButton
-          label={say.back}
-          busyLabel={say.takingBack}
-          action={() => send({ own: false })}
-        />
+        {isOnTop && <p>{say.notForOwners(is.waiting_for_owner)}</p>}
+        <div className="buttons">
+          {isOnTop && isOwner && yes}
+          <ActionButton
+            label={say.back}
+            busyLabel={say.takingBack}
+            action={() => send({ own: false })}
+          />
+        </div>
       </>
     );
   }
   return (
     <>
       <p>{closing.closesNone(app, own)}</p>
-      <div className="buttons">
-        <Confirm
-          tone="plain"
-          trigger={say.trigger}
-          title={say.ask(own)}
-          lost={[
-            ...(is.closed_when_said > 0 ? [say.waiting(is.closed_when_said, deletes)] : []),
-            say.from(app, own, deletes),
-          ]}
-          note={say.look(app)}
-          yes={{
-            label: say.yes(own),
-            busyLabel: say.busy,
-            action: () => send({ own: true, closes: is.closed_when_said }),
-          }}
-          no={say.no}
-        />
-      </div>
+      <div className="buttons">{yes}</div>
     </>
   );
 };

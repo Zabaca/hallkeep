@@ -384,7 +384,7 @@
         "type": "object"
       },
       "AccountLeft": {
-        "description": "What became of their account inside the app. More of these will come. Take one that you do not know for a\nreason to look in the app. Until Hallkeep looks after accounts in apps, it is \"by_hand\" or \"customer\".\n\"by_hand\": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app\nthrough another organization too, it is the same account: ask them before you remove it. \"customer\": they are\na customer of the app as well, and have it as that, so leave the account that they have there.",
+        "description": "What became of their account inside the app. More of these may come. Take one that you do not know for a reason\nto look in the app. It says \"closed\" only where the app has shown it. Where Hallkeep does not look after the\naccounts in the app it is \"by_hand\", or \"stays\".",
         "enum": [
           "by_hand",
           "closed",
@@ -392,7 +392,7 @@
           "waits_for_person",
           "not_sure",
           "none_known",
-          "customer"
+          "stays"
         ],
         "example": "by_hand",
         "type": "string"
@@ -455,6 +455,10 @@
         "type": "object"
       },
       "AccountToAgree": {
+        "example": {
+          "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+          "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+        },
         "properties": {
           "person": {
             "format": "uuid",
@@ -478,7 +482,8 @@
           "take_over",
           "hand_over",
           "turn_off",
-          "delete"
+          "delete",
+          "not_theirs"
         ],
         "example": "take_over",
         "type": "string"
@@ -550,6 +555,15 @@
             "$ref": "#/components/schemas/PreviewCounts",
             "description": "How many there are of each kind."
           },
+          "deletions_agreed_at": {
+            "description": "When somebody said yes to its deletions, which take a yes of their own.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "good_until": {
             "description": "Until when somebody can say yes to it, if nothing changes before.",
             "example": "2027-01-10T10:30:00Z",
@@ -589,7 +603,8 @@
           "counts",
           "unread",
           "left_out",
-          "agreed_at"
+          "agreed_at",
+          "deletions_agreed_at"
         ],
         "type": "object"
       },
@@ -613,6 +628,22 @@
         },
         "required": [
           "accounts"
+        ],
+        "type": "object"
+      },
+      "AccountsToSeeTo": {
+        "description": "What there is to see to in apps.",
+        "properties": {
+          "apps": {
+            "description": "Only those in which there is something, by their titles.",
+            "items": {
+              "$ref": "#/components/schemas/AppToSeeTo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "apps"
         ],
         "type": "object"
       },
@@ -1210,6 +1241,33 @@
                 "$ref": "#/components/schemas/AccountLeft",
                 "description": "What becomes of their account inside the app."
               },
+              "account_closed_at": {
+                "description": "When the app was read that showed it closed. Null unless `account` is \"closed\".",
+                "example": null,
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "account_in_app": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountInApp",
+                    "description": "The account that the app has, where somebody has to say yes or look. Null for an agent and for whoever may not\nmanage apps, and where none is known."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "account_notes": {
+                "description": "What there is to know beside `account`, and what to do about it.",
+                "items": {
+                  "$ref": "#/components/schemas/Note"
+                },
+                "type": "array"
+              },
               "anybody_may_sign_up": {
                 "description": "Whether anybody may sign up to it. Then whoever left can come in again as somebody new, and an app that\nknows people by their address gives them their old account.",
                 "example": false,
@@ -1260,6 +1318,9 @@
               "sign_ins",
               "front_check",
               "account",
+              "account_closed_at",
+              "account_notes",
+              "account_in_app",
               "anybody_may_sign_up"
             ],
             "type": "object"
@@ -1849,6 +1910,45 @@
         },
         "required": [
           "to"
+        ],
+        "type": "object"
+      },
+      "AppToSeeTo": {
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/Short"
+          },
+          "not_done": {
+            "description": "Of those, how many the app refused, or were tried for a day.",
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stopped": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Note",
+                "description": "Why nothing more is asked of the app, and what to do. Null when it is asked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting": {
+            "description": "How many accounts wait for a person.",
+            "example": 2,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "stopped",
+          "waiting",
+          "not_done"
         ],
         "type": "object"
       },
@@ -2827,6 +2927,7 @@
               "account_answered",
               "account_deletion_sent",
               "account_stays",
+              "account_written",
               "signed_up",
               "joined_by_outside_login",
               "look_changed",
@@ -2960,7 +3061,7 @@
             "type": "string"
           },
           "secret": {
-            "description": "What the change makes and shows once, such as a new key. It works from the moment that a person\nallows the change, and is not shown again.",
+            "description": "What the change makes and shows once, such as a new key. It works from the moment that a person\nallows the change, and is not shown again. Until then the one that it takes the place of goes on working.",
             "example": "hk_key_...",
             "type": "string"
           }
@@ -3873,7 +3974,8 @@
           "requests",
           "invitations",
           "files",
-          "customers"
+          "customers",
+          "accounts"
         ],
         "example": "apps_opened",
         "type": "string"
@@ -8650,6 +8752,12 @@
       "PreviewCounts": {
         "description": "How many there are of each kind.",
         "properties": {
+          "address_taken": {
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "asks": {
             "example": 6,
             "format": "int32",
@@ -8732,6 +8840,7 @@
           "change",
           "turn_off",
           "fits",
+          "address_taken",
           "not_told",
           "stays",
           "of_others",
@@ -8750,6 +8859,7 @@
           "change",
           "turn_off",
           "fits",
+          "address_taken",
           "not_told",
           "stays",
           "of_others",
@@ -8789,6 +8899,11 @@
               }
             ]
           },
+          "said_not_theirs": {
+            "description": "Whether somebody had said, before this was read, that the account in it is not this person's. A yes to it takes that\nback.",
+            "example": false,
+            "type": "boolean"
+          },
           "step": {
             "oneOf": [
               {
@@ -8805,6 +8920,7 @@
           "person",
           "address",
           "kind",
+          "said_not_theirs",
           "others",
           "step"
         ],
@@ -8920,7 +9036,7 @@
             "type": "integer"
           },
           "closed_when_said": {
-            "description": "How many of those who wait do so for nothing else, at most. Their accounts are closed when it is said.",
+            "description": "How many of those who wait do so for nothing else, at most. Their accounts are closed when you say it. Those of owners\nare among them only when you are one.",
             "example": 4,
             "format": "int32",
             "minimum": 0,
@@ -8959,7 +9075,7 @@
             "type": "array"
           },
           "own_workspace": {
-            "description": "Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is\nasked about the account of whoever loses the app, and it is not deleted.",
+            "description": "Whether somebody has said that nobody outside the organization uses the workspace at the app. Until then a person is\nasked about the account of whoever loses the app, and it is not deleted. When it was not an owner who said it, that goes\non for the accounts of owners, until an owner says it too.",
             "example": false,
             "type": "boolean"
           },
@@ -8978,6 +9094,13 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "waiting_for_owner": {
+            "description": "How many accounts of owners wait for an owner. They wait on when anybody else says whose the workspace is.",
+            "example": 0,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -8989,6 +9112,7 @@
           "being_done",
           "own_workspace",
           "closed_when_said",
+          "waiting_for_owner",
           "deletions_in_a_day",
           "version",
           "notes"
@@ -11142,9 +11266,14 @@
             "example": true,
             "type": "boolean"
           },
+          "may_say_not_theirs": {
+            "description": "Whether the caller can say that the account is not this person's. That is possible wherever the question is about one\naccount, also where it takes no yes.",
+            "example": true,
+            "type": "boolean"
+          },
           "needs_role": {
             "$ref": "#/components/schemas/Role",
-            "description": "The lowest role that can say yes."
+            "description": "The lowest role that can say yes, or that the account is not theirs."
           },
           "others": {
             "description": "Others here whom it has to do with, such as those who have an address that is in it.",
@@ -11185,6 +11314,7 @@
           "answer",
           "alone",
           "may_answer",
+          "may_say_not_theirs",
           "needs_role",
           "had_by",
           "others",
@@ -18293,7 +18423,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -18448,7 +18579,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -18474,7 +18606,7 @@
         "summary": "Shows whether and how Hallkeep looks after the accounts that people have in an app."
       },
       "patch": {
-        "description": "A new connection needs `address` and `token`. With another host, the token has to be given again. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.",
+        "description": "A new connection needs `address` and `token`. With another host, the token has to be given again. A token goes with its `address`, or with `If-Match` where the address that is kept is meant. At another address, also one with only another path, nothing is known of the accounts any more, and those at the one before stay as they are. A token is tried at once: the app is asked for one account, and nothing is saved when it does not let Hallkeep in. Two apps of one organization cannot be at one address. Nothing is done in the app before somebody has seen what it would be and said yes to it. Needs the permission `manage_apps`.",
         "operationId": "change_provisioning",
         "parameters": [
           {
@@ -18560,7 +18692,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -18654,6 +18787,164 @@
         "summary": "Connects an app by SCIM 2.0, or changes what is sent of how it is connected."
       }
     },
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/again": {
+      "post": {
+        "description": "It allows nothing that was not allowed before. What takes a yes is asked again, also where one was said and the app then refused. Needs the permission `manage_apps`.",
+        "operationId": "try_accounts_again",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "being_done": 0,
+                  "closed_when_said": 4,
+                  "connection": {
+                    "address": "https://app.example.com/scim/v2",
+                    "closing": "deactivate",
+                    "puts_right": false,
+                    "ways": {
+                      "changes": "patch",
+                      "closed_holds_address": true,
+                      "external_ids": "kept",
+                      "finds_by_address": "standard",
+                      "finds_by_external_id": true,
+                      "groups": true,
+                      "keeps_user_name": true,
+                      "plain_json": false
+                    }
+                  },
+                  "deletions_in_a_day": 8,
+                  "known": 41,
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "own_workspace": false,
+                  "state": "on",
+                  "version": 2,
+                  "waiting": 6,
+                  "waiting_for_owner": 0
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Provisioning"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Has what an app refused, or what was tried for a day and given up, tried again."
+      }
+    },
     "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview": {
       "get": {
         "description": "Needs the permission `read`.",
@@ -18687,6 +18978,7 @@
                     "agreed_at": null,
                     "asked_for": true,
                     "counts": {
+                      "address_taken": 0,
                       "asks": 6,
                       "change": 2,
                       "delete": 0,
@@ -18700,6 +18992,7 @@
                       "stays": 0,
                       "turn_off": 1
                     },
+                    "deletions_agreed_at": null,
                     "good_until": "2027-01-10T10:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
@@ -18757,6 +19050,7 @@
                     "agreed_at": null,
                     "asked_for": true,
                     "counts": {
+                      "address_taken": 0,
                       "asks": 6,
                       "change": 2,
                       "delete": 0,
@@ -18770,6 +19064,7 @@
                       "stays": 0,
                       "turn_off": 1
                     },
+                    "deletions_agreed_at": null,
                     "good_until": "2027-01-10T10:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
@@ -18912,6 +19207,7 @@
                 "change",
                 "turn_off",
                 "fits",
+                "address_taken",
                 "not_told",
                 "stays",
                 "of_others",
@@ -18962,6 +19258,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "said_not_theirs": false,
                       "step": {
                         "account": {
                           "addresses": [
@@ -19020,7 +19317,7 @@
     },
     "/api/v1/organizations/{organization}/apps/{app}/provisioning/preview/{preview}/yes": {
       "post": {
-        "description": "`usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were. When an agent asks, a person has to allow it within that hour. Needs the permission `manage_apps`.",
+        "description": "`usual` covers what is made, matched, changed and turned off, and `deletions` what is deleted for good. Neither covers what stands under `asks`: that takes a yes for each. A preview is good for an hour, and only as long as the connection and who can open the app stay as they were, and nobody says of an account that `part` covers that it is not theirs. When an agent asks, a person has to allow it within that hour. Needs the permission `manage_apps`.",
         "operationId": "agree_to_preview",
         "parameters": [
           {
@@ -19073,6 +19370,7 @@
                     "agreed_at": null,
                     "asked_for": true,
                     "counts": {
+                      "address_taken": 0,
                       "asks": 6,
                       "change": 2,
                       "delete": 0,
@@ -19086,6 +19384,7 @@
                       "stays": 0,
                       "turn_off": 1
                     },
+                    "deletions_agreed_at": null,
                     "good_until": "2027-01-10T10:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
@@ -19248,6 +19547,7 @@
                         "kind": "group_member_removed"
                       },
                       "may_answer": true,
+                      "may_say_not_theirs": true,
                       "needs_role": "admin",
                       "others": [
                         {
@@ -19315,6 +19615,178 @@
           }
         },
         "summary": "Lists whose accounts in an app wait for a person, and what a yes would mean."
+      }
+    },
+    "/api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/not-theirs": {
+      "post": {
+        "description": "Nothing is done in the app, and the question is over. The same is asked again only when something else in the account points to them: their id, or an address or a name of theirs that was not in it. As long as it has their address, no other account is made for them, which the preview counts under `address_taken`. A later yes to the account takes this back. It takes the role that a yes takes. When an agent asks, a person has to allow it, and is shown the account. Needs the permission `manage_apps`.",
+        "operationId": "say_account_not_theirs",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AccountToAgree"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "being_done": 0,
+                  "closed_when_said": 4,
+                  "connection": {
+                    "address": "https://app.example.com/scim/v2",
+                    "closing": "deactivate",
+                    "puts_right": false,
+                    "ways": {
+                      "changes": "patch",
+                      "closed_holds_address": true,
+                      "external_ids": "kept",
+                      "finds_by_address": "standard",
+                      "finds_by_external_id": true,
+                      "groups": true,
+                      "keeps_user_name": true,
+                      "plain_json": false
+                    }
+                  },
+                  "deletions_in_a_day": 8,
+                  "known": 41,
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "own_workspace": false,
+                  "state": "on",
+                  "version": 2,
+                  "waiting": 6,
+                  "waiting_for_owner": 0
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Provisioning"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "approval": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "answered_at": null,
+                    "answered_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "expires_at": "2027-01-11T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "needs_role": "admin",
+                    "on_word_of": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "page": "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "plan": null,
+                    "reason": null,
+                    "risks": [
+                      "makes_admin"
+                    ],
+                    "said_no_before": {
+                      "at": "2027-01-10T09:30:00Z",
+                      "by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "or_more": false,
+                      "reason": "Not before everyone has a passkey.",
+                      "times": 1
+                    },
+                    "says": [
+                      "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
+                    ],
+                    "state": "waits",
+                    "stopped_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "they_may_allow": "yes",
+                    "you_may_answer": "no"
+                  },
+                  "code": "waits_for_approval",
+                  "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
+                  "fix": "Tell a person to open the page, and go on with something else.",
+                  "secret": "hk_key_..."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeWaits"
+                }
+              }
+            },
+            "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says that the account in a question is not this person's, as it was read."
       }
     },
     "/api/v1/organizations/{organization}/apps/{app}/provisioning/waiting/yes": {
@@ -19451,7 +19923,7 @@
     },
     "/api/v1/organizations/{organization}/apps/{app}/provisioning/workspace": {
       "post": {
-        "description": "Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. When an agent asks, a person has to allow it. Needs the permission `manage_apps`.",
+        "description": "Hallkeep cannot see who else uses the workspace that a token leads to. Until somebody has said that it is this organization's alone, a person is asked about each account whose person loses the app, and none is deleted. After that they are turned off or deleted without asking, also if somebody outside this organization uses them. It counts until the app has another token or address. For accounts of owners only an owner's word counts: after another one, a person is still asked about each until an owner says it too. When an agent asks, a person has to allow it. Needs the permission `manage_apps`.",
         "operationId": "say_whose_workspace",
         "parameters": [
           {
@@ -19536,7 +20008,8 @@
                   "own_workspace": false,
                   "state": "on",
                   "version": 2,
-                  "waiting": 6
+                  "waiting": 6,
+                  "waiting_for_owner": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Provisioning"
@@ -20780,7 +21253,7 @@
     },
     "/api/v1/organizations/{organization}/apps/{app}/secret": {
       "post": {
-        "description": "The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and \"notes\" says how many. Needs the permission `manage_apps`.",
+        "description": "The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and no id is kept by which the app knows them, it is `ids_not_kept`, unless more of them have opened it from here than have not. When it would know only some of them again, the secret is made, and \"notes\" says how many. When it waits for a person, `secret` in that answer is the new one: it is good only once they have said yes, and the one before is good until then. Needs the permission `manage_apps`.",
         "operationId": "new_app_secret",
         "parameters": [
           {
@@ -21582,6 +22055,7 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_written",
                 "signed_up",
                 "joined_by_outside_login",
                 "look_changed",
@@ -21869,6 +22343,7 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_written",
                 "signed_up",
                 "joined_by_outside_login",
                 "look_changed",
@@ -22126,6 +22601,24 @@
                             }
                           ],
                           "account": "by_hand",
+                          "account_closed_at": null,
+                          "account_in_app": {
+                            "addresses": [
+                              "robin@example.com"
+                            ],
+                            "external_id": null,
+                            "id": "2819c223",
+                            "name": "Robin Vega",
+                            "open": true,
+                            "user_name": "robin@example.com"
+                          },
+                          "account_notes": [
+                            {
+                              "code": "nobody_has_access",
+                              "detail": "Nobody can open this app yet.",
+                              "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                            }
+                          ],
                           "anybody_may_sign_up": false,
                           "front_check": false,
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -29804,6 +30297,24 @@
                         }
                       ],
                       "account": "by_hand",
+                      "account_closed_at": null,
+                      "account_in_app": {
+                        "addresses": [
+                          "robin@example.com"
+                        ],
+                        "external_id": null,
+                        "id": "2819c223",
+                        "name": "Robin Vega",
+                        "open": true,
+                        "user_name": "robin@example.com"
+                      },
+                      "account_notes": [
+                        {
+                          "code": "nobody_has_access",
+                          "detail": "Nobody can open this app yet.",
+                          "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                        }
+                      ],
                       "anybody_may_sign_up": false,
                       "front_check": false,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -30464,6 +30975,24 @@
                         }
                       ],
                       "account": "by_hand",
+                      "account_closed_at": null,
+                      "account_in_app": {
+                        "addresses": [
+                          "robin@example.com"
+                        ],
+                        "external_id": null,
+                        "id": "2819c223",
+                        "name": "Robin Vega",
+                        "open": true,
+                        "user_name": "robin@example.com"
+                      },
+                      "account_notes": [
+                        {
+                          "code": "nobody_has_access",
+                          "detail": "Nobody can open this app yet.",
+                          "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                        }
+                      ],
                       "anybody_may_sign_up": false,
                       "front_check": false,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -32622,6 +33151,58 @@
           }
         },
         "summary": "Does all that a plan says, or nothing."
+      }
+    },
+    "/api/v1/organizations/{organization}/provisioning": {
+      "get": {
+        "description": "Needs the permission `manage_apps`.",
+        "operationId": "list_provisioning_to_see_to",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "apps": [
+                    {
+                      "app": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "staff",
+                        "title": "Staff"
+                      },
+                      "not_done": 0,
+                      "stopped": {
+                        "code": "nobody_has_access",
+                        "detail": "Nobody can open this app yet.",
+                        "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                      },
+                      "waiting": 2
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsToSeeTo"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the apps in which accounts wait for a person, or of which Hallkeep asks nothing any more."
       }
     },
     "/api/v1/organizations/{organization}/rules": {

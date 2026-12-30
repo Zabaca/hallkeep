@@ -52,7 +52,9 @@ test("an owner with one passkey and nothing else is told what losing it would do
 }) => {
   const { home } = await northwind(hallkeep, page);
   await page.goto(home);
-  await expect(page.getByText("Without the device that holds it, you are locked out.")).toBeVisible();
+  await expect(
+    page.getByText("Without the device that holds it, you are locked out."),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Add another way in" }).click();
   await expect(page.getByRole("region", { name: "Your ways to sign in" })).toBeVisible();
 });
@@ -119,4 +121,52 @@ test("on a phone no link of Home moves once it is there to be pressed", async ({
   // What stands under it is theirs to do, and it says so.
   await expect(title(page)).toHaveText(/to do$/);
   expect(await link.boundingBox()).toEqual(at);
+});
+
+test("what waits in an app is named, with a button where it is to be tried again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  // What an app does is hard to bring about, so the answer of the program is changed.
+  const app = { id: "01900000-0000-7000-8000-000000000001", name: "chat", title: "Chat" };
+  let tried = false;
+  await page.route("**/api/v1/organizations/*/provisioning", (route) =>
+    route.fulfill({
+      json: {
+        apps: tried
+          ? []
+          : [
+              {
+                app,
+                stopped: null,
+                waiting: 3,
+                not_done: 1,
+              },
+              {
+                app: { ...app, id: "01900000-0000-7000-8000-000000000002", title: "Wiki" },
+                stopped: {
+                  code: "app_provisioning_stopped",
+                  detail: "The app refuses the token, so nothing more is asked of it.",
+                  fix: "Make a new token in the app, and give it here.",
+                },
+                waiting: 0,
+                not_done: 0,
+              },
+            ],
+      },
+    }),
+  );
+  await page.route("**/provisioning/again", (route) => {
+    tried = true;
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(home);
+  await expect(title(page)).toHaveText(/to do$/);
+  await expect(page.getByText("2 accounts in Chat wait for an answer.")).toBeVisible();
+  await expect(page.getByText("The app refuses the token, so nothing more is asked")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again in Wiki" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again in Chat" }).click();
+  await expect(page.getByText("in Chat wait")).toHaveCount(0);
 });
