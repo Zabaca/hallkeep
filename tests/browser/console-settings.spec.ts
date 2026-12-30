@@ -373,6 +373,19 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await expect(beside(page)).toContainText("and gets Wiki.");
   await page.getByRole("button", { name: "Let people at lakeside.example join" }).click();
   await expect(beside(page)).toContainText("Joining is on: whoever can receive a letter");
+  // The button that stands there next takes no key pressed at once, nor the second click of a double click.
+  const stop = page.getByRole("button", { name: "Stop letting people at lakeside.example join" });
+  const join = page.getByRole("button", { name: "Let people at lakeside.example join" });
+  await expect(stop).toBeVisible();
+  await page.waitForTimeout(700);
+  await stop.press("Enter");
+  await expect(join).toBeFocused();
+  await page.keyboard.press("Enter");
+  await join.dblclick();
+  await page.waitForTimeout(700);
+  await expect(join).toBeVisible();
+  await join.click();
+  await expect(stop).toBeVisible();
   await shown(page, "walk-domain-joins");
   await page.getByRole("button", { name: "Stop letting people at lakeside.example join" }).click();
   await expect(

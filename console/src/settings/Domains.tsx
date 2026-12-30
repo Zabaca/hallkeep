@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
+import { usePressedAnew } from "../apps/provisioning/use-pressed-anew.ts";
 import { ActionButton } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
+import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { moment, until } from "../people/moment.ts";
 import { words as text } from "./Domains.words.ts";
@@ -82,6 +84,9 @@ const One = ({
 }) => {
   const api = useApi();
   const { domain } = one;
+  const first = useRef(one.joins);
+  const turned = useRef(false);
+  if (one.joins !== first.current) turned.current = true;
   const params = { own_domain: domain };
   const then = async (asked: Promise<unknown>) => {
     try {
@@ -112,22 +117,24 @@ const One = ({
             busyLabel={text.checking}
             action={() => then(api.post("/domains/{own_domain}/check", params, undefined))}
           />
-          {one.joins ? (
-            <ActionButton
-              label={text.stop(domain)}
-              busyLabel={text.stopping}
-              action={() => then(api.remove("/domains/{own_domain}/joining", params))}
-            />
-          ) : (
-            one.proven &&
-            app !== undefined && (
+          <Joining key={String(one.joins)} isInPlace={turned.current}>
+            {one.joins ? (
               <ActionButton
-                label={text.let(domain)}
-                busyLabel={text.letting}
-                action={() => then(api.post("/domains/{own_domain}/joining", params, undefined))}
+                label={text.stop(domain)}
+                busyLabel={text.stopping}
+                action={() => then(api.remove("/domains/{own_domain}/joining", params))}
               />
-            )
-          )}
+            ) : (
+              one.proven &&
+              app !== undefined && (
+                <ActionButton
+                  label={text.let(domain)}
+                  busyLabel={text.letting}
+                  action={() => then(api.post("/domains/{own_domain}/joining", params, undefined))}
+                />
+              )
+            )}
+          </Joining>
           <div className="buttons">
             <Confirm
               trigger={text.remove(domain)}
@@ -145,6 +152,25 @@ const One = ({
         </>
       )}
     </Section>
+  );
+};
+
+/**
+ * The button that turns joining on, or off. Each takes the other's place, so the second click of a double click, or a
+ * key that is held, would undo the first.
+ */
+const Joining = ({ isInPlace, children }: { isInPlace: boolean; children: ReactNode }) => {
+  const here = useRef<HTMLDivElement>(null);
+  const anew = usePressedAnew(isInPlace, here);
+  // Whoever pressed by keyboard stays where they were.
+  useEffect(() => {
+    if (!isInPlace || document.activeElement !== document.body) return;
+    moveFocus(here.current?.querySelector("button"), { preventScroll: true });
+  }, [isInPlace]);
+  return (
+    <div ref={here} {...anew}>
+      {children}
+    </div>
   );
 };
 
