@@ -96,7 +96,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. Another address signs everybody out who came in by the login.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, whom it lets in stays as it is, and so do `client_id`, `only_domain` and `only_with`. Another secret takes an owner then, as turning it on does. With SAML, so does another certificate or another address where people sign in, also while the login is off and somebody is connected to it: whoever has the key to a certificate can come in as anybody who is connected. An agent asks for these and waits for an owner, also where agents wait for nothing else. `saml.certificates` is all that there are to be, so a new one goes in beside the one that the server uses now. While the login is on, `If-Match` has to be there for it, since the list takes the place of what is there. That ends nobody's sign-in, and nobody can try the new one before the server uses it. An owner or an admin takes one away, and says why with `saml.taken_because`. None goes if no owner could come in afterwards: nobody came in by one that stays, no owner tried it, and none has another way in. Another address signs everybody out who came in by the login.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -1350,9 +1350,10 @@ impl From<OutsideLoginFailure> for Problem {
             .into(),
             OutsideLoginFailure::NoOwnerLeft => Self::new(
                 Code::NoOwnerLeft,
-                "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. It stays on.",
-                "An owner sets up a passkey, or a second step beside their password, whichever the sign-in rules want, on their own page at /ways-in, and then turns it off themselves, signed in. When none can do that, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner turns it off.",
+                "No owner who counts here has what the sign-in rules want without it. A password alone is not enough where they want a second step. One who joined or came back within the last seven days, or has not said yet that their address is theirs, does not count, unless they send this themselves, signed in. Nothing was done.",
+                "An owner sets up a passkey, or a second step beside their password, whichever the sign-in rules want, on their own page at /ways-in, and then does this themselves, signed in. A certificate can also go once an owner has signed in, or tried the login, by one that stays. When none can do that, whoever runs Hallkeep makes one of them a link with \"hallkeep recover-owner\", and that owner does it.",
             ),
+            OutsideLoginFailure::VersionWanted => crate::route::no_version(),
             OutsideLoginFailure::NameOfAnother => Fault::new(
                 "title",
                 Code::ValueWrong,

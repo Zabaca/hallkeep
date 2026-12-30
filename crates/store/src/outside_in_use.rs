@@ -136,7 +136,8 @@ impl Tried {
     async fn does(&self, by: &Acting, what: &What) -> Result<Vec<u8>> {
         let change = self.asks_for(what).await;
         let store = &self.fixture.store;
-        let changed = store.change_outside_login(by, self.login, None, &change);
+        let read = Some(self.is().await.version);
+        let changed = store.change_outside_login(by, self.login, read, &change);
         changed.await.map(|is| of(&is.kind))
     }
 
@@ -357,8 +358,8 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
         by: owner,
         seen: asked.seen,
     });
-    let change = tried.asks_for(&ONE_MORE).await;
-    let done = yes.change_outside_login(&with_key, tried.login, None, &change);
+    let (change, read) = (tried.asks_for(&ONE_MORE).await, tried.is().await.version);
+    let done = yes.change_outside_login(&with_key, tried.login, Some(read), &change);
     assert_eq!(of(&done.await.unwrap().kind), [1, 2, 3]);
     let owners = a.member.membership;
     assert_eq!(words().await, format!("{owners} {admins}"));
@@ -368,4 +369,94 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
     tried.does(&admin, &ONE_MORE).await.unwrap();
     tried.does(&admin, &What::Address).await.unwrap();
     assert_eq!(words().await, " ");
+}
+
+/// Refusal R69: where the owners come in by it alone, none of its certificates goes unless one stays by which somebody
+/// came in, or which an owner tried. An admin can have put the other one there, and tried it, themselves.
+#[tokio::test]
+async fn no_admin_takes_the_owners_way_in_with_its_certificate() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let (database, id) = (&tried.fixture.database, tried.login);
+    tried.make_owner(a, &a.member).await;
+    let alone = format!(
+            "UPDATE outside_logins SET disabled_at = NULL WHERE id = '{id}';
+            UPDATE memberships SET created_at = now() - interval '30 days';
+            UPDATE organizations SET rules = '{{\"methods\": [\"outside_login\", \"passkey\"]}}';
+            DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM passwords WHERE person_id = '{0}'",
+            a.member.person.as_uuid()
+        );
+    for because in TakenBecause::ALL {
+        tried.set(Is::Connected).await;
+        database.run(alone.clone()).await;
+        let admin = inside(store, a, &a.admin).await;
+        let off = store.turn_off_outside_login(&admin, id, &[], now());
+        let no_owner = failed(OutsideLoginFailure::NoOwnerLeft);
+        assert_eq!(off.await.map(drop), no_owner);
+
+        // The first one signed, and the second one never did, or only when the admin tried it.
+        let second = What::Certificates(&[2], Some(because));
+        let no_owner = failed(OutsideLoginFailure::NoOwnerLeft);
+        assert_eq!(tried.does(&admin, &second).await, no_owner, "{because:?}");
+        let signs = async |by: &str| {
+            let sql = format!(
+                "UPDATE outside_certificates SET last_signed_at = now(), last_tried_by = {by} WHERE certificate = '\\x02'"
+            );
+            database.run(sql).await;
+        };
+        signs(&format!("'{}'", a.admin.membership)).await;
+        let no_owner = failed(OutsideLoginFailure::NoOwnerLeft);
+        assert_eq!(tried.does(&admin, &second).await, no_owner, "{because:?}");
+
+        // An owner tried it, or somebody came in by it.
+        let by = match because {
+            TakenBecause::Replaced => format!("'{}'", a.member.membership),
+            TakenBecause::KeyMayBeKnown => "NULL".to_owned(),
+        };
+        signs(&by).await;
+        assert_eq!(
+            tried.does(&admin, &second).await.unwrap(),
+            [2],
+            "{because:?}"
+        );
+    }
+
+    // One with the key of the one that signed is the server's as well.
+    tried.set(Is::Connected).await;
+    database.run(alone).await;
+    let twin = format!(
+        "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        VALUES ('{}', '{id}', '\\x04', '\\x{}', now() + interval '900 days')",
+        a.organization,
+        "01".repeat(32)
+    );
+    database.run(twin).await;
+    let admin = inside(store, a, &a.admin).await;
+    let to_twin = What::Certificates(&[4], Some(TakenBecause::Replaced));
+    assert_eq!(tried.does(&admin, &to_twin).await.unwrap(), [4]);
+}
+
+/// Refusal R69: the list that is sent takes the place of what is there, so while it is on it is for what was read.
+#[tokio::test]
+async fn certificates_of_one_that_is_on_change_only_as_they_were_read() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    tried.make_owner(a, &a.admin).await;
+    let owner = inside(store, a, &a.admin).await;
+    tried.set(Is::On).await;
+    let change = tried.asks_for(&REPLACED).await;
+    let does = async |version| {
+        let changed = store.change_outside_login(&owner, tried.login, version, &change);
+        changed.await.map(|is| of(&is.kind))
+    };
+    assert_eq!(does(None).await, failed(OutsideLoginFailure::VersionWanted));
+    // What replaces no list goes as before.
+    let other = tried.asks_for(&What::Attribute).await;
+    let other = store.change_outside_login(&owner, tried.login, None, &other);
+    let read = other.await.unwrap().version;
+    assert_eq!(tried.does(&owner, &ONE_MORE).await.unwrap(), [1, 2, 3]);
+    assert!(does(Some(read)).await.is_err());
+    assert_eq!(of(&tried.is().await.kind), [1, 2, 3]);
+    tried.set(Is::Off).await;
+    assert_eq!(does(None).await.unwrap(), [1]);
 }

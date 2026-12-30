@@ -1087,6 +1087,9 @@ pub struct Gravest {
     pub saml_key: Option<SamlKeyId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outside_login: Option<Named<OutsideLoginId>>,
+    /// Whom that login believes, where this changes it: `certificates` or `sign_in_address`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_field: Option<String>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,

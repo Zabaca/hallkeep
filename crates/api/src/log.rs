@@ -910,6 +910,7 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         address,
         role,
         outside_login,
+        outside_field,
         ..
     } = about;
     let outside = outside_login.as_ref().map(|one| &one.name);
@@ -928,6 +929,16 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             Some(role) => format!("make {member} no longer {}", words::a(*role)),
             None => format!("end the membership of {member}"),
         }),
+        ("believes_others", ..) if outside_field.as_deref() == Some("sign_in_address") => outside
+            .map(|name| {
+                format!("send people to another address to sign in with the outside login {name}")
+            }),
+        ("believes_others", ..) if outside_field.is_some() => outside.map(|name| {
+            format!("let people in by another certificate of the outside login {name}")
+        }),
+        ("stops_sign_in" | "changes_sign_in_rules", ..) if outside_field.is_some() => {
+            outside.map(|name| format!("take a certificate away from the outside login {name}"))
+        }
         ("believes_others", ..) => {
             outside.map(|name| format!("let people in by the outside login {name}"))
         }
@@ -2230,6 +2241,7 @@ mod tests {
         let told = |details: Value| did(&event("approval_asked", &details).unwrap());
         let id = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
         let ana = json!({ "id": id, "name": "Ana Duarte" });
+        let northwind = json!({ "id": id, "name": "Northwind" });
         for (details, says) in [
             (
                 json!({ "approval": id, "what": "makes_admin" }),
@@ -2266,6 +2278,30 @@ mod tests {
             (
                 json!({ "approval": id, "what": "makes_key", "agent": { "id": id, "name": "deploy" } }),
                 "asked to give the agent deploy a key",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in", "outside_login": northwind }),
+                "asked to give the outside login Northwind another secret",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in", "outside_login": northwind, "outside_field": "certificates" }),
+                "asked to take a certificate away from the outside login Northwind",
+            ),
+            (
+                json!({ "approval": id, "what": "changes_sign_in_rules", "outside_login": northwind, "outside_field": "certificates" }),
+                "asked to take a certificate away from the outside login Northwind",
+            ),
+            (
+                json!({ "approval": id, "what": "believes_others", "outside_login": northwind, "outside_field": "certificates" }),
+                "asked to let people in by another certificate of the outside login Northwind",
+            ),
+            (
+                json!({ "approval": id, "what": "believes_others", "outside_login": northwind, "outside_field": "sign_in_address" }),
+                "asked to send people to another address to sign in with the outside login Northwind",
+            ),
+            (
+                json!({ "approval": id, "what": "believes_others", "outside_login": northwind }),
+                "asked to let people in by the outside login Northwind",
             ),
         ] {
             assert_eq!(told(details), says);

@@ -4,10 +4,10 @@
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
-    Acting, AgentId, Event, JOINED_LATELY, MOST_SHOWN, MembershipId, Method, Named, NotAllowed,
-    OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure, OutsideLoginId,
-    OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange, Through, Weighing,
-    WhoCameBy,
+    Acting, AgentId, Change, Event, JOINED_LATELY, MOST_SHOWN, MembershipId, Method, Named,
+    NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure,
+    OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange,
+    Through, Weighing, WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -242,10 +242,7 @@ impl Tx<InOrganization> {
         is: OutsideLoginSettings,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let (was, change) = self.rules_without(is.id).await?;
-        let change = change.map(|change| was.changed(&change)).transpose()?;
-        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
-        self.leaves_an_owner(by, is.id, &was, then, now).await?;
+        let change = self.leaves_an_owner_without(by, is.id, now).await?;
         // Whoever turns it off themselves does not wait for a count. Whoever says yes to an agent reads one.
         let let_in = if self.is_of_an_agent() {
             Some(self.who_came_by(is.id, now).await?.counts)
@@ -273,6 +270,20 @@ impl Tx<InOrganization> {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Refuses where no owner would come in without this login. Otherwise says what becomes of the rules then.
+    pub(crate) async fn leaves_an_owner_without(
+        &mut self,
+        by: &Acting,
+        login: OutsideLoginId,
+        now: OffsetDateTime,
+    ) -> Result<Option<(Rules, Vec<Change>)>> {
+        let (was, change) = self.rules_without(login).await?;
+        let change = change.map(|change| was.changed(&change)).transpose()?;
+        let then = change.as_ref().map_or(&was, |(rules, _)| rules);
+        self.leaves_an_owner(by, login, &was, then, now).await?;
+        Ok(change)
     }
 
     /// The rules as they are, and what becomes of them once this login is off: when none is left that is on, they

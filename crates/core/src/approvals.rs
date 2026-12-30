@@ -1301,10 +1301,15 @@ impl Asked {
             }
             Some(
                 Event::OutsideLoginTurnedOff { login, .. }
-                | Event::OutsideLoginTurnedOn { login, .. }
-                | Event::OutsideLoginChanged { login, .. },
+                | Event::OutsideLoginTurnedOn { login, .. },
             ) => {
                 about.outside_login = Some(login.clone());
+            }
+            Some(Event::OutsideLoginChanged { login, changes, .. }) => {
+                about.outside_login = Some(login.clone());
+                let whom = ["sign_in_address", "certificates"].into_iter();
+                let mut whom = whom.filter(|field| changes.iter().any(|one| one.field == *field));
+                about.outside_field = whom.next().map(str::to_owned);
             }
             _ => {}
         }
@@ -2241,6 +2246,13 @@ mod tests {
         ] {
             assert_eq!((event.risk(), event.needs()), (risk, needs), "{event:?}");
         }
+        let asked = Asked {
+            risks: [Risk::StopsSignIn].into(),
+            events: vec![taken_away("replaced")],
+            ..Asked::unreadable()
+        };
+        let field = asked.asked_for().outside_field;
+        assert_eq!(field.as_deref(), Some("certificates"));
     }
 
     #[test]
