@@ -401,6 +401,7 @@ impl Event {
             | Self::DepartureTicked { .. }
             | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWritten { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerMakingTurnedOff { .. }
             | Self::CustomerChanged {
@@ -732,6 +733,7 @@ impl Event {
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
             | Self::AccountStays { member, .. }
+            | Self::AccountWritten { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::AccountAnswered {
                 member,
@@ -895,6 +897,7 @@ impl Event {
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
             | Self::AccountStays { app, .. }
+            | Self::AccountWritten { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
             | Self::SignUpTurnedOn { app, .. }

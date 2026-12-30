@@ -1,18 +1,23 @@
 //! Somebody leaves the organization: the end itself, the report on it, and the same report before it.
 
+mod accounts;
+
 use std::collections::BTreeSet;
 
 use axum::http::Method;
+use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, Departure, Failure, GroupId, KeyLowered,
-    MOST_ENDED_AT_ONCE, MembershipId, Part, Permission, RefusedOne, ReportLine, Reported,
-    SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking, day_and_time,
+    Actor, AgentId, AppId, AppLeft, Departure, Failure, GroupId, KeyLowered, MOST_ENDED_AT_ONCE,
+    MembershipId, Part, Permission, RefusedOne, ReportLine, Reported, SignInsLeft, TOKEN_LASTS,
+    Thing, Through, Tick, Ticking, day_and_time,
 };
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
+
+use self::accounts::Asks;
 
 use crate::Storage;
 use crate::caller::failed;
@@ -22,8 +27,9 @@ use crate::organization::AccessThrough;
 use crate::people::Person;
 use crate::plans::words::named;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
+use crate::provisioning::AccountShown;
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id};
-use crate::shown::{ActorShown, RoleShown, Short, Who};
+use crate::shown::{ActorShown, Note, RoleShown, Short, Who};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -318,6 +324,16 @@ pub struct AppLeftShown {
     front_check: Option<bool>,
     /// What becomes of their account inside the app.
     account: AccountLeft,
+    /// When the app was read that showed it closed. Null unless `account` is "closed".
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    account_closed_at: Option<OffsetDateTime>,
+    /// What there is to know beside `account`, and what to do about it.
+    account_notes: Vec<Note>,
+    /// The account that the app has, where somebody has to say yes or look. Null for an agent and for whoever may not
+    /// manage apps, and where none is known.
+    #[schema(required = true)]
+    account_in_app: Option<AccountShown>,
     /// Whether anybody may sign up to it. Then whoever left can come in again as somebody new, and an app that
     /// knows people by their address gives them their old account.
     #[schema(example = false)]
@@ -379,31 +395,30 @@ impl From<SignInsLeft> for SignInsShown {
     }
 }
 
-/// What became of their account inside the app. More of these will come. Take one that you do not know for a
-/// reason to look in the app. Until Hallkeep looks after accounts in apps, it is "by_hand" or "customer".
-/// "by_hand": if they have one, somebody has to remove it there, and Hallkeep cannot see it. If they have the app
-/// through another organization too, it is the same account: ask them before you remove it. "customer": they are
-/// a customer of the app as well, and have it as that, so leave the account that they have there.
+/// What became of their account inside the app. More of these may come. Take one that you do not know for a reason
+/// to look in the app. It says "closed" only where the app has shown it. Where Hallkeep does not look after the
+/// accounts in the app it is "by_hand", or "stays".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(example = "by_hand")]
-#[allow(dead_code, reason = "33f says the others")]
 pub enum AccountLeft {
-    /// If they have one, somebody has to remove it there. Hallkeep cannot see it. If they have the app through
+    /// If they have one, somebody has to remove it there. Hallkeep does nothing there. If they have the app through
     /// another organization too, it is the same account: ask them before you remove it.
     ByHand,
-    /// Hallkeep closed it, and then read in the app that it is closed.
+    /// Hallkeep closed it, and then read in the app that it is closed or gone.
     Closed,
-    /// Hallkeep has yet to do it, or tries again.
+    /// Hallkeep has yet to do it, or tries again. Before they leave: it will, if they then have the app by no other
+    /// way.
     BeingClosed,
-    /// Somebody has to say yes first: it can be somebody else's.
+    /// Somebody has to say yes first. Until then it stays as it is, which the note says. Before they leave: somebody will
+    /// be asked.
     WaitsForPerson,
     /// Look in the app. It may still be open.
     NotSure,
     /// Hallkeep looks after the accounts in this app, and knows of none of theirs.
     NoneKnown,
-    /// They are a customer of the app as well, and have it as that: leave the account that they have there.
-    Customer,
+    /// They still have the app, as a customer of it or otherwise: leave the account that they have there.
+    Stays,
 }
 
 /// A configuration file that names them.
@@ -479,8 +494,10 @@ pub enum PartShown {
     Invitations,
     /// Whom every file names: see `files_unknown`.
     Files,
-    /// Which of the apps they are a customer of as well. No `account` says "customer" then.
+    /// Which of the apps they are a customer of as well. No `account` says "stays" for that then.
     Customers,
+    /// What became of their accounts where Hallkeep looks after them. `account` says "by_hand" then: look in each.
+    Accounts,
 }
 
 impl From<Part> for PartShown {
@@ -494,12 +511,14 @@ impl From<Part> for PartShown {
             Part::Invitations => Self::Invitations,
             Part::Files => Self::Files,
             Part::Customers => Self::Customers,
+            Part::Accounts => Self::Accounts,
         }
     }
 }
 
 impl AppLeftShown {
-    fn of(left: AppLeft, tick: TickableShown) -> Self {
+    fn of(left: AppLeft, tick: TickableShown, asks: &Asks<'_>) -> Self {
+        let said = accounts::said(&left, asks);
         let access = left.access.into_iter();
         Self {
             app: Short::of(left.app, AppId::as_uuid),
@@ -509,11 +528,10 @@ impl AppLeftShown {
             last_opened_at: left.last_opened_at,
             sign_ins: left.sign_ins.into(),
             front_check: left.has_front_check,
-            account: if left.is_customer {
-                AccountLeft::Customer
-            } else {
-                AccountLeft::ByHand
-            },
+            account: said.account,
+            account_closed_at: said.closed_at,
+            account_notes: said.notes,
+            account_in_app: said.in_app,
             anybody_may_sign_up: left.open_sign_up,
             tick,
         }
@@ -522,7 +540,15 @@ impl AppLeftShown {
 
 impl DepartureShown {
     /// As it is shown to whoever asks.
-    fn to(by: &Acting, departure: Departure) -> Self {
+    fn to<S: Storage>(call: &Call<S>, departure: Departure) -> Self {
+        let by = &call.by;
+        let is_agent = matches!(by.actor(), Actor::Agent(_));
+        let told: &dyn AppSetup = &*call.provisioning;
+        let asks = Asks {
+            told,
+            sees_accounts: !is_agent && by.role().may(Permission::ManageApps),
+            organization: call.organization().to_string(),
+        };
         let with = match by.through() {
             Through::Key(key) => Some(key),
             Through::Session { .. } | Through::Machine => None,
@@ -532,7 +558,7 @@ impl DepartureShown {
         let apps = departure
             .apps
             .iter()
-            .map(|app| AppLeftShown::of(app.clone(), tick(ReportLine::App(app.app.id))));
+            .map(|app| AppLeftShown::of(app.clone(), tick(ReportLine::App(app.app.id)), &asks));
         let apps: Vec<_> = apps.collect();
         let keys = departure.keys.iter().map(|key: &KeyLowered| KeyLeft {
             id: key.id.as_uuid(),
@@ -599,7 +625,7 @@ async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
     let ended = call.storage.end_membership(&call.by, id, call.now).await;
     Ok(Answer::of(&DepartureShown::to(
-        &call.by,
+        &call,
         ended.map_err(failed)?,
     )))
 }
@@ -693,7 +719,7 @@ async fn end_memberships<S: Storage>(mut call: Call<S>) -> Result<Answer, Proble
     let departures = ended.into_iter();
     Ok(Answer::of(&DeparturesShown {
         departures: departures
-            .map(|one| DepartureShown::to(&call.by, one))
+            .map(|one| DepartureShown::to(&call, one))
             .collect(),
     }))
 }
@@ -718,13 +744,13 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     if before == Some(true) {
         let would = call.storage.before_leaving(&call.by, id, call.now).await;
         return Ok(Answer::of(&DepartureShown::to(
-            &call.by,
+            &call,
             would.map_err(failed)?,
         )));
     }
     let left = call.storage.departure(&call.by, id, call.now).await;
     match left.map_err(failed)? {
-        Reported::Of(left) => Ok(Answer::of(&DepartureShown::to(&call.by, *left))),
+        Reported::Of(left) => Ok(Answer::of(&DepartureShown::to(&call, *left))),
         none => Err(no_report(none)),
     }
 }

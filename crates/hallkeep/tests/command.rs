@@ -3078,6 +3078,33 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
     person_allows(&mut browser, waits).await;
     let said = owner.types("provisioning show notes").good();
     assert!(said.contains("this organization's alone"), "{said}");
+    // Where somebody else than an owner has said it, it does not count for accounts of owners, and it is not passed off
+    // as said for all. (Here an owner's key said it, so the database takes that away.)
+    server
+        .database
+        .run("UPDATE provisioning SET said_by_owner = false")
+        .await;
+    let said = owner
+        .types("provisioning workspace notes --own")
+        .bad(2, "not_sure");
+    assert!(
+        said.contains("For accounts of owners that does not count"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\"hallkeep provisioning waiting notes\""),
+        "{said}"
+    );
+    assert!(
+        said.contains("\"hallkeep provisioning workspace notes --own --closes 0\""),
+        "{said}"
+    );
+    let waits = owner.types("provisioning workspace notes --own --closes 0");
+    person_allows(&mut browser, waits).await;
+    let said = owner.types("provisioning workspace notes --own").good();
+    assert!(said.contains("It is said already"), "{said}");
+    let said = owner.types("provisioning again notes").good();
+    assert!(said.contains("Notes"), "{said}");
     let said = owner.types("provisioning workspace notes --not-own").good();
     assert!(said.contains("not said whose"), "{said}");
 

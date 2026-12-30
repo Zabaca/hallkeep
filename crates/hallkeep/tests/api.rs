@@ -1966,6 +1966,8 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
+        // Only a job writes it, when an app has taken something (`provisioning/tests/report.rs`).
+        "account_written",
         // Only an app's key writes it, whose routes are tried in `at_customer`.
         "customer_invited",
     ];
@@ -5160,6 +5162,45 @@ async fn several_leave_at_once_or_none_does() {
         (&of[0]["person"]["id"], &of[1]["person"]["id"]),
         (&json!(member), &json!(shared))
     );
+}
+
+/// What an app says of an account is told in the report to a person who may manage apps, and to no key.
+#[tokio::test]
+async fn an_agent_reads_nothing_that_an_app_says_in_the_report_on_somebody_who_left() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let (agent, person) = (api.admin(a).await, api.console(a.admin.person).await);
+    let account = r#"{ "id": "their-own-id", "user_name": "office@example.com", "addresses": [], "is_open": true }"#;
+    api.fixture
+        .database
+        .run(format!(
+            "UPDATE provisioning SET agreed_at = now();
+            UPDATE app_accounts SET seen_at = now(), waits_since = now(),
+                seen = jsonb_build_object('should', 'have_none', 'wanted', wanted, 'account', '{account}'::jsonb),
+                waits = jsonb_build_object('step', jsonb_build_object('close', jsonb_build_object(
+                    'account', '{account}'::jsonb, 'by', 'account', 'strange', '[]'::jsonb, 'how', 'deactivate')))
+            WHERE membership_id = '{}'",
+            a.member.membership
+        ))
+        .await;
+    let member = format!("{HERE}/people/{}", a.member.membership);
+    api.send(api.request(&Method::DELETE, &member, &person))
+        .await
+        .good();
+    let after = format!("{member}/departure");
+    let of_app = |report: Value| report["apps"][0].clone();
+    let told = of_app(api.get(&after, &person).await.good());
+    assert_eq!(told["account"], "waits_for_person");
+    assert_eq!(told["account_in_app"]["user_name"], "office@example.com");
+    let kept_back = api.get(&after, &agent).await;
+    assert!(
+        !kept_back.text.contains("office@example.com"),
+        "{}",
+        kept_back.text
+    );
+    let told = of_app(kept_back.good());
+    assert_eq!(told["account"], "waits_for_person");
+    assert_eq!(told["account_in_app"], Value::Null);
 }
 
 /// Whoever may read the log reads the report. What would end is for those who can end it.

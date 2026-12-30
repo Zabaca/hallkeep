@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,8 @@ use hallkeep_core::provisioning::{
     Side, State, StillUsed, Stopped, ToSettle, Who,
 };
 use hallkeep_core::{
-    AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile, Work,
+    AccountDid, AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile,
+    Work,
 };
 use hallkeep_keys::{KeyRing, Sealed, app_token_place};
 use hallkeep_scim::{
@@ -759,11 +761,14 @@ impl<S: Sends> Accounts<'_, S> {
             touches,
             deletes: step.account().map(|account| (&account.id, is_agreed)),
             stopped: OnceLock::new(),
+            wrote: AtomicBool::new(false),
         };
         let mut question = None;
         let mut is_new = false;
+        let mut is_off = false;
         let taken = if turns_off {
-            let asks = Box::pin(self.turn_off(&app, &sends, &person, &step, &among)).await;
+            let asks =
+                Box::pin(self.turn_off(&app, &sends, &person, &step, &among, &mut is_off)).await;
             asks.map(|asks| {
                 question = Some(asks).filter(|asks| *asks != Step::Nothing);
                 None
@@ -777,6 +782,20 @@ impl<S: Sends> Accounts<'_, S> {
                 }),
             }
         };
+        // Also when the step went wrong after it, or is this copy's no more. But an app can say yes and do nothing: that an
+        // account is closed is written only where the app was read after and showed it.
+        let is_closing = matches!(step, Step::Close { .. });
+        let is_shown = !is_closing || is_off || !turns_off && taken.is_ok();
+        if sends.wrote.into_inner() && is_shown {
+            let did = match &step {
+                _ if turns_off => AccountDid::TurnedOff,
+                Step::Make(_) if is_new => AccountDid::Made,
+                Step::Close { .. } if deletes(&step) => AccountDid::Deleted,
+                Step::Close { .. } => AccountDid::TurnedOff,
+                _ => AccountDid::Changed,
+            };
+            self.log_written(person.id, did).await?;
+        }
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
         }
@@ -825,6 +844,12 @@ impl<S: Sends> Accounts<'_, S> {
         )
     }
 
+    async fn log_written(&self, member: MembershipId, did: AccountDid) -> Result<(), NotDone> {
+        let of = (self.owner, self.app);
+        let logged = self.store.log_account_written(of.0, of.1, member, did);
+        logged.await.map_err(NotDone::silence)
+    }
+
     /// Turns an account off that was to be deleted, and gives what a person is asked after that: whether it is, or
     /// nothing when it is gone. Where the app takes no turning off, it is asked of the open one.
     async fn turn_off(
@@ -834,6 +859,7 @@ impl<S: Sends> Accounts<'_, S> {
         person: &Person,
         step: &Step,
         among: &Everybody,
+        is_off: &mut bool,
     ) -> Result<Step, Stop> {
         let mut off = step.clone();
         if let Step::Close { how, .. } = &mut off {
@@ -845,13 +871,14 @@ impl<S: Sends> Accounts<'_, S> {
         }
         match taken {
             Ok(_) => {
+                *is_off = true;
                 let account = step.account().map(|account| account.id.clone());
-                let is_off = Person {
+                let turned_off = Person {
                     account: account.clone(),
                     turned_off: account,
                     ..person.clone()
                 };
-                Ok(app.look_at(self.sends, &is_off, among, now()).await?)
+                Ok(app.look_at(self.sends, &turned_off, among, now()).await?)
             }
             Err(fault) if later(fault).is_some() || fault == Fault::Different => Err(fault.into()),
             Err(fault) => match self.of_the_app(&sends.to.with, fault).await? {
@@ -918,11 +945,15 @@ impl<S: Sends> Accounts<'_, S> {
             touches: Some(touched),
             deletes: None,
             stopped: OnceLock::new(),
+            wrote: AtomicBool::new(false),
         };
         let taken = match from {
             Some(_) => app.hand_over(&sends, person, seen, everybody, now()).await,
             None => app.take_over(&sends, person, seen, everybody, now()).await,
         };
+        if sends.wrote.into_inner() {
+            self.log_written(person.id, AccountDid::Changed).await?;
+        }
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
         }
@@ -1097,6 +1128,8 @@ struct AsRead<'a, S> {
     deletes: Option<(&'a AccountId, bool)>,
     /// Why nothing was sent.
     stopped: OnceLock<Stop>,
+    /// Whether the app has taken anything that would change what it has.
+    wrote: AtomicBool,
 }
 
 impl<S: Sends> AsRead<'_, S> {
@@ -1147,14 +1180,17 @@ impl<S: Sends> AsRead<'_, S> {
 
 impl<S: Sends> Sends for AsRead<'_, S> {
     async fn send(&self, request: Request) -> Result<Answer, NotSent> {
-        if request.method != Method::Get
-            && let Err(stopped) = Box::pin(self.may_write(request.method)).await
-        {
+        let writes = request.method != Method::Get;
+        if writes && let Err(stopped) = Box::pin(self.may_write(request.method)).await {
             // Whoever takes the step looks here before anything that is made of the answer.
             _ = self.stopped.set(stopped);
             return Err(NotSent::Address);
         }
-        Box::pin(self.accounts.sends.send(request)).await
+        let answer = Box::pin(self.accounts.sends.send(request)).await;
+        if writes && matches!(&answer, Ok(answer) if (200..300).contains(&answer.status)) {
+            self.wrote.store(true, Ordering::Relaxed);
+        }
+        answer
     }
 }
 

@@ -136,6 +136,12 @@ pub enum ProvisioningCommand {
         #[command(flatten)]
         version: Version,
     },
+    /// Have what the app refused, or what was tried for a day and given up, tried again. It allows nothing that was
+    /// not allowed before.
+    Again {
+        /// The app's short name or id
+        app: String,
+    },
     /// List whose accounts wait for a person, and what a yes would mean.
     Waiting {
         /// The app's short name or id
@@ -221,6 +227,7 @@ impl ProvisioningCommand {
             | Self::Lines { app, .. }
             | Self::Agree { app, .. }
             | Self::Workspace { app, .. }
+            | Self::Again { app }
             | Self::Waiting { app }
             | Self::Answer { app, .. } => app,
         }
@@ -345,6 +352,11 @@ async fn does(server: &Server, app: &str, command: &ProvisioningCommand) -> Done
             let workspace = ["apps", app, "provisioning", "workspace"];
             let ask = Ask::post(&workspace, body).if_version(version.if_version);
             Ok(Said::new(server.ask(ask).await?, connection))
+        }
+        ProvisioningCommand::Again { .. } => {
+            let again = ["apps", app, "provisioning", "again"];
+            let done = server.ask(Ask::post(&again, json!({}))).await?;
+            Ok(Said::new(done, connection))
         }
         ProvisioningCommand::Waiting { .. } => {
             let all = waiting(server, app).await?;
@@ -611,17 +623,26 @@ async fn not_said(server: &Server, app: &str) -> Done {
             "",
         ));
     }
+    // It can be said by someone whose word does not count for accounts of owners, and then an owner still has it to say.
+    let not_said = ["workspace_not_said", "owners_accounts_wait"];
     let note = items(&is, "/notes")
         .iter()
-        .find(|note| text(note, "/code") == "workspace_not_said");
+        .find(|note| not_said.contains(&text(note, "/code").as_str()));
     let Some(note) = note else {
         return Ok(Said::new(is, |_| {
             "It is said already that this workspace is this organization's alone.".to_owned()
         }));
     };
     let closes = text(&is, "/closed_when_said");
-    let fix = with_commands(&text(note, "/fix"))
-        .replace("--own\"", &format!("--own --closes {closes}\""));
+    let mut fix = with_commands(&text(note, "/fix"));
+    // Where accounts of owners wait and saying it here would close none, no number is named: an owner who says it is
+    // told theirs.
+    let is_for_another = text(note, "/code") == "owners_accounts_wait"
+        && closes == "0"
+        && text(&is, "/waiting_for_owner") != "0";
+    if !is_for_another {
+        fix = fix.replace("--own\"", &format!("--own --closes {closes}\""));
+    }
     Err(Problem::usage(
         "not_sure",
         format!("Nothing was said. {}", text(note, "/detail")),
@@ -986,7 +1007,10 @@ fn each_line(all: &Value) -> String {
         let kind = text(line, "/kind");
         let what = KINDS.iter().find(|(one, ..)| *one == kind);
         let what = what.map_or(kind.as_str(), |(.., words)| *words);
-        let more: Vec<_> = with_whom(line).into_iter().collect();
+        let denied = flag(line, "/said_not_theirs").then(|| {
+            "Somebody has said that the account is not theirs. A yes takes that back.".to_owned()
+        });
+        let more: Vec<_> = with_whom(line).into_iter().chain(denied).collect();
         under(format!("{}: {what}", somebody(line)), &more)
     });
     lines.collect::<Vec<_>>().join("\n")
@@ -1196,6 +1220,22 @@ mod tests {
         for given_up in [&b"ab\x03"[..], b"\x04", b"\n\x03"] {
             assert!(typed_line(given_up).is_err());
         }
+    }
+
+    /// A yes to such a line takes back what a person said of the account, so it is said before.
+    #[test]
+    fn a_line_says_that_somebody_said_the_account_is_not_theirs() {
+        let line = |is_denied: bool| {
+            let line = json!({ "kind": "asks", "person": { "name": "Robin Vega" }, "address": "robin@example.com",
+                "others": [], "said_not_theirs": is_denied });
+            each_line(&json!({ "items": [line] }))
+        };
+        assert!(
+            line(true).contains("is not theirs. A yes takes that back."),
+            "{}",
+            line(true)
+        );
+        assert!(!line(false).contains("not theirs"), "{}", line(false));
     }
 
     #[test]

@@ -15,7 +15,8 @@ use hallkeep_core::provisioning::{
     Settled, ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
-    Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId, PersonId, Role,
+    AccountDid, Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId,
+    PersonId, Role,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -567,6 +568,32 @@ impl Tx<InOrganization> {
         Ok((self, Some(found)))
     }
 
+    /// Writes down that the app has taken what was sent about somebody's account.
+    async fn say_what_was_written(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        let name = sqlx::query_scalar(
+            "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        if let (Some(is), Some(name)) = (self.provisioned(app).await?, name) {
+            let member = Named { id: member, name };
+            let event = Event::AccountWritten {
+                app: is.app,
+                member,
+                did,
+            };
+            self.record(Actor::System, &event).await?;
+        }
+        Ok(())
+    }
+
     /// Writes down that nothing is done with somebody's account, once for as long as that is so.
     async fn say_that_it_stays(&mut self, app: AppId, member: MembershipId) -> Result<()> {
         let row = sqlx::query(
@@ -628,7 +655,9 @@ impl Tx<InOrganization> {
         }
         sqlx::query(
             "UPDATE app_accounts k SET
-                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb),
+                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb,
+                    'closed', $4 = 'have_none' AND $5::jsonb IS NULL
+                        AND coalesce((seen ->> 'closed')::boolean, false)),
                 seen_at = now(), waits = n.waits, only_off = only_off AND $4 <> 'have',
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END
@@ -930,6 +959,20 @@ impl Store {
     ///
     /// It need not be the one that the app was asked for at first. As long as that one can still come, it stays known
     /// that it can.
+    pub async fn log_account_written(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            tx.say_what_was_written(app, member, did).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
     pub async fn keep_found(
         &self,
         owner: OrganizationId,
@@ -991,7 +1034,10 @@ impl Store {
                     other_id = coalesce($7, CASE WHEN account_id = $4 THEN other_id END),
                     -- The app has given its id out again, and this one was made for them.
                     not_theirs = CASE WHEN $8 THEN jsonb_path_query_array(not_theirs, '$[*] ? (@.id != $id)',
-                        jsonb_build_object('id', $4::text)) ELSE not_theirs END
+                        jsonb_build_object('id', $4::text)) ELSE not_theirs END,
+                    -- Without its number nothing else says afterwards that there was one and it is gone.
+                    seen = CASE WHEN $10 AND seen IS NOT NULL THEN seen || jsonb_build_object('closed', true)
+                        ELSE seen END
                 WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3",
             )
             .bind(tx.organization())
@@ -1004,6 +1050,7 @@ impl Store {
             .bind(is_new)
             // The app was asked for it after this.
             .bind(was.read_at)
+            .bind(matches!(found, Found::Gone))
             .execute(tx.connection())
             .await?;
             Ok((tx, true))

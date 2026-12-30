@@ -2,8 +2,8 @@
 
 use hallkeep_core::provisioning::{
     Closing, Connection, ConnectionChange, EverybodyStorage, KnownAccount, OwnConnection,
-    ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped, Who,
-    disconnected, forgotten, is_one_place, whose_workspace,
+    ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped,
+    ToSeeTo, Who, disconnected, forgotten, is_one_place, tried_again, whose_workspace,
 };
 use hallkeep_core::{
     Acting, AppId, Event, Failure, InvitationId, MayTry, MembershipId, OrganizationId, Permission,
@@ -123,6 +123,64 @@ impl Provisioning for Store {
     ) -> Result<ProvisionedApp> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let is = tx.change_connection(by, app, version, change).await?;
+            Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn provisioning_to_see_to(&self, by: &Acting) -> Result<Vec<ToSeeTo>> {
+        self.read(by, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT a.id, a.name::text AS name, a.title::text AS title, c.stopped,
+                    count(k.waits) FILTER (WHERE NOT k.waits ? 'agreed'
+                        AND k.seen ->> 'should' IS DISTINCT FROM 'stays') AS waiting,
+                    count(k.waits) FILTER (WHERE k.waits ?| ARRAY['refused', 'given_up']
+                        AND k.seen ->> 'should' IS DISTINCT FROM 'stays') AS not_done
+                FROM provisioning c
+                JOIN apps a ON a.id = c.app_id
+                LEFT JOIN app_accounts k ON k.organization_id = $1 AND k.app_id = c.app_id
+                WHERE c.organization_id = $1
+                GROUP BY a.id, c.stopped
+                HAVING c.stopped IS NOT NULL OR count(k.waits) FILTER (WHERE NOT k.waits ? 'agreed'
+                    AND k.seen ->> 'should' IS DISTINCT FROM 'stays') > 0
+                ORDER BY a.title, a.id",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let apps = rows.iter().map(to_see_to).collect::<Result<Vec<_>>>()?;
+            Ok((tx, apps))
+        })
+        .await
+    }
+
+    async fn try_accounts_again(&self, by: &Acting, app: &Ref<AppId>) -> Result<ProvisionedApp> {
+        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+            let id = tx.hold_app(app).await?;
+            tx.hold_connection(id).await?;
+            let is = tx.provisioned(id).await?;
+            let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+            let again = sqlx::query(
+                "WITH these AS MATERIALIZED (
+                    SELECT membership_id FROM app_accounts
+                    WHERE organization_id = $1 AND app_id = $2 AND waits ?| ARRAY['refused', 'given_up']
+                    ORDER BY membership_id FOR NO KEY UPDATE)
+                UPDATE app_accounts SET wanted = wanted + 1,
+                    waits = CASE WHEN waits ? 'refused' THEN jsonb_set(waits, '{refused,again}', 'true')
+                        ELSE jsonb_set(waits, '{given_up,again}', 'true') END
+                WHERE organization_id = $1 AND app_id = $2
+                    AND membership_id = ANY (ARRAY(SELECT membership_id FROM these))",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            tx.begin_finds(tx.organization(), Some(id), None).await?;
+            let event = Event::AppChanged {
+                app: is.app.clone(),
+                changes: tried_again(again.rows_affected()),
+            };
+            tx.record(by.actor(), &event).await?;
             Ok((tx, is))
         })
         .await
@@ -744,6 +802,22 @@ impl Tx<InOrganization> {
     }
 }
 
+fn to_see_to(row: &PgRow) -> Result<ToSeeTo> {
+    let many = |column: &str| {
+        let count: i64 = row.try_get(column)?;
+        Ok::<_, sqlx::Error>(u32::try_from(count).unwrap_or(u32::MAX))
+    };
+    let stopped: Option<String> = row.try_get("stopped")?;
+    Ok(ToSeeTo {
+        app: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
+        stopped: stopped
+            .map(|why| known(Stopped::from_word(&why)))
+            .transpose()?,
+        waiting: many("waiting")?,
+        not_done: many("not_done")?,
+    })
+}
+
 #[cfg(test)]
 pub(crate) use tests::every_change;
 
@@ -842,6 +916,8 @@ mod tests {
         walk.did("change_provisioning", done).await;
         let done = store.say_whose_workspace(by, &app, None, Some(0)).await;
         walk.did("say_whose_workspace", done).await;
+        let done = store.try_accounts_again(by, &app).await;
+        walk.did("try_accounts_again", done).await;
         let done = store.remove_provisioning(by, &app, None).await;
         walk.did("remove_provisioning", done).await;
     }
