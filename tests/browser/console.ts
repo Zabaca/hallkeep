@@ -175,3 +175,24 @@ export async function pressedTwice(page: Page, button: Locator, dx: number, dy: 
   await page.mouse.click(...at);
   return at;
 }
+
+/**
+ * Presses a button as soon as these words stand on the page, as the second press of a double click does where the first
+ * one changed what is there. `expect` and then `click` can take longer than the button waits, and then it is a press of
+ * its own.
+ */
+export async function pressedAsSoonAs(page: Page, says: string, button: string) {
+  const at = await page.waitForFunction(
+    ([says, button]) => {
+      if (!document.body.innerText.includes(says)) return null;
+      const there = [...document.querySelectorAll("button")].find((one) => one.innerText.trim() === button);
+      if (there === undefined) return null;
+      there.scrollIntoView({ block: "center", behavior: "instant" });
+      const { x, y, width, height } = there.getBoundingClientRect();
+      return [x + width / 2, y + height / 2] as const;
+    },
+    [says, button] as const,
+  );
+  const [x, y] = (await at.jsonValue()) as readonly [number, number];
+  await page.mouse.click(x, y);
+}
