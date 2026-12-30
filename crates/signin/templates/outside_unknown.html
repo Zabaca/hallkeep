@@ -5,7 +5,7 @@
 {% block more %}<p class="lede"><b class="address"><bdi>{{ called }}</bdi></b>{% if let Some(name) = name_there %}<br><bdi>{{ name }}</bdi>{% endif %}{% if is_unverified %}<br><small>{{ login }} does not say that this address was verified there.</small>{% endif %}</p>{% endblock %}
 {% block note %}Nobody was signed in, and nothing was changed.{% endblock %}
 {% block answer %}
-<p class="big">If you sign in here another way, do that once. Then you can connect the two.</p>
+<p class="big">If you belong to {{ place }} already and sign in another way, do that once. Then you can connect the two.</p>
 <form class="stack" method="post" action="{{ at }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">I sign in here already</button></form>
 {% if let Some(new_at) = new_at %}<p class="other"><a href="{{ new_at }}">I am new here</a></p>
 {% endif %}<details class="other">

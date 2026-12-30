@@ -46,7 +46,7 @@ pub const OVER: Problem = told(&Told {
     status: StatusCode::NOT_FOUND,
     code: "invitation_over",
     title: "This invitation does not work any more",
-    detail: "An invitation works once and for a week, and only the newest one counts. If you have joined already, just sign in. If not, ask whoever invited you to send it again.",
+    detail: "An invitation works once and for a week, and only the newest one counts. If you have joined already, just sign in. If not, ask an admin there to send it again.",
 });
 
 /// For whoever has the link that an agent was handed, before anybody said yes (refusal R45). It names

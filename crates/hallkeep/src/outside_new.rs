@@ -618,9 +618,9 @@ async fn whoever_is_not_brought_back_by_the_account_reads_what_does_it() {
         assert_eq!(page.status, 403, "{}", page.body);
         let done = all.asks(&browser, &to, Some("form=".to_owned())).await;
         assert!(done.status >= 400, "{}", done.body);
-        let says = "I am new here, or cannot sign in that way any more";
+        let says = "ask an admin there to invite you at the address that you had there";
         assert!(page.body.contains(says), "{}", page.body);
-        let by_code = "Sign in there by a code to your email address";
+        let by_code = " or by a code to your email address";
         assert_eq!(page.body.contains(by_code), takes_codes, "{}", page.body);
         // An admin finds it in the log by the number on the page.
         let number = "SELECT reference FROM audit_log WHERE kind = 'outside_login_refused' ORDER BY id DESC LIMIT 1";
@@ -630,6 +630,7 @@ async fn whoever_is_not_brought_back_by_the_account_reads_what_does_it() {
         let link = invited(&all, NEW, true).await;
         let browser = stranger();
         let page = all.asks(&browser, &link, None).await;
+        let says = "I am new here, or cannot sign in that way any more";
         let new = format!("{link}?new\">{says}</a>");
         assert!(page.body.contains(&new), "{}", page.body);
         let new = all.asks(&browser, &format!("{link}?new"), None).await;
@@ -667,6 +668,39 @@ async fn whoever_is_not_brought_back_by_the_account_reads_what_does_it() {
             "SELECT count(*) FROM memberships WHERE address = '{NEW}' AND ended_at IS NULL"
         );
         assert_eq!(all.fixture.database.value(is_out).await, "0");
+    }
+}
+
+/// Refusal R60: what the page tells them to choose is on the page of the invitation that they have, also where it is to
+/// another address than they had, and whatever else is taken.
+#[tokio::test]
+async fn whoever_is_turned_away_reads_of_what_the_invitation_has() {
+    for other in ["passkey", "password"] {
+        let all = start().await;
+        ended(&all, false).await;
+        let rules = format!(
+            r#"UPDATE organizations SET rules = '{{"methods": ["{other}", "outside_login"], "second_step": false}}'"#
+        );
+        change(&all, &rules).await;
+        let link = invited(&all, "kim.new@example.com", true).await;
+        let browser = stranger();
+        let invitation = all.asks(&browser, &link, None).await.body;
+        let (_, page) = goes_invited(&all, &browser, &link, "kims").await;
+        let page = all.asks(&browser, location(&page), None).await;
+        assert_eq!(page.status, 403, "{}", page.body);
+        for (told, there) in [
+            ("I am new here", "I am new here"),
+            ("make a passkey", "Make your passkey"),
+        ] {
+            let is_so = !page.body.contains(told) || invitation.contains(there);
+            assert!(is_so, "{other}: {}\n{invitation}", page.body);
+        }
+        assert!(
+            page.body
+                .contains("invite you at the address that you had there"),
+            "{}",
+            page.body
+        );
     }
 }
 

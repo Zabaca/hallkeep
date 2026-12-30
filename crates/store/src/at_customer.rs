@@ -1067,14 +1067,18 @@ mod tests {
         assert_eq!(answered.map(drop), Err(refused));
     }
 
-    /// Refusal R58: whoever was ended and belongs nowhere any more is not taken in by the key's invitation as
-    /// somebody new, at an address that they have shown to be theirs.
+    /// Refusal R58: whoever was ended is not taken in by the key's invitation as somebody new, at an address that they
+    /// have shown to be theirs. Nor where they belong to another organization still, and the customer's own mail server
+    /// sent the letter, which shows nothing.
     #[tokio::test]
     async fn an_invitation_of_the_key_takes_in_no_ended_person_as_somebody_new() {
-        for (renamed, written, admins) in [
-            (false, "robin.home@example.com", false),
-            (true, ADDRESS, false),
-            (false, "robin.home@example.com", true),
+        for (renamed, written, admins, stays_elsewhere, by_mail) in [
+            (false, "robin.home@example.com", false, false, true),
+            (true, ADDRESS, false, false, true),
+            (false, "robin.home@example.com", true, false, true),
+            (false, "robin.home@example.com", false, true, true),
+            (false, "robin.home@example.com", false, true, false),
+            (true, ADDRESS, false, true, false),
         ] {
             let there = there().await;
             let store = &there.fixture.store;
@@ -1096,7 +1100,9 @@ mod tests {
             let everywhere = format!(
                 "UPDATE memberships SET ended_at = now() WHERE person_id = '{person}' AND ended_at IS NULL"
             );
-            there.fixture.database.run(everywhere).await;
+            if !stays_elsewhere {
+                there.fixture.database.run(everywhere).await;
+            }
             let letter = |hash: u8| {
                 let id = JobId::new();
                 let job = NewJob {
@@ -1110,7 +1116,7 @@ mod tests {
                 let through = MailRoute::Installation;
                 NewLink {
                     hash: [hash; 32],
-                    letter: Some(Letter { job, through }),
+                    letter: by_mail.then_some(Letter { job, through }),
                     handed: false,
                 }
             };
@@ -1150,7 +1156,118 @@ mod tests {
             } else {
                 Accepted::LinkOver
             };
-            assert_eq!(joined, Ok(expected), "{written} {admins}");
+            let case = format!("{written} {admins} {stays_elsewhere} {by_mail}");
+            assert_eq!(joined, Ok(expected), "{case}");
+            if !admins {
+                // Nor somebody else who is signed in and has the link.
+                let other = &there.fixture.b.admin;
+                let other = full(store, other.person, other.session).await;
+                let joined = joins(store, link, &other, None).await;
+                assert_eq!(joined, Ok(Accepted::LinkOver), "{case}");
+            }
+        }
+    }
+
+    /// Refusal R58: nor by an address that the customer had written down for them before, and that they never showed. The
+    /// app still knows them by it. Not when the log is gone either, only when an owner has taken out their name.
+    #[tokio::test]
+    async fn an_invitation_of_the_key_takes_in_nobody_who_was_ended_by_an_earlier_address() {
+        for (meanwhile, expected) in [
+            ("nothing", Accepted::LinkOver),
+            ("the log is gone", Accepted::LinkOver),
+            ("another change", Accepted::LinkOver),
+            ("an admin sends it again", Accepted::Joined),
+            ("the name is taken out", Accepted::Joined),
+        ] {
+            let there = there().await;
+            let (store, database) = (&there.fixture.store, &there.fixture.database);
+            let address = "Kim@example.com";
+            let link = |hash: u8| NewLink {
+                hash: [hash; 32],
+                letter: None,
+                handed: false,
+            };
+            let kim = |id: u8| NewPerson {
+                id: PersonId::new(),
+                name: "Kim".to_owned(),
+                parts: NameParts::default(),
+                means: NewMeans::Passkey(NewPasskey {
+                    credential_id: vec![id; 16],
+                    credential: r#"{"counter": 1}"#.to_owned(),
+                    name: "First".to_owned(),
+                }),
+            };
+            // By a link that was passed on by hand, or sent by the customer's own mail server.
+            let new = NewInvitation {
+                address: address.to_owned(),
+                name: None,
+                role: Role::Member,
+                groups: Vec::new(),
+                link: link(51),
+            };
+            store.invite(&there.admin, &new, None, now()).await.unwrap();
+            let joined = store.join_as_new([51; 32], &kim(61), now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined));
+            let place = format!("SELECT id FROM memberships WHERE address = '{address}'");
+            let place = database.value(place).await;
+            let place = MembershipId::from_uuid(place.parse().unwrap());
+            let becomes = async |address: &str| {
+                let change = hallkeep_core::MemberChange {
+                    address: Some(address.to_owned()),
+                    ..Default::default()
+                };
+                let changed = store.change_person(&there.admin, place, None, &change);
+                changed.await.unwrap();
+            };
+            becomes("kim.lind@example.com").await;
+            if meanwhile == "another change" {
+                becomes("kim@elsewhere.example").await;
+            }
+            let ended = store.end_membership(&there.admin, place, now()).await;
+            ended.unwrap();
+            match meanwhile {
+                "the log is gone" => {
+                    let gone = "SET session_replication_role = replica; DELETE FROM audit_log_about; DELETE FROM audit_log";
+                    database.run(gone).await;
+                }
+                "the name is taken out" => {
+                    let gone = format!(
+                        "UPDATE memberships SET name = 'somebody who left', address = 'removed@invalid',
+                            name_removed_at = now() WHERE id = '{}'",
+                        place.as_uuid()
+                    );
+                    database.run(gone).await;
+                }
+                _ => {}
+            }
+            let new = InvitesToApp {
+                address: address.to_lowercase(),
+                link: link(52),
+                ..there.invitation()
+            };
+            // The key is not told.
+            store.invite_to_app(&there.key, &new, now()).await.unwrap();
+            let mut hash = 52;
+            if meanwhile == "an admin sends it again" {
+                let id = format!(
+                    "SELECT id FROM invitations WHERE organization_id = '{}' AND used_at IS NULL
+                        AND address = 'kim@example.com'",
+                    there.id
+                );
+                let id = database.value(id).await;
+                let id = InvitationId::from_uuid(id.parse().unwrap());
+                let sent = store.invite_again(&there.admin, id, &link(53), now()).await;
+                sent.unwrap();
+                hash = 53;
+            }
+            let other = &there.fixture.b.admin;
+            if expected == Accepted::LinkOver {
+                let other = full(store, other.person, other.session).await;
+                let joined = joins(store, [hash; 32], &other, None).await;
+                assert_eq!(joined, Ok(Accepted::LinkOver), "{meanwhile}");
+            }
+            let joined = store.join_as_new([hash; 32], &kim(62), now()).await;
+            assert_eq!(joined, Ok(expected), "{meanwhile}");
         }
     }
 

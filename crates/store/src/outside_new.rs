@@ -226,8 +226,7 @@ impl Tx<InOrganization> {
         }
         let (mut tx, mut back) = (tx, None);
         if let Some((person, place, ended_at)) = left {
-            // Whoever left could have seen it before, or made it.
-            if used.created_at <= ended_at {
+            if !used.brings_back(ended_at) {
                 return Ok((tx, Err(StaysOut::LinkOver)));
             }
             let may;
@@ -238,6 +237,12 @@ impl Tx<InOrganization> {
                 return Ok((tx, Err(StaysOut::HasLeft)));
             }
             back = Some((person, place));
+        } else {
+            let takes;
+            (tx, takes) = tx.takes_in_new(&used).await?;
+            if !takes {
+                return Ok((tx, Err(StaysOut::LinkOver)));
+            }
         }
         let brought = Brought {
             login,
@@ -1118,5 +1123,90 @@ pub(crate) mod tests {
             assert_eq!(is_in.count(), 1, "{done:?}");
             assert!(done.iter().all(Result::is_ok), "{done:?}");
         }
+    }
+
+    /// Refusals R58 and R60: what an admin took away is not an app's to give back. Its key is asked by an address, and
+    /// Kim left with another one, which the key is not told. Its invitation brings Kim back by the account no more than
+    /// by any other way.
+    #[tokio::test]
+    async fn an_invitation_of_an_apps_key_brings_nobody_back_by_an_account() {
+        use hallkeep_core::{Customers, InvitesToApp, MemberChange, NewLink, decide_for_customer};
+
+        let fixture = Fixture::create().await;
+        let (store, a, b, now) = (
+            &fixture.store,
+            &fixture.a,
+            &fixture.b,
+            OffsetDateTime::now_utc(),
+        );
+        let login = open(&fixture, a).await;
+        let unknown = came(store, login).await;
+        let shown = shows(&fixture, &unknown, KIMS).await;
+        let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+        let person = done.unwrap().unwrap().person;
+        let place = format!("SELECT id FROM memberships WHERE address = '{KIMS}'");
+        let place = fixture.database.value(place).await.parse().unwrap();
+        let place = MembershipId::from_uuid(place);
+        // The first organization was made for an app of the second.
+        let made_for = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title, made_for_app,
+                served_name, served_title)
+            VALUES ('{}', '{}', '{}', 'B', true, 'a', 'A')",
+            b.organization, b.app, a.organization
+        );
+        fixture.database.run(made_for).await;
+        let owner = Acting::operator(b.organization);
+        crate::customers::tests::key(store, &owner, Role::Admin, Some(&[b.app]), 9).await;
+
+        let admin = Acting::operator(a.organization);
+        let renamed = MemberChange {
+            address: Some("kim.lind@example.com".to_owned()),
+            ..MemberChange::default()
+        };
+        let renamed = store.change_person(&admin, place, None, &renamed).await;
+        renamed.unwrap();
+        store.end_membership(&admin, place, now).await.unwrap();
+
+        let key = decide_for_customer(store, [9; 32], b.app, a.organization, now).await;
+        let key = key.unwrap().unwrap();
+        let new = InvitesToApp {
+            address: KIMS.to_owned(),
+            address_mark: [1; 32],
+            role: None,
+            link: NewLink {
+                hash: [81; 32],
+                letter: None,
+                handed: false,
+            },
+        };
+        let invited = store.invite_to_app(&key, &new, OffsetDateTime::now_utc());
+        invited.await.unwrap();
+        let kim = Ended {
+            fixture,
+            login,
+            person,
+            place,
+        };
+        for stays_elsewhere in [false, true] {
+            if stays_elsewhere {
+                let elsewhere = format!(
+                    "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT gen_random_uuid(), '{}', person_id, name, address FROM memberships WHERE id = '{}'",
+                    kim.fixture.b.organization,
+                    place.as_uuid()
+                );
+                kim.fixture.database.run(elsewhere).await;
+            }
+            for account in ["kims", "one that nobody has"] {
+                let done = opens(&kim, account, link(81)).await;
+                assert_eq!(done, Err(StaysOut::LinkOver), "{account} {stays_elsewhere}");
+            }
+        }
+        let is_out = format!(
+            "SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{}'",
+            place.as_uuid()
+        );
+        assert_eq!(kim.fixture.database.value(is_out).await, "true");
     }
 }
