@@ -27,7 +27,8 @@ interface Line {
 
 export default function Settings() {
   const { open, show } = useOpen();
-  // A customer's admin has how people sign in here, and nothing else of the settings.
+  // A customer's admin has how people sign in here, the domains that bring people in among it, and nothing
+  // else of the settings.
   const customer = Boolean(useOrganization().customerOf);
   const title = customer ? words.signIn : words.title;
   const settings = useRead("", {});
@@ -136,7 +137,7 @@ export default function Settings() {
             if (!customer) {
               return { lines, count: Object.values(counts).reduce((sum, one) => sum + one, 0) };
             }
-            const theirs = ["setting.signin", "setting.lasting"];
+            const theirs = ["setting.signin", "setting.domains", "setting.lasting"];
             return {
               lines: lines.filter((line) => theirs.includes(line.id)),
               count: counts.signIn + counts.lasting,

@@ -1518,7 +1518,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             domain,
             joins: true,
         } => format!(
-            "From then on whoever has an address at {} can join without being invited, where an app that this organization is a customer of takes people.",
+            "From then on whoever can receive a letter at any address of {}, also former staff whose address still works, can join without being invited, where an app that this organization is a customer of takes people.",
             quoted(domain)
         ),
         Event::CustomerMakingTurnedOff { app } => format!(

@@ -298,6 +298,16 @@ mod tests {
         vec![text.to_owned()]
     }
 
+    #[test]
+    fn a_whole_ending_and_a_mail_service_are_for_anybody() {
+        let records = Records::new(Domains::default());
+        let is = |name| records.is_for_anybody(&DomainName::of(name).unwrap());
+        for name in ["co.uk", "com.au", "gmail.com", "mail.gmail.com"] {
+            assert!(is(name), "{name}");
+        }
+        assert!(!is("lakeside.co.uk"));
+    }
+
     #[tokio::test]
     async fn the_text_records_are_read_and_a_long_one_is_one() {
         let parts = vec!["hallkeep-domain=".to_owned(), "abc".to_owned()];

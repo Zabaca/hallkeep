@@ -44,7 +44,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DomainShown>(),
             add,
         )
-        .more("Set a TXT record with this name and value where the domain's DNS is kept, then \"POST .../domains/{own_domain}/check\". A domain that anybody can have an address at is refused. An organization has at most 10.")
+        .more("Set a TXT record with this name and value where the domain's DNS is kept, then \"POST .../domains/{own_domain}/check\". The value names this server: whoever sets the record has to see that it is the address where they are signed in. A domain that anybody can have an address at is refused. An organization has at most 10.")
         .takes::<DomainToAdd>(),
         Route::inside(
             Method::POST,
@@ -65,7 +65,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DomainShown>(),
             let_join,
         )
-        .more("It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, and nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it."),
+        .more("Whoever can receive a letter at an address there can then join, also former staff whose address still works. It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, and nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it."),
         Route::inside(
             Method::DELETE,
             "/domains/{own_domain}/joining",
@@ -106,7 +106,8 @@ pub struct RecordShown {
     /// The name of the TXT record.
     #[schema(example = "_hallkeep.lakeside.example")]
     name: String,
-    /// Its value, which names this server. It is no secret: it stands in DNS for anybody to read.
+    /// Its value, which names this server: set it only where that is the address at which you are signed in. It is
+    /// no secret, and stands in DNS for anybody to read.
     #[schema(example = "hallkeep-domain=id.northwind.example/00000000000000000000000000000000")]
     value: String,
 }

@@ -7,7 +7,8 @@ export const words = {
   addIt: "Add",
   adding: "Adding…",
   record: (domain: string) => `The record of ${domain}`,
-  set: "To show that it is yours, set this TXT record where the domain's DNS is kept, then check.",
+  set: (server: string) =>
+    `To show that it is yours, set this TXT record where the domain's DNS is kept, then check. Its value names this server: set it only if ${server} is where you are signed in.`,
   name: "Name of the record",
   value: "Value of the record",
   check: (domain: string) => `Check ${domain} now`,
@@ -22,9 +23,11 @@ export const words = {
     other_values: "There are TXT records at this name, none with this value.",
     no_answer: "The name servers did not answer.",
   },
-  joins: "People with an address there can join without being invited.",
   joinsLater: "People with an address there can join again once the domain is proven.",
-  may: "Somebody with an address there who signs up to an app that you are a customer of would join you, without being invited and without anybody saying yes.",
+  who: (on: boolean, domain: string, app: string) =>
+    `${on ? "Joining is on:" : "Turned on,"} whoever can receive a letter at any address of ${domain} joins, also former staff whose address still works, and gets ${app}. Nobody says yes first.`,
+  noCustomer:
+    "People can join by a domain where you are a customer of an app. You are a customer of none.",
   let: (domain: string) => `Let people at ${domain} join`,
   letting: "Turning it on…",
   stop: (domain: string) => `Stop letting people at ${domain} join`,

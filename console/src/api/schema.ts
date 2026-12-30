@@ -432,7 +432,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody to a customer as a plain member who has the app.
-         * @description For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, whose invitation was ended there and no admin there has invited again since, or who signed up there and waits for a yes, is not let in by this: an admin there has to. While new people wait there for that yes, nobody new is invited either. The letters count with those of the customers that the app's organization makes in a day. Needs a key of the app's organization that names the app, whose role has the permission `manage_people` and `manage_access`.
+         * @description For a key of the app alone. The invitation is sent by the mail server of whoever runs Hallkeep, so without one this is refused. Whoever belongs there already has the app from then on, and no letter goes to them. Somebody who left, from whom an admin there took the app, who was told no to it or has asked for it without an answer yet, whose invitation was ended there and no admin there has invited again since (for as long as the ended invitation is kept, which is 21 days after its time), or who signed up there and waits for a yes, is not let in by this: an admin there has to. While new people wait there for that yes, nobody new is invited either. The letters count with those of the customers that the app's organization makes in a day. Needs a key of the app's organization that names the app, whose role has the permission `manage_people` and `manage_access`.
          */
         post: operations["invite_to_customer_app"];
         delete?: never;
@@ -1060,7 +1060,7 @@ export interface paths {
         put?: never;
         /**
          * Adds a domain, and answers with the record that has to stand in its DNS.
-         * @description Set a TXT record with this name and value where the domain's DNS is kept, then "POST .../domains/{own_domain}/check". A domain that anybody can have an address at is refused. An organization has at most 10. Needs the permission `change_organization`.
+         * @description Set a TXT record with this name and value where the domain's DNS is kept, then "POST .../domains/{own_domain}/check". The value names this server: whoever sets the record has to see that it is the address where they are signed in. A domain that anybody can have an address at is refused. An organization has at most 10. Needs the permission `change_organization`.
          */
         post: operations["add_domain"];
         delete?: never;
@@ -1120,7 +1120,7 @@ export interface paths {
         put?: never;
         /**
          * Lets people with an address at a proven domain join without being invited.
-         * @description It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, and nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it. Needs the permission `change_organization`.
+         * @description Whoever can receive a letter at an address there can then join, also former staff whose address still works. It counts only while the domain stays proven. It matters where the organization is a customer of an app that takes people who sign up: whoever signs up there with such an address joins this organization, and nobody is asked for a yes. It opens no sign-up, and the app's own domains and limits hold. Whoever was ended here stays out. Whoever is signed in needs a sign-in from the last minutes, and an agent's request waits until a person allows it. Needs the permission `change_organization`.
          */
         post: operations["let_join_by_domain"];
         /**
@@ -4149,7 +4149,8 @@ export interface components {
              */
             name: string;
             /**
-             * @description Its value, which names this server. It is no secret: it stands in DNS for anybody to read.
+             * @description Its value, which names this server: set it only where that is the address at which you are signed in. It is
+             *     no secret, and stands in DNS for anybody to read.
              * @example hallkeep-domain=id.northwind.example/00000000000000000000000000000000
              */
             value: string;

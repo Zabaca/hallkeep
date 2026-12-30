@@ -358,6 +358,31 @@ async fn a_key_does_at_a_customer_what_its_role_lets_it() {
     }
 }
 
+#[tokio::test]
+async fn the_value_of_a_domain_names_the_server_that_asks_for_it() {
+    let there = There::start().await;
+    let api = &there.api;
+    let admin = api.admin(&api.fixture.a).await;
+    let asked = Asked {
+        path: format!(
+            "/api/v1/organizations/{}/domains",
+            api.fixture.a.organization
+        ),
+        body: Some(json!({ "domain": "lakeside.example" })),
+    };
+    let added = api.ask(&Method::POST, &asked, &admin).await;
+    assert_eq!(added.status, 200, "{}", added.text);
+    let value = added.json()["record"]["value"].clone();
+    let issuer = api
+        .fixture
+        .database
+        .value("SELECT origin FROM issuers")
+        .await;
+    let host = issuer.split_once("://").unwrap().1.trim_end_matches('/');
+    let begins = format!("hallkeep-domain={host}/");
+    assert!(value.as_str().unwrap().starts_with(&begins), "{value}");
+}
+
 /// A domain is of the whole organization. A look writes nothing in the log, which would be what turns a key that
 /// is for one app away, so the look asks of itself.
 #[tokio::test]

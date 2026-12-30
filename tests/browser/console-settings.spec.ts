@@ -340,7 +340,9 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await page.getByLabel("Domain", { exact: true }).fill("Lakeside.Example");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(beside(page)).toContainText("_hallkeep.lakeside.example");
-  await expect(beside(page)).toContainText(/hallkeep-domain=[^/]+\/[0-9a-f]{32}/);
+  const server = new URL(hallkeep.address).host;
+  await expect(beside(page)).toContainText(`hallkeep-domain=${server}/`);
+  await expect(beside(page)).toContainText(`set it only if ${server} is where you are signed in`);
   await expect(beside(page)).toContainText("Not looked at yet.");
   await expect(list).toContainText("1 added, none proven");
   // The name is one that nobody holds, so whatever answers, it is not proven.
@@ -349,10 +351,28 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await shown(page, "walk-domain-added");
 
   await hallkeep.database`UPDATE domains SET found = 'here', seen_at = now(), told_proven = true`;
+  // Nobody joins by it unless the organization is a customer of an app.
   await page.reload();
+  await expect(beside(page)).toContainText("You are a customer of none.");
+  await ask(page, hallkeep, "POST", "/apps/wiki/sign-up", { owner: "robin@example.com" });
+  // Said once, where an organization is made: here it is said afterwards.
+  await hallkeep.database.begin(async (database) => {
+    await database`SET LOCAL session_replication_role = replica`;
+    await database`UPDATE organizations o SET customer_of_organization = a.organization_id,
+      customer_of_app = a.id FROM apps a WHERE a.name = 'wiki' AND o.name = 'northwind-dental'`;
+  });
+  await page.reload();
+  // A customer's admin has it under "Sign-in", beside the two other groups that are theirs.
+  const theirs = page.getByRole("list", { name: "Sign-in" });
+  await expect(theirs.getByRole("button")).toHaveCount(3);
+  await expect(theirs.getByRole("button", { name: /Your domains/ })).toBeVisible();
   await expect(beside(page)).toContainText("Proven. The record was there");
+  await expect(beside(page)).toContainText(
+    "Turned on, whoever can receive a letter at any address of lakeside.example joins, also former staff",
+  );
+  await expect(beside(page)).toContainText("and gets Wiki.");
   await page.getByRole("button", { name: "Let people at lakeside.example join" }).click();
-  await expect(beside(page)).toContainText("can join without being invited.");
+  await expect(beside(page)).toContainText("Joining is on: whoever can receive a letter");
   await shown(page, "walk-domain-joins");
   await page.getByRole("button", { name: "Stop letting people at lakeside.example join" }).click();
   await expect(
@@ -364,5 +384,5 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await expect(asked).toContainText("Whoever joined by it stays.");
   await asked.getByRole("button", { name: "Remove lakeside.example" }).click();
   await expect(beside(page)).toContainText("No domain yet.");
-  await expect(list).toContainText("None added");
+  await expect(theirs).toContainText("None added");
 });

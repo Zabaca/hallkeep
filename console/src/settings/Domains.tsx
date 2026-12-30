@@ -34,13 +34,16 @@ export const Domains = () => {
 };
 
 const Inside = ({ all, read }: { all: All; read: Read<All> }) => {
-  const may = useOrganization().may("change_organization");
+  const organization = useOrganization();
+  const may = organization.may("change_organization");
+  // Only a customer of an app has people who come by a domain.
+  const app = organization.customerOf?.title;
   return (
     <>
       <p>{text.what}</p>
       {all.items.length === 0 && <p className="soft">{text.none}</p>}
       {all.items.map((one) => (
-        <One key={one.domain} one={one} may={may} read={read} />
+        <One key={one.domain} one={one} may={may} app={app} read={read} />
       ))}
       {may ? <Add read={read} /> : <p>{words.cannot}</p>}
     </>
@@ -66,7 +69,17 @@ const state = (one: Domain): string => {
   return `${text.notProven}${why}`;
 };
 
-const One = ({ one, may, read }: { one: Domain; may: boolean; read: Read<All> }) => {
+const One = ({
+  one,
+  may,
+  app,
+  read,
+}: {
+  one: Domain;
+  may: boolean;
+  app: string | undefined;
+  read: Read<All>;
+}) => {
   const api = useApi();
   const { domain } = one;
   const params = { own_domain: domain };
@@ -81,7 +94,7 @@ const One = ({ one, may, read }: { one: Domain; may: boolean; read: Read<All> })
   return (
     <Section title={domain}>
       <p role="status">{state(one)}</p>
-      {may && !one.proven && <p>{text.set}</p>}
+      {may && !one.proven && <p>{text.set(window.location.host)}</p>}
       <Values
         label={text.record(domain)}
         of={ready([
@@ -89,8 +102,9 @@ const One = ({ one, may, read }: { one: Domain; may: boolean; read: Read<All> })
           { label: text.value, value: one.record.value, exact: true },
         ])}
       />
-      {one.joins && <p>{one.proven ? text.joins : text.joinsLater}</p>}
-      {may && !one.joins && one.proven && <p>{text.may}</p>}
+      {one.joins && !one.proven && <p>{text.joinsLater}</p>}
+      {one.proven && app !== undefined && <p>{text.who(one.joins, domain, app)}</p>}
+      {may && !one.joins && one.proven && app === undefined && <p>{text.noCustomer}</p>}
       {may && (
         <>
           <ActionButton
@@ -105,7 +119,8 @@ const One = ({ one, may, read }: { one: Domain; may: boolean; read: Read<All> })
               action={() => then(api.remove("/domains/{own_domain}/joining", params))}
             />
           ) : (
-            one.proven && (
+            one.proven &&
+            app !== undefined && (
               <ActionButton
                 label={text.let(domain)}
                 busyLabel={text.letting}

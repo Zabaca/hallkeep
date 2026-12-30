@@ -21,8 +21,8 @@ async function letPeopleSignUp(hallkeep: Hallkeep, page: Page) {
   expect(on.ok(), await on.text()).toBe(true);
 }
 
-async function looksRight(page: Page, where: string) {
-  for (const width of [360, 1440]) {
+async function looksRight(page: Page, where: string, widths = [360, 1440]) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
@@ -264,7 +264,7 @@ test("of two that let an address join by its domain one is chosen by keyboard", 
   await page.keyboard.press("Enter");
 
   await expect(heading(page)).toHaveText("Which one do you join?");
-  await looksRight(page, "which");
+  await looksRight(page, "which", [360, 1280]);
   await byKeyboard(page, "which");
   await page.getByRole("link", { name: "Harbor Books" }).press("Enter");
   await expect(heading(page)).toHaveText("What are you called?");
