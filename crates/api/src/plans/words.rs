@@ -643,12 +643,12 @@ pub fn of_fault(fault: PlanFault) -> Fault {
         Misfit::SignUpBegunByHand(app) => (
             Code::SignUpByHand,
             "The first time, turning this on makes an organization for whoever signs up and invites its owner. A file does not do that.".to_owned(),
-            format!("Do it once by hand, with \"POST /api/v1/organizations/{{organization}}/apps/{app}/sign-up\" and an \"owner\", or \"hallkeep app sign-up {app} --owner ADDRESS\". Then the file fits. Or leave this out."),
+            format!("Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on once by hand, with \"POST /api/v1/organizations/{{organization}}/apps/{app}/sign-up\" and an \"owner\", or \"hallkeep app sign-up {app} --owner ADDRESS\". After that \"open = true\" fits."),
         ),
         Misfit::SignUpOwnByHand => (
             Code::SignUpByHand,
             "Whoever signs up to this app makes an organization of their own. Turning that on takes somebody's word each time that the app keeps its customers apart, and a file does not give it.".to_owned(),
-            "Turn it on by hand, or leave this out.".to_owned(),
+            "Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on by hand. After that \"open = true\" fits.".to_owned(),
         ),
         Misfit::NobodySaysYes => (
             Code::NobodySaysYes,

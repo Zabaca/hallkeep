@@ -873,6 +873,7 @@ fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
         "apps.*.saml.naming",
         "organization.look",
         "apps.*.look",
+        "apps.*.sign_up",
     ];
     for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
         for setting in *settings {

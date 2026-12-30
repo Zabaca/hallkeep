@@ -24,6 +24,7 @@ import {
   fieldsOf,
   KNOWN,
   makeTheirOwn,
+  opensToAll,
   type SignUp,
   sent,
   summary,
@@ -155,6 +156,7 @@ const Inside = ({ read, set, mine }: { read: Read<SignUp>; set: SignUp; mine: st
           />
         )}
         <More saving={saving} set={set} open={kept} />
+        {opensToAll(set, values) && <p role="status">{words.opensToAll}</p>}
       </SavingForm>
       {file.word !== undefined && <p role="status">{file.word}</p>}
       {set.open && (

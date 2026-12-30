@@ -347,7 +347,7 @@ pub const SECTIONS: &[Section] = &[
             setting(
                 "open",
                 Takes::Flag,
-                "Whether people whom nobody invited can. The first time is done once by hand, with \"hallkeep app sign-up NAME --owner ADDRESS\": it makes the organization that they go into and invites its owner, which no file does.",
+                "Whether people whom nobody invited can. The first time it is false here, and the file is applied, so that the other two hold from the start. Then it is turned on once by hand, with \"hallkeep app sign-up NAME --owner ADDRESS\": that makes the organization that they go into and invites its owner, which no file does. From then on true fits.",
             ),
             setting(
                 "domains",

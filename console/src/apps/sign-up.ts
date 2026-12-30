@@ -35,5 +35,9 @@ export const whoIn = (domains: readonly string[]): string =>
 /** The same of what is set, for the app's page. */
 export const summary = (set: SignUp): string => (set.open ? whoIn(set.domains) : words.nobody);
 
+/** Whether saving this lets every address in, where only some are let in now. */
+export const opensToAll = (set: SignUp, { domains }: Pick<Fields, "domains">): boolean =>
+  set.open && set.domains.length > 0 && named(domains).length === 0;
+
 export const unusualIn = (set: SignUp): number =>
   [set.domains.length > 0, set.waits].filter(Boolean).length;

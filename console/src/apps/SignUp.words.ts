@@ -40,6 +40,7 @@ export const words = {
     waits:
       "They belong there, and the app stays shut to them until somebody there gives them access.",
   },
+  opensToAll: "Once this is saved, anybody with an email address can sign up by themselves.",
   begin: "Let people sign up",
   beginning: "Letting people sign up…",
   save: "Save",

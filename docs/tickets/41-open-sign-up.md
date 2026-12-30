@@ -390,8 +390,13 @@ The limit of the app's own organization on letters for more customers does not h
 
 **Broken by hand, and red:** the store's look at the version, and the page's guard against turning it on again (without it the form did just that).
 
+**The first time with a file** goes: `open = false` with the domains and applied, turned on once by hand, then `open = true` (first round). The refusal said to turn it on by hand first, which opened the app to every address until the file was applied. The same is said now where each makes their own.
+
+**Taking off the last domain** while people can sign up says above "Save" that anybody can from then on.
+
 **Left as it is**
 
+- The line on the app's page asks for itself. In the app's own answer it would be no small thing: whether sign-up is on rests on the customers' organization too, which is there, made for this app and not ended, and that would be worked out for every app in every list.
 - A command, or a call without `If-Match`, is held to nothing, as everywhere.
 - "Each makes their own" is said on the page as soon as the API has `own`, and the page then asks for no owner. Turning it on or off there comes with part 4b.
 - An operator's limits are not on the page: the API does not say them.

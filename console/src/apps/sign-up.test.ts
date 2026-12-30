@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { unknownIn } from "../save/draft.ts";
-import { KNOWN, makeTheirOwn, type SignUp, sent, summary, whoIn } from "./sign-up.ts";
+import { KNOWN, makeTheirOwn, opensToAll, type SignUp, sent, summary, whoIn } from "./sign-up.ts";
 
 const wiki = { id: "1", name: "wiki", title: "Wiki" };
 const off: SignUp = {
@@ -30,6 +30,14 @@ test("only what was changed is sent, and never what the page has no place for", 
   expect(sent({})).toEqual({});
   expect(sent({ owner: "ops@example.com", waits: false })).toEqual({ waits: false });
   expect(sent({ domains: [" a.example ", ""] })).toEqual({ domains: ["a.example"] });
+});
+
+test("that the last domain goes is said while people can sign up, and only then", () => {
+  const some = { ...off, open: true, domains: ["a.example"] };
+  expect(opensToAll(some, { domains: [" "] })).toBe(true);
+  expect(opensToAll(some, { domains: ["b.example"] })).toBe(false);
+  expect(opensToAll({ ...some, open: false }, { domains: [] })).toBe(false);
+  expect(opensToAll({ ...some, domains: [] }, { domains: [] })).toBe(false);
 });
 
 test("that each makes an organization of their own is said once the API says it", () => {

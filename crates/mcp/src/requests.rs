@@ -151,6 +151,8 @@ fn known(request: &str) -> Option<String> {
         // Its command comes with 33e-2.
         (_, ["apps", _, "provisioning"]) => NO_TOOL.to_owned(),
         ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
+        ("DELETE", ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app} --off"),
+        (_, ["apps", app, "sign-up"]) => format!("hallkeep app sign-up {app}"),
         ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),

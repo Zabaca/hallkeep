@@ -184,3 +184,67 @@ async fn a_change_that_rests_on_what_is_over_changes_nothing() {
     assert_eq!(same["version"], on.json()["version"]);
     assert_ne!(same["version"], is["version"]);
 }
+
+/// Refusal: whoever turns it on by hand, as the file's refusal says, lets in nobody whom the file does not. Also for
+/// an app that comes with the file, which is not there yet to be turned on.
+#[tokio::test]
+async fn what_the_file_says_holds_from_the_first_time_by_hand() {
+    let mut place = Place::new().await;
+    let app = "redirect_addresses = [\"https://fresh.example.com/callback\"]";
+    for (name, before) in [
+        ("notes", String::new()),
+        ("fresh", format!("[apps.fresh]\n{app}\n")),
+    ] {
+        let file = |open: bool| {
+            let says = format!("open = {open}\ndomains = [\"a.example\"]\nwaits = true");
+            json!({ "file": format!("{name}.toml"), "text": format!("{before}[apps.{name}.sign_up]\n{says}") })
+        };
+        let at = format!("{HERE}/plans");
+        let refused = place.owner.post(&at, &file(true)).await;
+        assert_eq!(refused.code(), "file_wrong", "{}", refused.body);
+        let fix = refused.json()["faults"][0]["fix"].take();
+        let (first, then) = fix.as_str().unwrap().split_once("--owner").unwrap();
+        assert!(
+            first.contains("\"open = false\"") && then.contains("\"open = true\""),
+            "{fix}"
+        );
+
+        let plan = place.owner.post(&at, &file(false)).await.json();
+        let apply = format!("{at}/{}/apply", plan["id"].as_str().unwrap());
+        assert_eq!(place.owner.post(&apply, &json!({})).await.status, 200);
+        let by_hand = format!("{HERE}/apps/{name}/sign-up");
+        let owner = json!({ "owner": format!("{name}@example.com") });
+        let is = place.owner.post(&by_hand, &owner).await.json();
+        assert_eq!(
+            (&is["open"], &is["waits"]),
+            (&json!(true), &json!(true)),
+            "{is}"
+        );
+        assert_eq!(is["domains"], json!(["a.example"]));
+        let fits = place.owner.post(&at, &file(true)).await;
+        assert_eq!(fits.json()["changes"], json!([]), "{}", fits.body);
+    }
+}
+
+/// A form that is still open and a plan that was read, each from before a file let in more people: neither turns it on
+/// for those.
+#[tokio::test]
+async fn what_was_read_before_a_file_let_in_more_turns_nothing_on() {
+    let mut place = Place::open().await;
+    let only = json!({ "domains": ["a.example"], "waits": true });
+    place.owner.post(SIGN_UP, &only).await;
+    let off = place.owner.delete(SIGN_UP).await;
+    let before = plans(&mut place.owner, "open = true").await.json();
+    let (_, wider) = does(&mut place.owner, "domains = []").await;
+    assert_eq!(wider.status, 200, "{}", wider.body);
+
+    let apply = format!("{HERE}/plans/{}/apply", before["id"].as_str().unwrap());
+    let late = place.owner.post(&apply, &json!({})).await;
+    assert_eq!(late.code(), "plan_outdated", "{}", late.body);
+    let tag = off.header("etag").to_owned();
+    place.owner.headers.insert("if-match", tag.parse().unwrap());
+    let late = place.owner.post(SIGN_UP, &json!({})).await;
+    assert_eq!(late.code(), "version_old", "{}", late.body);
+    place.owner.headers.remove("if-match");
+    assert_eq!(place.owner.get(SIGN_UP).await.json()["open"], false);
+}

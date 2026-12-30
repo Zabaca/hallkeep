@@ -68,6 +68,15 @@ test("an admin lets people sign up, says who, and stops it", async ({ hallkeep, 
   await expect(panel.getByLabel("As it is now")).toContainText(only);
   expect(await read()).toMatchObject({ open: true, domains: ["northwind.example"], waits: true });
 
+  // Taking the last one off opens it to everybody, which is said before it is saved.
+  const all = panel.getByText("Once this is saved, anybody with an email address can sign up by themselves.");
+  await expect(all).toHaveCount(0);
+  await first.fill("");
+  await expect(all).toBeVisible();
+  await panel.getByRole("button", { name: "Put it back as it was" }).click();
+  await expect(all).toHaveCount(0);
+  await expect(first).toHaveValue("northwind.example");
+
   // Stopped, and on again as it was, into the same organization, with no owner asked for.
   await panel.getByRole("button", { name: "Let nobody new sign up" }).click();
   await expect(panel.getByRole("button", { name: "Let people sign up" })).toBeVisible();
@@ -196,4 +205,9 @@ pictures(async ({ look, apps, page, hallkeep }) => {
     waits: true,
   });
   await look("sign-up-on", `/apps?open=app-sign-up.${app}`, open);
+  await look("sign-up-to-all", `/apps?open=app-sign-up.${app}`, async () => {
+    await open();
+    for (const at of [2, 1]) await page.getByLabel(`Only addresses at these domains, ${at}`, { exact: true }).fill("");
+    await page.getByText("Once this is saved").scrollIntoViewIfNeeded();
+  });
 });

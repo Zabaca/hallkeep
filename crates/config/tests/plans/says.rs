@@ -1951,6 +1951,10 @@ fn a_file_neither_makes_the_organization_nor_gives_somebodys_word() {
         faults(&off, &wanted(text)),
         [(2, at, Misfit::SignUpOwnByHand)]
     );
+    // What its refusal says to do first: whom it lets in is so before anybody turns it on.
+    let first = "[apps.wiki.sign_up]\nopen = false\ndomains = [\"a.example\"]";
+    let is = of(&apply(&off, &wanted(first)), "wiki").sign_up.clone();
+    assert!(is.rules.own && !is.is_on && is.rules.domains.contains("a.example"));
     let on = signed_up_to(SignUpThere {
         is_on: true,
         ..there
