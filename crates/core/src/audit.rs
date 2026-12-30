@@ -400,6 +400,9 @@ pub enum Event {
     /// The one before stopped working.
     AppSecretMade {
         app: Mention<AppId>,
+        /// Whoever asked said that it is right without the ids of another login server, of which none was kept.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_ids: bool,
     },
     AccessGiven {
         app: Mention<AppId>,
@@ -1804,8 +1807,18 @@ mod tests {
                 json!({ "kind": "app_removed", "app": wiki, "for_good": { "ids": 37, "saml": true, "accounts": 3, "accounts_known": true } }),
             ),
             (
-                Event::AppSecretMade { app: app.clone() },
+                Event::AppSecretMade {
+                    app: app.clone(),
+                    without_ids: false,
+                },
                 json!({ "kind": "app_secret_made", "app": wiki }),
+            ),
+            (
+                Event::AppSecretMade {
+                    app: app.clone(),
+                    without_ids: true,
+                },
+                json!({ "kind": "app_secret_made", "app": wiki, "without_ids": true }),
             ),
             (
                 Event::AccessGiven {

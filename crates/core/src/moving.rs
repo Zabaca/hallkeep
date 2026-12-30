@@ -144,8 +144,6 @@ pub struct AllKnownAgain {
     pub each: Vec<KnownAgain>,
     /// As [`MoveRefused::ServedOthers`] says it. Until then nobody of whom no id is kept gets one.
     pub no_ids_until: Option<OffsetDateTime>,
-    /// No id is kept for anybody at this app, and nobody opened it as a member of this organization yet.
-    pub is_untouched: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +158,9 @@ pub enum KnownAgain {
     NoneKept,
     /// The app was told of them through this organization already, and by another one. That stays.
     ToldAlready,
+    /// The same, and with another sign-in name than they have there by now. That name stays when the app is added
+    /// anew too, since the one before may still be told it.
+    ToldAnotherName,
     /// Nothing was sent of them, and they came from there. So the app may know them by something.
     FromThere,
     /// Nothing was sent of them, and they never came from there.
@@ -174,6 +175,7 @@ impl KnownAgain {
             Self::Another => "another",
             Self::NoneKept => "none_kept",
             Self::ToldAlready => "told_already",
+            Self::ToldAnotherName => "told_another_name",
             Self::FromThere => "from_there",
             Self::OnlyHere => "only_here",
         }
@@ -197,6 +199,14 @@ pub struct IdsLookedAt {
     /// was never told what they let go of.
     pub together: BTreeSet<String>,
     pub refused: BTreeMap<String, MoveRefused>,
+}
+
+/// Of those who came from another login server and can open an app that nobody has opened from here yet: for how
+/// many no id is kept by which it knows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdsMissing {
+    pub missing: usize,
+    pub of: usize,
 }
 
 /// What came of bringing somebody.
@@ -226,7 +236,7 @@ pub enum MoveRefused {
     )]
     BelongsElsewhere,
     #[error(
-        "It is the address of a member here, and it is not shown that it is theirs. Ask them to sign in and to say so, which takes a letter. Or if you know that it is theirs: \"hallkeep vouch ADDRESS --yes\", at Hallkeep's own machine. Then bring them."
+        "It is the address of a member here, and it is not shown that it is theirs. Ask them to sign in and to say so, which takes a letter. If they typed it here themselves and you know that it is theirs, \"hallkeep vouch ADDRESS --yes\" does as well, at Hallkeep's own machine. Where an admin wrote it, only they can say so. Then bring them."
     )]
     NotSaid,
     #[error(

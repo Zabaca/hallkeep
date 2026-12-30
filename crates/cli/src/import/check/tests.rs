@@ -100,6 +100,19 @@ fn here(people: &[i64], opens: &[i64]) -> Here {
     }
 }
 
+fn by_oidc() -> Connection {
+    Connection::Oidc(TheirOidc {
+        number: 1,
+        client_id: "wiki".to_owned(),
+        public: false,
+        redirect_addresses: Vec::new(),
+        logout_addresses: Vec::new(),
+        tell_sign_out_address: None,
+        offline_access: false,
+        told_in_id_token: true,
+    })
+}
+
 /// The app is a mere link there, so nobody is asked whom it knows.
 fn a_link() -> Again {
     BTreeMap::from([(wiki(), Err(None))])
@@ -191,6 +204,12 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
             "stays for as long as the app does",
             "hallkeep app remove wiki --for-good",
         ),
+        (
+            "told_another_name",
+            "/told_another_name",
+            "to add the app anew does not change it",
+            "Give them that name again there",
+        ),
     ] {
         let (answer, said) = asked(&there, &ours, &known(&[(1, "same"), (2, is)]));
         let app = &answer["apps"][0];
@@ -206,6 +225,8 @@ fn an_app_is_switched_only_when_it_knows_everybody_again() {
         for untrue in ["can be switched", "No difference", "There is no difference"] {
             assert!(!said.contains(untrue), "{untrue}: {said}");
         }
+        // Nobody is sent to add an app anew for a name, which stays all the same.
+        assert_eq!(said.contains("--for-good"), is == "told_already", "{said}");
         // Only of whom an id can still be kept it is said how.
         assert_eq!(lacks_ids(&answer), is == "none_kept");
     }
@@ -231,16 +252,7 @@ fn what_an_app_needs_beside_its_settings_is_noted_before_the_yes() {
     let mut is = |app: &str, group: &str, noted: &[Noted]| {
         let theirs = there.0.apps.get_mut(&wiki()).unwrap();
         theirs.title = app.to_owned();
-        theirs.connection = Connection::Oidc(TheirOidc {
-            number: 1,
-            client_id: "wiki".to_owned(),
-            public: false,
-            redirect_addresses: Vec::new(),
-            logout_addresses: Vec::new(),
-            tell_sign_out_address: None,
-            offline_access: false,
-            told_in_id_token: true,
-        });
+        theirs.connection = by_oidc();
         there.0.groups.values_mut().next().unwrap().title = group.to_owned();
         let (moving, said) = &there;
         let named = BTreeMap::from([(wiki(), "wiki".to_owned())]);
@@ -316,6 +328,94 @@ fn what_an_app_needs_beside_its_settings_is_noted_before_the_yes() {
             switch != "yes",
             "{said}"
         );
+    }
+}
+
+/// Refusal: whoever would lose or gain rights in an app by a group is named before the yes, also when one app is asked
+/// about, and noting another thing does not lead past them.
+#[test]
+fn whoever_is_in_a_group_on_one_side_alone_holds_up_the_yes() {
+    let (one, two, three) = (&[1][..], &[1, 2][..], &[1, 2, 3][..]);
+    let same = known(&[(1, "same"), (2, "same")]);
+    // Who is in it there and here, what is said, and by which command it is put right.
+    for (theirs, ours, said_of, fix) in [
+        (
+            two,
+            one,
+            "in Clinic there, and not in clinic here: person2@example.com",
+            "group add-member clinic --person person2@example.com",
+        ),
+        (
+            one,
+            two,
+            "in clinic here, and not in Clinic there: person2@example.com",
+            "group remove-member clinic --person person2@example.com",
+        ),
+        // They cannot open the app.
+        (two, three, "", ""),
+        (two, two, "", ""),
+    ] {
+        for (title, all, noted) in [
+            ("Wiki", false, &[Noted::Groups][..]),
+            ("Wiki", true, &[Noted::Groups]),
+            ("Wiki", false, &[Noted::Groups, Noted::Members]),
+            // It reads no groups.
+            ("Immich", false, &[]),
+        ] {
+            let (mut there, mut here) = (there(), here(&[1, 2, 3, 4], two));
+            there.0.apps.get_mut(&wiki()).unwrap().title = title.to_owned();
+            there.0.apps.get_mut(&wiki()).unwrap().connection = by_oidc();
+            let clinic = there.0.groups.values_mut().next().unwrap();
+            clinic.title = "Clinic".to_owned();
+            clinic.members = theirs.iter().map(|one| TheirPerson(*one)).collect();
+            here.groups[0].members = addresses(ours);
+            let named = BTreeMap::from([(wiki(), "wiki".to_owned())]);
+            let answer = compared(&there.0, &named, &there.1, &here, &same, noted, all);
+            let said = words(&answer);
+            println!("{said}\n");
+            let differs = !fix.is_empty() && title == "Wiki";
+            let is_yes = !differs || noted.contains(&Noted::Members);
+            let switch = if is_yes { "yes" } else { "needs_more" };
+            assert_eq!(text(&answer, "/apps/0/switch"), switch, "{said}");
+            assert_eq!(
+                said.contains("There is no difference."),
+                title == "Immich",
+                "{said}"
+            );
+            if differs {
+                for part in [
+                    said_of,
+                    fix,
+                    "Only if it is meant to be so, give --noted members",
+                ] {
+                    assert!(said.contains(part), "{part}: {said}");
+                }
+            }
+            assert_eq!(said.contains("Do not switch this app"), !is_yes, "{said}");
+            // Nobody is told to type what leads past them.
+            assert!(!said.contains("check again with --noted groups --noted members"));
+        }
+    }
+}
+
+/// An app that somebody gave a name of its own there is known by no template, and may need more all the same.
+#[test]
+fn an_app_with_a_name_of_its_own_is_not_said_to_need_nothing_more() {
+    let same = known(&[(1, "same"), (2, "same")]);
+    for (title, is_known) in [("Home", false), ("Grafana", true)] {
+        for noted in [&[][..], &[Noted::Groups]] {
+            let mut there = there();
+            let theirs = there.0.apps.get_mut(&wiki()).unwrap();
+            (theirs.title, theirs.connection) = (title.to_owned(), by_oidc());
+            there.0.groups.values_mut().next().unwrap().title = "Admins".to_owned();
+            let named = BTreeMap::from([(wiki(), "wiki".to_owned())]);
+            let ours = here(&[1, 2, 3, 4], &[1, 2]);
+            let said = words(&compared(
+                &there.0, &named, &there.1, &ours, &same, noted, false,
+            ));
+            let leads = said.contains("What each app needs");
+            assert_eq!(leads, !is_known, "{said}");
+        }
     }
 }
 

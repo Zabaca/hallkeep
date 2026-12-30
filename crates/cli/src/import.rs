@@ -69,7 +69,8 @@ Examples:
     /// does today. Whoever was not looked at is counted and named: a yes is not about them. It ends with 0 when
     /// every app can be switched, and otherwise with 11. An app that is not here yet counts only when it is named.
     /// That is about ids and sign-in names alone. Some apps need more, such as the new name of a group that makes
-    /// admins there. It names that, and says yes once you have noted it with --noted.
+    /// admins there, and whoever can open the app has to be in the same groups. It names that, and says yes once you
+    /// have noted it with --noted.
     ///
     /// It takes the token in AUTHENTIK_TOKEN, and a key for Hallkeep that may manage apps. Do it right before you
     /// move an app.
@@ -121,6 +122,8 @@ pub enum Noted {
     Groups,
     /// Its own accounts have to be led to the new login
     Accounts,
+    /// Somebody who can open it is in a group in one of the two alone, and that is meant
+    Members,
 }
 
 impl Noted {
@@ -128,6 +131,7 @@ impl Noted {
         match self {
             Self::Groups => "groups",
             Self::Accounts => "accounts",
+            Self::Members => "members",
         }
     }
 }

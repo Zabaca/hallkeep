@@ -928,7 +928,7 @@ export interface paths {
         put?: never;
         /**
          * Makes a new secret for an app, in place of the one it has.
-         * @description The one before stops working at once, so nobody can sign in to the app until it has the new one. Needs the permission `manage_apps`.
+         * @description The one before stops working at once, so nobody can sign in to the app until it has the new one. Where people came from another login server and nobody opened the app from here yet, it is `ids_not_kept` as long as no id is kept by which the app knows them. When an id is kept for some of them alone, the secret is made, and "notes" says for how many it is not. Needs the permission `manage_apps`.
          */
         post: operations["new_app_secret"];
         delete?: never;
@@ -3242,12 +3242,6 @@ export interface components {
         };
         AreKnownAgain: {
             /**
-             * @description Whether no id of another login server is kept for anybody at this app, and nobody opened it yet as a member
-             *     of this organization. An app that comes from there would then take everybody for somebody new.
-             * @example false
-             */
-            is_untouched: boolean;
-            /**
              * Format: date-time
              * @description Until when no id can be kept for this app, since it was open to another organization within the last day.
              * @example null
@@ -3690,7 +3684,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "own_among_others" | "some_refused" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "key_not_of_app" | "customer_app_off" | "their_admin_decides" | "access_through_group" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_login_is_on" | "outside_login_was_used" | "no_owner_left" | "too_many_outside_logins";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "departure_line_not_found" | "no_leave_date" | "leave_date_passed" | "leave_date_decided" | "own_among_others" | "some_refused" | "content_type_wrong" | "picture_refused" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "goes_for_good" | "ids_not_kept" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "customer_not_found" | "key_not_of_app" | "customer_app_off" | "their_admin_decides" | "access_through_group" | "their_id_taken" | "their_id_is_another" | "their_id_was_anothers" | "already_has_role" | "role_not_held" | "too_many_exports" | "ended_by_owner" | "name_removed_by_owner" | "not_left_long_enough" | "account_still_open" | "invited_again" | "not_its_name" | "organization_ended" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "has_to_keep_apart" | "nobody_says_yes" | "made_by_signing_up" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "saml_key_closed" | "saml_key_not_begun" | "app_not_saml" | "app_not_oidc" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit" | "app_not_provisioned" | "token_needed_again" | "address_connected" | "app_does_not_answer" | "app_provisioning_stopped" | "preview_outdated" | "question_outdated" | "answered_one_by_one" | "account_stays" | "outside_login_not_found" | "outside_login_is_on" | "outside_login_was_used" | "no_owner_left" | "too_many_outside_logins";
         /** @description A customer of an app. */
         Customer: {
             /**
@@ -4549,6 +4543,7 @@ export interface components {
             /**
              * @description `same`: the app is told the same from here. `another`: another one is kept for them. `none_kept`: none
              *     is kept yet. `told_already`: the app was told another through this organization already, and that stays.
+             *     `told_another_name`: so it was, and with another sign-in name, which stays when the app is added anew too.
              *     `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else. Of whoever was sent
              *     alone: `from_there`, they came from there, or `only_here`, they did not.
              * @example same
@@ -7798,6 +7793,7 @@ export interface components {
          *     | `too_many_keys` | 409 | There are too many keys that work |
          *     | `version_old` | 412 | It was changed since you read it |
          *     | `goes_for_good` | 409 | Something goes with it that nobody can make again |
+         *     | `ids_not_kept` | 409 | The app would know nobody again |
          *     | `removed_meanwhile` | 409 | Something this names was removed a moment ago |
          *     | `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |
          *     | `made_and_removed` | 409 | This was done before, and what it made was removed since |
@@ -13488,7 +13484,6 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "is_untouched": false,
                      *       "no_ids_until": null,
                      *       "people": [
                      *         {
@@ -15124,7 +15119,13 @@ export interface operations {
     };
     new_app_secret: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Whether to make it all the same when no id is kept by which the app knows people who came from another login server: it never was there, or is to take everybody for somebody new. Without it, false.
+                 * @example true
+                 */
+                without_ids?: boolean;
+            };
             header?: {
                 /**
                  * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.

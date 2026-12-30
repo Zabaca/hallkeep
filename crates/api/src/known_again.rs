@@ -83,10 +83,6 @@ pub struct AreKnownAgain {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     no_ids_until: Option<OffsetDateTime>,
-    /// Whether no id of another login server is kept for anybody at this app, and nobody opened it yet as a member
-    /// of this organization. An app that comes from there would then take everybody for somebody new.
-    #[schema(example = false)]
-    is_untouched: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -95,6 +91,7 @@ pub struct IsKnownAgain {
     person: Uuid,
     /// `same`: the app is told the same from here. `another`: another one is kept for them. `none_kept`: none
     /// is kept yet. `told_already`: the app was told another through this organization already, and that stays.
+    /// `told_another_name`: so it was, and with another sign-in name, which stays when the app is added anew too.
     /// `somebody_else`: they came from there as somebody else than has their address there now. With all but the first the app would take them for somebody else. Of whoever was sent
     /// alone: `from_there`, they came from there, or `only_here`, they did not.
     #[schema(example = "same")]
@@ -153,7 +150,7 @@ async fn known_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let people = body.done(people)?;
     let known = call.storage.known_again(&call.by, &app, &people).await;
     let known = known.map_err(failed)?;
-    let (no_ids_until, is_untouched) = (known.no_ids_until, known.is_untouched);
+    let no_ids_until = known.no_ids_until;
     let known = people.iter().zip(known.each);
     let each = known.map(|(one, known)| IsKnownAgain {
         person: one.person.as_uuid(),
@@ -162,6 +159,5 @@ async fn known_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&AreKnownAgain {
         people: each.collect(),
         no_ids_until,
-        is_untouched,
     }))
 }

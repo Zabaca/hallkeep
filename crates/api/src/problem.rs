@@ -123,6 +123,7 @@ codes! {
     TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
     GoesForGood "goes_for_good" CONFLICT "Something goes with it that nobody can make again",
+    IdsNotKept "ids_not_kept" CONFLICT "The app would know nobody again",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
     MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
@@ -871,6 +872,18 @@ impl From<Failure> for Problem {
                     "If that is what you want, send it again with \"for_good={}\".",
                     crate::log::kinds_of(&goes)
                 ),
+            ),
+            Failure::IdsNotKept(of) => Self::new(
+                Code::IdsNotKept,
+                format!(
+                    "{} from another login server and can open this app, and no id is kept by which it knows them. With a new login it would take each of them for somebody new, or let nobody in. No secret was made.",
+                    if of == 1 {
+                        "1 person came".to_owned()
+                    } else {
+                        format!("{of} people came")
+                    }
+                ),
+                "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids=true\".",
             ),
             Failure::Gone => Self::new(
                 Code::RemovedMeanwhile,

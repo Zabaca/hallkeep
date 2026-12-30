@@ -2,7 +2,7 @@
 //! and apps opened to others (ticket 14). As in [`crate::manage`], the transactions come first and the
 //! queries after them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AllKnownAgain, AppId, AppRole, AppRoleChange, AppRow, AskedAgain,
@@ -1227,6 +1227,28 @@ impl Tx<InOrganization> {
         let grants = grants.remove(&(one, of)).unwrap_or_default();
         let member = self.as_shown().await?.member(person, ended_at, &grants);
         Ok(judge_opening(app, member, now))
+    }
+
+    /// Whom of these members this app opens for.
+    pub(crate) async fn who_opens(
+        &mut self,
+        app: AppId,
+        members: &[Uuid],
+        now: OffsetDateTime,
+    ) -> Result<HashSet<Uuid>> {
+        let app = self.app_here(&Ref::Id(app)).await?;
+        let of = app.name.id.as_uuid();
+        let mut grants = self.grants_of(members, &[of]).await?;
+        let shown = self.as_shown().await?;
+        let mut found = HashSet::new();
+        for id in members {
+            let grants = grants.remove(&(*id, of)).unwrap_or_default();
+            let member = shown.member(MembershipId::from_uuid(*id), None, &grants);
+            if judge_opening(app.clone(), member, now).is_ok() {
+                found.insert(*id);
+            }
+        }
+        Ok(found)
     }
 
     async fn as_shown(&mut self) -> Result<Shown> {

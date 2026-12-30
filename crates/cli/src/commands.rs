@@ -292,8 +292,9 @@ pub enum AppCommand {
     Change(AppToChange),
     /// Make a new secret for an app. The one before stops working at once.
     ///
-    /// For an app that nobody has opened from here yet it looks first whether people who came from authentik can
-    /// open it. When no id is kept by which the app knows them, it says so and makes none.
+    /// For an app that nobody has opened from here yet Hallkeep looks first whether people who came from authentik can
+    /// open it. When no id is kept by which the app knows them, it says so and makes none. When some have one and
+    /// others not, it makes the secret, and says of how many.
     NewSecret {
         /// Its short name or its id
         app: String,

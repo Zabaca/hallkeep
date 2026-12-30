@@ -1271,9 +1271,17 @@ pub fn did(event: &Event) -> String {
                 lost(for_good)
             )
         }
-        Event::AppSecretMade { app: one } => {
+        Event::AppSecretMade {
+            app: one,
+            without_ids,
+        } => {
+            let without = if *without_ids {
+                ", though no id of another login server was kept for it"
+            } else {
+                ""
+            };
             format!(
-                "made a new secret for {}, in place of the one before",
+                "made a new secret for {}, in place of the one before{without}",
                 app(one)
             )
         }

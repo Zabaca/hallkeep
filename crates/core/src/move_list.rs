@@ -301,7 +301,7 @@ impl WhyStays {
                 "Give them another name to sign in with there."
             }
             Self::AddressNotSaid => {
-                "Ask them to sign in here and to say so, which takes a letter. Or if you know that it is theirs: \"hallkeep vouch ADDRESS --yes\", at Hallkeep's own machine. Then look again."
+                "Ask them to sign in here and to say so, which takes a letter. If they typed it here themselves and you know that it is theirs, \"hallkeep vouch ADDRESS --yes\" does as well, at Hallkeep's own machine. Where an admin wrote it, only they can say so. Then look again."
             }
             Self::LeftHere => {
                 "If they are to come back, or if somebody else has it now, invite them here. An app may take them for somebody new."

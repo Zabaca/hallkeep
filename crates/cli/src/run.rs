@@ -6,8 +6,6 @@ use std::path::Path;
 use clap::Args;
 use serde_json::{Map, Value, json};
 
-use hallkeep_core::KnownAgain;
-
 use crate::approvals::Approvals;
 use crate::commands::{
     AccessCommand, AccessToRemove, AppCommand, AppToChange, AuditFilter, Command, GroupCommand,
@@ -296,15 +294,8 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             without_ids,
             version,
         } => {
-            if !without_ids && lacks_ids(server, named(app)?).await {
-                return Err(Problem::new(
-                    Exit::Conflict,
-                    "ids_not_kept",
-                    "People who came from authentik can open this app, and no id is kept by which it knows them. With a new login it would take each of them for somebody new, or let nobody in. No secret was made.",
-                    "Give \"hallkeep import authentik people\" with --move once more, which keeps the ids of every app that is here by now. If the app was never at authentik, say so with --without-ids.",
-                ));
-            }
             let ask = Ask::post(&["apps", named(app)?, "secret"], json!({}));
+            let ask = ask.with("without_ids", without_ids.then_some("true"));
             let ask = ask.if_version(version.if_version);
             Ok(Said::new(server.ask(ask).await?, |app| {
                 let begins = format!(
@@ -892,38 +883,6 @@ fn in_full(app: &Value, begins: &str) -> String {
         ("Sign-out address", at("sign_out_address")),
     ]);
     format!("{begins}\n\n{settings}{}", notes(app))
-}
-
-/// Whether an app comes from authentik, as far as can be seen, and would know nobody again. Whoever may not ask, or
-/// asks a server that cannot say, is not kept from what they are about.
-async fn lacks_ids(server: &Server, app: &str) -> bool {
-    let ask = |people: &[Value]| {
-        let path = ["apps", app, "people", "known-again"];
-        let ask = Ask::post(&path, json!({ "people": people }));
-        server.ask(ask.again("Nothing was changed. Try again."))
-    };
-    match ask(&[]).await {
-        Ok(answer) if flag(&answer, "/is_untouched") => {}
-        _ => return false,
-    }
-    let opens = || Ask::get(&["apps", app, "people"]).with("opens", Some("true"));
-    let Ok(opens) = server.list(opens, ALL).await else {
-        return false;
-    };
-    let people = items(&opens, "/items").iter();
-    let people: Vec<_> = people
-        .map(|one| json!({ "person": text(one, "/person/id") }))
-        .collect();
-    for some in people.chunks(crate::import::AT_ONCE) {
-        let Ok(answer) = ask(some).await else {
-            return false;
-        };
-        let mut each = items(&answer, "/people").iter();
-        if each.any(|one| text(one, "/known") == KnownAgain::FromThere.as_str()) {
-            return true;
-        }
-    }
-    false
 }
 
 /// The id of a person given by id or by email address. Two people can share an address, and then it

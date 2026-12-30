@@ -65,7 +65,7 @@ hallkeep import authentik people https://authentik.example.com --authentik-datab
 
 The page has a part for the owner: whose addresses to look at, who comes and who does not, how each gets in the first time, and what they find in their apps. **Only somebody who knows the people can read that part:** an address that somebody wrote for themselves there may be another person's. The part under it, "For whoever runs the move", is yours, and is only there when something is wrong. Read it before the owner says yes, put right what it names, and run the command again: that makes a new page. The yes lasts for a day.
 
-**Is one of them a member here already,** such as the owner? They come once it is shown here that their address is theirs. A letter shows it, or, if you know it, `hallkeep vouch ADDRESS --yes` at Hallkeep's own machine. Until then the page has them among those who stay.
+**Is one of them a member here already,** such as the owner? They come once it is shown here that their address is theirs. They sign in and say so, which takes a letter. If they typed it here themselves and you know that it is theirs, `hallkeep vouch ADDRESS --yes` at Hallkeep's own machine does as well. **Where an admin wrote it, only they can say so.** Until then the page has them among those who stay.
 
 **Turn off early that people write their own details there,** and do not wait for the page to say so. Whatever somebody wrote before stays written: where an app knows people by it, they start from nothing in that app, and whoever was added before authentik's log begins is shown to the owner with the id, because nobody can look it up.
 
@@ -189,9 +189,11 @@ hallkeep import authentik check https://authentik.example.com wiki
 | It says | What to do |
 |---|---|
 | **Do not switch this app with the three settings alone** | It is told the same of everybody who was looked at, and it needs more on the day of the switch: the new name of a group, or a change to its own accounts. Nobody can see from here whether that is done. Note it, and check again with `--noted groups` or `--noted accounts`, as it says |
+| ... these are not in the same groups | Somebody who can open the app is in a group there and not here, or here and not there. By it an admin could be none any more, or somebody else one. Put them into the same groups with the command that it gives, and check again. Only where it is meant to be so, give `--noted members` |
 | **It can be switched** | It is told the same of everybody who was looked at, and you have noted what else it needs, as far as our templates know it. It says how many were looked at, and **how many were not, with their names: the yes is not about those.** They joined here meanwhile, or are no members here yet |
 | **Do not switch this app**: none is kept | Give the command of step 6. If its day is over, the one of step 3: the new page says of whom it can be put right. Then check again. Let nobody open the app from here before |
 | ... another one is kept than authentik tells it today | The same |
+| ... the app was told of them from here already, with another sign-in name | Give them the name that they came with again in authentik: a new page names it. Or leave the app there. **To add the app anew does not help:** a name that an app was told stays, and its client id and secret would be gone for nothing |
 | ... the app was told of them from here already | [Add the app anew](#an-app-that-was-told-of-somebody-too-early), or leave it with authentik |
 | ... they came as somebody else than has their address there today | Two people have changed addresses. Give each the one here that they have there, and check again |
 | ... a mapping tells the app another sign-in name than they sign in with | Hallkeep tells the one that they sign in with, and a new page does not change that. If the app knows people by that name, leave it with authentik |
@@ -216,7 +218,7 @@ For each app you change **three settings, once: the issuer, the client id and th
 
 1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
 2. Write down what the three are now, with the names of the settings that have them. `look` named the settings, if it knows the app.
-3. **Read first [what each app needs](#what-each-app-needs),** also when `check` said yes. Then make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. It makes none before the ids of step 6 are kept. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account. An app that was connected without a secret gets none: `hallkeep app show wiki` has what you need.
+3. **Read first [what each app needs](#what-each-app-needs),** also when `check` said yes. Then make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. It makes none before the ids of step 6 are kept, and neither does the button in the console. When only some have one, it says for how many there is none: `check` names them. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account. An app that was connected without a secret gets none: `hallkeep app show wiki` has what you need.
 4. **If `look` said that the app cannot use PKCE,** let it do without, before you change the settings: `hallkeep app change wiki --pkce false`. Nobody gets in otherwise, with "This app has to use PKCE". Do it for no other app: PKCE is what makes a stolen code of a sign-in worth nothing. If the app has no secret at authentik either, it needs one here, and `look` says how.
 5. **If the app gives rights by a group's name, write the new name of the group into its settings:** `check` has both. Otherwise its admins are none from their next sign-in on, and nothing says so. Write down the old one for the way back.
 6. Let one person sign in who is no admin, and see that they find what is theirs. **Then an admin,** and see that they still are one. Both sign out of the app first, or do it in a private window: whoever is signed in goes on as before, and that hides what is wrong.
@@ -285,8 +287,10 @@ End the token when you are done with `check`.
 
 Somebody opened it from here before its ids were kept, or an id was changed in authentik since. The app then goes on being told the wrong one, for as long as it is here. So add it anew. With Grafana this was tried, and everybody was back in their old account.
 
+**Not where it is their sign-in name that is another by now.** That one stays when the app is added anew too, and they would get no id at all. `check` tells the two apart. Give them the name of before again in authentik, or leave the app there.
+
 1. `hallkeep app remove wiki --for-good`. If the app was switched already, put authentik's three back into it first.
 2. Plan and apply its file again: step 5.
 3. Keep the ids: step 6, after a new yes if the day is over. Then go on with step 7.
 
-It costs this: the app has a new client id and a new secret. What was set for it here beside its file is gone, such as access that somebody gave by hand. Whoever is not in authentik any more gets no id from there again. And an account that the app made for somebody meanwhile is still in it: remove that one there.
+It costs this: the app has a new client id and a new secret. What was set for it here beside its file is gone, such as access that somebody gave by hand. Whoever is not in authentik any more gets no id from there again. And an account that the app made for somebody meanwhile is still in it. **Look first whether they put something into it,** and have them move that to their old one. Then remove it there.

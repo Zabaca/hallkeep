@@ -483,6 +483,16 @@ async fn an_app_knows_whoever_came_by_the_id_that_it_had_of_them() {
     let secret = ["app", "new-secret", "wiki"];
     let (exit, _, said) = there.tries_elsewhere(&key, &secret);
     assert!(exit == 6 && said.contains("[ids_not_kept]"), "{said}");
+    assert!(
+        said.contains("5 people came") && said.contains("send it again with --without-ids"),
+        "{said}"
+    );
+    let path = "/api/v1/organizations/northwind-dental/apps/wiki/secret";
+    let by_page = there.owner.0.post(path, &json!({})).await;
+    assert_eq!(
+        (by_page.status, by_page.json()["code"].as_str()),
+        (409, Some("ids_not_kept"))
+    );
     let (exit, said, _) = there.tries_elsewhere(&key, &[&secret[..], &["--without-ids"]].concat());
     assert!(exit == 0 && said.contains("has a new secret"), "{said}");
     // Until the ids are kept the app must not be switched, and that is still to be put right.
@@ -1325,6 +1335,78 @@ async fn an_app_that_is_removed_and_applied_again_knows_people_as_they_were() {
     assert_eq!(exit, 0, "{said}");
     // So is the next page made.
     there.asks();
+}
+
+/// Refusal: whoever has another sign-in name there by now is not helped by adding the app anew, which costs its secret,
+/// and `check` sends nobody that way. With the name of before the app is right again as it is. An admin there who is in
+/// no group here holds up the yes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_an_app_was_told_stays_and_is_put_right_there() {
+    let all = [person(1, "Kim Aziz"), person(2, "Robin Lee")].map(|mut one| {
+        one["is_told_by_login"] = json!(true);
+        one
+    });
+    let mut there = Move::of(all.to_vec()).await;
+    let id = there.agreed().await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    there.brings(&id, &format!("--into {}", folder.display()));
+    there.applies(&folder).await;
+    let key = there.key().await;
+    there.brings(&id, "");
+    // One of two is kept: there is a secret, and it says for how many none is.
+    let lost = "SET session_replication_role = replica; DELETE FROM app_person_ids WHERE called = 'hash-2'";
+    there.server.database.run(lost).await;
+    let secret = ["app", "new-secret", "wiki"];
+    let (exit, said, _) = there.tries_elsewhere(&key, &secret);
+    assert_eq!(exit, 0, "{said}");
+    assert!(
+        said.contains("Of 2 people who came") && said.contains("no id is kept for 1 by which"),
+        "{said}"
+    );
+    there.brings(&id, "");
+    let (_, said, _) = there.tries_elsewhere(&key, &secret);
+    assert!(!said.contains("no id is kept"), "{said}");
+
+    let told = "UPDATE app_person_ids SET told_at = now();
+        INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        SELECT m.organization_id, m.id, a.id, now(), 'wiki', 'Wiki' FROM memberships m, apps a
+        WHERE m.address LIKE 'person%' AND a.name = 'wiki'";
+    there.server.database.run(told).await;
+    there.people.lock().unwrap()[0]["username"] = json!("kim.new");
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!(
+        (exit, &app["told_another_name"], &app["told_already"]),
+        (11, &json!(["person1@example.com"]), &json!([]))
+    );
+    assert!(said.contains("Give them that name again there"), "{said}");
+    assert!(!said.contains("app remove"), "{said}");
+    there.people.lock().unwrap()[0]["username"] = json!("login1");
+    assert_eq!(there.checks(&key, "wiki").0, 0);
+
+    for typed in [
+        &[
+            "access",
+            "grant",
+            "--app",
+            "wiki",
+            "--person",
+            "person1@example.com",
+        ][..],
+        &[
+            "group",
+            "remove-member",
+            "clinic",
+            "--person",
+            "person1@example.com",
+        ],
+    ] {
+        assert_eq!(there.tries_elsewhere(&key, typed).0, 0, "{typed:?}");
+    }
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!((exit, &app["switch"]), (11, &json!("needs_more")));
+    let mends = "hallkeep group add-member clinic --person person1@example.com";
+    assert!(said.contains(mends), "{said}");
 }
 
 /// Refusal: an id that is kept and is somebody else's there by now is told of by the page, by the command and by

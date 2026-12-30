@@ -528,6 +528,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     let text = &whole_commands(text);
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
+    let text = text.replace("\"without_ids=true\"", "--without-ids");
     let text = text.replace("\"another_account\": true", "--another-account");
     let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");
     let text = text.replace("\"answers_anyway\": true", "--answers-anyway true");
