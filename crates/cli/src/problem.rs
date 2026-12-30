@@ -442,6 +442,13 @@ fn given(field: &str) -> String {
         "security" => "--security",
         "login" => "--login",
         "password" => "--password-file",
+        "issuer" => "--issuer",
+        "client_id" => "--client-id",
+        "client_secret" => "--secret-file",
+        "only_domain" => "--only-domain",
+        "only_with" | "only_with.claim" | "only_with.is" => "--claim",
+        "lets_in" => "--lets-in",
+        "end_agents" => "--end-agent",
         "sender" => "--sender",
         "sender_name" => "--sender-name",
         "proxy_networks" => "--network",
@@ -630,6 +637,16 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
         ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
+        ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
+        ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
+        ("GET", ["outside-logins", login, "let-in"]) => {
+            format!("hallkeep outside-login let-in {login}")
+        }
+        ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
+        ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-off"]) => {
+            format!("hallkeep outside-login turn-off {login}")
+        }
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),

@@ -2,8 +2,8 @@
 //! that is known here.
 
 use hallkeep_core::{
-    BegunTry, OrganizationId, OutsideLoginId, OutsideSaml, PersonId, SamlAnswer, SamlCounts,
-    SamlReturned, SamlWaits,
+    BEGUN_LASTS, BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideLoginId,
+    OutsideSaml, SamlAnswer, SamlCounts, SamlReturned, SamlWaits,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
+use crate::outside_people::begun;
 use crate::scope::System;
 
 /// How often it is written down that a certificate signed something.
@@ -22,6 +23,15 @@ impl OutsideSaml for Store {
         self.begin_try("saml_try", begun, now).await
     }
 
+    async fn begin_saml_sign_in(
+        &self,
+        begun: &BegunSignIn,
+        from: Option<CameFrom>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.begin_sign_in("saml_sign_in", begun, from, now).await
+    }
+
     async fn saml_waits(
         &self,
         login: OutsideLoginId,
@@ -30,7 +40,8 @@ impl OutsideSaml for Store {
         self.system(System::SignIn, |mut tx| async move {
             let of: Option<Uuid> = sqlx::query_scalar(
                 "SELECT organization_id FROM outside_begun b
-                WHERE login_id = $1 AND by_saml AND what = 'saml_try' AND expires_at > $2
+                WHERE login_id = $1 AND by_saml AND expires_at > $2 AND (what = 'saml_try'
+                        OR what = 'saml_sign_in' AND outside_login_stands(login_id, edition, organization_id))
                     AND NOT EXISTS (SELECT FROM organization_ends e
                         WHERE e.organization_id = b.organization_id AND e.taken_back_at IS NULL)
                 LIMIT 1",
@@ -54,12 +65,36 @@ impl OutsideSaml for Store {
         .await
     }
 
+    async fn saml_begun(
+        &self,
+        login: OutsideLoginId,
+        request: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<BegunOutside>> {
+        self.system(System::SignIn, |mut tx| async move {
+            let row = sqlx::query(
+                "SELECT id, state_hash, what, organization_id, login_id, edition, version, person_id, sealed
+                FROM outside_begun WHERE state_hash = $1 AND login_id = $2
+                    AND what IN ('saml_try', 'saml_sign_in') AND expires_at > $3",
+            )
+            .bind(request.as_slice())
+            .bind(login.as_uuid())
+            .bind(now)
+            .fetch_optional(tx.connection())
+            .await?;
+            let begun = row.map(|row| begun(&row)).transpose()?;
+            Ok((tx, begun))
+        })
+        .await
+    }
+
     async fn keep_saml_answer(&self, answer: &SamlAnswer, now: OffsetDateTime) -> Result<bool> {
         self.system(System::SignIn, |mut tx| async move {
             // Held, so that of two that come at once the later one takes the place of the other.
             let waits: Option<(Uuid, Uuid, OffsetDateTime)> = sqlx::query_as(
                 "SELECT id, organization_id, expires_at FROM outside_begun
-                WHERE state_hash = $1 AND login_id = $2 AND what = 'saml_try' AND expires_at > $3
+                WHERE state_hash = $1 AND login_id = $2 AND expires_at > $3 AND (what = 'saml_try'
+                    OR what = 'saml_sign_in' AND outside_login_stands(login_id, edition, organization_id))
                 FOR UPDATE",
             )
             .bind(answer.request.as_slice())
@@ -103,12 +138,12 @@ impl OutsideSaml for Store {
     ) -> Result<Option<SamlReturned>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT a.id AS answer, a.sealed AS posted, b.id, b.state_hash::bytea, b.organization_id,
-                    b.login_id, b.version, b.person_id, b.sealed
+                "SELECT a.id AS answer, a.sealed AS posted, b.id, b.state_hash, b.what, b.organization_id,
+                    b.login_id, b.edition, b.version, b.person_id, b.sealed
                 FROM outside_begun a JOIN outside_begun b
                     ON b.organization_id = a.organization_id AND b.id = a.answers
                 WHERE a.state_hash = $1 AND a.what = 'saml_answer' AND a.expires_at > $2
-                    AND b.what = 'saml_try'",
+                    AND b.what IN ('saml_try', 'saml_sign_in')",
             )
             .bind(value.as_slice())
             .bind(now)
@@ -118,15 +153,7 @@ impl OutsideSaml for Store {
                 Ok::<_, Error>(SamlReturned {
                     id: row.try_get("answer")?,
                     sealed: row.try_get("posted")?,
-                    begun: BegunTry {
-                        id: row.try_get("id")?,
-                        state: row.try_get("state_hash")?,
-                        organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
-                        login: OutsideLoginId::from_uuid(row.try_get("login_id")?),
-                        version: row.try_get("version")?,
-                        person: PersonId::from_uuid(row.try_get("person_id")?),
-                        sealed: row.try_get("sealed")?,
-                    },
+                    begun: begun(&row)?,
                 })
             };
             let returned = row.map(returned).transpose()?;
@@ -142,18 +169,26 @@ impl OutsideSaml for Store {
         now: OffsetDateTime,
     ) -> Result<bool> {
         self.system(System::SignIn, |mut tx| async move {
-            // The answer goes with what it answers.
-            let taken: Option<(Uuid, Uuid)> = sqlx::query_as(
-                "DELETE FROM outside_begun b USING outside_begun a
-                WHERE a.state_hash = $1 AND a.what = 'saml_answer' AND a.expires_at > $2
-                    AND b.organization_id = a.organization_id AND b.id = a.answers
-                RETURNING b.organization_id, b.login_id",
+            let of: Option<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT organization_id, answers FROM outside_begun
+                WHERE state_hash = $1 AND what = 'saml_answer' AND expires_at > $2",
             )
             .bind(value.as_slice())
             .bind(now)
             .fetch_optional(tx.connection())
             .await?;
-            let Some((organization, login)) = taken else {
+            let Some((organization, answers)) = of else {
+                return Ok((tx, false));
+            };
+            // The answer goes with what it answers. Of two at once the second waits here, and takes nothing.
+            let taken: Option<Uuid> = sqlx::query_scalar(
+                "DELETE FROM outside_begun WHERE organization_id = $1 AND id = $2 RETURNING login_id",
+            )
+            .bind(organization)
+            .bind(answers)
+            .fetch_optional(tx.connection())
+            .await?;
+            let Some(login) = taken else {
                 return Ok((tx, false));
             };
             let organization = OrganizationId::from_uuid(organization);
@@ -165,7 +200,8 @@ impl OutsideSaml for Store {
             .bind(tx.organization())
             .bind(login)
             .bind(counts.assertion.as_slice())
-            .bind(counts.until)
+            // As long as any request waits that is there now: another answer with it can be kept already.
+            .bind(counts.until.max(now + BEGUN_LASTS))
             .execute(tx.connection())
             .await?;
             let is_new = new.rows_affected() == 1;
@@ -192,7 +228,7 @@ impl OutsideSaml for Store {
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::digest::{SHA256, digest};
-    use hallkeep_core::BEGUN_LASTS;
+    use hallkeep_core::{OutsideLogin, OutsidePeople};
 
     use super::*;
     use crate::testing::{Fixture, Side};
@@ -224,6 +260,28 @@ mod tests {
             sealed: vec![request],
         };
         fixture.store.begin_saml_try(&begun, now()).await.unwrap();
+        begun
+    }
+
+    /// Turned on in the only way that there is yet.
+    async fn on(fixture: &Fixture, login: OutsideLoginId) {
+        let on = format!("UPDATE outside_logins SET disabled_at = NULL WHERE id = '{login}'");
+        fixture.database.run(on).await;
+    }
+
+    /// Somebody sets off to sign in by the login as it is now.
+    async fn sets_off(fixture: &Fixture, side: &Side, request: u8) -> BegunSignIn {
+        let login = login(fixture, side).await.0;
+        let edition = format!("SELECT edition FROM outside_editions WHERE login_id = '{login}'");
+        let edition = fixture.database.value(edition).await.parse().unwrap();
+        let begun = BegunSignIn {
+            id: Uuid::now_v7(),
+            state: [request; 32],
+            login: OutsideLogin::of(side.organization, login, edition),
+            sealed: vec![request],
+        };
+        let store = &fixture.store;
+        store.begin_saml_sign_in(&begun, None, now()).await.unwrap();
         begun
     }
 
@@ -278,7 +336,7 @@ mod tests {
         let returned = SamlReturned {
             id: kept.id,
             sealed: kept.sealed.clone(),
-            begun,
+            begun: BegunOutside::Try(begun),
         };
         // Whoever looks takes nothing. What waits is found by no value, and an answer by no request.
         for _ in 0..2 {
@@ -314,6 +372,121 @@ mod tests {
             Ok(false)
         );
         assert_eq!(store.saml_waits(of_a, now()).await, Ok(None));
+    }
+
+    /// Refusal R68: a try and a sign-in come back as what they were begun as, also where both wait at one login.
+    #[tokio::test]
+    async fn what_was_begun_to_sign_in_comes_back_as_that_and_counts_once() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        on(&fixture, login(&fixture, a).await.0).await;
+        let sign_in = sets_off(&fixture, a, 1).await;
+        let id = sign_in.login.id;
+        let waits = store.saml_waits(id, now()).await.unwrap().unwrap();
+        assert_eq!((waits.organization, waits.login.id), (a.organization, id));
+        let tried = begins(&fixture, a, 2).await;
+        for (request, begun) in [
+            (1, BegunOutside::SignIn(sign_in)),
+            (2, BegunOutside::Try(tried)),
+        ] {
+            let kept = answer(id, request, request + 10);
+            assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
+            assert_eq!(
+                store.saml_begun(id, [request; 32], now()).await,
+                Ok(Some(begun.clone()))
+            );
+            let over = now() + BEGUN_LASTS;
+            for (login, asked, at) in [
+                (OutsideLoginId::new(), [request; 32], now()),
+                (id, [9; 32], now()),
+                (id, kept.value, now()),
+                (id, [request; 32], over),
+            ] {
+                assert_eq!(store.saml_begun(login, asked, at).await, Ok(None));
+            }
+            // No address of the other kinds finds it.
+            assert_eq!(
+                store.take_outside_begun([request; 32], now()).await,
+                Ok(None)
+            );
+            let found = store.saml_answer(kept.value, now()).await.unwrap();
+            assert_eq!(found.unwrap().begun, begun);
+            for is_first in [true, false] {
+                let counted = counts(request);
+                let taken = store.take_saml_answer(kept.value, &counted, now()).await;
+                assert_eq!(taken, Ok(is_first));
+            }
+        }
+        assert_eq!(store.saml_waits(id, now()).await, Ok(None));
+    }
+
+    /// Refusal R68: after a change of the login, or once it is off, nobody waits there any more who set off before. A
+    /// certificate more or less is no such change: an answer is read with those of now.
+    #[tokio::test]
+    async fn a_sign_in_waits_for_as_long_as_its_login_stays_as_it_was() {
+        const CERTIFICATE: &str = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+            SELECT organization_id, id, 'another', sha256('another'::bytea), now() + interval '1 year' FROM outside_logins";
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let id = login(&fixture, a).await.0;
+        let mut request = 0;
+        for (change, waits) in [
+            ("UPDATE outside_logins SET title = 'Another'", true),
+            (CERTIFICATE, true),
+            (
+                "UPDATE outside_logins SET sign_in = 'https://another.example/'",
+                false,
+            ),
+            ("UPDATE outside_logins SET address_in = 'another'", false),
+            ("UPDATE outside_logins SET disabled_at = now()", false),
+        ] {
+            on(&fixture, id).await;
+            request += 1;
+            sets_off(&fixture, a, request).await;
+            fixture
+                .database
+                .run(format!(
+                    "{change} WHERE by_saml AND organization_id = '{}'",
+                    a.organization
+                ))
+                .await;
+            let found = store.saml_waits(id, now()).await.unwrap();
+            assert_eq!(found.is_some(), waits, "{change}");
+            let kept = answer(id, request, request + 10);
+            assert_eq!(
+                store.keep_saml_answer(&kept, now()).await,
+                Ok(waits),
+                "{change}"
+            );
+            let all = "DELETE FROM outside_begun".to_owned();
+            fixture.database.run(all).await;
+        }
+    }
+
+    /// Anybody can ask it, as often as they like: it reads what waits at this login, and not what waits elsewhere.
+    #[tokio::test]
+    async fn who_waits_is_found_among_many_that_wait_elsewhere() {
+        let mut fixture = Fixture::create().await;
+        let nobodys = login(&fixture, &fixture.a).await.0;
+        let begun = begins(&fixture, &fixture.b, 1).await;
+        let elsewhere = format!(
+            "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at)
+            SELECT gen_random_uuid(), sha256(n::text::bytea), CASE WHEN l.by_saml THEN 'saml_try' ELSE 'try' END,
+                l.organization_id, l.id, 1, '{}', 'sealed', now() + interval '10 minutes'
+            FROM outside_logins l, generate_series(1, 3000) n
+            WHERE l.organization_id = '{}' AND l.by_saml = (n % 2 = 0)",
+            begun.person.as_uuid(), begun.organization
+        );
+        fixture.database.run(elsewhere).await;
+        for (rows, pages, of_indexes) in [(200_000, 10_000, 2_000), (0, 0, 2), (3_000, 100, 20)] {
+            fixture.count_as(rows, pages, of_indexes).await;
+            let before = fixture.all_read_of("outside_begun").await;
+            assert_eq!(fixture.store.saml_waits(nobodys, now()).await, Ok(None));
+            let read = fixture.all_read_of("outside_begun").await - before;
+            assert!(read < 50, "{read}, where Postgres counted {rows} rows");
+        }
+        let waits = fixture.store.saml_waits(begun.login, now()).await;
+        assert!(waits.unwrap().is_some());
     }
 
     /// Their page was sent twice, and the later one waits until the first is kept.
@@ -393,6 +566,28 @@ mod tests {
             let after = fixture.database.value(signed(a)).await;
             assert_eq!(after != before, moves, "{minutes}");
         }
+    }
+
+    /// Refusal R68: two answers with one assertion are kept, and the browser of the second comes back as late as it can.
+    /// By then the first is older than any answer that is taken, and it is still known.
+    #[tokio::test]
+    async fn an_assertion_is_remembered_for_as_long_as_a_request_waits() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let begun = begins(&fixture, a, 1).await;
+        let kept = answer(begun.login, 1, 2);
+        assert_eq!(store.keep_saml_answer(&kept, now()).await, Ok(true));
+        let old = SamlCounts {
+            until: now() - Duration::SECOND,
+            ..counts(7)
+        };
+        assert_eq!(
+            store.take_saml_answer(kept.value, &old, now()).await,
+            Ok(true)
+        );
+        let known = "SELECT expires_at > now() + interval '9 minutes 50 seconds' FROM saml_seen
+            WHERE assertion_hash = decode(repeat('07', 32), 'hex')";
+        assert_eq!(fixture.database.value(known).await, "true");
     }
 
     /// Refusal R53: nobody comes back into an organization that has ended.

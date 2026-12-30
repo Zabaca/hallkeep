@@ -179,6 +179,7 @@ codes! {
     TooManyOffers "too_many_offers" CONFLICT "Too many offers wait for an answer",
     AlreadyOpen "already_open" CONFLICT "The app is open to the organization already",
     NotOpenHere "not_open_here" CONFLICT "The app is closed to its own organization",
+    NotTheCustomersApp "not_the_customers_app" CONFLICT "The invitation cannot give this app",
     OpeningNotFound "opening_not_found" NOT_FOUND "The app is not open to that organization",
     SeveralApps "several_apps" CONFLICT "Several apps have this short name",
 
@@ -225,6 +226,7 @@ codes! {
     // 41
     HasToKeepApart "has_to_keep_apart" CONFLICT "The app has to keep its customers apart",
     NobodySaysYes "nobody_says_yes" CONFLICT "There would be nobody to say yes",
+    SignUpByHand "sign_up_by_hand" CONFLICT "People signing up is turned on by hand here",
     MadeBySigningUp "made_by_signing_up" CONFLICT "The organization was made by signing up",
 
     // 25b

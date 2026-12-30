@@ -4,10 +4,16 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+#[path = "sign_up/agreed.rs"]
+mod agreed;
 #[path = "sign_up/fakes.rs"]
 mod fakes;
 #[path = "sign_up/known.rs"]
 mod known;
+#[path = "sign_up/own.rs"]
+mod own;
+#[path = "sign_up/set.rs"]
+mod set;
 mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;
@@ -173,7 +179,7 @@ async fn somebody_new_signs_up_and_is_in_the_app() {
     let page = there.get(&name).await;
     assert!(
         page.body
-            .contains("Northwind Dental sees who here uses Notes.")
+            .contains("Northwind Dental sees who there uses Notes.")
     );
     let nameless = there.fill_in(&name, &[("name", " ")]).await;
     assert_eq!(nameless.status, 422);

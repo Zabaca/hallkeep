@@ -11,10 +11,10 @@ use crate::OfApp;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
-    Acting, ByName, Change, ConnectedAccount, FullySignedIn, GroupId, InvitationId, JobId, Listed,
-    Made, Maker, Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed,
-    Once, OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow,
-    SecondStep, SignedInBy, Sorted, Storage,
+    Acting, AppId, ByName, Change, ConnectedAccount, FullySignedIn, GroupId, InvitationId, JobId,
+    Listed, Made, Maker, Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey,
+    NotAllowed, Once, OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role,
+    Rules, RulesRow, SecondStep, SignedInBy, Sorted, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -44,6 +44,8 @@ pub struct Invitation {
     pub name: Option<String>,
     pub role: Role,
     pub groups: Vec<Mention<GroupId>>,
+    /// The app that they can open once they join, when the invitation itself gives one.
+    pub app: Option<Mention<AppId>>,
     pub made_by: Maker,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
@@ -579,6 +581,17 @@ pub trait Invitations: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Made<Invitation>, Self::Error>> + Send;
 
+    /// The same, and they can open `app` once they join. It takes `manage_access` too, and `app` has to be the
+    /// one that the organization is a customer of, and open to it.
+    fn invite_with_app(
+        &self,
+        by: &Acting,
+        new: &NewInvitation,
+        app: &Ref<AppId>,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Made<Invitation>, Self::Error>> + Send;
+
     /// Ends an invitation and makes another like it, which is from whoever does this.
     fn invite_again(
         &self,
@@ -658,6 +671,8 @@ pub trait Invitations: Storage {
 pub enum InvitationFailure {
     /// Somebody who belongs to the organization has this address in it.
     MemberAlready(MembershipId),
+    /// An app is named that the organization is no customer of.
+    NotCustomersApp,
     /// There is an open invitation to this address.
     InvitedAlready(InvitationId),
     /// It was accepted, so there is nothing to end or to send.

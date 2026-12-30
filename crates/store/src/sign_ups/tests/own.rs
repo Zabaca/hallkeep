@@ -6,8 +6,10 @@ use hallkeep_core::{
     Customers, FEW_LETTERS_OF_OWN_CUSTOMER, Failure, FullySignedIn, InvitationFailure, Keeps,
     LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_OF_OWN_CUSTOMERS, Letter, MOST_OWN_CUSTOMERS, Made,
     MailRoute, Management, MembershipId, NewApp, NewLink, Opens, SIGN_UP_OWN, Sessions,
-    SignUpFailure, SignedInBy, WhoSignsUp, decide_inside,
+    SignUpFailure, SignedInBy, Through, WhoSignsUp, decide_inside,
 };
+
+mod invited;
 
 use super::*;
 use crate::customers::tests::{another, full, known, opens_to, second_app, signs};
@@ -18,6 +20,7 @@ const OWN: SignUpRulesChange = SignUpRulesChange {
     waits: None,
     own: Some(true),
     keeps_apart: true,
+    version: None,
 };
 
 const B: &str = "member-b@example.com";
@@ -79,6 +82,48 @@ impl Own {
         let session = session.await.unwrap().unwrap();
         let inside = decide_inside(store, person, id, session, now()).await;
         inside.unwrap().unwrap()
+    }
+
+    /// The same person as another owner of an organization, however they came to be one.
+    async fn owns(&self, by: &Acting, there: OrganizationId) -> Acting {
+        let Through::Session { session, .. } = by.through() else {
+            panic!("they are signed in")
+        };
+        let from = by.organization();
+        let sql = format!(
+            "WITH m AS (INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), '{there}', person_id, name, address FROM memberships
+                WHERE organization_id = '{from}' AND ended_at IS NULL RETURNING id, person_id)
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT '{there}', m.id, r.id FROM m, roles r WHERE r.organization_id = '{there}' AND r.key = 'owner'"
+        );
+        self.fixture.database.run(sql).await;
+        let person = format!(
+            "SELECT person_id FROM sessions WHERE id = '{}'",
+            session.as_uuid()
+        );
+        let person = PersonId::from_uuid(self.value(&person).await.parse().unwrap());
+        let inside = decide_inside(&self.fixture.store, person, there, session, now()).await;
+        inside.unwrap().unwrap()
+    }
+
+    /// Ends the membership of whoever has this address there, as another owner does.
+    async fn ends(&self, by: &Acting, address: &str) {
+        let there = by.organization();
+        let member = format!(
+            "SELECT id FROM memberships
+            WHERE organization_id = '{there}' AND address = '{address}' AND ended_at IS NULL"
+        );
+        let member = MembershipId::from_uuid(self.value(&member).await.parse().unwrap());
+        let ended = self.fixture.store.end_membership(by, member, now()).await;
+        ended.unwrap();
+    }
+
+    /// What the log of the app's organization says of each new customer: whether whoever made it had the app before.
+    async fn had_app(&self) -> String {
+        let all = "SELECT string_agg(coalesce(details ->> 'had_app', 'false'), ' ' ORDER BY id) FROM audit_log
+            WHERE organization_id = '{a}' AND kind = 'organization_made'";
+        self.value(all).await
     }
 
     /// Somebody who belongs elsewhere and is signed in.
@@ -244,11 +289,54 @@ async fn nobody_makes_a_customer_of_their_own_where_that_is_off() {
         own.comes("kim@example.com").await,
         SignedUp::Joined(_)
     ));
-    // There is no page for it yet.
+}
+
+/// Refusal: the pages before the last button say of an app where each makes their own what that button does: that it
+/// takes nobody once its organization has ended, and not with an address that somebody signs in with.
+#[tokio::test]
+async fn the_pages_say_where_each_makes_their_own() {
+    let own = Own::create().await;
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let may = async |address: &str| {
+        let code = shown(store, a.app, address).await;
+        store
+            .may_sign_up(code, WantsInto::TheirOwn, now())
+            .await
+            .unwrap()
+    };
+    let takes = store.takes_people(a.app).await.unwrap().unwrap();
+    assert_eq!(takes.into, GoesInto::TheirOwn);
+    assert_eq!(takes.owner_title, "Organization a");
+    assert!(!takes.waits && !takes.is_for_some);
+    let yes = may(ROBIN).await;
+    assert!(
+        matches!(yes, MaySignUp::Yes { waits: false, .. }),
+        "{yes:?}"
+    );
+    assert_eq!(may(B).await, MaySignUp::NotWithThis);
+
+    let some = SignUpRulesChange {
+        domains: Some(BTreeSet::from(["northwind.example".to_owned()])),
+        ..AS_IT_IS
+    };
+    own.set(&some).await.unwrap().unwrap();
+    assert!(
+        store
+            .takes_people(a.app)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_for_some
+    );
+    assert_eq!(may(ROBIN).await, MaySignUp::WrongDomain);
+
+    let ends = format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
+        a.organization
+    );
+    own.fixture.database.run(ends).await;
     assert_eq!(store.takes_people(a.app).await.unwrap(), None);
-    let code = shown(store, a.app, "lee@example.com").await;
-    let may = store.may_sign_up(code, now()).await.unwrap();
-    assert_eq!(may, MaySignUp::NotOpen);
+    assert_eq!(may(ROBIN).await, MaySignUp::NotOpen);
 }
 
 /// Refusal: the domains hold for whoever makes an organization of their own as well, new or known. Which ones they are
@@ -373,7 +461,8 @@ async fn while_each_makes_their_own_nobody_goes_into_the_one_for_all() {
     let set = own.set(&OWN).await.unwrap().unwrap();
     assert!(set.rules.own);
     assert_eq!(set.into.map(|into| into.id), Some(new.id));
-    assert_eq!(store.takes_people(a.app).await.unwrap(), None);
+    let takes = store.takes_people(a.app).await.unwrap().unwrap();
+    assert_eq!(takes.into, GoesInto::TheirOwn);
     let kept_out = stranger(store, a.app, &for_all, "kim@example.com").await;
     assert_eq!(kept_out, SignedUp::NotOpen);
     let made = own.comes("lee@example.com").await;
@@ -549,7 +638,7 @@ async fn a_letter_of_a_customer_of_their_own_counts_with_what_sends_it() {
     assert!(twice.is_err());
     let given_up = store.in_organization(by.organization(), async |tx| {
         let app = own.fixture.a.app.as_uuid();
-        let (mut tx, next) = tx.counts_with_all_own(app, 0, now()).await?;
+        let (mut tx, next) = tx.counts_with_all_own(app, true, now()).await?;
         assert_eq!(next, None);
         // Whatever is saved with it is on the disk, as any change is.
         let waits = "SELECT current_setting('synchronous_commit')";
@@ -580,36 +669,30 @@ async fn a_letter_of_a_customer_of_their_own_counts_with_what_sends_it() {
 async fn whoever_had_the_app_before_is_told_of_with_the_new_customer() {
     let own = Own::create().await;
     let store = &own.fixture.store;
-    let flags = async || {
-        own.value(
-            "SELECT string_agg(coalesce(details ->> 'had_app', 'false'), ' ' ORDER BY id) FROM audit_log
-            WHERE organization_id = '{a}' AND kind = 'organization_made'",
-        )
-        .await
-    };
-    let ends = async |address: &str| {
-        let sql = format!(
-            "SET session_replication_role = replica;
-            UPDATE memberships m SET ended_at = now() FROM customers_by_sign_up c
-            WHERE m.address = '{address}' AND c.organization_id = m.organization_id"
-        );
-        own.fixture.database.run(sql).await;
-    };
+    let sam = own.makes("sam@example.com").await;
     let by = own.known().await;
-    let again = async || known(store, own.fixture.a.app, &another(), &by, B).await;
-    assert!(matches!(again().await, Ok(SignedUp::Joined(_))));
+    let again = async || {
+        let came = known(store, own.fixture.a.app, &another(), &by, B).await;
+        let Ok(SignedUp::Joined(id)) = came else {
+            panic!("{came:?}")
+        };
+        id
+    };
+    let first = again().await;
     // They still belong to that one.
-    assert!(matches!(again().await, Ok(SignedUp::Joined(_))));
-    assert_eq!(flags().await, "false false");
-    ends(B).await;
-    assert!(matches!(again().await, Ok(SignedUp::Joined(_))));
-    assert_eq!(flags().await, "false false true");
+    again().await;
+    assert_eq!(own.had_app().await, "false false false");
+    own.ends(&own.owns(&sam, first).await, B).await;
+    again().await;
+    assert_eq!(own.had_app().await, "false false false true");
 
     // Somebody who belongs nowhere any more is somebody new to Hallkeep, with the address that they had.
+    let SignedUp::Joined(theirs) = own.comes(ROBIN).await else {
+        panic!("they sign up")
+    };
+    own.ends(&own.owns(&sam, theirs).await, ROBIN).await;
     assert!(matches!(own.comes(ROBIN).await, SignedUp::Joined(_)));
-    ends(ROBIN).await;
-    assert!(matches!(own.comes(ROBIN).await, SignedUp::Joined(_)));
-    assert_eq!(flags().await, "false false true false true");
+    assert_eq!(own.had_app().await, "false false false true false true");
     // The new customer itself is told nothing of it.
     let elsewhere = "SELECT count(*) FROM audit_log WHERE organization_id <> '{a}'
         AND details ? 'had_app'";
@@ -665,7 +748,8 @@ async fn what_an_organization_of_their_own_makes_counts_with_it() {
         Ok((tx, app))
     });
     let app = own.fixture.a.app.as_uuid();
-    assert_eq!(there.await.unwrap(), Some(app));
+    let counts = there.await.unwrap().unwrap();
+    assert_eq!((counts.app, counts.has_few), (app, false));
 
     // One share for both.
     own.have_used(0).await;
@@ -744,6 +828,28 @@ async fn second_app_of(store: &Store, by: &Acting) -> AppId {
     app.id
 }
 
+/// Refusal: the few letters that are left for each when all together have none are for whoever signed up. Whoever makes
+/// customers by hand, of an app of their own, has them no more often, or one person would use up what everybody has.
+#[tokio::test]
+async fn customers_made_by_hand_have_no_few_letters_of_their_own() {
+    let own = Own::create().await;
+    let store = &own.fixture.store;
+    let by = own.makes(ROBIN).await;
+    writes_to(store, &by, "one@example.com").await.unwrap();
+    let mine = second_app_of(store, &by).await;
+    let new = customer(mine, 1);
+    store.make_customer(&by, &new, None, now()).await.unwrap();
+    let there = own.owns(&by, new.id).await;
+    // While there are some for all, they write like the others.
+    writes_to(store, &there, "two@example.com").await.unwrap();
+
+    own.have_used(LETTERS_OF_OWN_CUSTOMERS / 2).await;
+    assert!(of_all(&writes_to(store, &there, "three@example.com").await));
+    writes_to(store, &by, "three@example.com").await.unwrap();
+    let kim = own.makes("kim@example.com").await;
+    writes_to(store, &kim, "first@example.com").await.unwrap();
+}
+
 /// Refusal: the same address makes no more of them by ending each, after which whoever comes with it is somebody new.
 /// It can again once one of them is removed.
 #[tokio::test]
@@ -800,66 +906,63 @@ async fn nobody_makes_more_customers_of_their_own_by_ending_each() {
 /// customer without it, and not of those who had it at an organization that was not made for it.
 #[tokio::test]
 async fn whoever_only_belonged_to_a_customer_did_not_have_the_app() {
-    let own = Own::create().await;
-    let there = own.makes(ROBIN).await.organization();
-    let member = MembershipId::new();
-    let run = async |sql: &str| {
-        let sql = sql
-            .replace("{there}", &there.to_string())
-            .replace("{member}", &member.to_string())
-            .replace("{app}", &own.fixture.a.app.to_string())
-            .replace(
-                "{person}",
-                &own.fixture.b.member.person.as_uuid().to_string(),
-            );
-        let sql = format!("SET session_replication_role = replica; {sql}");
-        own.fixture.database.run(sql).await;
-    };
-    let by = own.known().await;
-    let keeps = own.keeps(&by, B).await;
-    let is_told_of = async || {
-        let came = own.presses(&by, B, &keeps).await;
-        assert!(matches!(came, SignedUp::Joined(_)), "{came:?}");
-        let last = "SELECT coalesce(details ->> 'had_app', 'false') FROM audit_log
-            WHERE organization_id = '{a}' AND kind = 'organization_made' ORDER BY id DESC LIMIT 1";
-        own.value(last).await == "true"
-    };
-    run("INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
-        VALUES ('{member}', '{there}', '{person}', 'Kim', 'member-b@example.com', now());
-        INSERT INTO groups (id, organization_id, name, title) VALUES ('{there}', '{there}', 'all', 'All');
+    let given = "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES ('{member}', '{there}', '{app}', '{member}')";
+    let group = "INSERT INTO groups (id, organization_id, name, title) VALUES ('{app}', '{there}', 'all', 'All');
         INSERT INTO group_members (organization_id, group_id, membership_id)
-        VALUES ('{there}', '{there}', '{member}')")
-    .await;
-    assert!(!is_told_of().await, "only belonged there");
-    let gone =
-        "DELETE FROM access WHERE organization_id = '{there}' AND id IN ('{member}', '{there}');
-        DELETE FROM last_chosen WHERE person_id = '{person}'";
-    for (how, had) in [
-        (
-            "given to them",
-            "INSERT INTO access (id, organization_id, app_id, membership_id)
-            VALUES ('{member}', '{there}', '{app}', '{member}')",
-        ),
-        (
-            "by a group",
-            "INSERT INTO access (id, organization_id, app_id, group_id)
-            VALUES ('{there}', '{there}', '{app}', '{there}')",
-        ),
-        // Access that was taken before they were ended leaves this.
-        (
-            "opened through there",
-            "INSERT INTO last_chosen (person_id, app_id, chosen) VALUES ('{person}', '{app}', '{there}')",
-        ),
+        VALUES ('{there}', '{app}', '{member}')";
+    let by_group = format!(
+        "{group}; INSERT INTO access (id, organization_id, app_id, group_id)
+        VALUES ('{{member}}', '{{there}}', '{{app}}', '{{app}}')"
+    );
+    let opened = "INSERT INTO last_chosen (person_id, app_id, chosen) VALUES ('{person}', '{app}', '{there}')";
+    let elsewhere = "UPDATE last_chosen SET chosen = gen_random_uuid()";
+    let not_made_for = "UPDATE app_organizations SET made_for_app = false WHERE served_organization_id = '{there}'";
+    for (how, before, after, is_told) in [
+        ("only belonged there", "", "", false),
+        // The report on them names this id, and not as an app's.
+        ("in a group with the id of the app", group, "", false),
+        ("given to them", given, "", true),
+        ("by a group", &by_group, "", true),
+        ("opened through there", opened, "", true),
+        ("opened elsewhere since", given, elsewhere, true),
+        ("not made for the app", given, not_made_for, false),
     ] {
-        run(had).await;
-        assert!(is_told_of().await, "{how}");
-        let made_for = "UPDATE app_organizations SET made_for_app = {is}
-            WHERE served_organization_id = '{there}'";
-        run(&made_for.replace("{is}", "false")).await;
-        assert!(!is_told_of().await, "{how}, not made for the app");
-        run(&made_for.replace("{is}", "true")).await;
-        run(gone).await;
-        assert!(!is_told_of().await, "{how}, and gone");
+        let own = Own::create().await;
+        let robin = own.makes(ROBIN).await;
+        let member = MembershipId::new();
+        let run = async |sql: &str| {
+            let person = own.fixture.b.member.person.as_uuid().to_string();
+            let other = own.fixture.a.member.person.as_uuid().to_string();
+            let sql = sql
+                .replace("{there}", &robin.organization().to_string())
+                .replace("{member}", &member.to_string())
+                .replace("{app}", &own.fixture.a.app.to_string())
+                .replace("{person}", &person)
+                .replace("{other}", &other);
+            own.fixture.database.run(sql).await;
+        };
+        run(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES ('{member}', '{there}', '{person}', 'Kim', 'member-b@example.com')",
+        )
+        .await;
+        // Somebody else there had it.
+        run(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES ('{person}', '{there}', '{other}', 'Sam', 'sam@example.com');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES ('{person}', '{there}', '{app}', '{person}')",
+        )
+        .await;
+        own.ends(&robin, "sam@example.com").await;
+        run(before).await;
+        own.ends(&robin, B).await;
+        run(&format!("SET session_replication_role = replica; {after}")).await;
+        let by = own.known().await;
+        let came = known(&own.fixture.store, own.fixture.a.app, &another(), &by, B).await;
+        assert!(matches!(came, Ok(SignedUp::Joined(_))), "{how}: {came:?}");
+        assert_eq!(own.had_app().await, format!("false {is_told}"), "{how}");
     }
 }
 

@@ -331,13 +331,30 @@ Both settings are there, by API, command and MCP, off until somebody sets them. 
 
 **Not checked:** the pages and the console in a browser, here; how long the list of who waits takes with thousands in it.
 
+## Result of part 7
+
+What somebody agreed to as they signed up (0086). Where the app, or its organization for it, has an address for terms, the last page says beside the button "By signing up you agree to the terms of Northwind Dental, linked on this page", and pressing it writes down the person, the app, both addresses as they stood on that page, and when. Without one nothing is said and nothing kept, also when there is a privacy notice. What stood at the addresses that day Hallkeep does not know. It is the same where they make an organization of their own and where they go into one that they are invited to; the page on which they choose between those says nothing of it, as nobody is signed up by it.
+
+- **It holds what the server read, not what the form says.** The page sends back where the links stood on it. Where that is not where they stand now, nothing is done: the page is shown again with a line that says so, and a passkey is not made before they have loaded it.
+- **The app's organization keeps it,** since the terms are theirs, also when whoever signed up belongs to a customer of it. It stays when they leave, and when the app is removed. It goes with that organization, 30 days after it ended.
+- **A name that is taken out (34e) leaves it as it is:** it holds no name and no address of theirs, only their id. **The report on somebody who left says nothing of it,** since leaving ends nothing of it.
+- **The pages of signing up have the app's look now,** which they had not: the colour and the links on the side of the question.
+
+**Not there:** nothing reads it yet, neither API, command nor page. Whoever accepts an invitation by its letter is not asked, only whoever signs up.
+
+**Somebody who asks what was kept of them** reads nothing in Hallkeep, and the organization that owns the app cannot ask either. Whoever runs Hallkeep reads it in the database, in `agreements`, by the person's id: the app's id, the two addresses and when. It stays as long as the app's organization does: nothing removes it sooner, neither the log's keeping time, their leaving, their name being taken out nor the app's removal.
+
+**The smallest reading that would serve the app's owner,** still to be built: a list on the app, for whoever looks after it, with the person's id, both addresses and when, by one route and its command (about 150 lines). A line in a log would not do in its place: the log is that of the organization that they came into, which where each makes their own is not the app's, and it lasts only as long as that organization keeps its log.
+
+**Checked with:** `agreed` in the program's sign-up tests, and `sign-up.spec.ts` with a passkey in Chromium.
+
 ## Result of part 4a
 
-What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages, the API and the command are part 4b.
+What the store does where whoever signs up makes an organization of their own, as its owner (0059). Nobody can turn it on yet: the pages are part 4b-1, the API and the command part 4b-2.
 
 - **The setting is asked in the change that makes the organization,** and so are the domains. Before, the store made one whenever a page would have asked for it. Whoever changes the setting waits only for those who are signing up at that moment. All who come later wait behind the change, and find what it has set.
 - **Turning it on takes the maker's word that the app keeps its customers apart by `organization`.** Whoever was ended at one customer can make their own, and the app knows them by the same id in both. The word is asked for each time that it is turned on, and the page of a yes shows it. A person always has to say yes to an agent that turns it on. Waiting for a yes cannot be turned on with it: nobody would be there to say it. What was set about that before does not hold meanwhile, and does again when it is turned back. The log and the page of a yes say so each time.
-- **The log of the app's organization says of a new customer whether whoever made it had the app before** at another customer that they left or were ended at: it was given to them there, by themselves or with a group, or they last opened it through there. Of somebody who only belonged there it says nothing. It does not say at which customer.
+- **The log of the app's organization says of a new customer whether whoever made it had the app before** at another customer that they left or were ended at: they could open it when their membership ended, or had opened it before. That is read from the report on their end, which stays for as long as the log is kept. Of somebody who only belonged there it says nothing. It says nothing either where that report could not be read or written in time, is older than that customer keeps its log, or where the customer itself has ended. So its silence does not say that they never had the app. It does not say at which customer.
 - **What such an organization makes is of its kind.** Every customer of an app of its own counts for the app that the first one came by. An organization like this cannot turn on that whoever signs up to its apps makes one of their own. They can go into one for all.
 - **The one organization for all is kept** when it is turned on. Nobody goes into it meanwhile, and it goes on when it is turned back. When it has ended, or is gone, that changes nothing for those who make their own.
 
@@ -348,13 +365,80 @@ What the store does where whoever signs up makes an organization of their own, a
 | Customers of one app that one person makes, or that are made with one address. Those that have ended count until they are removed, 30 days later | 10 |
 | Letters a day of all such customers of one app together, and of all that these have made | 1,000 |
 | Letters a day of one of them, to its own people and to the owners of customers that it makes | 125 |
-| Letters that each has when all together have none left. That holds while fewer than about 50 new customers use theirs in a day | 20 |
+| Letters that each has when all together have none left, only where somebody made it by signing up and not where one of these made it. That holds while fewer than about 50 new customers use theirs in a day, when they come spread over it. At one moment it is 25 | 20 |
 
 The limit of the app's own organization on letters for more customers does not hold for these. The letters count in `tries`, which is why it is 500 at once and one more each 173 seconds: in the worst day 1,000, and with those that each has always up to 1,500. An admin whose letter is held back reads that it is, when the next can go, and that the link can be passed on by hand.
 
-**Not there yet:** an open invitation to the same address, which is to be offered first. It needs 42c's `gives_app`. And whoever had the app at a customer that has closed it since is not told of as having had it.
+**Not there yet:** whoever had the app at a customer that has closed it since is not told of as having had it.
 
 **Checked with:** the tests at R52 and R57, and 46 deciding lines broken by hand, each of which turns a test red.
+
+## Result of part 4b-1
+
+The pages for an app where each makes an organization of their own, and what the store does behind them. **No route turns it on yet:** that is part 4b-2, with the API, the command and the maker's word.
+
+- **The last page asks what their organization is called,** beside their own name, and says that the app's organization sees that title and who there uses the app. Somebody who is signed in reads the same, with the address that it will show as theirs. Whoever has the app already can make one more, by a link of its own on the page that says so.
+- **Whoever is invited chooses first.** Whoever has shown an address that customers of the app have invited, with the app, reads of all of them on a page before the last one, up to ten with the oldest first, and "Make an organization of my own" stands beside them. None is the main button. Anybody can make an organization, call it as the app's own is called and invite whom they like. So each says that it is a customer of the app, and who invited, as far as the letter says it: a name that could be read as a link is left out, and by the app's key it is "through" the app. Above them stands that nobody has checked these names, who sees what, and to join only if they expected it. Where there are more than ten, the letters of the others are named. The page of the letter says the same of the name. Nothing of it is said before the address is shown to be theirs. An invitation lets in by nothing else: not by one without the app, one that is over, used or taken back, or one whose maker can invite no more, and not whoever was ended there and is signed in.
+- **The button says which organization the page named.** Where that is another one by then, since the setting has changed or the invitation is over, nothing is done and the page is shown again with a line that says so. A passkey that is made on the way holds to the same.
+- **An app that names an organization** gets nobody there by signing up, as before, and nobody makes their own in its place, since the app would turn them away. The page says that somebody there can invite them, and that whoever wants to start with one of their own opens the app from its first page.
+- **An app that is removed while somebody presses the last button** reads as one that is not open.
+
+0061 is the index by which an invitation is found, by address and app: among 100,000 that are open it takes under 0.1 ms.
+
+**Chosen here:** how many somebody has made already is said to whoever is new only at the last button, and to whoever is signed in on the page before it. Only the invitation to a customer's first owner and those by the app's key carry the app. A colleague whom an admin there invites by hand is not told of that one yet, and has the letter. Nor is it said who invited where an agent did, or whoever runs Hallkeep, as in the letter.
+
+**Checked with:** the tests at R57, and 31 deciding lines broken by hand, each of which turns a test red.
+
+The pages of somebody new were walked through in Chromium, at the width of a phone and of a desk, light and dark, with axe.
+
+**Not checked:** the page of somebody signed in who makes their own, in a browser; a screen reader; other browsers.
+
+## Part 5 on paper (2026-12-29)
+
+1. **Where:** a line on the app's page beside "How its sign-in looks", for whoever may manage apps, and a page of its own that it opens (`app-sign-up.<id>`), as the look has.
+2. **What the page says first:** who can sign up (nobody; anybody with an email address; only addresses at these domains), what they get (a place in *Customers of Notes*, not in the app's own organization, and Notes at once or after a yes), and what a flood costs: each new person takes a letter, and when many letters go out that nobody answers, nobody new can sign up for a while. Whoever is in signs in as always.
+3. **Off:** one button, **Let people sign up**, with the owner's address above it the first time, filled in with whoever presses. **On:** one button that stops it, which touches nobody who is in.
+4. **Under "Advanced", closed:** only addresses at these domains, and new people wait for a yes. Before it is turned on they can be chosen too, and go with the same press.
+5. **"Each a customer of their own"** has its place above the owner, and is not there until the API has it. What the API says and the page has no place for is named, and is never sent.
+6. **Two admins:** only what somebody changed is sent, held to the version of the app, which goes up with each change of sign-up as it does with one of the look. So the two routes that are there take `If-Match` and give a version. When one has turned it off meanwhile, a form of the other's that is still open does not turn it on again by being saved.
+7. **File:** `[apps.notes.sign_up]` with `open`, `domains` and `waits`. What it does not say stays. An export has it once anything was ever set, and has each app without it as before.
+8. **A file does not make the organization:** `open = true` where there is none is refused, with the command that does it once. The same where each makes their own, which takes somebody's word each time. A file never changes that setting.
+9. **What a plan lets in** is said in the plan, and waits for a person where an agent applies it, by the same entries of the log as by the API, also where agents do without. Turning it off goes at once. A plan that turns it on needs the mail server too.
+10. **Not in it:** the operator's limits and lists, who waits (which has its page), terms and privacy addresses (the look's).
+
+## Result of part 5
+
+**The console:** each app's page says who can sign up to it, to everybody who can see the app. Whoever may manage apps goes on from there to a page of its own, as on paper: who, what they get and what a flood costs stand first and follow what is chosen, the owner's address the first time, one button, and domains and waiting under "Advanced".
+
+**The file:** `[apps.wiki.sign_up]` with `open`, `domains` and `waits`, in `export`, `check`, `plan` and `apply`. The plan warns when strangers will be able to sign up (`strangers_sign_up`), and when the last domain goes, so that any address counts (`any_address_signs_up`). Refused are `open = true` where nobody owns an organization for them yet (`sign_up_by_hand`), `waits = true` where each makes their own, and a plan that turns it on without a mail server, at the plan and when it is applied.
+
+**The API:** no new route. The answer to `GET`, `POST` and `DELETE /apps/{app}/sign-up` has `version` and an `ETag`, and `POST` takes `If-Match`. Each change moves the app's version, so whoever has the app's settings open is told of it as well. `DELETE` takes none on purpose: whatever somebody else has set, nobody new is to get in.
+
+**Two admins at one page:**
+
+| Meanwhile the other | What happens |
+|---|---|
+| changed another setting | Both stay |
+| changed the same one | Nothing is sent until one of the two is chosen |
+| turned it off | Saving says so, and it stays off |
+| turned it on, for more people | The press says so and changes nothing |
+
+**An agent's file** that lets more people in waits for a person, also where agents do without, and so does one that turns it off and widens it in one go. Turning it off alone goes at once.
+
+**Broken by hand, and red:** the store's look at the version, and the page's guard against turning it on again (without it the form did just that).
+
+**The first time with a file** goes: `open = false` with the domains and applied, turned on once by hand, then `open = true` (first round). The refusal said to turn it on by hand first, which opened the app to every address until the file was applied. The same is said now where each makes their own.
+
+**Taking off the last domain** while people can sign up says above "Save" that anybody can from then on.
+
+**Left as it is**
+
+- The line on the app's page asks for itself. In the app's own answer it would be no small thing: whether sign-up is on rests on the customers' organization too, which is there, made for this app and not ended, and that would be worked out for every app in every list.
+- A command, or a call without `If-Match`, is held to nothing, as everywhere.
+- "Each makes their own" is said on the page as soon as the API has `own`, and the page then asks for no owner. Turning it on or off there comes with part 4b.
+- An operator's limits are not on the page: the API does not say them.
+
+**Not checked:** the page with a screen reader, and the console against a server without a mail server (its answer was put in by the test; the API's own is tested by itself).
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 

@@ -11,4 +11,11 @@ export const words = {
   anotherWay: "Sign in another way",
   outOfDate: "Some of what is on this page could not be read again, so it may be out of date.",
   readAgain: "Read it again",
+  inApp: (app: string) => `in ${app}`,
+  notYours: {
+    title: "This is not an organization of yours",
+    detail:
+      "Either there is none at this address, or you do not belong to it with the sign-in you have now.",
+    to: (organization: string) => `Go to ${organization}`,
+  },
 } as const;

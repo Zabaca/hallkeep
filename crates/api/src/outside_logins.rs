@@ -142,7 +142,7 @@ enum KindShown {
     GitHub,
     /// Any other that speaks OpenID Connect, by its issuer.
     OpenId,
-    /// Any that speaks SAML, by its issuer. This version keeps how one is set up, and nobody can try it yet.
+    /// Any that speaks SAML, by its issuer.
     Saml,
 }
 
@@ -192,7 +192,7 @@ struct KindTold {
     /// What whoever runs the other server can do.
     #[schema(example = "Whoever runs that server can come in as anybody here who uses it.")]
     whoever_runs_it: &'static str,
-    /// Where the client ID and the secret come from.
+    /// Where the client ID and the secret come from, or with SAML what to enter there.
     #[schema(example = "In the Google Cloud console, under Clients.")]
     found_at: &'static str,
 }
@@ -211,7 +211,7 @@ struct OutsideLoginShown {
     /// What it is called on the button.
     #[schema(example = "Google")]
     title: String,
-    /// What to enter at the other server before it gives out a client ID.
+    /// What to enter at the other server before it gives out a client ID. With SAML, where it sends its answers.
     #[schema(
         example = "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
     )]
@@ -467,7 +467,7 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     let mut notes = Vec::new();
     if !login.on {
         let detail = if login.kind.saml().is_some() {
-            "Nobody can sign in with it, or try it: this version of Hallkeep only keeps how a login by SAML is set up."
+            "Nobody can sign in with it: this version of Hallkeep can only try a login by SAML."
         } else {
             "Nobody can sign in with it: this version of Hallkeep can only try an outside login."
         };
@@ -482,7 +482,12 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
         login.id
     );
     if let OutsideKind::Saml(server) = &login.kind {
-        notes.extend(to_do(server, found_at(&login.kind), &at));
+        notes.extend(to_do(
+            server,
+            login.tried_at.is_some(),
+            found_at(&login.kind),
+            &at,
+        ));
     } else if login.client_id.is_none() || !login.has_secret {
         notes.push(Note::new(
             "client_missing",
@@ -490,11 +495,7 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
             format!("{} Then give both with {at}.", found_at(&login.kind)),
         ));
     } else if login.tried_at.is_none() {
-        notes.push(Note::new(
-            "not_tried",
-            "Nobody has tried it as it is now.",
-            "An owner or an admin opens \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot.",
-        ));
+        notes.push(not_tried());
     }
     let only = login.only.as_ref();
     let who_could_come = who_could_come(&login.kind, only);
@@ -565,15 +566,44 @@ impl BySamlShown {
     }
 }
 
+fn not_tried() -> Note {
+    Note::new(
+        "not_tried",
+        "Nobody has tried it as it is now.",
+        "An owner or an admin opens \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot.",
+    )
+}
+
 /// What a login by SAML lacks, and which of its certificates count as one.
-fn to_do(server: &TheirSaml, found_at: &str, at: &str) -> Vec<Note> {
+fn to_do(server: &TheirSaml, is_tried: bool, found_at: &str, at: &str) -> Vec<Note> {
     let mut notes = Vec::new();
-    let is_whole = server.issuer.is_some() && server.sign_in.is_some();
-    if !is_whole || server.certificates.is_empty() {
+    let there = [
+        (
+            server.issuer.is_some(),
+            "what it calls itself",
+            "\"issuer\"",
+        ),
+        (
+            server.sign_in.is_some(),
+            "the address where people sign in there",
+            "\"sign_in_address\" in \"saml\"",
+        ),
+        (
+            !server.certificates.is_empty(),
+            "a certificate that it signs with",
+            "\"certificates\" in \"saml\"",
+        ),
+    ];
+    let missing = there.into_iter().filter(|(is_there, ..)| !is_there);
+    let (words, fields): (Vec<_>, Vec<_>) = missing.map(|(_, what, field)| (what, field)).unzip();
+    if words.is_empty() && !is_tried {
+        notes.push(not_tried());
+    }
+    if !words.is_empty() {
         notes.push(Note::new(
             "server_missing",
-            "What the other server calls itself, the address where people sign in there, or a certificate that it signs with is not here yet.",
-            format!("{found_at} Then give \"issuer\", and \"sign_in_address\" and \"certificates\" in \"saml\", with {at}."),
+            format!("Not here yet of the other server: {}.", words.join(", ")),
+            format!("{found_at} Then give {}, with {at}. \"POST /api/v1/organizations/{{organization}}/outside-logins/metadata\" reads all three from the other server's own metadata.", fields.join(", ")),
         ));
     }
     for (first, one) in server.certificates.iter().enumerate() {
@@ -988,7 +1018,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too.";
+    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too. An address that is wrong in there is set right by whoever looks after that server.";
     let (field, metadata) = sent_metadata(&mut call, FIX).await?;
     let is_wrong = |why: String| Fault::new(field, Code::ValueWrong, why, FIX);
     let said = call.saml.read_theirs(&metadata).map_err(is_wrong)?;
@@ -1127,7 +1157,7 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::AnotherServer => Fault::new(
                 "issuer",
                 Code::ValueWrong,
-                "What this server calls itself was set already, and people are known by it.",
+                "What this server calls itself was set already, and is set once: whoever connects an account is known by it.",
                 "Leave it out. For another server, or when it was wrong, add another login.",
             )
             .into(),
@@ -1334,7 +1364,7 @@ mod tests {
                 certificates,
                 ..TheirSaml::default()
             };
-            let notes = serde_json::to_value(to_do(&server, "", "")).unwrap();
+            let notes = serde_json::to_value(to_do(&server, true, "", "")).unwrap();
             let codes = notes.as_array().unwrap().iter();
             codes
                 .map(|note| note["code"].as_str().unwrap().to_owned())
@@ -1343,6 +1373,36 @@ mod tests {
         assert_eq!(told(vec![one(1, 1), one(2, 2)]), [""; 0]);
         assert_eq!(told(vec![one(1, 1), one(2, 2), one(3, 1)]), ["same_key"]);
         assert_eq!(told(Vec::new()), ["server_missing"]);
+    }
+
+    #[test]
+    fn a_login_by_saml_says_which_of_three_things_is_missing_and_then_to_try_it() {
+        let told = |server: &TheirSaml| {
+            let notes = serde_json::to_value(to_do(server, false, "", "")).unwrap();
+            let one = |of: &str| notes[0][of].as_str().unwrap().to_owned();
+            (one("code"), one("detail"), one("fix"))
+        };
+        let mut server = TheirSaml::default();
+        let (_, detail, fix) = told(&server);
+        assert!(detail.contains("itself, the address where people sign in there, a certificate"));
+        assert!(fix.contains("\"issuer\", \"sign_in_address\" in \"saml\", \"certificates\""));
+        server.issuer = Some("https://sso.northwind.example".to_owned());
+        server.certificates = vec![TheirCertificate {
+            der: Vec::new(),
+            fingerprint: [1; 32],
+            key: [1; 32],
+            ends_at: OffsetDateTime::UNIX_EPOCH,
+            added_at: None,
+            last_signed_at: None,
+        }];
+        let (code, detail, _) = told(&server);
+        assert_eq!(code, "server_missing");
+        assert!(
+            detail.ends_with("server: the address where people sign in there."),
+            "{detail}"
+        );
+        server.sign_in = Some("https://sso.northwind.example/in".to_owned());
+        assert_eq!(told(&server).0, "not_tried");
     }
 
     #[test]

@@ -95,5 +95,17 @@
    "asked": "_asked-1",
    "certificate": "simplesamlphp-mail.pem"
   }
+ },
+ {
+  "name": "simplesamlphp-persistent",
+  "takes": "54576d549d0dd2ab25b00ca45d122f1b54c81c3f",
+  "given": {
+   "at": "2026-12-29T23:20:14Z",
+   "us": "https://login.example.com/outside/saml/01a2c41a-b357-75b2-b510-21e6ce70423b",
+   "back_to": "https://login.example.com/outside/saml/01a2c41a-b357-75b2-b510-21e6ce70423b/answer",
+   "them": "https://simplesamlphp.northwind.example/",
+   "asked": "_8t1VxuLD8YqHLbDk6-zIKdQ33lg",
+   "certificate": "simplesamlphp-persistent.pem"
+  }
  }
 ]

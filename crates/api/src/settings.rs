@@ -1,7 +1,9 @@
 //! What a change of a setting comes to, in sentences for someone who never saw its name. The words for
 //! each are here and nowhere else.
 
-use hallkeep_core::{Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, host_in};
+use hallkeep_core::{
+    Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS, host_in,
+};
 
 use crate::plans::words::{count, listed, quoted};
 
@@ -77,6 +79,13 @@ fn one(change: &Change) -> (String, Option<String>) {
         "audit_kept_days" => {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
             return (now, Some(time(from, 24 * 60)));
+        }
+        SIGN_UP_OPEN => {
+            let now = match on {
+                true => "People whom nobody invited can sign up by themselves.",
+                false => "Nobody new can sign up. Whoever has signed up stays.",
+            };
+            return (now.to_owned(), None);
         }
         SIGN_UP_DOMAINS => {
             let now = format!("{} can sign up.", at_domains(to));

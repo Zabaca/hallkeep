@@ -7,8 +7,8 @@ use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
-    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, SamlSetup,
-    Thing, Wanted, without_marks,
+    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, SIGN_UP_OPEN,
+    SamlSetup, Thing, Wanted, without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -704,6 +704,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
     let plan = plan.map_err(not_planned)?;
+    can_be_written_to(&call, &plan)?;
     let (place, waits) = match call.by.actor() {
         Actor::Agent(_) if !plan.tells.is_empty() => {
             drop(place);
@@ -723,6 +724,15 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         _ => (place, None),
     };
     shown(place, &call, plan, waits).await
+}
+
+/// A plan that lets people sign up is one for a server that can write to them, as by itself.
+fn can_be_written_to<S>(call: &Call<S>, plan: &Plan) -> Result<(), Problem> {
+    let mut changes = plan.tells.changes.iter().flat_map(|entry| &entry.changes);
+    if changes.any(|one| one.field == SIGN_UP_OPEN && one.to == "true") && !call.post.has_server() {
+        return Err(crate::sign_ups::no_mail_server());
+    }
+    Ok(())
 }
 
 /// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
@@ -868,6 +878,9 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let place = call.desks.applying.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
     let plan = plan.map_err(|error| not_applied(no_plan(error)))?;
+    if plan.applied_at.is_none() {
+        can_be_written_to(&call, &plan)?;
+    }
     // The key is made beforehand, since that can take a second and nobody is to wait for it.
     let applied = if plan.applied_at.is_none() && plan.tells.adds_saml() {
         let key = crate::saml_keys::new_key(&call).await?;
@@ -964,7 +977,9 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
             Some(Pointed::Group(group().ok()?))
         }
         "change_app" | "remove_app" | "new_app_secret" | "add_app_role" | "change_app_role"
-        | "remove_app_role" | "change_app_look" => Some(Pointed::App(app()?)),
+        | "remove_app_role" | "change_app_look" | "let_people_sign_up" | "stop_sign_up" => {
+            Some(Pointed::App(app()?))
+        }
         "grant_access" => {
             let app: Ref<AppId> = rules::reference(sent("app")?, AppId::from_uuid)?;
             Some(Pointed::App(app))

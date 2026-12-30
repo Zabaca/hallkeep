@@ -64,7 +64,7 @@ test("nothing is changed before somebody saw what it does", async ({
   const notes = await add(page, hallkeep, "notes", { naming, attributes });
   const before = await connection(page, hallkeep, "notes");
   await open(page, home, notes);
-  await expect(page.locator("details.advanced")).toContainText("12 settings");
+  await expect(page.locator("details.advanced")).toContainText("13 settings");
   // Few apps ask for these, and the command changes them.
   await expect(beside(page)).toContainText(
     "Names are within north. Not changed here: hallkeep saml change notes --name-within",
