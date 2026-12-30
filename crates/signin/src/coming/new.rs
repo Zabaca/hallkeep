@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use hallkeep_core::{
-    CodeFor, Invited, InvitedThere, JoinsBy, LetsIn, MayJoin, MeansVersion, Method, NewByAccount,
+    CodeFor, Invited, InvitedThere, JoinedAs, JoinsBy, LetsIn, MayJoin, Method, NewByAccount,
     OutsideWay, PersonId, ShownCode, StaysOut,
 };
 
@@ -97,6 +97,8 @@ struct JoinPage {
     address: String,
     invited: Option<InvitedThere>,
     name: String,
+    /// They belonged there before, and keep the name that they had, or get the invitation's.
+    is_back: bool,
     wrong_name: Option<&'static str>,
     typed: Typed,
 }
@@ -140,7 +142,7 @@ pub async fn invited_way<S: Storage>(
 }
 
 /// The invitation whose link they hold, and its hash.
-struct ByLink {
+pub struct ByLink {
     link: [u8; 32],
     invited: Invited,
 }
@@ -152,24 +154,32 @@ impl ByLink {
     }
 }
 
+/// None where they came by no invitation, and where it is of another organization than the login.
+pub async fn invited_to<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    way: &OutsideWay,
+    going: &Going,
+) -> Result<Option<ByLink>, Problem> {
+    let Some(there) = here.as_browser(going.browser) else {
+        return Ok(None);
+    };
+    let kept = by_link_kept(app, &there, &going.asked).await?;
+    let kept = kept.filter(|(_, invited)| invited.organization == way.organization);
+    let takes = |(link, invited): ([u8; 32], Invited)| {
+        let takes = invited.takes.contains(&Method::OutsideLogin);
+        takes.then_some(ByLink { link, invited })
+    };
+    Ok(kept.and_then(takes))
+}
+
 impl Waiting {
     fn step(&self, step: &str) -> String {
         self.here.link(&format!("{}/{step}", self.path()))
     }
 
-    /// None where they came by no invitation, and where it is of another organization than the login.
     async fn invited<S: Storage>(&self, app: &App<S>) -> Result<Option<ByLink>, Problem> {
-        let going = &self.came.going;
-        let Some(there) = self.here.as_browser(going.browser) else {
-            return Ok(None);
-        };
-        let kept = by_link_kept(app, &there, &going.asked).await?;
-        let kept = kept.filter(|(_, invited)| invited.organization == self.way.organization);
-        let takes = |(link, invited): ([u8; 32], Invited)| {
-            let takes = invited.takes.contains(&Method::OutsideLogin);
-            takes.then_some(ByLink { link, invited })
-        };
-        Ok(kept.and_then(takes))
+        invited_to(app, &self.here, &self.way, &self.came.going).await
     }
 
     /// The same, or None for somebody new where the login lets in everybody.
@@ -189,7 +199,11 @@ impl Waiting {
     }
 
     /// The page that says why somebody does not join. All of it is said only of what they have shown to be theirs.
-    fn stays_out<S: Storage>(&self, app: &App<S>, why: StaysOut) -> Result<Response, Problem> {
+    async fn stays_out<S: Storage>(
+        &self,
+        app: &App<S>,
+        why: StaysOut,
+    ) -> Result<Response, Problem> {
         let told = match why {
             StaysOut::Over => &ACCOUNT_OVER,
             StaysOut::NotShown => &NOT_SHOWN,
@@ -208,8 +222,21 @@ impl Waiting {
                 return show_as(StatusCode::CONFLICT, &page);
             }
             StaysOut::HasLeft => {
-                let page =
-                    belongs_no_more(app, &self.here, &self.way.place, &self.came.going, None);
+                let (login, account) = (self.unknown.login, self.came.account(&self.way));
+                let now = OffsetDateTime::now_utc();
+                let known = app.storage.person_of_account(login, &account, now).await;
+                // Nobody's where they took it off, and then their log has nothing of them.
+                let reference = match known.map_err(Problem::stored::<S>)? {
+                    Some((person, _)) => Some(noted(app, login, person).await?),
+                    None => None,
+                };
+                let page = belongs_no_more(
+                    &self.here,
+                    &self.way.place,
+                    &self.came.going,
+                    without_the_account(app, &self.here),
+                    reference,
+                );
                 return show_as(StatusCode::FORBIDDEN, &page);
             }
         };
@@ -377,8 +404,12 @@ async fn may_join<S: Storage>(
     let may = app
         .storage
         .may_join_by_account(&is.unknown, &account, by, now);
-    let (address, invited) = match may.await.map_err(Problem::stored::<S>)? {
-        MayJoin::Yes { address, invited } => (address, invited),
+    let (address, invited, is_back) = match may.await.map_err(Problem::stored::<S>)? {
+        MayJoin::Yes {
+            address,
+            invited,
+            is_back,
+        } => (address, invited, is_back),
         MayJoin::No(why) => return Ok(Err(why)),
     };
     app.storage.it_worked(attempt).await;
@@ -395,6 +426,7 @@ async fn may_join<S: Storage>(
         address,
         invited,
         name: name.unwrap_or_default(),
+        is_back,
         wrong_name: None,
         typed: Typed::default(),
     };
@@ -426,7 +458,7 @@ async fn page_to_join<S: Storage>(
     let is = waiting(app, here, id).await?;
     match may_join(app, &is, code).await? {
         Ok((_, page)) => show(&page),
-        Err(why) => is.stays_out(app, why),
+        Err(why) => is.stays_out(app, why).await,
     }
 }
 
@@ -466,9 +498,12 @@ async fn joins<S: Storage>(
     let is = waiting(app, here, id).await?;
     let (by, page) = match may_join(app, &is, code).await? {
         Ok(may) => may,
-        Err(why) => return is.stays_out(app, why),
+        Err(why) => return is.stays_out(app, why).await,
     };
-    let name = typed_title(&typed.name);
+    let name = match page.is_back {
+        true => Ok(page.name.clone()),
+        false => typed_title(&typed.name),
+    };
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let (Ok(name), Some(parts)) = (&name, parts) else {
         let page = JoinPage {
@@ -479,10 +514,9 @@ async fn joins<S: Storage>(
         };
         return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
     };
-    let person = PersonId::new();
     let account = is.came.account(&is.way);
     let new = NewByAccount {
-        person,
+        person: PersonId::new(),
         name: name.clone(),
         parts,
         account: &account,
@@ -502,11 +536,10 @@ async fn joins<S: Storage>(
             Result::is_ok,
         )
         .await?;
-    if let Err(why) = done {
-        return is.stays_out(app, why);
-    }
-    // Nobody new has lost anything.
-    let version = MeansVersion::default();
+    let JoinedAs { person, version } = match done {
+        Ok(joined) => joined,
+        Err(why) => return is.stays_out(app, why).await,
+    };
     let by = SignedInBy::OutsideLogin(is.unknown.login);
     let going = &is.came.going;
     let there = is.here.as_browser(going.browser);

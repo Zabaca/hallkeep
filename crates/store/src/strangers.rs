@@ -765,6 +765,10 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who came with an account, and was looked at first"),
     ),
     (
+        "outside_new::may_come_back",
+        Not("someone whose account was somebody's who left, with a link that was looked at first"),
+    ),
+    (
         "outside_new::whose_account",
         Not("someone who came with an account that waits here"),
     ),

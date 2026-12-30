@@ -8,9 +8,9 @@ use hallkeep_core::{
     FEW_LETTERS_OF_OWN_CUSTOMER, FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo,
     INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
     InvitationState, Invitations, Invited, InvitedAs, InvitedThere, InvitedTo, JobId, Keeps, KeyId,
-    LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member,
-    MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink, NewMeans,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
+    LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, MeansVersion,
+    Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink,
+    NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
     OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
     ProofRow, Ref, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing,
     Through, ToJoin, WhoInvited, highest, may_invite, still_invites, within_makers,
@@ -352,14 +352,9 @@ impl Invitations for Store {
             if new.means.is_password() && !used.by_mail {
                 return Ok((tx.anywhere(), Accepted::NeedsPasskey));
             }
-            // Nor does the key's take in as somebody new whoever was ended here, as with signing up.
-            let mut tx = tx;
-            if used.by_app_key {
-                let brought;
-                (tx, brought) = tx.brought_by(&used.address, None, now).await?;
-                if matches!(brought, ByAddress::WasThere) {
-                    return Ok((tx.anywhere(), Accepted::LinkOver));
-                }
+            let (tx, takes) = tx.takes_in_new(&used, now).await?;
+            if !takes {
+                return Ok((tx.anywhere(), Accepted::LinkOver));
             }
             let brings = Brings {
                 person: new.id,
@@ -409,7 +404,14 @@ impl Invitations for Store {
                 Some((_, Some(last_ended_at))) if !used.brings_back(last_ended_at) => {
                     return Ok((tx, Accepted::LinkOver));
                 }
-                _ => {}
+                Some(_) => {}
+                None => {
+                    let takes;
+                    (tx, takes) = tx.takes_in_new(&used, now).await?;
+                    if !takes {
+                        return Ok((tx, Accepted::LinkOver));
+                    }
+                }
             }
             let settles = Settles { by, keeps, passkey };
             let (mut own, why_not) = tx.settle(&settles, &used.address, now).await?;
@@ -1464,6 +1466,35 @@ impl Tx<InOrganization> {
         Ok((tx, found.map(|(used, _)| used)))
     }
 
+    /// Whether it takes in somebody who was never here. An app's key does not where its address is of somebody who was
+    /// ended here ([`Used::brings_back`]), also with another address, and wherever else they belong. Each way to join
+    /// by a link asks this.
+    pub(crate) async fn takes_in_new(
+        self,
+        used: &Used,
+        now: OffsetDateTime,
+    ) -> Result<(Self, bool)> {
+        if !used.by_app_key {
+            return Ok((self, true));
+        }
+        let here = OrganizationId::from_uuid(self.organization());
+        let (tx, brought) = self.brought_by(&used.address, None, now).await?;
+        match brought {
+            ByAddress::WasThere => Ok((tx, false)),
+            ByAddress::Known => {
+                let mut finding = tx.enter(System::FindPerson).await?;
+                let whose = finding.person_at(&used.address).await?;
+                let mut tx = finding.in_organization(here).await?;
+                let place = match whose {
+                    Some(person) => tx.place_of(person).await?,
+                    None => None,
+                };
+                Ok((tx, !matches!(place, Some((_, Some(_))))))
+            }
+            ByAddress::Invited(_) | ByAddress::Nobody => Ok((tx, true)),
+        }
+    }
+
     /// The app that this one brings, while the app is open here.
     /// The app that whoever invites names, which they can then open once they join. Naming it gives it, so it takes
     /// what giving an app takes. Only the app that this organization is a customer of can be named: of no other
@@ -1643,6 +1674,35 @@ impl Tx<InOrganization> {
         let name = new.name.to_owned();
         let tx = tx.in_organization(here).await?;
         Ok((tx, Some(Named { id, name })))
+    }
+
+    /// Has somebody who was ended here belong here again, by an account that is all they have. As with
+    /// [`Self::settle`], whoever else is signed in as them is out.
+    pub(crate) async fn comes_back(
+        self,
+        person: PersonId,
+        place: MembershipId,
+        used: &Used,
+        parts: NameParts,
+        now: OffsetDateTime,
+    ) -> Result<(Self, MeansVersion)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut own = self.as_person(person).await?;
+        if own.end_other_sessions(None, now).await? {
+            own.record(None, None, &Event::SignedOutElsewhere).await?;
+        }
+        own.gives(&used.address).await?;
+        let version = own.means_version().await?;
+        let name = match &used.name {
+            Some(name) => name.clone(),
+            None => own.name().await?,
+        };
+        let mut joining = own.joining(here, person).await?;
+        joining.begin_again(place, &name, used).await?;
+        joining.set_name_parts(place, &parts).await?;
+        let mut tx = joining.in_organization(here).await?;
+        tx.use_up(used, Named { id: place, name }, now).await?;
+        Ok((tx, version))
     }
 
     /// Before somebody who signs in here already belongs to this organization too: what they do not say is theirs
