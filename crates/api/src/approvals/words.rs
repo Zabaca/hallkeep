@@ -2958,7 +2958,10 @@ mod tests {
         };
         let mut of_it = asked(vec![account]);
         of_it.risks = [Risk::ChangesWhoIsWho].into();
-        assert_eq!(title(&of_it), "Remove an account at \"Work\" from \"Jonas\"");
+        assert_eq!(
+            title(&of_it),
+            "Remove an account at \"Work\" from \"Jonas\""
+        );
     }
 
     /// The organization is made first and only follows from it, so whoever read that alone would say yes to a
