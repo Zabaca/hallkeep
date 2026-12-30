@@ -30,8 +30,8 @@ GET    /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-i
         "remove_outside_login If-Match",
     ],
     last: &["turn_off_outside_login", "remove_outside_login"],
-    // Somebody is connected to the one that is there.
-    left: &["outside_login_was_used"],
+    // Somebody is connected to the one that is there, and none is opened to customers before its server was tried.
+    left: &["outside_login_not_tried", "outside_login_was_used"],
     entries: &[
         (
             "outside_login_added",

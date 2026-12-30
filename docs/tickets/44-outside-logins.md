@@ -466,16 +466,19 @@ Before the code (2026-12-29), at an app called Notes, which Northwind makes:
 - **A customer takes it by its own rules,** as a method of its own, `outside_login_of_app`, and not as `outside_login`: a customer that has all come by its own server would otherwise take Google too without a word. Customers that are made while the login is open to them begin with it, the others add it, and each takes it out. It is never the only way in, and never takes the place of a second step.
 - **Known for the login:** one account at one login is one person at all customers of its apps, whoever let them in. Another organization's Google knows nothing of it.
 - **The walls:** no customer reads anything of the login but that it is Google and that it stands. Northwind reads nobody who comes by it, nor that anybody did. Turned off, changed or closed, all that it proved at every customer is gone at that moment, and nobody at the customer has to do anything. An organization that Notes was only opened to, and not made for, takes nothing from it.
-- **A maker with a site of its own on the same client:** state, nonce and PKCE can all be carried over to it. What stops that is the check of the return address where the code is handed in, which is Google's and GitHub's to make. Both say that they make it. Not tried with either.
+- **A maker with a site of its own on the same client:** state, nonce and PKCE can all be carried over to it. What stops that is one check where the code is handed in: that its return address is the one that the code was given out for. That is Google's and GitHub's to make, and their pages do not promise it (read 2026-12-29). Google asks for "one of the redirect URIs listed for your project", GitHub the same of a GitHub App, and of an OAuth app it says "We can use this to match against the URI originally provided". Where a server does no more than that, whoever makes the app can hand in here, in a browser of their own, a code that somebody of a customer got on the maker's other site, and is that person here. **So a login is opened to customers only when its kind was tried:** the list is `KnownServer::TRIED`, and it is empty. Until then `PUT .../customers-of/{app}` says `outside_login_not_tried`, and that each customer can add a login of its own.
 
 ### Result of part 6
 
-Built 2026-12-29: migration 0064, 1,422 lines without tests. It is as written above, and:
+Built 2026-12-29: migration 0064, 1,496 lines without tests. It is as written above, and:
 
 - **Opening** is `PUT` and `DELETE /outside-logins/{outside_login}/customers-of/{app}`, for whoever may change the organization. An agent and a key that is for named apps alone do neither by themselves. There is no page in the console and no command for it. The console shows the method where a customer's rules have it, and does not add it.
 - **An account that is known where the customer does not take it** gets a page that says so, and no session. When the app named a customer, what the account says at Northwind itself is not even looked at.
 - **Signing up with an account:** it waits in the browser that it came to, and only its number goes along in the address. Whoever types digits for an address that is known here is signed in by them, and then asked on the account's page whether it is theirs.
-- **Taken off** by its person or by a recovery, an account stays theirs and lets nobody in, so nobody comes by it as somebody new.
+- **Connected where the page said:** the page's organization goes back with the button. When the account would count at another one by then, or at none, nothing is connected and the page is shown again.
+- **A customer that turns its own login off** and is left with the app's alone gets the usual ways beside it: whoever makes the app can close that one.
+- **Taken off** by its person or by a recovery, an account stays theirs and lets nobody in, so nobody comes by it as somebody new. No admin can free it. So whoever holds somebody else's account there for a minute can connect it, take it off, and keep it from its owner at the customers of this app.
+- **Closed and opened again,** what the login proved before counts again, in sessions that have not ended.
 - **Kept:** the account's number there, whose it is, at which customer it was connected and when. No address. When that customer is removed for good, the row goes with it, and the person connects the account again at another one.
 - **The sign-in page's cost:** the walls look up once for each page which logins are open to somebody, and the page asks it only for an app. Looked up for each row, one page read 9 million rows in the test that counts them.
 
@@ -486,4 +489,28 @@ Left out:
 - several customers proven by one coming back: each other one takes one more press;
 - how many customers' people come by it, or whether anybody does: Northwind is not told. The question before a yes to closing the login says so; the one before turning it off or removing it does not yet;
 - the address of the account on the person's own page: it is named by the server and the place;
-- a try with Google and GitHub themselves: the walks go through a made-up server in Google's place. Whether both refuse a code that is handed in with another return address is their documents' word.
+- the trial below, with Google and GitHub themselves: the walks go through a made-up server in Google's place;
+- whoever was ended at the maker's organization and at a customer, and has one account at both, reads of the maker's alone when the app names no customer.
+
+### The trial of the return address
+
+For one person with an account at Google or GitHub, about five minutes each. The question: does the server hand anything out for a code that comes with another return address than the one that it was given out for, when both are registered? Nothing has to run at these addresses. The browser says that it cannot open the page, and the code stands in its address bar, behind `code=` and up to the next `&`. A code counts once and for a few minutes, so take a new one for each step. The secret goes into the terminal alone.
+
+**Google**
+
+1. In the Google Cloud console make an OAuth client ID of the type "Web application", with two "Authorized redirect URIs": `http://localhost:8765/one` and `http://localhost:8765/two`.
+2. Open `https://accounts.google.com/o/oauth2/v2/auth?response_type=code&scope=openid&client_id=ID&redirect_uri=http://localhost:8765/one`, say yes, and copy the code.
+3. The same address first, to see that all else is right. The answer has to have an `id_token`:
+   `curl -s https://oauth2.googleapis.com/token -d grant_type=authorization_code -d client_id=ID -d client_secret=SECRET -d redirect_uri=http://localhost:8765/one -d code=CODE`
+4. Step 2 again for a new code, and step 3 with `/two` in place of `/one`.
+
+**GitHub**
+
+1. In the developer settings make an OAuth app with two callback URLs, `https://one.invalid/back` and `https://two.invalid/back`, and wildcard matching off for both.
+2. Open `https://github.com/login/oauth/authorize?client_id=ID&redirect_uri=https://one.invalid/back`, say yes, and copy the code.
+3. The same address first. The answer has to have an `access_token`:
+   `curl -s -H 'Accept: application/json' https://github.com/login/oauth/access_token -d client_id=ID -d client_secret=SECRET -d redirect_uri=https://one.invalid/back -d code=CODE`
+4. Step 2 again for a new code, and step 3 with `two.invalid` in place of `one.invalid`.
+5. All of it once more with a GitHub App in place of the OAuth app. Hallkeep cannot tell which of them a client ID is of, so GitHub passes only when both do.
+
+**What it says:** an error in step 4, after step 3 went well, and the server compares. Its kind goes into `KnownServer::TRIED`, with the day and the error here. A token in step 4, and the kind stays out of the list for good. Afterwards delete the client, and with it the secret.

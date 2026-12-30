@@ -2,11 +2,11 @@
 //! people is in [`crate::sessions`], and who comes in by one in [`crate::outside_people`]. Nothing here leads there.
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS,
-    Made, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLoginToTry, OutsideLogins,
-    Permission, SealedOutsideSecret, TheirCertificate, TheirSaml, WAITING_OF_A_PERSON, WhoCameBy,
-    could_bring_in_another,
+    Acting, Actor, AgentId, AppId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn,
+    MOST_OUTSIDE_LOGINS, Made, Mention, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
+    OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
+    OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret, TheirCertificate, TheirSaml,
+    WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -360,6 +360,10 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
     let (claim, is): (Option<String>, Option<String>) =
         (row.try_get("only_claim")?, row.try_get("only_is")?);
     let Called(title) = row.try_get("title")?;
+    let Json(mut customers_of): Json<Vec<Mention<AppId>>> = row.try_get("customers_of")?;
+    for app in &mut customers_of {
+        Called(app.title) = std::mem::take(&mut app.title).into();
+    }
     Ok(OutsideLoginSettings {
         id: OutsideLoginId::from_uuid(row.try_get::<Uuid, _>("id")?),
         kind,
@@ -369,7 +373,7 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
         only: claim.zip(is).map(|(claim, is)| OnlyIf { claim, is }),
         lets_in: LetsIn::from_name(row.try_get("lets_in")?).ok_or_else(unknown)?,
         on: row.try_get("is_on")?,
-        customers_of: row.try_get::<Json<_>, _>("customers_of")?.0,
+        customers_of,
         tried_at: row.try_get("tried_at")?,
         version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,

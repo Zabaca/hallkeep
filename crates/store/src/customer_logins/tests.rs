@@ -318,6 +318,22 @@ async fn it_says_nothing_at_another_organization() {
             .await;
         assert_eq!(more.unwrap(), None, "{how}");
     }
+    // Nor in an app that is open, once that says it was opened through an organization that is no customer.
+    let app = app_opens(&fixture, person, session, b.organization).await;
+    let proven = async || {
+        let row = store.as_person(person, |mut tx| async move {
+            let row = tx.app_session_row(app).await?;
+            Ok((tx, row))
+        });
+        row.await.unwrap().unwrap().1.methods
+    };
+    assert_eq!(proven().await, [Proven::SignIn(by(taken))]);
+    let elsewhere = format!(
+        "SET session_replication_role = replica;
+        UPDATE app_sessions SET organization_id = gen_random_uuid() WHERE id = '{app}'"
+    );
+    fixture.database.run(elsewhere).await;
+    assert_eq!(proven().await, []);
     // The wall says so too, to a row that is written past the program's words.
     for (from, of) in [
         ("NULL", b.organization),
