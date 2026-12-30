@@ -2,7 +2,8 @@
 //! each are here and nowhere else.
 
 use hallkeep_core::{
-    Change, NEED_APPROVAL, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS, host_in,
+    Change, NEED_APPROVAL, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
+    host_in,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -39,7 +40,40 @@ pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {
 }
 
 /// The word that lets everybody who signs up make an organization of their own, said to whoever is asked for a yes.
-pub const APART: &str = " Whoever asks for this says that the app keeps its customers apart by \"organization\". If it does not, whoever was ended at one customer gets back what they had there once they have made another.";
+pub const APART: &str = " Whoever asks for this says that the app keeps its customers apart by \"organization\". If it does not, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.";
+
+/// Of the roles of an app that has each who signs up make an organization of their own.
+pub const NO_ROLE_OF_OTHERS: &str = "So no role may open anything of another customer, or of yours. Your own people are those of your organization's id.";
+pub const TAKES_THIS_ROLE: &str =
+    "Whoever signs up to this app owns their organization, and can give themselves this role too.";
+
+/// Their titles, and how many more there are.
+pub fn named_roles(roles: &RolesTold) -> Vec<String> {
+    let mut named: Vec<_> = roles.titles.iter().map(|title| quoted(title)).collect();
+    if roles.more > 0 {
+        named.push(format!("{} more", roles.more));
+    }
+    named
+}
+
+/// Why nobody makes an organization of their own by signing up to an app of which nobody has said more.
+pub fn has_to_keep_apart(app: &str, roles: &RolesTold) -> String {
+    format!(
+        "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it does not keep them apart, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had. {}",
+        every_role(app, roles)
+    )
+}
+
+/// What whoever signs up to such an app becomes there, with the roles that it has now.
+pub fn every_role(app: &str, roles: &RolesTold) -> String {
+    let these = match named_roles(roles) {
+        named if named.is_empty() => String::new(),
+        named => format!(" In {} these are: {}.", quoted(app), listed(&named)),
+    };
+    format!(
+        "Whoever signs up owns their organization, and can give themselves every role that the app has.{these} {NO_ROLE_OF_OTHERS}"
+    )
+}
 
 /// Whose addresses can sign up to an app, by the domains with a space between two.
 fn at_domains(domains: &str) -> String {
@@ -216,9 +250,16 @@ fn one(change: &Change) -> (String, Option<String>) {
         }
         "provisioning.closes" => {
             let now = match to {
-                "1" => "1 account that waits for that is turned off or deleted by it.".to_owned(),
+                "1" => "1 account that waits for that is turned off by it.".to_owned(),
+                many => format!("Up to {many} accounts that wait for that are turned off by it."),
+            };
+            return (now, None);
+        }
+        "provisioning.deletes" => {
+            let now = match to {
+                "1" => "1 account that waits for that is turned off or deleted by it, with whatever the app deletes along with it. Nothing brings it back once it is deleted.".to_owned(),
                 many => format!(
-                    "Up to {many} accounts that wait for that are turned off or deleted by it."
+                    "Up to {many} accounts that wait for that are turned off or deleted by it, with whatever the app deletes along with them. Nothing brings back what is deleted."
                 ),
             };
             return (now, None);
@@ -427,6 +468,7 @@ fn methods(all: &str) -> String {
             "password" => "a password".to_owned(),
             "email_code" => "a code sent by mail".to_owned(),
             "outside_login" => "another login that the organization connected".to_owned(),
+            "outside_login_of_app" => "the app's login at Google or GitHub".to_owned(),
             other => quoted(other),
         })
         .collect();
@@ -621,13 +663,25 @@ mod tests {
                 "closes",
                 "0",
                 "3",
-                "Up to 3 accounts that wait for that are turned off or deleted by it.",
+                "Up to 3 accounts that wait for that are turned off by it.",
             ),
             (
                 "closes",
                 "0",
                 "1",
-                "1 account that waits for that is turned off or deleted by it.",
+                "1 account that waits for that is turned off by it.",
+            ),
+            (
+                "deletes",
+                "0",
+                "3",
+                "Up to 3 accounts that wait for that are turned off or deleted by it, with whatever the app deletes along with them. Nothing brings back what is deleted.",
+            ),
+            (
+                "deletes",
+                "0",
+                "1",
+                "1 account that waits for that is turned off or deleted by it, with whatever the app deletes along with it. Nothing brings it back once it is deleted.",
             ),
             (
                 "token",

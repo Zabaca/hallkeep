@@ -244,8 +244,8 @@ export const kinds: Record<string, Kind> = {
   ),
   accounts_agreed: told("The accounts in an app got a yes", "provisioning scim preview deleted"),
   account_answered: told(
-    "Someone's account in an app got a yes",
-    "provisioning scim whose taken over closed deleted",
+    "A question about someone's account in an app was answered",
+    "provisioning scim yes whose not theirs taken over closed deleted",
   ),
   account_deletion_sent: told(
     "An app was told to delete an account",
@@ -259,6 +259,14 @@ export const kinds: Record<string, Kind> = {
   outside_account_removed: told("Someone’s account elsewhere was removed", "google github openid"),
   outside_login_turned_on: told("An outside login was turned on", "google github openid"),
   outside_login_turned_off: told("An outside login was turned off", "google github openid"),
+  outside_login_opened: told(
+    "An outside login was opened to the customers of an app",
+    "google github sign in",
+  ),
+  outside_login_closed: told(
+    "An outside login was closed to the customers of an app",
+    "google github sign in",
+  ),
   outside_login_connected: told(
     "Someone connected an account elsewhere",
     "google github openid sign in",

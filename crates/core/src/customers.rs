@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    Accepted, Acting, Actor, AgentId, AppId, Failure, FullySignedIn, InvitedThere, InvitedTo,
-    Keeps, KeyId, KeyRefused, KeyStorage, Listed, Look, Made, MembershipId, Mention, Method,
-    NameParts, NewLink, NewMeans, NewPasskey, Once, OrganizationId, Page, Permission, PersonId,
-    Ref, Role, RoleId, Rules, ShownCode, Through, ToJoin, decide_key,
+    Accepted, Acting, Actor, AgentId, AppId, ByAccount, Failure, FullySignedIn, InvitedThere,
+    InvitedTo, Keeps, KeyId, KeyRefused, KeyStorage, Listed, Look, Made, MembershipId, Mention,
+    Method, NameParts, NewLink, NewMeans, NewPasskey, Once, OrganizationId, Page, Permission,
+    PersonId, Ref, Role, RoleId, Rules, ShownCode, Through, ToJoin, decide_key,
 };
 
 /// What an app may do at a customer that was made for it. This is all of it: what is not here an app cannot do
@@ -353,6 +353,8 @@ pub enum WhoSignsUp<'a> {
         means: Option<NewMeans>,
         /// What shows their address, which is read from it. It is used up with this, and with nothing less.
         shown: ShownCode,
+        /// The account elsewhere that signs them in from then on.
+        account: Option<ByAccount<'a>>,
     },
     /// Somebody who is signed in. They are asked what is theirs as when they accept an invitation.
     Known {
@@ -405,6 +407,10 @@ pub enum SignedUp {
     MadeMost,
     /// They belonged there and do not any more. An admin invites them, or they stay out.
     HasLeft,
+    /// The account that they came with waits no more, or the organization does not take its login as it is now.
+    AccountOver,
+    /// The account that they came with is somebody's already, or was.
+    AccountTaken,
     /// They stay out for one of the reasons for which nobody accepts an invitation. Nothing was changed.
     Not(Accepted),
 }

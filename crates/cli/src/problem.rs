@@ -442,6 +442,13 @@ fn given(field: &str) -> String {
         "security" => "--security",
         "login" => "--login",
         "password" => "--password-file",
+        "token" => "--token-file",
+        "closing" => "--closing",
+        "puts_right" => "--puts-right",
+        "closes" => "--closes",
+        name if name.starts_with("ways.") => {
+            return format!("--{}", name.trim_start_matches("ways.").replace('_', "-"));
+        }
         "issuer" => "--issuer",
         "client_id" => "--client-id",
         "client_secret" => "--secret-file",
@@ -451,6 +458,8 @@ fn given(field: &str) -> String {
         "end_agents" => "--end-agent",
         "sender" => "--sender",
         "sender_name" => "--sender-name",
+        "keeps_apart" => "--keeps-apart",
+        "waits" => "--wait",
         "proxy_networks" => "--network",
         "expires_in_days" => "--days",
         "apps" => "--app",
@@ -535,7 +544,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     let text = &whole_commands(text);
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
-    let text = text.replace("\"without_ids=true\"", "--without-ids");
+    let text = text.replace("\"without_ids\" as true", "--without-ids");
     let text = text.replace("\"another_account\": true", "--another-account");
     let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");
     let text = text.replace("\"answers_anyway\": true", "--answers-anyway true");
@@ -557,6 +566,24 @@ pub(crate) fn with_commands(text: &str) -> String {
         "the same request with \"apps_stay\": true",
         "the same command with --apps-stay",
     );
+    // What a new connection to an app lacks, and the number that whoever says whose a workspace is has read.
+    let text = [
+        ("Add \"address\",", "Add --address,"),
+        (
+            "Add \"token\".",
+            "Add --token-file, or --new-token to be asked.",
+        ),
+        (
+            "Give \"token\" too,",
+            "Give --new-token or --token-file too,",
+        ),
+        (
+            "send the number that it has under \"closed_when_said\" now",
+            "give --closes the number that it has now",
+        ),
+    ]
+    .iter()
+    .fold(text, |text, (said, told)| text.replace(said, told));
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
@@ -596,6 +623,8 @@ fn command_for(request: &str) -> Option<String> {
             | "login"
             | "password"
             | "sender"
+            | "keeps_apart"
+            | "waits"
     ) {
         return Some(given(request));
     }
@@ -698,6 +727,19 @@ fn command_for(request: &str) -> Option<String> {
         ("DELETE", ["people", _, "leaving"]) => "hallkeep person stay PERSON".to_owned(),
         ("GET", ["leaving"]) => "hallkeep person list".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
+        ("GET", ["apps", app, "provisioning"]) => format!("hallkeep provisioning show {app}"),
+        ("PATCH", ["apps", app, "provisioning"]) => {
+            format!("hallkeep provisioning connect {app} --address ADDRESS")
+        }
+        ("POST", ["apps", app, "provisioning", "workspace"]) => {
+            format!("hallkeep provisioning workspace {app} --own")
+        }
+        ("POST", ["apps", app, "provisioning", "preview"]) => {
+            format!("hallkeep provisioning preview {app}")
+        }
+        ("POST", ["apps", app, "provisioning", "preview", _, "yes"]) => {
+            format!("hallkeep provisioning agree {app}")
+        }
         ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
         ("PATCH", ["rules"]) => "hallkeep rules change".to_owned(),
         ("GET", ["look"]) => "hallkeep look show".to_owned(),
@@ -873,6 +915,18 @@ mod tests {
             (
                 "A smaller \"limit\", or a later \"from\".",
                 "A smaller \"--limit\", or a later \"--from\".",
+            ),
+            (
+                "Read them with \"POST /api/v1/organizations/northwind/apps/notes/provisioning/preview\". Then \"POST /api/v1/organizations/northwind/apps/notes/provisioning/preview/{preview}/yes\".",
+                "Read them with \"hallkeep provisioning preview notes\". Then \"hallkeep provisioning agree notes\".",
+            ),
+            (
+                "Connect it with \"PATCH /api/v1/organizations/northwind/apps/notes/provisioning\".",
+                "Connect it with \"hallkeep provisioning connect notes --address ADDRESS\".",
+            ),
+            (
+                "Add \"token\". The app makes one in its settings for SCIM.",
+                "Add --token-file, or --new-token to be asked. The app makes one in its settings for SCIM.",
             ),
             (
                 "Send that with If-Match: \"3\".",

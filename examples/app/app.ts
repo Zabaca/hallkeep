@@ -3,9 +3,11 @@
 //
 // - every address names the organization, and the session is asked for at that one (`at` below);
 // - everything that is kept is kept by the organization (notes.ts);
-// - the role is looked at where something is done, and not only where the button is drawn.
+// - the role is looked at where something is done, and not only where the button is drawn;
+// - whoever writes notes can invite a colleague to read them (invite.ts).
 
 import { createHallkeep, HallkeepError, memoryStore } from "@hallkeep/js";
+import { invite } from "./invite.ts";
 import * as notes from "./notes.ts";
 import { board, front, page, search, told } from "./pages.ts";
 
@@ -28,6 +30,9 @@ const hallkeep = createHallkeep({
   roles: ["editor"], // whoever has the app without it reads
 });
 
+/** Notes' own key at Hallkeep. It is in no page, no log and no answer. */
+const atHallkeep = { app: setting("NOTES_AT_HALLKEEP"), key: setting("NOTES_KEY") };
+
 const show = (title: string, body: Parameters<typeof page>[2], status?: number) => page(issuer, title, body, status);
 const go = (to: string) => new Response(null, { status: 303, headers: { location: to, "cache-control": "no-store" } });
 
@@ -48,7 +53,15 @@ const methodOf = (request: Request) => (request.method === "HEAD" ? "GET" : requ
 
 /** Everything under /o/<organization>/, for somebody who is signed in at that organization. */
 async function at(organization: string, rest: string[], request: Request): Promise<Response> {
-  const paths = { notes: `/o/${organization}/notes`, search: `/o/${organization}/search`, change: hallkeep.switchPath, signOut: hallkeep.signOutPath };
+  const paths = {
+    notes: `/o/${organization}/notes`,
+    search: `/o/${organization}/search`,
+    colleagues: `/o/${organization}/colleagues`,
+    // Their own pages at Hallkeep. Notes does not know who is an admin there: Hallkeep asks who comes.
+    admins: `${issuer}/console/${organization}/people`,
+    change: hallkeep.switchPath,
+    signOut: hallkeep.signOutPath,
+  };
   const does = `${methodOf(request)} ${rest.length > 1 ? `${rest[0]}/:note/${rest[2]}` : rest[0]}`;
 
   // Whoever changed over to another organization in another tab gets an error here, which `app` below
@@ -61,7 +74,7 @@ async function at(organization: string, rest: string[], request: Request): Promi
 
   // From here on by what Hallkeep says, and no more by the address.
   const here = session.organization.id;
-  const shown = async (more: { wrong?: string; typed?: string } = {}) =>
+  const shown = async (more: { wrong?: string; typed?: string; address?: string } = {}) =>
     show(
       `Notes of ${session.organization.title}`,
       board({ session, notes: notes.list(here), counted: await count(here, session.accessToken), paths, ...more }),
@@ -72,28 +85,42 @@ async function at(organization: string, rest: string[], request: Request): Promi
   if (request.method !== "POST" || !isFromHere(request)) return nothing(paths.notes);
   if (!session.hasRole("editor")) return mayNot(paths.notes);
 
-  if (does === "POST notes") {
+  /** What was typed in the field of a form. Undefined when it is no form, or a file. */
+  const typedIn = async (field: string) => {
     const sent = await request.formData().catch(() => null);
-    const typed = sent?.get("text") ?? "";
-    // Or it is a file.
-    if (!sent || typeof typed !== "string") return show("Not a form", told("This could not be read", "Send the form of the page. Nothing was kept.", paths.notes), 400);
+    const typed = sent?.get(field) ?? "";
+    return sent && typeof typed === "string" ? typed : undefined;
+  };
+  const unread = () => show("Not a form", told("This could not be read", "Send the form of the page. Nothing was done.", paths.notes), 400);
+
+  if (does === "POST notes") {
+    const typed = await typedIn("text");
+    if (typed === undefined) return unread();
     const by = { sub: session.person.sub, name: session.person.name ?? "Somebody" };
     const wrong = notes.add(here, by, typed);
-    return wrong ? shown({ wrong, typed }) : go(paths.notes);
+    return wrong ? shown({ wrong: `${wrong} Nothing was kept.`, typed }) : go(paths.notes);
   }
+
+  // What comes now cannot be undone, so Hallkeep is asked whether they still have the role at this moment.
+  if (does !== "POST notes/:note/remove" && does !== "POST colleagues") return nothing(paths.notes);
+  const address = does === "POST colleagues" ? await typedIn("address") : "";
+  if (address === undefined) return unread();
+  const now = await hallkeep.refresh(request, { organization });
+  if (!now) return signIn();
+  if (!now.hasRole("editor")) return mayNot(paths.notes);
   if (does === "POST notes/:note/remove") {
-    // It cannot be undone, so Hallkeep is asked whether they still have the role at this moment.
-    const now = await hallkeep.refresh(request, { organization });
-    if (!now) return signIn();
-    if (!now.hasRole("editor")) return mayNot(paths.notes);
     return notes.remove(here, rest[1] ?? "") ? go(paths.notes) : nothing(paths.notes);
   }
-  return nothing(paths.notes);
+  const wrong = await invite(atHallkeep, now.organization.id, address.trim());
+  if (wrong) return shown({ wrong, address });
+  // It does not say which of the two it was: Notes is not told who belongs to the organization.
+  const words = `If ${address.trim()} is new at ${now.organization.title}, a letter with a link is on its way to them. If they belong here already, they can open Notes now.`;
+  return show("Invited", told("They can read the notes here", words, paths.notes));
 }
 
 const nothing = (back: string) => show("Not here", told("There is nothing here", "The note was removed, or the address is wrong.", back), 404);
 const mayNot = (back: string) =>
-  show("Not yours to do", told("You read the notes here", "Writing and removing them takes the role Editor. An admin of your organization can give it to you. Nothing was changed.", back), 403);
+  show("Not yours to do", told("You read the notes here", "Writing and removing them, and inviting somebody, takes the role Editor. An admin of your organization can give it to you. Nothing was changed.", back), 403);
 
 /**
  * Notes' own API, for other programs of whoever makes Notes. It is given the access token of a sign-in and

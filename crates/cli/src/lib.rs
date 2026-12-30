@@ -20,6 +20,7 @@ mod people;
 mod place;
 mod problem;
 mod profiles;
+mod provisioning;
 mod run;
 mod saml;
 mod server;

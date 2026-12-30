@@ -1,8 +1,8 @@
 use hallkeep_core::{
-    AppId, AppSessionId, AppSessionRow, Changed, Event, FullySignedIn, Granted, JustShown, Method,
-    OrganizationId, OutsideLogin, OutsideLoginId, OwnSession, OwnSessions, PersonId, ProofRow,
-    Proven, RulesRow, SecondStep, SeenRow, Session, SessionId, SessionRow, Sessions, SignInRefusal,
-    SignedInApp, SignedInBy, ToSignOut, session_ends_at,
+    AppId, AppSessionId, AppSessionRow, Changed, Event, FullySignedIn, Granted, JustShown,
+    KnownServer, Method, OrganizationId, OutsideLogin, OutsideLoginId, OwnSession, OwnSessions,
+    PersonId, ProofRow, Proven, RulesRow, SecondStep, SeenRow, Session, SessionId, SessionRow,
+    Sessions, SignInRefusal, SignedInApp, SignedInBy, ToSignOut, session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, PgConnection, Row};
@@ -27,7 +27,7 @@ async fn session_row(
     let rows = sqlx::query(
         "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at,
             s.idle_seconds AS session_idle, n.organizations, n.last_seen, n.idle,
-            f.method, f.organization_id, f.outside_login_id, f.outside_edition, f.passkey_id, f.proven_at,
+            f.method, f.organization_id, f.outside_login_id, f.outside_edition, f.taken_from, f.passkey_id, f.proven_at,
             f.idle_seconds, f.idle_by, f.idle_by_seconds
         FROM sessions s JOIN people p ON p.id = s.person_id
         CROSS JOIN LATERAL (
@@ -35,8 +35,9 @@ async fn session_row(
                 array_agg(last_seen_at) AS last_seen, array_agg(idle_seconds) AS idle
             FROM session_presence WHERE person_id = $1 AND session_id = s.id) n
         LEFT JOIN session_proofs f ON f.person_id = $1 AND f.session_id = s.id
-            AND (f.method <> 'outside_login'
-                OR outside_login_stands(f.outside_login_id, f.outside_edition, f.organization_id))
+            AND (f.method <> 'outside_login' OR CASE WHEN f.taken_from IS NULL
+                THEN outside_login_stands(f.outside_login_id, f.outside_edition, f.organization_id)
+                ELSE taken_login_server(f.outside_login_id, f.outside_edition, f.organization_id) = f.taken_from END)
         WHERE s.person_id = $1 AND s.id = $2 ORDER BY f.id",
     )
     .bind(person)
@@ -688,10 +689,14 @@ impl Tx<AsPerson> {
         let Proven::SignIn(SignedInBy::OutsideLogin(login)) = proven else {
             return Ok(true);
         };
-        let stands = sqlx::query_scalar("SELECT outside_login_stands($1, $2, $3)")
-            .bind(login.id.as_uuid())
-            .bind(login.edition)
-            .bind(login.organization().as_uuid());
+        let stands = sqlx::query_scalar(
+            "SELECT CASE WHEN $4::text IS NULL THEN outside_login_stands($1, $2, $3)
+                ELSE coalesce(taken_login_server($1, $2, $3) = $4, false) END",
+        )
+        .bind(login.id.as_uuid())
+        .bind(login.edition)
+        .bind(login.organization().as_uuid())
+        .bind(login.taken_from().map(KnownServer::kind));
         Ok(stands.fetch_one(self.connection()).await?)
     }
 
@@ -803,13 +808,16 @@ impl Tx<AsPerson> {
         let row = sqlx::query(
             "SELECT s.app_id, s.organization_id, s.session_id, p.disabled_at,
                 CASE WHEN sign_in_is_over(s) THEN coalesce(s.ended_at, now()) END AS ended_at,
-                s.auth_time, array_remove(s.methods, 'outside_login') AS methods, o.logins, o.editions
+                s.auth_time, array_remove(s.methods, 'outside_login') AS methods, o.logins, o.editions, o.taken_from
             FROM app_sessions s JOIN people p ON p.id = s.person_id
             CROSS JOIN LATERAL (
                 SELECT coalesce(array_agg(e.login_id), '{}') AS logins,
-                    coalesce(array_agg(e.edition), '{}') AS editions
-                FROM outside_editions e WHERE e.edition = ANY (s.outside_editions)
-                    AND outside_login_stands(e.login_id, e.edition, s.organization_id)) o
+                    coalesce(array_agg(e.edition), '{}') AS editions,
+                    coalesce(array_agg(t.server), '{}') AS taken_from
+                FROM outside_editions e CROSS JOIN LATERAL (SELECT
+                    CASE WHEN outside_login_stands(e.login_id, e.edition, s.organization_id) THEN ''
+                        ELSE taken_login_server(e.login_id, e.edition, s.organization_id) END AS server) t
+                WHERE e.edition = ANY (s.outside_editions) AND t.server IS NOT NULL) o
             WHERE s.person_id = $1 AND s.id = $2",
         )
         .bind(self.person())
@@ -825,8 +833,14 @@ impl Tx<AsPerson> {
         // Those that let them in, all of this organization, as far as they still say anything.
         let logins: Vec<Uuid> = row.try_get("logins")?;
         let editions: Vec<Uuid> = row.try_get("editions")?;
-        let outside = logins.into_iter().zip(editions).map(|(id, edition)| {
+        let taken_from: Vec<String> = row.try_get("taken_from")?;
+        let outside = logins.into_iter().zip(editions).zip(taken_from);
+        let outside = outside.map(|((id, edition), server)| {
             let login = OutsideLogin::of(organization, OutsideLoginId::from_uuid(id), edition);
+            let login = match KnownServer::from_kind(&server) {
+                Some(server) => login.taken(server, organization),
+                None => login,
+            };
             Ok(Proven::SignIn(SignedInBy::OutsideLogin(login)))
         });
         let row = AppSessionRow {
@@ -901,9 +915,10 @@ impl Tx<AsPerson> {
             sqlx::query(
                 "INSERT INTO session_proofs
                     (id, session_id, person_id, method, organization_id, proven_at, idle_seconds,
-                        idle_by, idle_by_seconds, passkey_id, outside_login_id, outside_edition)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
-                WHERE $4 <> 'outside_login' OR outside_login_stands($11, $12, $5)",
+                        idle_by, idle_by_seconds, passkey_id, outside_login_id, outside_edition, taken_from)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+                WHERE $4 <> 'outside_login' OR CASE WHEN $13::text IS NULL THEN outside_login_stands($11, $12, $5)
+                    ELSE taken_login_server($11, $12, $5) = $13 END",
             )
             .bind(Uuid::now_v7())
             .bind(id.as_uuid())
@@ -917,6 +932,7 @@ impl Tx<AsPerson> {
             .bind(proof.passkey)
             .bind(outside.map(|login| login.id.as_uuid()))
             .bind(outside.map(|login| login.edition))
+            .bind(outside.and_then(|login| login.taken_from()).map(KnownServer::kind))
             .execute(self.connection())
             .await?;
         }
@@ -1139,8 +1155,12 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
     let outside = if name == "outside_login" {
         let id = OutsideLoginId::from_uuid(row.try_get("outside_login_id")?);
         let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
-        let edition = row.try_get("outside_edition")?;
-        Some(OutsideLogin::of(organization, id, edition))
+        let login = OutsideLogin::of(organization, id, row.try_get("outside_edition")?);
+        let server: Option<String> = row.try_get("taken_from")?;
+        Some(match server.as_deref().and_then(KnownServer::from_kind) {
+            Some(server) => login.taken(server, organization),
+            None => login,
+        })
     } else {
         None
     };

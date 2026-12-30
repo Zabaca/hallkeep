@@ -17,17 +17,19 @@ import { useWasKept } from "../save/use-kept.ts";
 import { type Saving, useSaving } from "../save/use-saving.ts";
 import { useFileWord } from "../settings/use-file-word.ts";
 import { AddressList } from "./AddressList.tsx";
+import { Choice } from "./Choice.tsx";
 import { heldTo } from "./held-to.ts";
 import { words } from "./SignUp.words.ts";
 import {
   type Fields,
   fieldsOf,
   KNOWN,
-  makeTheirOwn,
+  needsOwner,
   opensToAll,
   type SignUp,
   sent,
   summary,
+  takes,
   unusualIn,
   whoIn,
 } from "./sign-up.ts";
@@ -102,26 +104,25 @@ const Inside = ({ read, set, mine }: { read: Read<SignUp>; set: SignUp; mine: st
   };
   const change = async (body: object, version: string | undefined): Promise<Got<SignUp>> => {
     const held = version === undefined ? {} : { version };
-    return file.heard(await api.post("/apps/{app}/sign-up", params, body, held));
+    const got = file.heard(await api.post("/apps/{app}/sign-up", params, body, held));
+    const note = got.value.notes.find((one) => one.code === "owner_is_invited");
+    if (note !== undefined) setInvited(note.detail);
+    return got;
   };
   const saving = useSaving({
     name,
     read: { ...read, fresh },
     value: set,
     fields: (now) => fieldsOf(now, mine),
-    send: (changes, version) => change(sent(changes), version),
+    send: (changes, version, there) => change(sent(changes, there, mine), version),
   });
   const { values } = saving;
-  const needsOwner = !set.open && set.organization === null && !makeTheirOwn(set);
 
   /** Turned on with what stands in the form, also where nothing of that is changed. */
   const begin = async () => {
     if (saving.conflicts.length > 0) return;
     await heldTo({ version: read.version, fresh }, async (version) => {
-      const owner = needsOwner ? { owner: values.owner } : {};
-      const got = await change({ ...owner, ...sent(values) }, version);
-      const note = got.value.notes.find((one) => one.code === "owner_is_invited");
-      setInvited(note?.detail);
+      const got = await change(sent(values, set, mine), version);
       saving.undo();
       read.put(got);
       readAgain();
@@ -147,7 +148,8 @@ const Inside = ({ read, set, mine }: { read: Read<SignUp>; set: SignUp; mine: st
         busy={set.open ? words.saving : words.beginning}
         labels={words.labels}
       >
-        {needsOwner && (
+        <Where saving={saving} set={set} />
+        {needsOwner(set, values) && (
           <Field
             {...saving.field("owner")}
             label={words.labels.owner}
@@ -161,7 +163,7 @@ const Inside = ({ read, set, mine }: { read: Read<SignUp>; set: SignUp; mine: st
       {file.word !== undefined && <p role="status">{file.word}</p>}
       {set.open && (
         <div className="stack-tight">
-          <p>{words.stopped}</p>
+          <p>{set.own ? words.stoppedOwn : words.stopped}</p>
           <ActionButton
             label={words.stop}
             busyLabel={words.stopping}
@@ -184,9 +186,9 @@ const WhatIsSo = ({ set, values }: { set: SignUp; values: Fields }) => {
   const own = useOrganization().title;
   const { title } = set.app;
   const into = set.organization?.title ?? `Customers of ${title}`;
-  const { domains, waits } = set.open ? set : values;
-  const gets = makeTheirOwn(set)
-    ? [words.own, words.atOnce(title)]
+  const { domains, waits, own: each } = set.open ? set : values;
+  const gets = each
+    ? [words.own, words.atOnce(title), takes(set)]
     : [
         words.goesInto(into, own),
         ...(waits ? [words.afterYes(title), words.invited] : [words.atOnce(title)]),
@@ -206,6 +208,40 @@ const WhatIsSo = ({ set, values }: { set: SignUp; values: Fields }) => {
   );
 };
 
+/** One organization for all or one for each, which takes a word on the app. */
+const Where = ({ saving, set }: { saving: Saving<Fields>; set: SignUp }) => {
+  const { value: each, onChange } = saving.field("own");
+  const word = saving.field("keeps_apart");
+  const { help } = words;
+  const one = set.open && set.own ? `${help.one} ${help.oneAgain}` : help.one;
+  return (
+    <>
+      <Choice
+        name="own"
+        legend={words.where}
+        options={[
+          { id: "one", label: words.one },
+          { id: "each", label: words.labels.own },
+        ]}
+        value={each ? "each" : "one"}
+        onChange={(to) => {
+          onChange(to === "each");
+          // It was said of what is not chosen any more.
+          word.onChange(false);
+        }}
+        note={each ? help.own : one}
+      />
+      {each && !(set.open && set.own) && (
+        <>
+          {/* What stands above is still as it is now. */}
+          {set.open && <p role="status">{takes(set)}</p>}
+          <Tick {...word} label={words.labels.keeps_apart} note={help.keeps_apart} />
+        </>
+      )}
+    </>
+  );
+};
+
 const More = ({
   saving,
   set,
@@ -215,9 +251,9 @@ const More = ({
   set: SignUp;
   open: boolean | undefined;
 }) => {
-  const each = makeTheirOwn(set);
+  const each = saving.values.own;
   return (
-    <Advanced count={each ? 1 : 2} unusual={unusualIn(set)} open={open}>
+    <Advanced count={each ? 1 : 2} unusual={unusualIn(set, each)} open={open}>
       <AddressList
         {...saving.field("domains")}
         label={words.labels.domains}

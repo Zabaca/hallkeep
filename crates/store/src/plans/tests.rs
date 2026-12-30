@@ -2,11 +2,12 @@
 //! who may, and is in nobody's way. What a file means is tested in `config`, and what someone sees of
 //! all this in `hallkeep`.
 
+use hallkeep_core::provisioning::{Closing, ExternalIds, OwnConnection, Provisioning};
 use hallkeep_core::{
     AppChange, At, EntryFilter, Failure, GroupChange, MOST_WAYS, Management, Method, NewKey,
-    OrganizationFailure, Organizations, Page, RulesChange, SamlAddress, Sessions, SignedInBy, Spot,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedRole, WantedRules, WantedSaml, Who, decide_key,
+    OrganizationFailure, Organizations, Page, Risk, RulesChange, SamlAddress, Sessions, SignedInBy,
+    Spot, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
+    WantedOrganization, WantedProvisioning, WantedRole, WantedRules, WantedSaml, Who, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -419,6 +420,16 @@ fn checked(front_check: WantedFrontCheck) -> Wanted {
     })
 }
 
+fn closing(closing: Closing) -> Wanted {
+    of_app(WantedApp {
+        provisioning: Some(Box::new(WantedProvisioning {
+            closing: Some(closing),
+            ..WantedProvisioning::default()
+        })),
+        ..app("wiki")
+    })
+}
+
 fn titled(title: &str) -> Wanted {
     of_group(WantedGroup {
         title: some(title),
@@ -492,7 +503,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         ..app("with-saml")
     };
     // None of them needs one before it, since not all are made in every one of these walks.
-    let plans: [(&'static str, Wanted); 24] = [
+    let plans: [(&'static str, Wanted); 25] = [
         (
             "apply_or_try settings",
             Wanted {
@@ -513,6 +524,10 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
                 title: some("New"),
                 ..app("wiki")
             }),
+        ),
+        (
+            "apply_or_try changes how accounts are looked after",
+            closing(Closing::Delete),
         ),
         (
             "apply_or_try adds a role in an app",
@@ -780,6 +795,68 @@ async fn a_plan_that_is_only_tried_leaves_nothing() {
     assert_eq!(store.would_wait(&by, small.id, now()).await, Ok(None));
 }
 
+/// Refusals R26 and R40. A file is no way around the word that the change by itself takes, and says nothing beside it: the
+/// address, the token and whose the workspace is stay.
+#[tokio::test]
+async fn an_agents_file_asks_before_it_decides_over_accounts() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [9; 32]).await;
+    let before = store.connection_of(a.organization, a.app).await.unwrap();
+    let before = before.unwrap();
+    assert_eq!(before.connection.closing, Closing::Deactivate);
+    let with = |of: WantedProvisioning| {
+        of_app(WantedApp {
+            provisioning: Some(Box::new(of)),
+            ..app("wiki")
+        })
+    };
+    let kept = before.connection.ways.external_ids;
+    let other = ExternalIds::ALL.iter().find(|one| **one != kept);
+    for wanted in [
+        closing(Closing::Delete),
+        with(WantedProvisioning {
+            puts_right: Some(true),
+            ..WantedProvisioning::default()
+        }),
+        with(WantedProvisioning {
+            external_ids: other.copied(),
+            ..WantedProvisioning::default()
+        }),
+    ] {
+        let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+        assert_eq!(store.would_wait(&by, made.id, now()).await, Ok(Some(Admin)));
+        let asked = store.apply_plan(&by, made.id, now()).await;
+        let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) = asked else {
+            panic!("{asked:?}");
+        };
+        assert!(asked.risks.contains(&Risk::ChangesAppAccounts));
+        let now = store.connection_of(a.organization, a.app).await.unwrap();
+        assert_eq!(now, Some(before.clone()));
+    }
+
+    // How the app writes something decides over nobody.
+    let ways = with(WantedProvisioning {
+        plain_json: Some(!before.connection.ways.plain_json),
+        ..WantedProvisioning::default()
+    });
+    let made = store.make_plan(&by, &ways, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let after = store.connection_of(a.organization, a.app).await.unwrap();
+    let after = after.unwrap();
+    assert_ne!(after.connection.ways, before.connection.ways);
+    let same = |of: &OwnConnection| {
+        (
+            of.connection.address.clone(),
+            of.connection.closing,
+            of.token.clone(),
+            of.place,
+            of.own_workspace,
+        )
+    };
+    assert_eq!(same(&after), same(&before));
+}
+
 /// When there was no time to see whether something of it is left to do, nobody is told that there is.
 #[tokio::test]
 async fn a_file_that_could_not_be_worked_out_again_waits_on() {
@@ -929,6 +1006,13 @@ async fn whatever_a_plan_looked_at_has_to_be_the_same() {
         (
             format!(
                 "UPDATE oidc_connections SET client_secret_hash = pg_catalog.sha256('x'::bytea) WHERE app_id = '{}'",
+                a.app
+            ),
+            &["apps.wiki"],
+        ),
+        (
+            format!(
+                "UPDATE provisioning SET puts_right = NOT puts_right WHERE app_id = '{}'",
                 a.app
             ),
             &["apps.wiki"],
@@ -1470,6 +1554,7 @@ async fn plans_do_not_keep_an_admin_from_ending_a_stolen_key() {
                 secret[..4].copy_from_slice(&on.to_be_bytes());
                 let wanted = Wanted {
                     apps: vec![its_app(number, secret)],
+                    without_ids: true,
                     ..file(&format!("{number}.toml"))
                 };
                 let made = store.make_plan(&by, &wanted, now()).await.unwrap();

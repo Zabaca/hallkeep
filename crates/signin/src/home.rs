@@ -224,6 +224,7 @@ impl<S: Storage> App<S> {
                 && matches!(
                     row.rules.take(row.organization, &own),
                     Err(Missing::Method(some)) if some.contains(&Method::OutsideLogin)
+                        || some.contains(&Method::OutsideLoginOfApp)
                 )
         };
         let wants = means.belongs_to.iter().find(wants);

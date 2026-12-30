@@ -13,12 +13,15 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::provisioning::{
+    Changes, Closing, Connection, ConnectionChange, ExternalIds, FindsByAddress, Ways,
+};
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
-    ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
-    Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
+    ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, IdsMissing, KeyId,
+    KeyLowered, Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
     NewFrontCheck, NewGroup, NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role,
-    RoleId, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
+    RoleId, RolesTold, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlNamingChange, SamlSigned, Settings, SettingsChange,
     SignUpRulesChange, SignUpThere, Storage,
 };
@@ -85,6 +88,9 @@ pub struct Wanted {
     /// change by hand stays, and what a file sets is left to that file.
     #[serde(default)]
     pub once: bool,
+    /// Whether an app gets its secret though it would know nobody again who came from another login server.
+    #[serde(default)]
+    pub without_ids: bool,
     pub organization: Option<WantedOrganization>,
     pub rules: Option<WantedRules>,
     /// Who is to have which role inside Hallkeep.
@@ -232,6 +238,9 @@ pub struct WantedApp {
     /// It uses SAML, and nothing of OpenID Connect is said beside this.
     #[serde(default)]
     pub saml: Option<Box<WantedSaml>>,
+    /// How Hallkeep looks after the accounts that people have in it.
+    #[serde(default)]
+    pub provisioning: Option<Box<WantedProvisioning>>,
     /// What the template that the file names says of the app. It counts only when the app is made:
     /// for one that is there it changes nothing and is compared with nothing.
     #[serde(default)]
@@ -247,6 +256,12 @@ pub struct WantedSignUp {
     /// None in it means every one.
     pub domains: Option<BTreeSet<String>>,
     pub waits: Option<At<bool>>,
+    /// Each makes an organization of their own.
+    #[serde(default)]
+    pub own: Option<At<bool>>,
+    /// The word that the app keeps its customers apart. Nothing keeps it but the file.
+    #[serde(default)]
+    pub keeps_apart: Option<At<bool>>,
 }
 
 impl WantedApp {
@@ -371,6 +386,49 @@ impl WantedSaml {
     }
 }
 
+/// What a file says of how Hallkeep looks after the accounts in an app. It connects none: that takes a token, which
+/// Hallkeep tries before it keeps it, and no file has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedProvisioning {
+    pub spot: Spot,
+    /// Where the app is connected. It moves nothing there: another one is refused.
+    pub address: Option<At<String>>,
+    pub closing: Option<Closing>,
+    pub puts_right: Option<bool>,
+    pub external_ids: Option<ExternalIds>,
+    pub keeps_user_name: Option<bool>,
+    pub finds_by_external_id: Option<bool>,
+    pub finds_by_address: Option<FindsByAddress>,
+    pub changes: Option<Changes>,
+    pub closed_holds_address: Option<bool>,
+    pub groups: Option<bool>,
+    pub plain_json: Option<bool>,
+}
+
+impl WantedProvisioning {
+    /// What it makes of the connection that there is. The address is held against that one before.
+    pub fn change(&self, was: &Connection) -> ConnectionChange {
+        let is = &was.ways;
+        ConnectionChange {
+            address: None,
+            token: None,
+            // Each by its name, or one that is added is in no file.
+            ways: Some(Ways {
+                external_ids: self.external_ids.unwrap_or(is.external_ids),
+                keeps_user_name: self.keeps_user_name.unwrap_or(is.keeps_user_name),
+                finds_by_external_id: self.finds_by_external_id.unwrap_or(is.finds_by_external_id),
+                finds_by_address: self.finds_by_address.unwrap_or(is.finds_by_address),
+                changes: self.changes.unwrap_or(is.changes),
+                closed_holds_address: self.closed_holds_address.unwrap_or(is.closed_holds_address),
+                groups: self.groups.unwrap_or(is.groups),
+                plain_json: self.plain_json.unwrap_or(is.plain_json),
+            }),
+            closing: self.closing,
+            puts_right: self.puts_right,
+        }
+    }
+}
+
 /// An app of the file that is there already, so that the template named at it changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateLeft {
@@ -436,6 +494,9 @@ pub struct Setup {
     pub keys: Vec<KeyThere>,
     /// Whether it has a mail server of its own, which no file sets. An exported file says so.
     pub own_mail_server: bool,
+    /// Whether somebody made it by signing up, or as a customer of such a one. Then nobody makes one of their own by
+    /// signing up to its apps.
+    pub made_by_signing_up: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -487,6 +548,8 @@ pub struct OwnApp {
     pub look: Box<Look>,
     pub sign_up: SignUpThere,
     pub said: SamlSaid,
+    /// How Hallkeep looks after the accounts in it, for one that is connected.
+    pub provisioning: Option<Connection>,
     /// The other organizations that it is open to, as this one knows them. Who has access there is
     /// theirs to know.
     pub open_to: Vec<Mention<OrganizationId>>,
@@ -591,6 +654,8 @@ pub enum Step {
     ChangeApp(AppId, AppChange),
     /// Only what differs.
     ChangeSaml(AppId, Box<SamlChange>),
+    /// Of one that is connected, and neither its address nor its token.
+    ChangeProvisioning(AppId, Box<ConnectionChange>),
     NewSecret(AppId, [u8; 32]),
     AddAppRole(AppId, RoleId, NewAppRole),
     ChangeAppRole(AppId, RoleId, AppRoleChange),
@@ -635,6 +700,7 @@ impl Step {
             | Self::ChangeSignUp(..)
             | Self::StopSignUp(_)
             | Self::ChangeSaml(..)
+            | Self::ChangeProvisioning(..)
             | Self::NewSecret(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
@@ -679,6 +745,7 @@ impl Step {
             | Self::AddApp(..)
             | Self::AddSamlApp(..)
             | Self::ChangeSaml(..)
+            | Self::ChangeProvisioning(..)
             | Self::AddAppRole(..)
             | Self::ChangeAppRole(..)
             | Self::AddFrontCheck(..)
@@ -715,27 +782,30 @@ impl Step {
             Self::ChangeApp(..) => 8,
             // Once the app that it may be of is there.
             Self::ChangeLook(..) => 9,
-            Self::ChangeSignUp(..) => 10,
-            Self::ChangeSaml(..) => 11,
-            Self::NewSecret(..) => 12,
-            Self::AddAppRole(..) => 13,
-            Self::ChangeAppRole(..) => 14,
-            Self::ChangeFrontCheck(..) => 15,
-            Self::AddFrontCheck(..) => 16,
-            Self::NewProxyKey(..) => 17,
-            Self::AddMembers(..) => 18,
-            Self::GiveAccess(..) => 19,
-            Self::GiveRole(..) => 20,
-            Self::StopSignUp(_) => 21,
+            // Before what it says for whoever turns it on after that: a rule that needs somebody to own an organization
+            // for them, or that lets in more, is of no concern once nobody can sign up.
+            Self::StopSignUp(_) => 10,
+            Self::ChangeSignUp(..) => 11,
+            Self::ChangeSaml(..) => 12,
+            Self::ChangeProvisioning(..) => 13,
+            Self::NewSecret(..) => 14,
+            Self::AddAppRole(..) => 15,
+            Self::ChangeAppRole(..) => 16,
+            Self::ChangeFrontCheck(..) => 17,
+            Self::AddFrontCheck(..) => 18,
+            Self::NewProxyKey(..) => 19,
+            Self::AddMembers(..) => 20,
+            Self::GiveAccess(..) => 21,
+            Self::GiveRole(..) => 22,
             // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
             // the two could wait for each other.
-            Self::TakeAccess(..) => 22,
-            Self::RemoveAppRole(..) => 23,
-            Self::RemoveGroup(_) => 24,
-            Self::TakeMembers(..) => 25,
-            Self::ChangeRules(_) => 26,
-            Self::TakeRole(..) => 27,
-            Self::ChangePerson(..) => 28,
+            Self::TakeAccess(..) => 23,
+            Self::RemoveAppRole(..) => 24,
+            Self::RemoveGroup(_) => 25,
+            Self::TakeMembers(..) => 26,
+            Self::ChangeRules(_) => 27,
+            Self::TakeRole(..) => 28,
+            Self::ChangePerson(..) => 29,
         }
     }
 }
@@ -909,6 +979,8 @@ pub struct Planned {
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
     /// the hash of a secret, so it is saved as a hash itself.
     pub seen: BTreeMap<String, String>,
+    /// The apps that are here and get a secret, with whoever can open each once the plan is done and it is on.
+    pub get_secrets: BTreeMap<AppId, Vec<MembershipId>>,
 }
 
 impl Planned {
@@ -949,6 +1021,17 @@ pub enum NamesThen {
     New,
 }
 
+/// Of an app where each who signs up makes an organization of their own from then on: the roles that they can give
+/// themselves there, and that whoever applies the plan has not read of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToTake {
+    /// The app's title.
+    pub app: String,
+    /// They do so only by this plan, and these are all roles that the app has. Otherwise those that come with it.
+    pub begins: bool,
+    pub roles: RolesTold,
+}
+
 /// What a plan says of itself, which is saved, and has to be the same again when it is applied.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tells {
@@ -978,6 +1061,8 @@ pub struct Tells {
     #[serde(default)]
     pub outlasting: Vec<Outlasting>,
     #[serde(default)]
+    pub to_take: Vec<ToTake>,
+    #[serde(default)]
     pub saml: Vec<SamlPlanned>,
     /// New apps that nobody can open yet, though they are on.
     #[serde(default)]
@@ -985,6 +1070,16 @@ pub struct Tells {
     /// Apps that get a secret which nobody knows, and their front checks a key.
     pub without_secret: Vec<String>,
     pub without_proxy_key: Vec<String>,
+    /// New apps that get the secret that the file refers to.
+    #[serde(default)]
+    pub with_secret: Vec<String>,
+    /// Whether there are people here who came from another login server, so that a new app can be one that they had
+    /// there. Only the database knows this, and the next.
+    #[serde(default)]
+    pub some_came: bool,
+    /// The apps that are here, get a secret and would not know all of those again.
+    #[serde(default)]
+    pub ids_missing: Vec<(String, IdsMissing)>,
     /// Whether whom the file names is written down only once this is applied. It has nothing to do with what the
     /// plan changes.
     #[serde(default)]
@@ -1010,6 +1105,8 @@ impl Tells {
         for entry in &mut self.left {
             entry.for_good = ForGood::default();
         }
+        self.some_came = false;
+        self.ids_missing.clear();
         self
     }
 
@@ -1138,6 +1235,10 @@ pub enum Misfit {
     PublicNeverChanges,
     PublicHasNoSecret,
     PublicNeedsPkce,
+    /// Hallkeep does not look after the accounts in the app, and a file cannot connect it.
+    NotProvisioned,
+    /// It does at this address, and a file cannot move it to another.
+    ProvisionedElsewhere(String),
     /// The app is closed to its own organization.
     NotOpenHere,
     /// There is no such app of another organization here.
@@ -1146,8 +1247,13 @@ pub enum Misfit {
     NoHost,
     /// Somebody turns on by hand that people sign up: it makes an organization for them and invites its owner.
     SignUpBegunByHand(String),
-    /// The same where each of them makes one of their own, which takes somebody's word on the app each time.
-    SignUpOwnByHand,
+    /// Each of them would make an organization of their own, and the file does not say that the app keeps its customers
+    /// apart. With the app's title and roles.
+    HasToKeepApart(Box<(String, RolesTold)>),
+    /// They do so already, and the file says that it does not.
+    DoesNotKeepApart,
+    /// The organization was made by somebody who signed up.
+    MadeBySigningUp,
     /// Each of them makes an organization of their own, so nobody is there to say yes to them.
     NobodySaysYes,
 }

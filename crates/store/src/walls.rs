@@ -21,6 +21,9 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 /// Every system scope also writes to the audit log, for what concerns no organization. And `new_customer`
 /// reads the organization that it has just made and opens an app to it, which no row here is about: see
 /// `customers::nobody_says_that_an_organization_was_made_for_an_app_but_by_making_it`.
+///
+/// A login that is opened to customers says something at those alone, and none of these is one: what they and their
+/// people see of it, and that an account is connected there alone, is in `customer_logins`.
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
@@ -47,6 +50,7 @@ audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
 customer_letters  | siud |      |      |      |
+customer_logins   | sid  |      |      |      |
 customers_by_sign_up | si   |      |      |      | sign_in s
 departure_apps    | si   |      |      |      |
 departure_ticks   | sid  |      |      |      |
@@ -127,6 +131,7 @@ sign_ups          | siud |      |      |      | find_app s
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
+taken_accounts    |      | su   | su   |      | find_person s
 told_addresses    |      | si   | s    |      | find_person s
 told_to_read      | sd   |      |      |      | upkeep s
 tries             |      |      |      |      | tries siud
@@ -1449,7 +1454,7 @@ async fn keys_do_not_reach_across_organizations() {
     //
     // The one name among them is the host of a front check: a proxy asks for a host, and it can
     // lead to one app only. Whoever is told that it is taken knew the host, which is public as any
-    // is.
+    // is. An account at Google is one person's at all customers of an app, and only whoever comes by it is told so.
     let unique = text(
         &mut superuser,
         "SELECT i.indexrelid::regclass::text FROM pg_index i
@@ -1468,6 +1473,7 @@ async fn keys_do_not_reach_across_organizations() {
         "app_organizations_pkey",
         "app_sessions_sid_key",
         "auth_codes_pkey",
+        "customer_logins_pkey",
         "front_checks_host_key",
         "front_sessions_pkey",
         "invitations_token_hash_key",
@@ -1477,6 +1483,7 @@ async fn keys_do_not_reach_across_organizations() {
         "outside_editions_pkey",
         "refresh_tokens_pkey",
         "roles_app_id_id_key",
+        "taken_accounts_account_key",
     ];
     assert_eq!(unique, expected);
 
@@ -1498,6 +1505,7 @@ async fn keys_do_not_reach_across_organizations() {
         // The role in an app that an invitation brings, as in `access`.
         "invitations_gives_role_fkey",
         "sign_ups_app_id_into_organization_id_fkey",
+        "taken_accounts_login_id_fkey",
     ];
     assert_eq!(foreign, expected);
 

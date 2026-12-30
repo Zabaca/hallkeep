@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::{KnownAccount, Side, StillUsed};
+use super::{KnownAccount, NotTheirs, Side, StillUsed};
 use crate::saml::words;
 use crate::{Acting, AppId, MembershipId, Named, PreviewId, Ref, Storage};
 
@@ -39,6 +39,9 @@ words!(
         TurnOff = "turn_off",
         /// It is as it should be.
         Fits = "fits",
+        /// They can open the app and none is made for them, since one has their address of which somebody has said that it is
+        /// not theirs.
+        AddressTaken = "address_taken",
         /// They can open the app and nothing is done, since they have not shown that their address is theirs. So the
         /// app may not be told of them.
         NotTold = "not_told",
@@ -127,6 +130,9 @@ pub struct Line {
     pub step: Option<String>,
     /// Whether somebody still uses the account all the same, or can. Then nothing is done with it, or a person is asked.
     pub used: StillUsed,
+    /// The accounts of which it was known, when this was worked out, that they are not this person's. When somebody has
+    /// said so of another one since, the line is old.
+    pub not_theirs: Vec<NotTheirs>,
 }
 
 /// All that was worked out from one reading of an app's list.
@@ -154,6 +160,8 @@ pub struct Preview {
     pub left_out: u32,
     /// Who said yes to it, a person or an agent for whom a person did, and when.
     pub agreed: Option<(Uuid, OffsetDateTime)>,
+    /// When somebody said yes to its deletions, which is a yes of its own.
+    pub deletions_agreed_at: Option<OffsetDateTime>,
 }
 
 /// The last look at the accounts in an app.
@@ -184,6 +192,8 @@ pub struct ShownLine {
     pub others: Vec<Named<MembershipId>>,
     /// As in [`Line::used`].
     pub used: StillUsed,
+    /// Whether somebody had said of an account in it that it is not theirs. A yes takes that back.
+    pub is_denied: bool,
     /// The same JSON. None for an agent, which gets no address out of an app that nobody here wrote.
     pub step: Option<String>,
 }

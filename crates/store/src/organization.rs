@@ -1224,14 +1224,15 @@ impl Tx<InOrganization> {
         Ok(judge_opening(app, member, now))
     }
 
-    /// Whom of these members this app opens for.
+    /// Whom of these members this app opens for, or would once it is on.
     pub(crate) async fn who_opens(
         &mut self,
         app: AppId,
         members: &[Uuid],
         now: OffsetDateTime,
     ) -> Result<HashSet<Uuid>> {
-        let app = self.app_here(&Ref::Id(app)).await?;
+        let mut app = self.app_here(&Ref::Id(app)).await?;
+        app.disabled_at = None;
         let of = app.name.id.as_uuid();
         let mut grants = self.grants_of(members, &[of]).await?;
         let shown = self.as_shown().await?;

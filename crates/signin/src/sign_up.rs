@@ -27,6 +27,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::coming::{self, Brought};
 use crate::invitations::Typed;
 use crate::means::NO_MAIL;
 use crate::means::code::{Address, After, Digits, and_after, wrong_digits};
@@ -53,7 +54,7 @@ const NOT_THERE: Told = Told {
     status: StatusCode::NOT_FOUND,
     code: "sign_up_not_there",
     title: "Nobody gets in there by signing up",
-    detail: "The app asked for one organization, and people get into that one by an invitation alone. Ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
+    detail: "The app asked for one organization, and people get into that one by an invitation alone. Invited already? Open the link in that letter. If not, ask whoever told you about it to invite you. If you have been here before, open the app again and sign in.",
 };
 
 /// For the button for a passkey, whose page stays as it was.
@@ -66,7 +67,7 @@ const TERMS_MOVED: Told = Told {
 
 /// The same of an app where each makes their own.
 const NOT_THERE_BUT_OWN: Told = Told {
-    detail: "The app asked for one organization that is there already, and people get into that one by an invitation alone. Ask somebody there to invite you. To start with an organization of your own, open the app from its first page and sign up from there. If you have been here before, open the app again and sign in.",
+    detail: "The app asked for one organization that is there already, and people get into that one by an invitation alone. Invited already? Open the link in that letter. If not, ask somebody there to invite you. To start with an organization of your own, open the app from its first page and sign up from there. If you have been here before, open the app again and sign in.",
     ..NOT_THERE
 };
 
@@ -121,7 +122,7 @@ const MADE_MOST: Told = Told {
     status: StatusCode::CONFLICT,
     code: "sign_up_made_most",
     title: "You have made ten organizations already",
-    detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need removed.",
+    detail: "Nobody makes more than ten for one app. You have not signed up. Use one of those that you have, or have the one that you no longer need ended. That one still counts for 30 days after its end.",
 };
 
 pub fn routes<S: Storage>() -> Router<App<S>> {
@@ -147,6 +148,7 @@ struct SignUpPage {
     frame: Frame,
     asked: Asked,
     takes: TakesPeople,
+    brought: Option<Brought>,
     address: String,
     wrong: Option<Cow<'static, str>>,
 }
@@ -163,6 +165,7 @@ struct NamePage {
     invited: Option<InvitedThere>,
     /// Somebody there says yes before the app opens.
     waits: bool,
+    brought: Option<Brought>,
     /// The terms or the privacy notice moved since the page that they pressed on.
     terms_moved: bool,
     comes_into: Place,
@@ -211,12 +214,13 @@ pub fn invited_as(role: Role) -> Option<&'static str> {
 
 /// What they are on the way to, with the organization that the app named, and nothing else that can stand in an
 /// address.
-fn only_the_way(asked: &Asked) -> Asked {
+pub fn only_the_way(asked: &Asked) -> Asked {
     let named = asked.named().is_some();
     Asked {
         request: asked.request.clone(),
         through: asked.through.clone().filter(|_| named),
         only: asked.only.clone().filter(|_| named),
+        account: asked.account,
         ..Asked::default()
     }
 }
@@ -423,6 +427,7 @@ impl<S: Storage> App<S> {
             name: name.unwrap_or_default(),
             invited,
             waits,
+            brought: None,
             terms_moved: false,
             wrong_name: None,
             typed: Typed::default(),
@@ -446,6 +451,7 @@ impl<S: Storage> App<S> {
         here: &Here,
         id: Uuid,
         page: &NamePage,
+        brought: Option<&Brought>,
         new: SaysNew,
     ) -> Result<(), Problem> {
         let signs_up = SignsUp {
@@ -458,6 +464,7 @@ impl<S: Storage> App<S> {
                 person: new.person,
                 means: new.passkey.map(NewMeans::Passkey),
                 shown: shown(here, id),
+                account: brought.map(Brought::brings),
             },
         };
         let (address, is_invited) = (&page.address, page.invited.is_some());
@@ -475,6 +482,8 @@ impl<S: Storage> App<S> {
             SignedUp::WrongDomain | SignedUp::ShowAgain => &WRONG_DOMAIN,
             SignedUp::WaitsForMost => &WAITS_FOR_MOST,
             SignedUp::MadeMost => &MADE_MOST,
+            SignedUp::AccountOver => &coming::ACCOUNT_OVER,
+            SignedUp::AccountTaken => &coming::SOMEBODY_ELSES_AT_APP,
         }))
     }
 }
@@ -499,15 +508,23 @@ async fn ask<S: Storage>(
 ) -> Result<Response, Problem> {
     let asked = only_the_way(&Asked::of(asked));
     let who = known::As::of(who);
-    if !who.is_new() && here.session(&app).await?.is_some() {
+    // Whoever brings an account has said on its page that they are new.
+    if !who.is_new() && asked.account.is_none() && here.session(&app).await?.is_some() {
         return known::page(&app, &here, asked, who).await;
     }
     let takes = app.signs_up_to(&here, &asked).await?;
+    let brought = Brought::of(&app, &here, &asked).await?;
+    let typed = After::address(after, &here);
+    let from_there = brought.as_ref().map(Brought::address);
     show(&SignUpPage {
         frame: frame_for(&here, &takes),
         asked,
         takes,
-        address: After::address(after, &here),
+        address: match typed.is_empty() {
+            true => from_there.unwrap_or_default(),
+            false => typed,
+        },
+        brought,
         wrong: None,
     })
 }
@@ -525,6 +542,7 @@ async fn asked<S: Storage>(
         Err(message) => {
             let page = SignUpPage {
                 frame: frame_for(&here, &takes),
+                brought: Brought::of(&app, &here, &asked).await?,
                 asked,
                 takes,
                 address: typed.address.trim().to_owned(),
@@ -652,6 +670,18 @@ async fn typed<S: Storage>(
     match came {
         CameTo::SignIn(person, version) => {
             let by = JustShown::new(SignedInBy::EmailCode, version);
+            // They are not new after all, and are asked whether the account is theirs before they go on.
+            let asked = match asked.account {
+                Some(account) => {
+                    let to = coming::account_at(account);
+                    let back = app.comes_back(&here, &to, "{}".to_owned()).await?;
+                    Asked {
+                        request: Some(back.to_string()),
+                        ..Asked::default()
+                    }
+                }
+                None => asked,
+            };
             app.first_shown(&here, person, by, &asked).await
         }
         CameTo::SignUp { .. } => {
@@ -668,12 +698,29 @@ async fn name_page<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
     who: Result<Query<known::As>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let asked = only_the_way(&Asked::of(asked));
+    let mut asked = only_the_way(&Asked::of(asked));
     let wants = known::As::of(who).wants();
-    match app.may_go_on(&here, id, &asked, wants).await? {
-        Ok(page) => show(&NamePage { asked, ..page }),
-        Err(choose) => choose.answer(),
+    let page = match app.may_go_on(&here, id, &asked, wants).await? {
+        Ok(page) => page,
+        Err(choose) => return choose.answer(),
+    };
+    let mut brought = Brought::of(&app, &here, &asked).await?;
+    if let Some(one) = &brought
+        && !one.is_taken(&app, &page.takes.into).await?
+    {
+        // Where they have chosen to go does not take it, so it does not go along.
+        (asked.account, brought) = (None, None);
     }
+    let from_there = brought.as_ref().and_then(|one| one.name.clone());
+    show(&NamePage {
+        asked,
+        name: match page.name.is_empty() {
+            true => from_there.unwrap_or_default(),
+            false => page.name,
+        },
+        brought,
+        ..page
+    })
 }
 
 #[derive(Deserialize)]
@@ -701,7 +748,10 @@ async fn join<S: Storage>(
     let asked = only_the_way(&asked);
     let wants = typed.place.wants();
     let page = match app.may_go_on(&here, id, &asked, wants).await? {
-        Ok(page) => page,
+        Ok(page) => NamePage {
+            brought: Brought::of(&app, &here, &asked).await?,
+            ..page
+        },
         Err(choose) => return choose.answer(),
     };
     let name = typed_title(&typed.name);
@@ -742,7 +792,8 @@ async fn join<S: Storage>(
         passkey: None,
         agreed,
     };
-    app.signs_up_as_new(&here, id, &page, new).await?;
+    app.signs_up_as_new(&here, id, &page, page.brought.as_ref(), new)
+        .await?;
     // Nobody new has lost anything.
     let by = JustShown::new(SignedInBy::EmailCode, MeansVersion::default());
     app.first_shown(&here, person, by, &asked).await
@@ -760,16 +811,19 @@ mod tests {
             only: Some("1".to_owned()),
             then: Some("ways-in".to_owned()),
             signed_out: Some(String::new()),
+            account: Some(Uuid::nil()),
         };
         let only = only_the_way(&asked);
         assert_eq!(
             only.at("/sign-up"),
             "/sign-up?request=0190a5c0-0000-7000-8000-000000000000\
-            &through=0190a5c0-0000-7000-8000-000000000001&only=1"
+            &through=0190a5c0-0000-7000-8000-000000000001&only=1\
+            &account=00000000-0000-0000-0000-000000000000"
         );
         // One that they chose is not one that the app named.
         let chosen = only_the_way(&Asked {
             only: None,
+            account: None,
             ..asked
         });
         assert_eq!(

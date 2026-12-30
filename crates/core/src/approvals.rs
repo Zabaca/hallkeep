@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
-    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    OutsideLetIn, Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    Holder, Key, KeyId, KnownServer, Listed, Maker, Management, MembershipId, Mention, Named,
+    OrganizationId, OutsideLetIn, Page, PlanId, Ref, Role, RolesToTake, Rules, SamlGiven,
+    SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -290,6 +291,7 @@ impl Event {
                 for_app: Some(_), ..
             }
             | Self::SignUpTurnedOn { .. }
+            | Self::OutsideLoginOpened { .. }
             | Self::CustomerMakingTurnedOn { .. } => Some(Risk::OpensToOthers),
             Self::SignUpChanged { changes, .. } => {
                 lets_more_sign_up(changes).then_some(Risk::OpensToOthers)
@@ -325,17 +327,24 @@ impl Event {
             Self::AppRemoved { for_good, .. } => {
                 (!for_good.is_nothing()).then_some(Risk::LosesForGood)
             }
+            // It can have been open to customers once. Whether their people connected anything is not known here.
+            Self::OutsideLoginRemoved { set_up, let_in, .. } => {
+                if KnownServer::from_kind(&set_up.kind).is_some() {
+                    Some(Risk::LosesForGood)
+                } else {
+                    // What was let in by it can no longer be found, and whoever was connected has one way in fewer.
+                    was_used(let_in.as_ref()).then_some(Risk::ChangesSignInRules)
+                }
+            }
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { apps_stay, .. } => (!apps_stay).then_some(Risk::StopsSignIn),
             Self::SamlAppKeyChanged { .. } => Some(Risk::StopsSignIn),
-            Self::OutsideLoginTurnedOff { .. } => Some(Risk::ChangesSignInRules),
-            // Somebody's way in goes, and the account is free for another to connect.
-            Self::OutsideAccountRemoved { .. } => Some(Risk::ChangesWhoIsWho),
-            // What was let in by it can no longer be found, and whoever was connected has one way in fewer.
-            Self::OutsideLoginRemoved { let_in, .. } if was_used(let_in.as_ref()) => {
+            Self::OutsideLoginTurnedOff { .. } | Self::OutsideLoginClosed { .. } => {
                 Some(Risk::ChangesSignInRules)
             }
+            // Somebody's way in goes, and the account is free for another to connect.
+            Self::OutsideAccountRemoved { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OutsideLoginTurnedOn { .. } => Some(Risk::BelievesOthers),
             // The other server may not know the new secret.
             Self::OutsideLoginChanged { .. } => {
@@ -468,7 +477,6 @@ impl Event {
             // Whoever makes it possible to turn one on says here that it waits: see the ticket (44, section 4).
             | Self::OutsideLoginAdded { .. }
             | Self::OutsideLoginTried { .. }
-            | Self::OutsideLoginRemoved { .. }
             // Of somebody's own, who has shown who they are, and what did not happen.
             | Self::OutsideLoginConnected { .. }
             | Self::OutsideLoginRefused { .. }
@@ -541,14 +549,18 @@ impl Event {
             | Self::AccountsAgreed { .. }
             | Self::AccountAnswered { .. }
             | Self::SignUpTurnedOn { .. }
+            | Self::OutsideLoginOpened { .. }
             | Self::CustomerMakingTurnedOn { .. }
             | Self::LeaveDateSet { .. }
             | Self::LeaveDateTakenBack { .. }
             // Everybody who comes by it is out at that moment, or somebody else says who anybody is.
             | Self::OutsideLoginTurnedOff { .. }
+            | Self::OutsideLoginClosed { .. }
             | Self::OutsideLoginTurnedOn { .. }
             | Self::OutsideAccountRemoved { .. } => true,
-            Self::OutsideLoginRemoved { let_in, .. } => was_used(let_in.as_ref()),
+            Self::OutsideLoginRemoved { set_up, let_in, .. } => {
+                was_used(let_in.as_ref()) || KnownServer::from_kind(&set_up.kind).is_some()
+            }
             Self::OutsideLoginChanged { .. } => self.changes_login_in_use(),
             Self::SignUpChanged { changes, .. } => lets_more_sign_up(changes),
             // After that nobody is asked about whoever loses the app.
@@ -890,6 +902,8 @@ impl Event {
             | Self::CustomerMakingTurnedOn { app }
             | Self::CustomerMakingTurnedOff { app }
             | Self::SignUpChanged { app, .. }
+            | Self::OutsideLoginOpened { app, .. }
+            | Self::OutsideLoginClosed { app, .. }
             | Self::CustomerChanged { app, .. }
             | Self::CustomerInvited { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
@@ -908,7 +922,12 @@ impl Event {
 
     /// Whether a key that is good for these apps alone may write this.
     pub fn is_within(&self, apps: &BTreeSet<AppId>) -> bool {
-        self.only_says() || self.app().is_some_and(|app| apps.contains(&app))
+        // The login is of the whole organization, whichever app it is opened to.
+        let of_login = matches!(
+            self,
+            Self::OutsideLoginOpened { .. } | Self::OutsideLoginClosed { .. }
+        );
+        self.only_says() || !of_login && self.app().is_some_and(|app| apps.contains(&app))
     }
 
     /// What was made with this, whose id is another one each time that the same is asked for.
@@ -1179,6 +1198,10 @@ pub struct Asked {
     /// [`Did::accounts`]. Only people are told them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<AccountShown>,
+    /// Of an app that a change opens to whoever makes an organization of their own by signing up, or gives a role
+    /// to while it is: what they can give themselves there once it is done.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub to_take: BTreeMap<AppId, RolesToTake>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -1233,6 +1256,7 @@ impl Asked {
             about: BTreeSet::new(),
             names_given: Vec::new(),
             accounts: Vec::new(),
+            to_take: BTreeMap::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -1334,6 +1358,12 @@ impl Asked {
             Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
             Some(Event::SamlKeyActivated { key, .. } | Event::SamlAppKeyChanged { key, .. }) => {
                 about.saml_key = Some(*key);
+            }
+            Some(
+                Event::OutsideLoginOpened { login, app } | Event::OutsideLoginClosed { login, app },
+            ) => {
+                about.outside_login = Some(login.clone());
+                about.app = Some(app.clone());
             }
             Some(
                 Event::OutsideLoginTurnedOff { login, .. }
@@ -1841,7 +1871,9 @@ pub fn signed_in_lately(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GroupId, InvitationId, Mention, Method, ProofRow, Proven, SignedInBy};
+    use crate::{
+        GroupId, InvitationId, Mention, Method, OutsideLoginId, ProofRow, Proven, SignedInBy,
+    };
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -1880,6 +1912,33 @@ mod tests {
             by_hand: false,
             handed: false,
             by_app: None,
+        }
+    }
+
+    /// How many an outside login let in is for whoever says yes, and for nobody who reads the log.
+    #[test]
+    fn the_log_has_no_counts_of_a_login() {
+        let login = who(crate::OutsideLoginId::new());
+        let set_up = serde_json::json!({ "kind": "google", "lets_in": "here_or_invited" });
+        let set_up: crate::OutsideLoginNoted = serde_json::from_value(set_up).unwrap();
+        let let_in = OutsideLetIn {
+            people: 4,
+            ..OutsideLetIn::default()
+        };
+        for event in [
+            Event::OutsideLoginRemoved {
+                login: login.clone(),
+                set_up: set_up.clone(),
+                let_in: Some(let_in),
+            },
+            Event::OutsideLoginTurnedOff {
+                login,
+                set_up,
+                let_in: Some(let_in),
+            },
+        ] {
+            let logged = serde_json::to_string(&*event.as_logged()).unwrap();
+            assert!(!logged.contains("let_in"), "{logged}");
         }
     }
 
@@ -2109,6 +2168,10 @@ mod tests {
             certificates: Vec::new(),
             on: false,
         };
+        let typed = || crate::OutsideLoginNoted {
+            kind: "open_id".to_owned(),
+            ..at_google()
+        };
         let google = || Named {
             id: crate::OutsideLoginId::new(),
             name: "Google".to_owned(),
@@ -2211,13 +2274,23 @@ mod tests {
                     set_up: at_google(),
                     let_in: None,
                 },
+                Some(Risk::LosesForGood),
+                admin,
+            ),
+            // Its address was typed, so it was open to nobody else.
+            (
+                Event::OutsideLoginRemoved {
+                    login: google(),
+                    set_up: typed(),
+                    let_in: None,
+                },
                 None,
                 admin,
             ),
             (
                 Event::OutsideLoginRemoved {
                     login: google(),
-                    set_up: at_google(),
+                    set_up: typed(),
                     let_in: Some(OutsideLetIn {
                         people: 1,
                         ..OutsideLetIn::default()
@@ -2231,6 +2304,22 @@ mod tests {
                     login: google(),
                     set_up: at_google(),
                     let_in: None,
+                },
+                Some(Risk::ChangesSignInRules),
+                admin,
+            ),
+            (
+                Event::OutsideLoginOpened {
+                    login: google(),
+                    app: app(),
+                },
+                Some(Risk::OpensToOthers),
+                admin,
+            ),
+            (
+                Event::OutsideLoginClosed {
+                    login: google(),
+                    app: app(),
                 },
                 Some(Risk::ChangesSignInRules),
                 admin,
@@ -2753,6 +2842,15 @@ mod tests {
             file: "main".to_owned(),
         };
         assert!(plan.is_within(&apps));
+        // A login is the whole organization's, whichever app it is opened to.
+        let login = Named {
+            id: OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let (app, closed) = (mine.clone(), login.clone());
+        assert!(!Event::OutsideLoginOpened { login, app }.is_within(&apps));
+        let app = mine.clone();
+        assert!(!Event::OutsideLoginClosed { login: closed, app }.is_within(&apps));
         // Not even one that it would make itself.
         assert!(!Event::AppAdded { app: mine.clone() }.is_within(&apps));
         let group = at(GroupId::new());
@@ -2890,6 +2988,7 @@ mod tests {
             about: BTreeSet::new(),
             names_given: Vec::new(),
             accounts: Vec::new(),
+            to_take: BTreeMap::new(),
             seen: String::new(),
         };
         for (event, risk) in &of {

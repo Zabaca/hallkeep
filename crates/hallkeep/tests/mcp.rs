@@ -1657,6 +1657,9 @@ fn about_a_person(
             None,
             json!({ "accounts": [{ "person": person, "read": "A".repeat(43) }] }),
         )],
+        ("post", "/apps/{app}/provisioning/waiting/not-theirs") => {
+            vec![(None, json!({ "person": person, "read": "A".repeat(43) }))]
+        }
         ("post", "/plans/{plan}/apply") => {
             after("/api/v1/organizations/{organization}/plans", &plan)
         }
@@ -1668,8 +1671,12 @@ fn about_a_person(
             .collect(),
         // Whether the address of the owner is somebody's already is not said.
         ("post", "/apps/{app}/sign-up") => ["guess@example.com", "new@example.com"]
-            .map(|owner| (None, json!({ "owner": owner })))
-            .into(),
+            .into_iter()
+            .flat_map(|owner| {
+                let own = json!({ "owner": owner, "own": true, "keeps_apart": true });
+                [(None, json!({ "owner": owner })), (None, own)]
+            })
+            .collect(),
         ("delete", "/apps/{app}/sign-up") => after(
             "/api/v1/organizations/{organization}/apps/{app}/sign-up",
             &json!({ "owner": "guess@example.com" }),
@@ -1739,6 +1746,7 @@ fn about_a_person(
             | "/saml/keys/{saml_key}/sign",
         )
         | ("post" | "delete", "/apps/{app}/customer-making")
+        | ("put" | "delete", "/outside-logins/{outside_login}/customers-of/{app}")
         | ("delete", "/agents/{agent}" | "/apps-from-others/{opened}" | "/apps/{app}")
         | ("delete", "/apps/{app}/front-check" | "/apps/{app}/organizations/{served}")
         | ("post", "/domains" | "/domains/{own_domain}/check")

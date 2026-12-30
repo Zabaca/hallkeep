@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Customers, FEW_LETTERS_OF_OWN_CUSTOMER, Failure, FullySignedIn, InvitationFailure, Keeps,
     LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_OF_OWN_CUSTOMERS, Letter, MOST_OWN_CUSTOMERS, Made,
-    MailRoute, Management, MembershipId, NewApp, NewLink, Opens, SIGN_UP_OWN, Sessions,
-    SignUpFailure, SignedInBy, Through, WhoSignsUp, decide_inside,
+    MailRoute, Management, MembershipId, NewApp, NewAppRole, NewLink, Opens, Organizations,
+    PlanFailure, SIGN_UP_OWN, Sessions, SignUpFailure, SignedInBy, Through, WhoSignsUp,
+    decide_inside,
 };
 
 mod invited;
@@ -19,7 +20,7 @@ const OWN: SignUpRulesChange = SignUpRulesChange {
     domains: None,
     waits: None,
     own: Some(true),
-    keeps_apart: true,
+    keeps_apart: Some(true),
     version: None,
 };
 
@@ -387,17 +388,22 @@ async fn customers_of_their_own_take_the_makers_word() {
         assert_eq!(own.value(there).await, "0", "{change:?}");
     };
     let without = SignUpRulesChange {
-        keeps_apart: false,
+        keeps_apart: None,
         ..OWN
     };
-    refused(&without, SignUpFailure::HasToKeepApart).await;
+    let app = Ref::Id(a.app);
+    let is = store.sign_up_set(&operator(a.organization), &app).await;
+    let is = is.unwrap();
+    let named: Vec<_> = is.roles.first.iter().map(|role| role.id).collect();
+    assert_eq!((named, is.roles.more), (vec![a.app_role], 0));
+    let needs = || SignUpFailure::HasToKeepApart(Box::new((is.app.clone(), is.roles.clone())));
+    refused(&without, needs()).await;
     let waiting = SignUpRulesChange {
         waits: Some(true),
         ..OWN
     };
     refused(&waiting, SignUpFailure::NobodySaysYes).await;
 
-    let app = Ref::Id(a.app);
     let (agent, _) = key_by(store, &operator(a.organization), "robot", [21; 32]).await;
     let by_agent = async |new: Option<&NewCustomer>, change: &SignUpRulesChange| {
         let asked = store.let_people_sign_up(&agent, &app, new, change, now());
@@ -420,8 +426,7 @@ async fn customers_of_their_own_take_the_makers_word() {
     let admin = inside(store, a, &a.admin).await;
     store.let_nobody_sign_up(&admin, &app).await.unwrap();
     let again = own.set(&AS_IT_IS).await;
-    let needs = Failure::SignUp(SignUpFailure::HasToKeepApart).into();
-    assert_eq!(again, Err(needs));
+    assert_eq!(again, Err(Failure::SignUp(needs()).into()));
 
     // Back to one organization for all: that one has to be made, with an owner, and an agent waits with it too.
     own.set(&OWN).await.unwrap().unwrap();
@@ -508,6 +513,86 @@ async fn while_each_makes_their_own_nobody_goes_into_the_one_for_all() {
         // To go back it takes an owner for another one.
         assert_eq!(own.set(&one).await, Ok(None));
     }
+}
+
+/// Refusal: what a plan rested on is over by the time that it is done. Where each makes their own they do so by no step
+/// that has not the word with it, and all go into one only where there is one.
+#[tokio::test]
+async fn a_file_sets_nothing_that_rests_on_what_is_over() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let step = async |change: SignUpRulesChange, opens: bool| {
+        let app = store
+            .sign_up_set(&admin, &Ref::Id(a.app))
+            .await
+            .unwrap()
+            .app;
+        store
+            .in_organization(admin.organization(), async |mut tx| {
+                tx.sign_up_by_file(&admin, app.clone(), &change, opens, now())
+                    .await?;
+                Ok((tx, ()))
+            })
+            .await
+    };
+    let is =
+        "SELECT concat_ws(' ', on_since IS NOT NULL, own) FROM sign_ups WHERE app_id = '{app}'";
+    let over = || Err(PlanFailure::Changed(Vec::new()).into());
+    let without = SignUpRulesChange {
+        keeps_apart: None,
+        ..OWN
+    };
+    let one = SignUpRulesChange {
+        own: Some(false),
+        ..AS_IT_IS
+    };
+    let before = own.value(is).await;
+    assert!(!before.contains('t'), "{before}");
+    assert_eq!(step(AS_IT_IS, true).await, over());
+    assert_eq!(step(without.clone(), true).await, over());
+    assert_eq!(step(without.clone(), false).await, over());
+    assert_eq!(own.value(is).await, before);
+
+    // While it is off the rule alone turns nothing on.
+    step(OWN, false).await.unwrap();
+    assert_eq!(own.value(is).await, "f t");
+    assert_eq!(step(AS_IT_IS, true).await, over());
+    step(OWN, true).await.unwrap();
+    assert_eq!(own.value(is).await, "t t");
+    step(AS_IT_IS, false).await.unwrap();
+    assert_eq!(step(one, false).await, over());
+    assert_eq!(own.value(is).await, "t t");
+}
+
+/// Refusal: a file that has each make their own while the organization for all has ended, and it is off by that alone,
+/// turns nothing on.
+#[tokio::test]
+async fn what_is_off_by_an_end_is_not_on_by_a_rule_of_a_file() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let (app, new) = (Ref::Id(a.app), customer(a.app, 1));
+    let set = store.let_people_sign_up(&admin, &app, Some(&new), &AS_IT_IS, now());
+    assert!(set.await.unwrap().unwrap().on_since.is_some());
+    let ends = format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
+        new.id
+    );
+    own.fixture.database.run(ends).await;
+    let mention = store.sign_up_set(&admin, &app).await.unwrap().app;
+    let step = store.in_organization(admin.organization(), async |mut tx| {
+        tx.sign_up_by_file(&admin, mention.clone(), &OWN, false, now())
+            .await?;
+        Ok((tx, ()))
+    });
+    step.await.unwrap();
+    let set = store.sign_up_set(&admin, &app).await.unwrap();
+    assert!(set.rules.own && set.on_since.is_none());
 }
 
 /// Refusal: one person makes only so many of them for an app, also when two are made at once and when they ended those
@@ -1078,4 +1163,82 @@ async fn a_change_has_its_turn_before_whoever_signs_up_later() {
         };
         assert_eq!(came, refused);
     }
+}
+
+/// Whoever is asked for a yes reads of each role that is for the taking, or how many more there are, and of none of
+/// another app.
+#[tokio::test]
+async fn ten_roles_of_the_app_are_named_and_the_rest_counted() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let (by, app) = (operator(a.organization), Ref::Id(a.app));
+    let role = |n: usize| NewAppRole {
+        name: format!("role-{n}"),
+        title: format!("Role {n}"),
+    };
+    for n in 2..=MOST_ROLES_TOLD {
+        store
+            .add_app_role(&by, &app, &role(n), None, now())
+            .await
+            .unwrap();
+    }
+    let set = store.sign_up_set(&by, &app).await.unwrap();
+    assert_eq!(
+        (set.roles.first.len(), set.roles.more),
+        (MOST_ROLES_TOLD, 0)
+    );
+    for n in [11, 12] {
+        store
+            .add_app_role(&by, &app, &role(n), None, now())
+            .await
+            .unwrap();
+    }
+    let set = store.sign_up_set(&by, &app).await.unwrap();
+    let titles: Vec<_> = set
+        .roles
+        .first
+        .iter()
+        .map(|role| role.title.as_str())
+        .collect();
+    assert_eq!(
+        (titles[1], titles[9], titles.len()),
+        ("Role 2", "Role 10", 10)
+    );
+    assert_eq!(set.roles.more, 2);
+
+    let second = second_app(&own.fixture, a).await;
+    let set = store.sign_up_set(&by, &Ref::Id(second)).await.unwrap();
+    assert_eq!(set.roles, RolesToTake::default());
+}
+
+/// Who can take a role is said only while each makes their own, and not of those who all go into one organization.
+#[tokio::test]
+async fn roles_are_for_the_taking_only_while_each_makes_their_own() {
+    let fixture = Fixture::create().await;
+    fixture.was_made_by_no_sign_up().await;
+    let own = Own { fixture };
+    let (store, a) = (&own.fixture.store, &own.fixture.a);
+    let by = operator(a.organization);
+    let taken = async || {
+        let apps = [a.app];
+        let read = store.read(&by, |mut tx| async move {
+            let roles = tx.whoever_signs_up_can_take(&apps).await?;
+            Ok((tx, roles))
+        });
+        let roles = read.await.unwrap().remove(&a.app);
+        roles.map_or(0, |roles| roles.first.len())
+    };
+    let sets = async |values: &str| {
+        let sql = format!("UPDATE sign_ups SET {values} WHERE app_id = '{}'", a.app);
+        own.fixture.database.run(&sql).await;
+    };
+    assert_eq!(taken().await, 0);
+    own.set(&OWN).await.unwrap().unwrap();
+    assert_eq!(taken().await, 1);
+    sets("on_since = NULL").await;
+    assert_eq!(taken().await, 0);
+    sets("on_since = now(), own = false").await;
+    assert_eq!(taken().await, 0);
 }

@@ -618,6 +618,7 @@ pub fn has(address: &str, name: &str) -> Person {
         known_as: Vec::new(),
         other_id: None,
         turned_off: None,
+        not_theirs: Vec::new(),
         should: Should::Have(Profile {
             address: address.to_owned(),
             user_name: None,
@@ -743,6 +744,7 @@ pub fn somebody(person: &Person) -> Somebody {
         account: person.account.clone().map(String::from),
         known_as: person.known_as.clone(),
         other_id: person.other_id.clone(),
+        not_theirs: person.not_theirs.clone(),
         had: Vec::new(),
         gets_from: None,
     }

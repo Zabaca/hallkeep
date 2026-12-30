@@ -88,7 +88,7 @@ impl App {
                     _ => Err(Fault::Different),
                 }
             }
-            Step::Nothing => Ok(Taken {
+            Step::Nothing | Step::NotTheirs(_) => Ok(Taken {
                 account: None,
                 before: None,
                 is_new: false,

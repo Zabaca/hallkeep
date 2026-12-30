@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
     Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
-    InvitedBy, Key, Known, KnownKind, Maker, MembershipId, Mention, Named, OrganizationId,
-    OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
-    host_in, saml_place,
+    InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
+    OrganizationId, OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role,
+    RolesToTake, SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld,
+    SamlSetUp, by_others, day_and_time, host_in, saml_place,
 };
 use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
@@ -20,7 +20,7 @@ use crate::log;
 use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::saml::STAY_IN;
 use crate::saml_keys::these;
-use crate::settings;
+use crate::settings::{self, NO_ROLE_OF_OTHERS, TAKES_THIS_ROLE};
 
 /// Who had set the date that a change is about.
 fn which_was_set(by: &Maker, named: fn(&str) -> String) -> String {
@@ -138,7 +138,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             format!("Turn off the outside login {}", short(&login.name))
         }
         Event::OutsideLoginRemoved { login, .. } => {
-            format!("Remove the outside login {}", short(&login.name))
+            let for_good = if risk == Risk::LosesForGood {
+                " for good"
+            } else {
+                ""
+            };
+            format!("Remove the outside login {}{for_good}", short(&login.name))
         }
         Event::OutsideAccountRemoved { member: one, login } => {
             let at = login.as_ref();
@@ -153,6 +158,12 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
                 "Give the outside login {} another secret",
                 short(&login.name)
             )
+        }
+        Event::OutsideLoginOpened { app, .. } => {
+            format!("Let customers of {} sign in elsewhere", short(&app.title))
+        }
+        Event::OutsideLoginClosed { app, .. } => {
+            format!("Stop a way in for customers of {}", short(&app.title))
         }
         Event::AppOffered { app, .. } => {
             format!("Open {} to another organization", short(&app.title))
@@ -264,6 +275,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
                 YesTo::HandOver => format!("Give {whose} the account of somebody else in {app}"),
                 YesTo::TurnOff => format!("Close the account of {whose} in {app}"),
                 YesTo::Delete => format!("Delete the account of {whose} in {app}"),
+                YesTo::NotTheirs => format!("Say which account is not that of {whose} in {app}"),
             }
         }
         Event::SamlPersonIdChanged {
@@ -1099,6 +1111,30 @@ fn apps(apps: &[Mention<AppId>]) -> String {
     }
 }
 
+/// What whoever signs up can give themselves by it, where each makes an organization of their own.
+fn to_take(event: &Event, asked: &Asked) -> Option<String> {
+    let of = |app: &Mention<AppId>| asked.to_take.get(&app.id);
+    let all = |app: &Mention<AppId>| {
+        let roles = of(app).map(RolesToTake::told).unwrap_or_default();
+        settings::every_role(&app.title, &roles)
+    };
+    match event {
+        Event::SignUpTurnedOn {
+            app, into: None, ..
+        } => Some(all(app)),
+        Event::SignUpChanged { app, changes } => {
+            let own = |one: &Change| one.field == SIGN_UP_OWN && one.to == "true";
+            let each = changes.iter().any(own);
+            each.then(|| all(app))
+        }
+        // Called something else it may be meant for somebody else, whatever the app is told of it.
+        Event::AppRoleAdded { app, .. } | Event::AppRoleChanged { app, .. } => {
+            of(app).map(|_| format!("{TAKES_THIS_ROLE} {NO_ROLE_OF_OTHERS}"))
+        }
+        _ => None,
+    }
+}
+
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
     // Whoever signs up can open the app, and no owner has to say so first.
@@ -1118,6 +1154,9 @@ fn shall(event: &Event, asked: &Asked) -> String {
         );
     }
     let will = will(event, &asked.known);
+    if let Some(to_take) = to_take(event, asked) {
+        return format!("{will} {to_take}");
+    }
     if let Event::AccountAnswered { member, .. } = event {
         let mut accounts = asked.accounts.iter();
         return match accounts.find(|account| account.member == member.id) {
@@ -1356,6 +1395,9 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::Delete => format!(
                     "Delete the account of {whose} in the app {app}, with whatever the app deletes along with it. Nothing brings it back."
                 ),
+                YesTo::NotTheirs => format!(
+                    "Say that an account in the app {app} is not that of {whose}. It stays there as it is, also when {whose} leaves."
+                ),
             };
             if beside.is_empty() {
                 return will;
@@ -1367,7 +1409,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             )
         }
         Event::AppSecretMade { app, without_ids } => format!(
-            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one.{}",
+            "Give the app {} another secret. The one it has stops working, and nobody can sign in to it until it has the new one. The agent that asked has that already.{}",
             of(app),
             if *without_ids {
                 " It is asked for without the ids by which the app knows people who came from another login server. If the app was there, it takes each of them for somebody new, and they do not find what is theirs."
@@ -1522,6 +1564,16 @@ fn will(event: &Event, known: &[Known]) -> String {
             );
             [vec![whole], let_in].concat().join(" ")
         }
+        Event::OutsideLoginOpened { login, app } => format!(
+            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. You are not told who comes by it.",
+            quoted(&login.name),
+            of(app)
+        ),
+        Event::OutsideLoginClosed { login, app } => format!(
+            "Close the outside login {} to the customers of the app {}. Nobody there comes in by it from then on, and whoever is signed in by it alone is asked to sign in again, by something of their own. How many that are is not known here. What they connected stays, and counts again if it is opened again, until the login is removed.",
+            quoted(&login.name),
+            of(app)
+        ),
         Event::OutsideLoginRemoved {
             login,
             set_up,
@@ -1543,6 +1595,9 @@ fn will(event: &Event, known: &[Known]) -> String {
                 }
             } else {
                 says.push("How many come in by it is told to an admin.".to_owned());
+            }
+            if KnownServer::from_kind(&set_up.kind).is_some() {
+                says.push("If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here.".to_owned());
             }
             says.join(" ")
         }
@@ -1738,7 +1793,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             settings::say(changes)
         ),
         Event::ProxyKeyMade { app } => format!(
-            "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one.",
+            "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one. The agent that asked has that already.",
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
@@ -2028,8 +2083,10 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use hallkeep_core::provisioning::Kind;
-    use hallkeep_core::{KeyId, SamlGiven, without_marks};
+    use hallkeep_core::{KeyId, RolesToTake, SamlGiven, without_marks};
     use time::macros::datetime;
 
     use super::*;
@@ -2090,6 +2147,7 @@ mod tests {
             about: BTreeSet::new(),
             names_given: Vec::new(),
             accounts: Vec::new(),
+            to_take: BTreeMap::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -2341,17 +2399,31 @@ mod tests {
         );
     }
 
+    fn to_take(app: &Mention<AppId>) -> BTreeMap<AppId, RolesToTake> {
+        let role = |title: &str| Mention {
+            id: hallkeep_core::RoleId::new(),
+            name: "staff".to_owned(),
+            title: title.to_owned(),
+        };
+        let roles = RolesToTake {
+            first: vec![role("Staff of Northwind Dental"), role("Editor")],
+            more: 3,
+        };
+        [(app.id, roles)].into()
+    }
+
     /// All of it rests on the word of whoever asks, so whoever says yes reads it, however it is turned on.
     #[test]
     fn whoever_says_yes_to_customers_of_their_own_reads_what_was_said_of_the_app() {
+        let wiki = app("Wiki");
         let on = Event::SignUpTurnedOn {
-            app: app("Wiki"),
+            app: wiki.clone(),
             into: None,
             domains: vec!["a.example".to_owned()],
             waits: false,
         };
         let changed = Event::SignUpChanged {
-            app: app("Wiki"),
+            app: wiki.clone(),
             changes: vec![Change {
                 field: hallkeep_core::SIGN_UP_OWN.to_owned(),
                 from: "false".to_owned(),
@@ -2361,14 +2433,50 @@ mod tests {
         for event in [on, changed] {
             let mut asked = asked(vec![event]);
             asked.risks = [Risk::OpensToOthers].into();
+            asked.to_take = to_take(&wiki);
             let said = says(&asked, &ops()).concat();
             for part in [
                 "makes an organization of their own",
                 "Whoever asks for this says that the app keeps its customers apart by \"organization\".",
-                "whoever was ended at one customer gets back what they had",
+                "whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.",
+                "Whoever signs up owns their organization, and can give themselves every role that the app has. In \"Wiki\" these are: \"Staff of Northwind Dental\", \"Editor\" and 3 more. So no role may open anything of another customer, or of yours. Your own people are those of your organization's id.",
             ] {
                 assert!(said.contains(part), "{part}: {said}");
             }
+            asked.to_take.clear();
+            let said = says(&asked, &ops()).concat();
+            assert!(
+                said.contains("every role that the app has. So no role may"),
+                "{said}"
+            );
+        }
+    }
+
+    /// Nobody waits for a yes to a role alone, so it is told where it comes with something else. Also one
+    /// that is only called something else, and only where whoever signs up can take it.
+    #[test]
+    fn a_role_that_whoever_signs_up_can_take_is_told_as_one() {
+        let wiki = app("Wiki");
+        let role = |field: &str| Event::AppRoleChanged {
+            app: wiki.clone(),
+            role: "staff".to_owned(),
+            changes: vec![Change {
+                field: field.to_owned(),
+                from: "a".to_owned(),
+                to: "b".to_owned(),
+            }],
+        };
+        let added = Event::AppRoleAdded {
+            app: wiki.clone(),
+            role: "staff".to_owned(),
+        };
+        for (event, is_told) in [(added, true), (role("name"), true), (role("title"), true)] {
+            let mut asked = asked(vec![event]);
+            asked.risks = [Risk::SendsElsewhere].into();
+            let says_so = |asked: &Asked| says(asked, &ops()).concat().contains(TAKES_THIS_ROLE);
+            assert!(!says_so(&asked));
+            asked.to_take = to_take(&wiki);
+            assert_eq!(says_so(&asked), is_told, "{:?}", asked.events);
         }
     }
 
@@ -2975,6 +3083,34 @@ mod tests {
         );
     }
 
+    /// Whoever says yes to the removal reads what goes with it, also when it was closed to all customers just before.
+    #[test]
+    fn removing_an_outside_login_says_what_customers_lose() {
+        let login = Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let set_up = serde_json::json!({ "kind": "google", "lets_in": "everybody" });
+        let set_up = serde_json::from_value(set_up).unwrap();
+        let let_in = OutsideLetIn {
+            people: 2,
+            ..OutsideLetIn::default()
+        };
+        let removed = Event::OutsideLoginRemoved {
+            login,
+            set_up,
+            let_in: Some(let_in),
+        };
+        assert_eq!(
+            in_short(&removed, Risk::LosesForGood, &[]),
+            "Remove the outside login \"Google\" for good"
+        );
+        assert_eq!(
+            will(&removed, &[]),
+            "Remove the outside login \"Google\", which leads to \"Google\", with its settings and its secret. Whoever is connected to it loses this way in. 2 people here are connected to it. If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here."
+        );
+    }
+
     /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.
     #[test]
     fn turning_off_an_outside_login_says_whom_it_shuts_out() {
@@ -3501,6 +3637,10 @@ mod tests {
             (
                 answered(YesTo::TurnOff, None, &[called("Kim")]),
                 "Close the account of \"Robin\" in the app \"Wiki\" (wiki). It has an address in it that is that of \"Kim\" here.",
+            ),
+            (
+                answered(YesTo::NotTheirs, None, &[]),
+                "Say that an account in the app \"Wiki\" (wiki) is not that of \"Robin\". It stays there as it is, also when \"Robin\" leaves.",
             ),
         ] {
             assert_eq!(said(&asked), format!("{words} {shown}"));

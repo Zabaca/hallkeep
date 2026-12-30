@@ -127,6 +127,7 @@ fn worked_out(
             kind,
             step: Some(serde_json::to_string(step).map_err(NotDone::silence)?),
             used: StillUsed::No,
+            not_theirs: one.map_or_else(Vec::new, |one| one.known.not_theirs.clone()),
         });
     }
     for one in people.iter().filter(|one| told(one).is_none()) {
@@ -135,6 +136,7 @@ fn worked_out(
             kind: Kind::NotTold,
             step: None,
             used: StillUsed::No,
+            not_theirs: one.known.not_theirs.clone(),
         });
     }
     for account in &preview.not_known {
@@ -148,6 +150,7 @@ fn worked_out(
             },
             step: Some(json!({ "account": account, "of": of }).to_string()),
             used: StillUsed::No,
+            not_theirs: Vec::new(),
         });
     }
     let left_out = preview.left_out.iter();

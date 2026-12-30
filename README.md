@@ -99,6 +99,7 @@ Whoever manages the app says who can sign up to it:
 
 - `hallkeep app sign-up wiki --only northwind.example` takes only addresses at that domain, and none below it. Say it once for each domain. The page tells everybody that only certain domains can sign up, and not which. Whoever is known here shows the address by a code again, since they may have left that company. `--all-domains` takes every address.
 - `hallkeep app sign-up wiki --wait` lets nobody open the app until somebody in the organization of those who sign up gives them access. Its admins get a letter when the first one waits, and find them in the console or with `hallkeep access-request list`. `hallkeep access-request decline --domain bad.example` says no to all from one domain who signed up by themselves. `--no-wait` ends the waiting for whoever comes next. Whoever waits already goes on waiting, and the command says how many do.
+- `hallkeep app sign-up wiki --own --keeps-apart` has each who signs up make an organization of their own, as its owner, with the app open to it. They are customers of the app, and `hallkeep app customers list wiki` says which there are. `--keeps-apart` is your word that the app keeps its customers apart by the claim `organization`, [as its guide says](docs/apps/README.md#customers-who-sign-up-by-themselves). Without it Hallkeep refuses. Nobody waits for a yes there, so it does not go together with `--wait`. `--one-for-all --owner ops@example.com` has whoever comes next go into one organization again.
 
 The console has the same on the app's page, under "Signing up", and a [configuration file](docs/configuration-files/README.md) in `[apps.wiki.sign_up]`.
 
@@ -119,6 +120,17 @@ A mailbox can be somebody else's later, such as reception@example.com. So whoeve
 3. `hallkeep vouch robin@example.com --organization northwind` says who would get it in the organization that is back. Whoever reads the mail there can then sign in as them, in every organization. Look at the name once more before you say that you are sure, in the way that it tells you. When it refuses, because they never gave the address themselves or several people there have it, the address is nobody's: give it to the new one again, with the short name of their organization in the same command.
 
 Apps are told the name that the organization shows of somebody, and the address that it shows once that is known to be theirs. Until then they are told no address, also when the person has shown another one to be theirs, and the page of their apps says so. When an admin changes the address, apps see none until the new one is known to be theirs. Vouch for your own after setup, for apps that let nobody in without an address.
+
+**The accounts that people have in apps.** Where an app has its own account for each person and takes SCIM 2.0, Hallkeep can make, change and close them. Nothing is done in the app until somebody has seen what it would be and said yes to it:
+
+- `hallkeep provisioning connect wiki --address https://wiki.example.com/scim/v2` asks for the token that the app makes for this, without showing it, and tries it at once. `--token-file FILE` reads it from a file, or from standard input with `-`. It is never an argument.
+- `hallkeep provisioning preview wiki` reads the app's list and says in numbers who would be made, changed and closed, and about whom somebody is asked. `hallkeep provisioning lines wiki` names them.
+- `hallkeep provisioning agree wiki` says what a yes to the whole covers, and the command that says it. What would be deleted for good takes a yes of its own.
+- `hallkeep provisioning waiting wiki` lists whose account waits for a person, and `hallkeep provisioning answer wiki robin@example.com` what a yes would mean, with the command that says it.
+- Until somebody says that the workspace at the app is this organization's alone (`hallkeep provisioning workspace wiki --own`, which says first what follows from it), a person is asked about each account whose person loses the app, and none is deleted.
+- `hallkeep provisioning remove wiki` says how many accounts stay as they are, and with `--yes` leaves the app alone.
+
+The command has a key, so these are an agent's requests. A yes to a preview or to an account, and saying whose a workspace is, wait for a person, who is shown a page to allow it on. What the app says of an account is shown to people, and to no key.
 
 **Another organization.** `hallkeep organization create "Southwind" --owner sam@example.com`, on the same machine, makes one and prints a link for its first owner. The link works once and for seven days, also for someone who belongs to another organization here.
 

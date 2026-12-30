@@ -1872,6 +1872,60 @@ mod tests {
         assert_eq!(forced(&database).await.len(), walled);
     }
 
+    /// Refusal R58: which addresses somebody had before is known from the log for the time before 0092, but not of
+    /// whoever's name was taken out. From then on it is written down with each change, and goes with the name.
+    #[tokio::test]
+    async fn the_addresses_that_somebody_had_are_known_from_the_log_and_then_by_themselves() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(92, &url).await;
+        let rows = r#"SET search_path = hallkeep; SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES (md5('sam')::uuid, 'Sam');
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT md5(name)::uuid, md5('org')::uuid, md5(name)::uuid, name, name || '@example.com'
+                FROM unnest(ARRAY['kim', 'max', 'gone']) AS name;
+            INSERT INTO audit_log (id, organization_id, kind, actor, details)
+                SELECT gen_random_uuid(), md5('org')::uuid, 'member_changed', 'system', jsonb_build_object(
+                    'member', jsonb_build_object('id', md5(name)::uuid), 'changes', jsonb_build_array(
+                        jsonb_build_object('field', 'name', 'from', 'A', 'to', 'B'),
+                        jsonb_build_object('field', 'address', 'from', was, 'to', 'any')))
+                FROM (VALUES ('kim', 'Kim.One@example.com'), ('kim', 'kim.two@example.com'), ('gone', '')) AS of (name, was)"#;
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let had = "SELECT string_agg(name || ':' || coalesce(array_to_string(earlier_addresses, ','), '-'), ' '
+            ORDER BY name) FROM memberships";
+        let expected = "gone:- kim:kim.one@example.com,kim.two@example.com max:-";
+        assert_eq!(database.value(had).await, expected);
+        for (change, expected) in [
+            ("address = 'MAX@example.com'", "-"),
+            ("address = 'max.two@example.com'", "max@example.com"),
+            ("earlier_addresses = '{}'", "max@example.com"),
+            (
+                "address = 'max@example.com'",
+                "max@example.com,max.two@example.com",
+            ),
+            (
+                "address = 'max.two@example.com'",
+                "max@example.com,max.two@example.com",
+            ),
+            ("address = 'removed@invalid', name_removed_at = now()", "-"),
+            ("address = 'max@example.com'", "-"),
+        ] {
+            let sql = format!(
+                "SET search_path = hallkeep; UPDATE memberships SET {change} WHERE name = 'max'"
+            );
+            superuser(&database, sql).await;
+            let has =
+                "SELECT coalesce(array_to_string(earlier_addresses, ','), '-') FROM memberships
+                WHERE name = 'max'";
+            assert_eq!(database.value(has).await, expected, "{change}");
+        }
+        let walled = walled(&database).await;
+        assert_eq!(forced(&database).await.len(), walled);
+    }
+
     /// Refusal R40: a yes to turning an account off from before 0091 is one to no more than that, also where the app refused it or
     /// was away.
     #[tokio::test]

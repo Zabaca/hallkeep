@@ -2,14 +2,15 @@
 //! people is in [`crate::sessions`], and who comes in by one in [`crate::outside_people`]. Nothing here leads there.
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn, MOST_OUTSIDE_LOGINS,
-    Made, Maker, MemberAccount, MembershipId, Named, NewOutsideLogin, NotAllowed, Once, OnlyIf,
-    OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings,
-    OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret, TheirCertificate, TheirSaml,
-    WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
+    Acting, Actor, AgentId, AppId, BEGUN_LASTS, BegunTry, Event, Failure, LetsIn,
+    MOST_OUTSIDE_LOGINS, Made, Maker, MemberAccount, MembershipId, Mention, Named, NewOutsideLogin,
+    NotAllowed, Once, OnlyIf, OutsideKind, OutsideLoginChange, OutsideLoginFailure, OutsideLoginId,
+    OutsideLoginSettings, OutsideLoginToTry, OutsideLogins, Permission, SealedOutsideSecret,
+    TheirCertificate, TheirSaml, WAITING_OF_A_PERSON, WhoCameBy, could_bring_in_another,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -159,6 +160,10 @@ impl OutsideLogins for Store {
             expected(version, was.version)?;
             if was.on {
                 return Err(OutsideLoginFailure::IsOn.into());
+            }
+            // What people of customers connected goes with it for good, of whom nothing is known here.
+            if !was.customers_of.is_empty() {
+                return Err(OutsideLoginFailure::IsOpen.into());
             }
             // What is connected by it stays written down without its login, so that whoever was ended is known
             // again. What it let in cannot be found by it any more: whoever says yes to an agent reads of it.
@@ -333,6 +338,9 @@ macro_rules! select {
             "SELECT l.id, l.kind, l.issuer, l.client_id, l.only_claim, l.only_is, l.lets_in,
                 l.sign_in, l.sign_in_set_at, l.address_in, l.name_in,
                 l.title::text, l.disabled_at IS NULL AS is_on, l.tried_at, l.version, l.created_at,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'title', a.title)
+                    ORDER BY a.id), '[]') FROM customer_logins c JOIN apps a ON a.id = c.app_id
+                    WHERE c.login_id = l.id) AS customers_of,
                 EXISTS (SELECT FROM outside_secrets s
                     WHERE s.organization_id = l.organization_id AND s.login_id = l.id) AS has_secret
             FROM outside_logins l WHERE l.organization_id = $1 ",
@@ -398,6 +406,10 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
     let (claim, is): (Option<String>, Option<String>) =
         (row.try_get("only_claim")?, row.try_get("only_is")?);
     let Called(title) = row.try_get("title")?;
+    let Json(mut customers_of): Json<Vec<Mention<AppId>>> = row.try_get("customers_of")?;
+    for app in &mut customers_of {
+        Called(app.title) = std::mem::take(&mut app.title).into();
+    }
     Ok(OutsideLoginSettings {
         id: OutsideLoginId::from_uuid(row.try_get::<Uuid, _>("id")?),
         kind,
@@ -407,6 +419,7 @@ fn settings(row: &PgRow) -> Result<OutsideLoginSettings> {
         only: claim.zip(is).map(|(claim, is)| OnlyIf { claim, is }),
         lets_in: LetsIn::from_name(row.try_get("lets_in")?).ok_or_else(unknown)?,
         on: row.try_get("is_on")?,
+        customers_of,
         tried_at: row.try_get("tried_at")?,
         version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,
@@ -616,7 +629,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     walk.prepare(off.to_owned()).await;
     walk.fixture
         .database
-        .run("DELETE FROM outside_people")
+        .run("DELETE FROM outside_people; DELETE FROM customer_logins")
         .await;
     let (member, id) = (walk.side.member.membership, Uuid::now_v7());
     let account = format!(

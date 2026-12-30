@@ -46,7 +46,7 @@ pub const OVER: Problem = told(&Told {
     status: StatusCode::NOT_FOUND,
     code: "invitation_over",
     title: "This invitation does not work any more",
-    detail: "An invitation works once and for a week, and only the newest one counts. If you have joined already, just sign in. If not, ask whoever invited you to send it again.",
+    detail: "An invitation works once and for a week, and only the newest one counts. If you have joined already, just sign in. If not, ask an admin there to send it again.",
 });
 
 /// For whoever has the link that an agent was handed, before anybody said yes (refusal R45). It names
@@ -506,6 +506,8 @@ async fn shown<S: Storage>(
             let of = WhoseLogins::Organization(invited.organization);
             let shown = app.storage.outside_buttons(of).await;
             let shown = shown.map_err(Problem::stored::<S>)?.into_iter();
+            // An invitation is taken with what is of the organization that it is to.
+            let shown = shown.filter(|button| button.for_customers.is_none());
             let way = |button: OutsideButton| WayOut {
                 at: here.link(&format!("/invitation/{link}/by/{}", button.login)),
                 button,
