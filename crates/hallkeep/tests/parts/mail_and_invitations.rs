@@ -12,6 +12,7 @@ DELETE /api/v1/organizations/{organization}/invitations/{invitation}      manage
 PATCH  /api/v1/organizations/{organization}/people/{person}               manage_people
 GET    /api/v1/organizations/{organization}/mail/failed-letters           read
 DELETE /api/v1/organizations/{organization}/people/{person}               manage_people
+POST   /api/v1/organizations/{organization}/departures                    manage_people
 GET    /api/v1/organizations/{organization}/people/{person}/departure     read_audit_log
 PUT    /api/v1/organizations/{organization}/people/{person}/departure/ticks manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}/departure/ticks manage_people
@@ -19,6 +20,7 @@ GET    /api/v1/organizations/{organization}/people/{person}/name          read_a
 DELETE /api/v1/organizations/{organization}/people/{person}/name          manage_people
 PUT    /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}/leaving       manage_people
+PUT    /api/v1/organizations/{organization}/leaving                       manage_people
 GET    /api/v1/organizations/{organization}/leaving                       read
 GET    /api/v1/organizations/{organization}/mail                          read
 PATCH  /api/v1/organizations/{organization}/mail                          change_organization

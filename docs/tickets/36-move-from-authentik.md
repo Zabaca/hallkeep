@@ -618,7 +618,7 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 
 **First round of the readers** (hk-r13-1 on whether it says yes wrongly, hk-r12-1 on who learns what). Mended as above: whoever was not found there did not hold a yes up (Kim has another name there, and with it another sign-in name and another address); the sign-in name was taken to be the one they sign in with, whatever a mapping makes of it; "it is told the same", which was so of the id and the sign-in name only; an answer told who opened the app through another organization; a key for other apps got answers about this one; and a look over all apps ended with 11 for those that are not here yet.
 
-## 36e-2, the apps there and back: three of ten
+## 36e-2, the apps there and back: all ten
 
 `scripts/try-app --move APP` runs an authentik beside a Hallkeep and the app, all in containers of their own, and goes by the guide alone: two people sign in through authentik and one leaves something, an owner says yes, the ids are kept, `check` says yes, the three settings are changed, both sign in here with the password and the digits that they had there, and then all of it back. Each time what was left has to be there for the one and not for the other, and the app's accounts have to be the same ones. What is said of an app is in `tests/browser/apps/move/APP.ts`, the way in `move.spec.ts`. By hand, 5 to 7 minutes for each, and 3 GB of memory more than without `--move`.
 
@@ -626,14 +626,47 @@ With nobody who was looked at and can open it in both, or where nobody can be as
 |---|---|---|
 | Grafana 13.4.1 | a hash, as when nobody chose otherwise | Yes, by the settings alone |
 | Paperless-ngx 3.6.3 | the address | Yes, by the settings alone; `provider_id` has to stay |
+| Gitea 28.5.0 | the sign-in name | Yes, by the settings alone, once Hallkeep does not ask PKCE of it |
+| Forgejo 17.0.5 | the UUID | The same |
+| Portainer 2.45.6 | a hash, but it goes by the address alone | The same |
+| Nextcloud 35.0.4 with `user_oidc` | a hash | Yes, by the settings alone |
+| Immich 4.0.1 | a hash | Yes, by the settings alone |
+| GitLab 19.7.0 | a hash | Yes, by the settings alone, without `omniauth_auto_link_user` |
+| Home Assistant 2026.12.3 with `auth_oidc` 1.4.0 | a hash | Yes, once its file of accounts is changed, by [a script](../moving/home-assistant.py). It was seen to refuse before that, both ways |
 | Vaultwarden 1.38.0 | a hash | Yes, once its own link to the old issuer is changed. It was seen to refuse before that, both ways |
 
 - *Vaultwarden does not need its database touched,* as the paper had thought. Its admin page takes the link away, person by person, and it links them anew by the address. The database was tried on the way there, the admin page on the way back.
 - *That it is the ids that do it* was tried once by hand: with other ids kept, Grafana refuses ("User sync failed") and Paperless-ngx offers to make a new account.
 - *`check` said yes for Vaultwarden, and it let nobody in.* It compares what the app is told, and no app can be asked what it keeps. So the yes names the guide's table by now, "What each app needs".
+- *Home Assistant is the one that needs its own file changed.* The paper has such an app as "named as that, and no failure of 36", and it is named. As it can be done in a minute, there is a script for it, and the trial goes by that. Without it, and without `require_existing_user`, everybody would silently start from nothing. That follows from how it is written; the trial has the setting on, and sees it refuse.
+- *Three cannot use PKCE,* and were turned away here after the switch ("This app has to use PKCE"). `look` says so by the template, before the switch. It is not turned off by itself, since `look` knows an app by its name alone.
+- *GitLab's first three trials were red twice,* and not by the move: it answers with its old settings, then starts its parts anew and drops what it was asked meanwhile. The trial waits by now until it says "gitlab Reconfigured!", and the guide has it.
+- *GitLab as authentik's own guide sets it up* has `uid_field: 'preferred_username'`, so it goes by the sign-in name. That was tried once by hand, there and back, and works as well: Hallkeep tells whoever came with a sign-in name that one, and `check` compares it.
+- *Of two accounts at Home Assistant the earlier one in its own list is theirs,* there and back. Which login server it is by does not tell. The script goes by that only while the file is in the order in which Home Assistant writes it. Otherwise it names neither.
 - Not tried: somebody who says "Not now" when they are asked whether their address is theirs, groups that give rights in the app, and an authentik 2026.8.
 
-Left: forgejo, gitea, gitlab, home-assistant, immich, nextcloud and portainer. Then somebody who has only the guide.
+Left: somebody who has only the guide. `scripts/try-app --move --stop APP` ends for them once two people are in by authentik, with an empty Hallkeep beside it, and says where everything is and how to take it down. What the guide has to say it does not. In Grafana somebody is an admin by a group there, and the trial goes by that too, there and back.
+
+## 36e-3, what somebody was told who had only the guide: built
+
+Somebody moved Grafana, Gitea and Home Assistant there and back with `docs/moving` alone, and then once more in a hurry. Nothing was lost where every step was done. This is what was said wrongly, or not at all, and what it is now.
+
+- **An admin silently was none any more,** since the group that made them one has another name here. `check` names every group of those who can open the app that is called otherwise here, or that is not here, and ends with 11 until somebody has noted it (`--noted groups`). It cannot see into the app, so it does not say that it was done. An app whose template reads no groups is not held up by it.
+- **An app that needs more than three settings got a plain yes.** A template says so now (`moving`): Home Assistant's file of accounts, Vaultwarden's links. `look` says it with the settings, and `check` wants `--noted accounts`.
+- **The ids could be passed over.** That step has a number, and `hallkeep app new-secret` makes none for an app that people from authentik can open, that nobody has opened from here, and at which no id is kept. `--without-ids` is for one that never was at authentik. The server refuses it for all since the first round, below.
+- **"That cannot be put right here" was not so.** Removed, applied from its file again and with the ids kept anew, the app knows everybody. The guide says how and what it costs.
+- **After that the command failed** ("The database refused this (decode)"), and so did every new page. The ids at an app that was removed stay for 30 days, and `ids_kept` read the app's name, which is gone. The test for it does what was done by hand.
+- **Nothing was in the log,** because a command at the machine is a program of its own, with no log. It writes what it logged after its error now, or as `log` in JSON: the kind of fault, the column, and where in the code. It never has the text of the error, which can hold a value of the row.
+- **The page said that all come, and the command left the owner out.** The page went by whether somebody said that the address is theirs. The command also asks whether it was shown, and so does the page now. Both say what ends it. `hallkeep vouch` does only where they typed the address here themselves: of one that an admin wrote, only they can say so.
+- **The warning about a configuration file** said that the next plan changes back what it does not name. What a file named is not kept once it was applied, so the warning says "if it says anything of what was changed".
+
+**First round (hk-r11-1).** Three things were not so:
+
+- *`check` said yes though an admin there was in no group here,* or somebody here in one that they are not in there. It compared the names of groups, and who is in them only when no app was named. Now it names whoever can open the app, is known in both and is in a group on one side alone, with the command that puts it right, and ends with 11. `--noted groups` does not lead past that. `--noted members` does, for a difference that is meant, and the command proposes it only beside the way to mend it. Whoever joined here meanwhile, or whose address several have, is in no such line: they are named already.
+- *"Add the app anew" was the advice for somebody with another sign-in name there too.* The name that an app was told stays when the app goes, since that app may still run. So they then had no id at all, and the client id and secret were gone. The server tells the two apart (`told_another_name`), and `check` says to give them the name of before again there, or to leave the app.
+- *The button in the console made the secret that the command refuses.* The server refuses it now (`ids_not_kept`, 409), for the command, the page and the API, unless it is sent `without_ids=true`. No tool of an agent makes a secret. It is refused only where people came from another login server and can open the app, none of them has an id there, nobody of this organization opened it yet, and it is open to no other organization, for which no ids are kept anyway. When some have an id and others not, the secret is made, and the answer says for how many there is none. An agent that has to ask for its risky changes asks for this one too, however few have the app, and whoever says yes reads what it means.
+
+**Decided here.** *A move counts as going on for as long as somebody who came by it is here.* The pages that an owner said yes to are gone after a day, and apps can move over months. So an organization that is long done can meet the question once more: at a new app that nobody has opened yet and whose first secret was lost. It is one tick. *A file that sets a secret is not held to it:* whoever writes it has the secret already, and the plan makes none.
 
 ## 36d-2c, the name: built
 

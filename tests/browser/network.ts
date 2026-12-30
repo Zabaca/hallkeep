@@ -46,7 +46,8 @@ function networkIsStill(): void {
 
 /** `docker compose` in this folder. When it has started something, a browser can be sent there at once. */
 export function compose(cwd: string, words: string[], env = process.env): string {
-  const ran = spawnSync("docker", ["compose", ...words], { cwd, env, encoding: "utf8" });
+  // The log of an app can be long, and Node stops at 1 MiB.
+  const ran = spawnSync("docker", ["compose", ...words], { cwd, env, encoding: "utf8", maxBuffer: 64 << 20 });
   if (ran.error !== undefined) throw ran.error;
   const said = ran.stdout;
   if (ran.status !== 0) {

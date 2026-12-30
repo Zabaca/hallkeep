@@ -181,8 +181,6 @@ async fn an_account_that_somebody_still_uses_stays() {
         (Through::ACustomer, false, Closes::Delete, STRICT),
         (Through::AGroup, true, Closes::Delete, KEEPS_NO_ID),
         (Through::ACustomer, true, Closes::Deactivate, LIKE_SLACK),
-        (Through::AnotherApp, true, Closes::Delete, STRICT),
-        (Through::AnotherApp, false, Closes::Deactivate, KEEPS_NO_ID),
     ] {
         let what = format!("{through:?} {only_the_app} {closing:?}");
         let (peer, world, id) = all_have_one(quirks, closing).await;
@@ -268,7 +266,7 @@ async fn an_account_that_can_be_an_earlier_persons_is_turned_off_by_a_word_alone
         };
         assert_eq!(question.answer, Some(YesTo::TurnOff), "{what}");
         assert!(
-            !question.is_still_used && question.can_be_anothers,
+            !question.takes_no_yes() && question.used == Some(StillUsed::Unsure),
             "{what}"
         );
         world.yes_to(&[question]).await.unwrap();
@@ -348,10 +346,15 @@ async fn an_address_that_went_there_and_back_leaves_it_open_whose_an_account_is(
 async fn a_preview_says_which_account_can_be_an_earlier_persons() {
     const ROBINS: &str = "member-a@example.com";
     for (closing, was_made, is_open_there, expected) in [
-        (Closes::Delete, false, true, (Kind::Asks, true)),
-        (Closes::Deactivate, false, true, (Kind::Asks, true)),
-        (Closes::Delete, true, true, (Kind::Delete, false)),
-        (Closes::Delete, false, false, (Kind::Fits, false)),
+        (Closes::Delete, false, true, (Kind::Asks, StillUsed::Unsure)),
+        (
+            Closes::Deactivate,
+            false,
+            true,
+            (Kind::Asks, StillUsed::Unsure),
+        ),
+        (Closes::Delete, true, true, (Kind::Delete, StillUsed::No)),
+        (Closes::Delete, false, false, (Kind::Fits, StillUsed::No)),
     ] {
         let what = format!("{closing:?} {was_made} {is_open_there}");
         let (peer, world, _) = all_have_one(STRICT, closing).await;
@@ -389,7 +392,7 @@ async fn a_preview_says_which_account_can_be_an_earlier_persons() {
         let lines = world.lines(preview).await;
         let of_robin = |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
         let line = lines.iter().find(of_robin).unwrap();
-        assert_eq!((line.kind, line.can_be_anothers), expected, "{what}");
+        assert_eq!((line.kind, line.used), expected, "{what}");
         if !was_made {
             let step = line.step.as_deref().unwrap();
             assert!(!step.contains("\"delete\""), "{what} {step}");
@@ -457,7 +460,10 @@ async fn a_yes_that_gives_somebody_an_account_does_not_prove_that_it_is_theirs()
         world.agrees(preview, Part::Usual).await;
         world.works(&peer).await;
         for one in &world.asked().await {
-            assert!(one.can_be_anothers && !one.is_still_used, "{what}");
+            assert!(
+                one.used == Some(StillUsed::Unsure) && !one.takes_no_yes(),
+                "{what}"
+            );
             world.yes_to(&[one]).await.unwrap();
         }
         world.hours(&peer).await;
@@ -475,7 +481,7 @@ async fn a_yes_that_gives_somebody_an_account_does_not_prove_that_it_is_theirs()
         assert!(is_open(&peer, &kims).await, "{what}");
         let asked = world.asked().await;
         assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{what}");
-        assert!(asked[0].can_be_anothers, "{what}");
+        assert!(asked[0].used == Some(StillUsed::Unsure), "{what}");
     }
 }
 
@@ -949,13 +955,13 @@ async fn no_yes_takes_an_account_with_the_address_of_somebody_who_still_uses_it(
             asked.find(|one| one.member.name == "member")
         };
         let asked = robins_question().await.unwrap();
-        let named: Vec<_> = asked.beside.iter().map(|one| one.name.as_str()).collect();
+        let named: Vec<_> = asked.others.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(
             named,
             if kim_is_here { vec!["shared"] } else { vec![] },
             "{what}"
         );
-        assert_eq!(asked.is_still_used, !comes_after_the_yes, "{what}");
+        assert_eq!(asked.takes_no_yes(), !comes_after_the_yes, "{what}");
         let said = world.yes_to(&[&asked]).await;
         if comes_after_the_yes {
             assert_eq!(said, Ok(()), "{what}");
@@ -970,11 +976,11 @@ async fn no_yes_takes_an_account_with_the_address_of_somebody_who_still_uses_it(
         world.hours(&peer).await;
         assert_eq!(one(&peer, &robins).await, before, "{what}");
         let asked = robins_question().await.unwrap();
-        assert!(asked.is_still_used, "{what}");
+        assert!(asked.takes_no_yes(), "{what}");
         // Nobody uses it any more, and the same yes counts.
         world.loses_it_elsewhere().await;
         let asked = robins_question().await.unwrap();
-        assert!(!asked.is_still_used, "{what}");
+        assert!(!asked.takes_no_yes(), "{what}");
         world.yes_to(&[&asked]).await.unwrap();
         world.hours(&peer).await;
         let after = peer
@@ -1057,10 +1063,19 @@ async fn an_account_with_the_address_of_somebody_who_uses_it_is_not_closed_unask
         assert_eq!(one(&peer, &robins).await, before, "{what}");
         let asked = world.asked().await;
         assert_eq!(asked.len(), 1, "{what}");
-        assert!(asked[0].is_still_used, "{what}");
+        assert!(asked[0].takes_no_yes(), "{what}");
         assert_eq!(
             world.yes_to(&[&asked[0]]).await,
             Err(ProvisioningFailure::StillUsed(vec![asked[0].member.id]).into()),
+            "{what}"
+        );
+        let preview = world.reads(&peer).await;
+        let of_whom = |line: &&ShownLine| line.member.as_ref() == Some(&asked[0].member);
+        let lines = world.lines(preview).await;
+        let line = lines.iter().find(of_whom).unwrap();
+        assert_eq!(
+            (line.kind, line.used),
+            (Kind::Asks, StillUsed::Yes),
             "{what}"
         );
         world.loses_it_elsewhere().await;
@@ -1136,7 +1151,7 @@ async fn whose_account_stays_is_looked_after_when_the_app_is_connected_anew() {
                 quirks.external_ids == ExternalIds::NotKept || closing == Closes::Delete;
             assert_eq!(is_asked, is_unsure, "{what}");
             for one in asked.iter().filter(|one| one.member.name == "shared") {
-                assert!(!one.is_still_used, "{what}");
+                assert!(!one.takes_no_yes(), "{what}");
                 if one.answer.is_some() {
                     world.yes_to(&[one]).await.unwrap();
                 } else {
@@ -1276,8 +1291,8 @@ async fn nobody_learns_from_an_account_who_has_the_app_elsewhere() {
             .iter()
             .find(|one| one.member.name == "member")
             .unwrap();
-        assert_eq!(asked.is_still_used, is_told, "{what}");
-        assert_eq!(asked.beside, [], "{what}");
+        assert_eq!(asked.takes_no_yes(), is_told, "{what}");
+        assert_eq!(asked.others, [], "{what}");
         let said = world.yes_to(&[asked]).await;
         assert_eq!(said.is_err(), is_told, "{what} {said:?}");
         world.hours(&peer).await;
@@ -1319,8 +1334,8 @@ async fn what_is_closed_by_hand_says_that_somebody_still_uses_it() {
         let [asked] = &asked[..] else {
             panic!("{asked:?}")
         };
-        assert_eq!((asked.answer, asked.beside.len()), (None, 0));
-        assert_eq!(asked.is_still_used, is_told);
+        assert_eq!((asked.answer, asked.others.len()), (None, 0));
+        assert_eq!(asked.takes_no_yes(), is_told);
         assert!(
             peer.all()
                 .await
@@ -1384,7 +1399,7 @@ async fn what_an_app_was_told_outlasts_what_is_shown_and_the_log() {
             .iter()
             .find(|one| one.member.name == "member")
             .unwrap();
-        assert_eq!(asked.is_still_used, is_used, "{what}");
+        assert_eq!(asked.takes_no_yes(), is_used, "{what}");
         assert_eq!(world.yes_to(&[asked]).await.is_err(), is_used, "{what}");
         world.hours(&peer).await;
         let is_there = peer
@@ -1393,5 +1408,441 @@ async fn what_an_app_was_told_outlasts_what_is_shown_and_the_log() {
             .iter()
             .any(|one| one["id"] == robins.as_str());
         assert_eq!(is_there, is_used, "{what}");
+    }
+}
+
+impl World {
+    /// Another organization has an app of its own at the same place, by which Kim has an account there too, with this id.
+    async fn has_the_same_place(&self, id: &str) {
+        self.is_open_elsewhere(Through::AnotherApp).await;
+        self.has_it_elsewhere(Through::AnotherApp).await;
+        let b = &self.fixture.b;
+        self.run(&format!(
+            "SET session_replication_role = replica;
+            UPDATE provisioning SET agreed_at = now();
+            INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id, known_as)
+                VALUES ('{}', '{}', '{}', '{id}', ARRAY['{KIM}'])",
+            b.organization, b.app, b.shared.membership
+        ))
+        .await;
+    }
+}
+
+/// Refusal R40. An app can have one address for all its customers, and then the token says whose accounts are meant. Whether
+/// somebody outside the organization uses the same ones is not looked for, so what another one is connected to changes
+/// nothing. Of whoever loses the app a person is asked, who can have the account turned off, and nobody deletes it.
+/// Once somebody has said that the workspace is the organization's alone, it is closed as the app closes accounts, but one
+/// that was turned off by a yes before that is not deleted.
+#[tokio::test]
+async fn whoever_loses_an_app_is_asked_about_until_it_is_said_whose_the_workspace_is() {
+    for (closing, quirks) in [(Closes::Deactivate, KEEPS_NO_ID), (Closes::Delete, STRICT)] {
+        for (is_there_too, is_agreed_first) in [(false, true), (true, true), (true, false)] {
+            let what = format!("{closing:?} {is_there_too} {is_agreed_first}");
+            let (peer, world, id) = all_have_one(quirks, closing).await;
+            world.said_whose(false).await;
+            if is_there_too {
+                world.has_the_same_place(&id).await;
+            }
+            let writes = peer.writes();
+            world.kim_leaves(false).await;
+            for _ in 0..2 {
+                world.hours(&peer).await;
+                world.is_a_day_later().await;
+                world.is_night(&peer).await;
+            }
+            assert_eq!(peer.writes(), writes, "{what}");
+            assert!(is_open(&peer, &id).await, "{what}");
+            assert!(!world.log_of_stays().await.contains("shared"), "{what}");
+            let asked = world.asked().await;
+            assert_eq!(asked.len(), 1, "{what}");
+            assert_eq!(asked[0].used, Some(StillUsed::Perhaps), "{what}");
+            assert_eq!(asked[0].answer, Some(YesTo::TurnOff), "{what}");
+            let preview = world.reads(&peer).await;
+            let lines = world.lines(preview).await;
+            let of_kim = |line: &&ShownLine| line.member.as_ref() == Some(&asked[0].member);
+            let line = lines.iter().find(of_kim).unwrap();
+            let is = (line.kind, line.used);
+            assert_eq!(is, (Kind::Asks, StillUsed::Perhaps), "{what}");
+
+            if is_agreed_first {
+                world.yes_to(&[&asked[0]]).await.unwrap();
+                world.hours(&peer).await;
+                assert!(!is_open(&peer, &id).await, "{what}");
+            }
+            let app = world.app();
+            let closes = Some(u32::from(!is_agreed_first));
+            let said = world
+                .store()
+                .say_whose_workspace(&world.by, &app, None, closes);
+            said.await.unwrap();
+            world.hours(&peer).await;
+            assert_eq!(world.waits().await, [], "{what}");
+            for _ in 0..2 {
+                world.is_a_day_later().await;
+                world.is_night(&peer).await;
+            }
+            let is_there = peer.all().await.iter().any(|one| one["id"] == id.as_str());
+            assert_eq!(
+                is_there,
+                is_agreed_first || closing == Closes::Deactivate,
+                "{what}"
+            );
+            assert!(!is_there || !is_open(&peer, &id).await, "{what}");
+            assert_eq!(world.waits().await, [], "{what}");
+        }
+    }
+}
+
+/// Refusal R40. Somebody has said yes to turning an account off, and the app refuses that, or is away for a day, or somebody
+/// turns the account on again there. Whenever it is said that the workspace is the organization's alone, that is no yes to
+/// deleting this one: a person is asked about that, and only their yes does it.
+#[tokio::test]
+async fn a_yes_to_turning_off_deletes_nothing_when_the_app_did_not_do_it() {
+    let refused = async |peer: &StandIn, world: &World, _: &str| {
+        let refuses = Way::new(peer, async |_, method| {
+            (!matches!(method, Method::Get)).then(|| says(400).unwrap())
+        });
+        world.hours(&refuses).await;
+    };
+    let away = async |peer: &StandIn, world: &World, _: &str| {
+        let away = Way::new(peer, async |_, _| says(503));
+        world.looks().await;
+        world.does_kind(&away, "find_accounts").await;
+        world.later().await;
+        world
+            .run("UPDATE jobs SET created_at = now() - interval '25 hours'")
+            .await;
+        world.does_kind(&away, "close_account").await;
+        world.later().await;
+    };
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        for is_said_first in [false, true] {
+            for what in ["refused", "away", "changed", "on again"] {
+                let which = format!("{:?} {is_said_first} {what}", quirks.external_ids);
+                let (peer, world, id) = all_have_one(quirks, Closes::Delete).await;
+                world.said_whose(false).await;
+                world.kim_leaves(false).await;
+                world.hours(&peer).await;
+                let asked = world.asked().await;
+                world.yes_to(&[&asked[0]]).await.unwrap();
+                let app = world.app();
+                // It counts nobody whose account is not deleted by it.
+                let is_own = async || {
+                    let said = world
+                        .store()
+                        .say_whose_workspace(&world.by, &app, None, Some(0));
+                    said.await.unwrap();
+                };
+                if is_said_first {
+                    is_own().await;
+                }
+                match what {
+                    "refused" => refused(&peer, &world, &id).await,
+                    "away" => away(&peer, &world, &id).await,
+                    // Then it is another question than the one that somebody had said yes to.
+                    "changed" => {
+                        refused(&peer, &world, &id).await;
+                        peer.alter(&id, json!({ "displayName": "Kim of the office" }))
+                            .await;
+                        world.is_a_day_later().await;
+                        world.is_night(&peer).await;
+                    }
+                    _ => {
+                        world.hours(&peer).await;
+                        assert!(!is_open(&peer, &id).await, "{which}");
+                        peer.alter(&id, json!({ "active": true })).await;
+                    }
+                }
+                assert!(is_open(&peer, &id).await, "{which}");
+                if !is_said_first {
+                    is_own().await;
+                }
+                // Nor does a preview say that it is deleted by itself.
+                let shown = world.reads(&peer).await;
+                let lines = world.lines(shown).await;
+                let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+                assert!(kinds.contains(&Kind::Delete), "{which} {kinds:?}");
+                assert!(!kinds.contains(&Kind::DeleteAtOnce), "{which}");
+                for _ in 0..2 {
+                    world.wants().await;
+                    world.hours(&peer).await;
+                    world.is_a_day_later().await;
+                    world.is_night(&peer).await;
+                }
+                let is_there = async || {
+                    let all = peer.all().await;
+                    all.iter().any(|one| one["id"] == id.as_str())
+                };
+                assert!(is_there().await, "{which}");
+                let asked = world.asked().await;
+                assert_eq!(asked.len(), 1, "{which}");
+                assert_eq!(asked[0].answer, Some(YesTo::Delete), "{which}");
+                world.yes_to(&[&asked[0]]).await.unwrap();
+                world.hours(&peer).await;
+                assert!(!is_there().await, "{which}");
+            }
+        }
+    }
+}
+
+/// Refusal R40. Somebody has said yes to turning an account off, and before that is done it is said that the workspace is the
+/// organization's alone, in an app that deletes. The yes is carried out, and what was agreed to is all that is done.
+#[tokio::test]
+async fn a_yes_to_turning_off_deletes_nothing_once_it_is_said_whose_the_workspace_is() {
+    let (peer, world, id) = all_have_one(STRICT, Closes::Delete).await;
+    world.said_whose(false).await;
+    world.kim_leaves(false).await;
+    world.hours(&peer).await;
+    let asked = world.asked().await;
+    world.yes_to(&[&asked[0]]).await.unwrap();
+    let app = world.app();
+    let said = world
+        .store()
+        .say_whose_workspace(&world.by, &app, None, Some(0));
+    said.await.unwrap();
+    for _ in 0..2 {
+        world.hours(&peer).await;
+        world.is_a_day_later().await;
+        world.is_night(&peer).await;
+    }
+    let all = peer.all().await;
+    assert!(all.iter().any(|one| one["id"] == id.as_str()));
+    assert!(!is_open(&peer, &id).await);
+    assert_eq!(world.waits().await, []);
+}
+
+impl World {
+    /// The app is taken off and connected again at this place, and somebody says yes to what usually is done.
+    async fn is_connected_anew(&self, peer: &StandIn, quirks: Quirks) {
+        let app = self.app();
+        let removed = self.store().remove_provisioning(&self.by, &app, None);
+        removed.await.unwrap();
+        self.connect(ConnectionChange {
+            address: Some(peer.address()),
+            ways: Some(peer_ways(&quirks)),
+            closing: Some(Closes::Delete),
+            ..self.token()
+        })
+        .await;
+        let preview = self.reads(peer).await;
+        self.agrees(preview, Part::Usual).await;
+        self.hours(peer).await;
+    }
+
+    async fn is_night(&self, peer: &StandIn) {
+        self.run("UPDATE jobs SET next_at = now() WHERE key LIKE '% each night'")
+            .await;
+        self.does_kind(peer, "read_accounts").await;
+        self.works(peer).await;
+        self.hours(peer).await;
+    }
+}
+
+/// Refusal R40. Where no yes closes an account, somebody does it in the app. The night after they are asked no more, and
+/// until then they are.
+#[tokio::test]
+async fn a_question_ends_once_it_was_closed_in_the_app() {
+    for is_removed in [false, true] {
+        let (peer, world, id) = all_have_one(KEEPS_NO_ID, Closes::Delete).await;
+        world.kim_leaves(false).await;
+        world
+            .run("DELETE FROM jobs WHERE kind = 'close_account'")
+            .await;
+        world.is_connected_anew(&peer, KEEPS_NO_ID).await;
+        for _ in 0..2 {
+            let asked = world.asked().await;
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].answer, None);
+            world.is_night(&peer).await;
+        }
+        assert_eq!(world.asked().await.len(), 1, "it is still open");
+        assert!(is_open(&peer, &id).await);
+        if is_removed {
+            peer.removes(&id);
+        } else {
+            peer.alter(&id, json!({ "active": false })).await;
+        }
+        world.is_night(&peer).await;
+        assert_eq!(world.asked().await, [], "{is_removed}");
+    }
+}
+
+/// Refusal R40. Whoever left had an account that is by now that of somebody who works here. While they are asked whether it is
+/// theirs, no yes to the other question deletes it.
+#[tokio::test]
+async fn an_account_that_somebody_here_is_asked_about_is_deleted_by_no_yes() {
+    let (peer, world, _) = all_have_one(STRICT, Closes::Delete).await;
+    let robins = id_of(&peer, "member-a@example.com").await;
+    let admins = "admin-a@example.com";
+    peer.removes(&id_of(&peer, admins).await);
+    let to = json!({ "userName": admins, "displayName": "admin", "emails": [{ "value": admins }] });
+    peer.alter(&robins, to).await;
+    world.leaves(world.robin()).await;
+    world.run("DELETE FROM jobs").await;
+    world.is_connected_anew(&peer, STRICT).await;
+    let asked = world.asked().await;
+    let of = |name: &str| asked.iter().find(|one| one.member.name == name).unwrap();
+    assert_eq!(of("admin").answer, Some(YesTo::HandOver));
+    assert_eq!(of("member").answer, None);
+    let old = ProvisioningFailure::QuestionOld;
+    assert_eq!(world.yes_to(&[of("member")]).await, Err(old.into()));
+    world.yes_to(&[of("admin")]).await.unwrap();
+    world.hours(&peer).await;
+    assert!(is_open(&peer, &robins).await);
+    assert_eq!(world.asked().await, []);
+}
+
+/// Refusal R40. At another place the same number is a stranger's account. Whoever left is asked about, and no yes turns it off
+/// or deletes it, however often it is looked at.
+#[tokio::test]
+async fn at_another_place_no_yes_closes_a_strangers_account() {
+    for quirks in [STRICT, KEEPS_NO_ID] {
+        let (peer, world, id) = all_have_one(quirks, Closes::Delete).await;
+        world.kim_leaves(false).await;
+        world
+            .run("DELETE FROM jobs WHERE kind = 'close_account'")
+            .await;
+        let there = StandIn::new(quirks);
+        let strangers = there
+            .put_there(super::yes::there("stranger@example.com"))
+            .await;
+        there.alter(&strangers, json!({ "id": id })).await;
+        world.is_connected_anew(&there, quirks).await;
+        drop(peer);
+        let before = one(&there, &id).await;
+        for _ in 0..3 {
+            let asked = world.asked().await;
+            let kim = asked
+                .iter()
+                .find(|one| one.member.name == "shared")
+                .unwrap();
+            assert_eq!(kim.answer, None);
+            let old = ProvisioningFailure::QuestionOld;
+            assert_eq!(world.yes_to(&[kim]).await, Err(old.into()));
+            world.is_night(&there).await;
+        }
+        assert_eq!(one(&there, &id).await, before);
+        // And a preview does not say that a yes would.
+        let preview = world.reads(&there).await;
+        let lines = world.lines(preview).await;
+        let of_kim =
+            |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.name == "shared");
+        let step = lines.iter().find(of_kim).unwrap().step.clone().unwrap();
+        assert!(step.contains("no_longer_fits"), "{step}");
+    }
+}
+
+/// The same place once more, where the account still shows the address that the organization has for them: a yes counts.
+#[tokio::test]
+async fn connected_anew_at_the_same_place_a_yes_closes_their_account() {
+    let (peer, world, id) = all_have_one(STRICT, Closes::Delete).await;
+    peer.alter(&id, json!({ "externalId": null })).await;
+    world.kim_leaves(false).await;
+    world
+        .run("DELETE FROM jobs WHERE kind = 'close_account'")
+        .await;
+    world.is_connected_anew(&peer, STRICT).await;
+    let asked = world.asked().await;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].answer, Some(YesTo::Delete));
+    world.yes_to(&[&asked[0]]).await.unwrap();
+    world.hours(&peer).await;
+    assert!(!peer.all().await.iter().any(|one| one["id"] == id.as_str()));
+}
+
+/// Refusal R40. What a person is asked about in a preview already says too that somebody still uses the account, whether a yes
+/// could close it or it is closed by hand in the app, and whether it would be turned off or deleted.
+#[tokio::test]
+async fn a_line_that_asks_already_says_that_somebody_uses_the_account() {
+    for closing in [Closes::Deactivate, Closes::Delete] {
+        for keeps_our_id in [true, false] {
+            for is_used in [true, false] {
+                let what = format!("{closing:?} {keeps_our_id} {is_used}");
+                let (peer, world, robins) = robins_is_kims(true, false).await;
+                world.closing(closing).await;
+                if !keeps_our_id {
+                    // Then it says of nothing that it is Robin's.
+                    let not_kept = Ways {
+                        external_ids: ExternalIds::NotKept,
+                        ..peer_ways(&STRICT)
+                    };
+                    world
+                        .connect(ConnectionChange {
+                            ways: Some(not_kept),
+                            ..ConnectionChange::default()
+                        })
+                        .await;
+                    world.run("UPDATE provisioning SET agreed_at = now()").await;
+                    peer.alter(&robins, json!({ "externalId": null })).await;
+                }
+                if is_used {
+                    world.opens_it_elsewhere().await;
+                }
+                let preview = world.reads(&peer).await;
+                let robin = world.robin().membership;
+                let lines = world.lines(preview).await;
+                let of_robin =
+                    |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
+                let line = lines.iter().find(of_robin).unwrap();
+                let used = if is_used {
+                    StillUsed::Yes
+                } else {
+                    StillUsed::No
+                };
+                assert_eq!(line.used, used, "{what}");
+                assert_eq!(
+                    line.kind == Kind::Asks,
+                    is_used || !(keeps_our_id && closing == Closes::Deactivate),
+                    "{what} {:?}",
+                    line.kind
+                );
+            }
+        }
+    }
+}
+
+/// Refusal R40. The account has an address that is not known as Robin's, and the app was told Robin's of somebody who had it
+/// before and still has the app. The preview says what the job asks: whether it is turned off, and that it can be somebody
+/// else's, not only that an address is strange.
+#[tokio::test]
+async fn a_line_that_asks_already_says_that_the_account_can_be_an_earlier_persons() {
+    let robins = "member-a@example.com";
+    for closing in [Closes::Deactivate, Closes::Delete] {
+        for is_told in [true, false] {
+            let what = format!("{closing:?} {is_told}");
+            let (peer, world, _) = all_have_one(KEEPS_NO_ID, closing).await;
+            let id = id_of(&peer, robins).await;
+            world.is_open_elsewhere(Through::AnotherOrganization).await;
+            world.has_it_elsewhere(Through::AnotherOrganization).await;
+            if is_told {
+                world.was_told_of_kim(robins, "now()").await;
+            }
+            world
+                .run("UPDATE app_accounts SET made_id = NULL, made_at = NULL")
+                .await;
+            let two =
+                json!([{ "value": robins, "primary": true }, { "value": "office@example.com" }]);
+            peer.alter(&id, json!({ "emails": two })).await;
+            world.robin_leaves().await;
+            let preview = world.reads(&peer).await;
+            let lines = world.lines(preview).await;
+            let robin = world.robin().membership;
+            let of_robin =
+                |line: &&ShownLine| line.member.as_ref().is_some_and(|one| one.id == robin);
+            let line = lines.iter().find(of_robin).unwrap();
+            let used = if is_told {
+                StillUsed::Unsure
+            } else {
+                StillUsed::No
+            };
+            assert_eq!((line.kind, line.used), (Kind::Asks, used), "{what}");
+            let step: Step = serde_json::from_str(line.step.as_deref().unwrap()).unwrap();
+            world.hours(&peer).await;
+            let asked = world.asked().await;
+            assert_eq!((asked.len(), asked[0].used), (1, Some(used)), "{what}");
+            let turns_off = matches!(&step, Step::Close { how, .. } if *how == Closing::Deactivate);
+            assert_eq!(turns_off, asked[0].answer == Some(YesTo::TurnOff), "{what}");
+            assert!(turns_off || !is_told, "{what}");
+        }
     }
 }

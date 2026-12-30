@@ -3,7 +3,7 @@
 use hallkeep_core::provisioning::{
     Closing, Connection, ConnectionChange, EverybodyStorage, KnownAccount, OwnConnection,
     ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped, Who,
-    disconnected, forgotten, is_one_place,
+    disconnected, forgotten, is_one_place, whose_workspace,
 };
 use hallkeep_core::{
     Acting, AppId, Event, Failure, InvitationId, MayTry, MembershipId, OrganizationId, Permission,
@@ -41,6 +41,34 @@ fn connection(row: &PgRow) -> Result<Connection> {
         closing: known(Closing::from_word(row.try_get("closing")?))?,
         puts_right: row.try_get("puts_right")?,
     })
+}
+
+/// The step that waits, also where the app refused it or did not do it for a day.
+macro_rules! step_of {
+    () => {
+        "coalesce(waits -> 'step', waits #> '{refused,step}', waits #> '{given_up,step}')"
+    };
+}
+
+/// Whether somebody waits for nothing but that it cannot be told whether their account is still used. How `Waits` of the crate
+/// `scim` is written, and the same as `was_only_whether_used` of the program, which reads it. Where the app did not turn it off
+/// when somebody had said yes to that (`only_off`), a person is asked about deleting it once the rest is said.
+macro_rules! waits_only_for_whose {
+    () => {
+        concat!(
+            "coalesce(",
+            step_of!(),
+            " #>> '{close,how}' = 'deactivate' AND (",
+            step_of!(),
+            " #>> '{close,account,is_open}')::boolean AND (",
+            step_of!(),
+            " #>> '{close,by}' = 'external_id' OR ",
+            step_of!(),
+            " #>> '{close,by}' <> 'address' AND ",
+            step_of!(),
+            " #> '{close,strange}' = '[]') AND seen ->> 'should' = 'have_none', false)"
+        )
+    };
 }
 
 /// What stands in the place of why it has stopped while nobody knows yet whether a new token is for the same app.
@@ -97,10 +125,13 @@ impl Provisioning for Store {
             let id = tx.hold_app(app).await?;
             expected(version, tx.app_version(id).await?)?;
             let was = tx.provisioned(id).await?;
+            // The token is for the host, so it is kept where only the path is another.
+            let had = tx.own_connection(id).await?.map(|had| had.token);
             let (becomes, mut changes) = change.apply(was.as_ref().map(|was| &was.connection))?;
             // Two are never connected at once: every change holds the organization first, in all copies of the program.
             tx.is_alone_at(id, &becomes.address).await?;
             let mut known = 0;
+            let was_own = was.as_ref().is_some_and(|was| was.own_workspace);
             // Whether nights put right is nothing that anybody was shown.
             let shown = |of: &Connection| Connection {
                 puts_right: false,
@@ -120,7 +151,7 @@ impl Provisioning for Store {
                     changes.extend(forgotten(known));
                 }
             }
-            tx.save_connection(id, &becomes, change.token.as_ref())
+            tx.save_connection(id, &becomes, change.token.as_ref().or(had.as_ref()))
                 .await?;
             if is_another {
                 tx.take_yeses_back(id).await?;
@@ -130,6 +161,9 @@ impl Provisioning for Store {
             tx.count_app_change(id).await?;
             let is = tx.provisioned(id).await?;
             let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+            if was_own && !is.own_workspace {
+                changes.extend(whose_workspace(None));
+            }
             let app = is.app.clone();
             tx.record(by.actor(), &Event::AppChanged { app, changes })
                 .await?;
@@ -137,6 +171,53 @@ impl Provisioning for Store {
                 forgotten: known,
                 ..is
             };
+            Ok((tx, is))
+        })
+        .await
+    }
+
+    async fn say_whose_workspace(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        closes: Option<u32>,
+    ) -> Result<ProvisionedApp> {
+        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+            let id = tx.hold_app(app).await?;
+            expected(version, tx.app_version(id).await?)?;
+            tx.hold_connection(id).await?;
+            let was = tx.provisioned(id).await?;
+            let was = was.ok_or(ProvisioningFailure::NotConnected)?;
+            if was.own_workspace == closes.is_some() {
+                return Ok((tx, was));
+            }
+            if closes.is_some_and(|closes| closes != was.closed_when_said) {
+                return Err(ProvisioningFailure::ClosesOthers(was.closed_when_said).into());
+            }
+            sqlx::query(
+                "UPDATE provisioning SET own_workspace = $3 WHERE organization_id = $1 AND app_id = $2",
+            )
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .bind(closes.is_some())
+            .execute(tx.connection())
+            .await?;
+            if closes.is_some() {
+                tx.look_at_whoever_waited_for_that(id).await?;
+            } else {
+                // Whatever was agreed to delete was agreed to as nobody else's.
+                tx.take_yeses_back(id).await?;
+            }
+            tx.begin_finds(tx.organization(), Some(id), None).await?;
+            tx.count_app_change(id).await?;
+            let is = tx.provisioned(id).await?;
+            let is = is.ok_or(ProvisioningFailure::NotConnected)?;
+            let event = Event::AppChanged {
+                app: is.app.clone(),
+                changes: whose_workspace(closes),
+            };
+            tx.record(by.actor(), &event).await?;
             Ok((tx, is))
         })
         .await
@@ -388,7 +469,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn own_connection(&mut self, app: AppId) -> Result<Option<OwnConnection>> {
         let row = sqlx::query(
             "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
-                c.place, a.needs_full_name
+                c.place, c.own_workspace, a.needs_full_name
             FROM provisioning c
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
@@ -404,6 +485,7 @@ impl Tx<InOrganization> {
                 state: state(row)?,
                 needs_full_name: row.try_get("needs_full_name")?,
                 place: row.try_get("place")?,
+                own_workspace: row.try_get("own_workspace")?,
             })
         };
         row.as_ref().map(read).transpose()
@@ -440,32 +522,72 @@ impl Tx<InOrganization> {
     }
 
     pub(crate) async fn provisioned(&mut self, app: AppId) -> Result<Option<ProvisionedApp>> {
-        let row = sqlx::query(
+        let row = sqlx::query(concat!(
             "SELECT a.id, a.name::text, a.title::text, a.version, c.address, c.ways, c.closing,
-                c.puts_right, c.agreed_at, c.stopped,
-                (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
-                    AND k.app_id = $2
-                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}')) AS known
+                c.puts_right, c.agreed_at, c.stopped, c.own_workspace, k.known, k.waiting, k.being_done,
+                CASE WHEN c.own_workspace THEN 0 ELSE k.only_that END AS closed_when_said
             FROM provisioning c
+            CROSS JOIN (SELECT count(*) FILTER (WHERE account_id IS NOT NULL OR known_as <> '{}') AS known,
+                    count(*) FILTER (WHERE waits IS NOT NULL AND NOT waits ? 'agreed'
+                        AND seen ->> 'should' IS DISTINCT FROM 'stays') AS waiting,
+                    count(*) FILTER (WHERE waits ? 'agreed') AS being_done,
+                    count(*) FILTER (WHERE ",
+            waits_only_for_whose!(),
+            " AND NOT only_off) AS only_that
+                FROM app_accounts WHERE organization_id = $1 AND app_id = $2) k
             JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
             WHERE c.organization_id = $1 AND c.app_id = $2",
-        )
+        ))
         .bind(self.organization())
         .bind(app.as_uuid())
         .fetch_optional(self.connection())
         .await?;
         let read = |row: &PgRow| -> Result<ProvisionedApp> {
-            let known: i64 = row.try_get("known")?;
+            let many = |of: &str| -> Result<u32> {
+                Ok(u32::try_from(row.try_get::<i64, _>(of)?).unwrap_or(u32::MAX))
+            };
             Ok(ProvisionedApp {
                 app: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
                 version: row.try_get("version")?,
                 connection: connection(row)?,
                 state: state(row)?,
-                known: u32::try_from(known).unwrap_or(u32::MAX),
+                known: many("known")?,
+                waiting: many("waiting")?,
+                being_done: many("being_done")?,
                 forgotten: 0,
+                own_workspace: row.try_get("own_workspace")?,
+                closed_when_said: many("closed_when_said")?,
             })
         };
         row.as_ref().map(read).transpose()
+    }
+
+    /// Whoever waits for nothing but that somebody says whose the workspace is, is looked at once more. What was shown and
+    /// has no yes yet was worked out before that.
+    async fn look_at_whoever_waited_for_that(&mut self, app: AppId) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM provisioning_previews
+            WHERE organization_id = $1 AND app_id = $2 AND agreed_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        sqlx::query(concat!(
+            "WITH these AS MATERIALIZED (
+                SELECT membership_id FROM app_accounts
+                WHERE organization_id = $1 AND app_id = $2 AND ",
+            waits_only_for_whose!(),
+            " ORDER BY membership_id FOR NO KEY UPDATE)
+            UPDATE app_accounts SET wanted = wanted + 1
+            WHERE organization_id = $1 AND app_id = $2 AND (SELECT count(*) FROM these) > 0 AND ",
+            waits_only_for_whose!()
+        ))
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// Whoever keeps something of an account does it one after the other, and the connection stays until then.
@@ -520,7 +642,8 @@ impl Tx<InOrganization> {
     /// The token that is there stays when none is given. The yes was to what the app had at its address, and
     /// whatever stopped it can have been put right by another address, token or way. With another token it can be
     /// another app at the same address. When an account is known it is looked for there first, and otherwise nothing can
-    /// tell, so it takes another yes.
+    /// tell, so it takes another yes. Whose the workspace there is was said of the one address and the
+    /// one token, which the database sees to (0087).
     async fn save_connection(
         &mut self,
         app: AppId,
@@ -642,6 +765,7 @@ mod tests {
             state: State::On,
             needs_full_name: false,
             place: Uuid::nil(),
+            own_workspace: true,
         }
     }
 
@@ -662,6 +786,8 @@ mod tests {
         };
         let done = store.change_provisioning(by, &app, None, &change).await;
         walk.did("change_provisioning", done).await;
+        let done = store.say_whose_workspace(by, &app, None, Some(0)).await;
+        walk.did("say_whose_workspace", done).await;
         let done = store.remove_provisioning(by, &app, None).await;
         walk.did("remove_provisioning", done).await;
     }
@@ -1328,7 +1454,7 @@ mod tests {
         );
         fixture.database.run(&shown).await;
 
-        // Another token, another way and another path at the same host are the same accounts.
+        // Another token, another way and the same place written otherwise are the same accounts.
         for same in [
             ConnectionChange {
                 token: Some(SealedToken(vec![4])),
@@ -1338,7 +1464,7 @@ mod tests {
                 ways: Some(Ways::default()),
                 ..ConnectionChange::default()
             },
-            moved(&format!("{HERE}/two")),
+            moved(&format!("{HERE}/")),
         ] {
             let is = change(same).await;
             assert_eq!((is.known, is.forgotten), (1, 0));
@@ -1349,8 +1475,12 @@ mod tests {
         // What was shown was worked out with the connection as it was, and so was what somebody has said yes to.
         assert_eq!(count().await, "2 0");
 
-        let is = change(moved(ELSEWHERE)).await;
+        // Another path is another customer's, and the token is the host's.
+        let token = |at: Option<OwnConnection>| at.unwrap().token.0;
+        let had = token(store.connection_of(own, app).await.unwrap());
+        let is = change(moved(&format!("{HERE}/two"))).await;
         assert_eq!((is.state, is.known, is.forgotten), (State::SettingUp, 0, 2));
+        assert_eq!(token(store.connection_of(own, app).await.unwrap()), had);
         assert_eq!(count().await, "0 0");
         let shown = store.provisioning(&by, &reference).await.unwrap().unwrap();
         assert_eq!((shown.forgotten, shown.version), (0, is.version));

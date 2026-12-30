@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 26] = [
+const SHARES: [Share; 27] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
     |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::not_come::every_change(walk)),
@@ -237,6 +237,7 @@ const SHARES: [Share; 26] = [
     |walk| Box::pin(crate::leave_dates::every_change(walk)),
     |walk| Box::pin(crate::forgetting::every_change(walk)),
     |walk| Box::pin(crate::departures::every_change(walk)),
+    |walk| Box::pin(crate::domains::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -329,7 +330,13 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         for (who, is_out) in &noted.lost {
             assert!(is_out, "{name}: {who} lost access and is still signed in");
         }
-        assert_eq!(noted.thrown_out, [""; 0], "{name}: they still have access");
+        // Whose account was somebody else's is out of the apps too, though they may still open them: whoever came in
+        // by it may be the one who is in them.
+        if name == "remove_account" {
+            assert_ne!(noted.thrown_out, [""; 0], "{name}: nobody is out");
+        } else {
+            assert_eq!(noted.thrown_out, [""; 0], "{name}: they still have access");
+        }
         if !noted.lost.is_empty() {
             takes_access.push(name);
         }
@@ -354,6 +361,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "take_app",
         "end_by",
         "end_by_date",
+        "end_memberships",
     ];
     assert_eq!(
         takes_access, known,
@@ -389,17 +397,28 @@ async fn whatever_an_app_has_to_be_told_of_is_looked_for() {
         "apply_or_try removes a role in an app",
         "apply_or_try removes a group",
         "end_by_date",
+        "end_memberships",
     ];
     assert_eq!(followed, known, "the ones that an app is told of");
 }
 
-/// Refusal R60: in this version only somebody who runs the database turns an outside login on. No change does, by
-/// whichever way it is made: a page, the API, a plan, a yes to an agent or people who are brought.
+/// Refusal R60: one change turns an outside login on, which takes an owner. No other does, by whichever way it is made:
+/// a page, the API, a plan, a yes to an agent or people who are brought.
 #[tokio::test]
-async fn no_change_turns_an_outside_login_on() {
+async fn one_change_turns_an_outside_login_on() {
+    let mut turned_on = 0;
     for share in SHARES {
         let fixture = Fixture::create().await;
-        let off = "UPDATE outside_logins SET disabled_at = now()";
+        let off = "UPDATE outside_logins SET disabled_at = now();
+            CREATE TABLE public.turned_on (login uuid);
+            CREATE FUNCTION public.turned_on() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+                INSERT INTO public.turned_on VALUES (NEW.id);
+                RETURN NULL;
+            END $$;
+            CREATE TRIGGER turned_on AFTER UPDATE ON outside_logins FOR EACH ROW
+                WHEN (NEW.disabled_at IS NULL AND OLD.disabled_at IS NOT NULL) EXECUTE FUNCTION public.turned_on();
+            CREATE TRIGGER made_on AFTER INSERT ON outside_logins FOR EACH ROW
+                WHEN (NEW.disabled_at IS NULL) EXECUTE FUNCTION public.turned_on()";
         fixture.database.run(off).await;
         let by = inside(&fixture.store, &fixture.a, &fixture.a.admin).await;
         let mut walk = Walk::begin(&fixture, &by).await;
@@ -407,9 +426,15 @@ async fn no_change_turns_an_outside_login_on() {
         for change in &walk.done {
             assert_eq!(change.result, Ok(()), "{}", change.name);
         }
-        let on = "SELECT count(*) FROM outside_logins WHERE disabled_at IS NULL";
-        assert_eq!(fixture.database.value(on).await, "0");
+        let count = |name: &str| walk.done.iter().filter(|done| done.name == name).count();
+        let does = count("turn_on");
+        let on = "SELECT count(*) FROM public.turned_on";
+        // For somebody to join by one, that share has turned it on before, by the same change.
+        let in_all = does + count("join_by_account");
+        assert_eq!(fixture.database.value(on).await, in_all.to_string());
+        turned_on += does;
     }
+    assert_eq!(turned_on, 1);
 }
 
 /// Nothing is changed in an organization that its own log does not tell of, with who did it.
@@ -424,10 +449,12 @@ async fn every_change_is_in_the_log_of_its_organization() {
             // What an app's key does at a customer is in the customer's log, where the app is named and no agent,
             // and its letters are in the log of the app's organization.
             "invite_to_app" | "give_app" | "take_app" => 0,
+            // That a domain was looked at is told only when it begins or ceases to count.
+            "begin_look" | "domain_value" | "looked_daily" => 0,
             // The organization that people go into who sign up.
             "add_key" | "let_agent_in" | "invite_again" | "let_people_sign_up" => 2,
-            // And its app that is turned off.
-            "end_by" => 2,
+            // And its app that is turned off. The sign-in rules take an outside login from then on.
+            "end_by" | "turn_on" => 2,
             // And the account that they came with.
             "join_by_account" => 2,
             // One for each thing that it does, and one for the plan.
@@ -442,8 +469,9 @@ async fn every_change_is_in_the_log_of_its_organization() {
 #[tokio::test]
 async fn no_change_is_made_by_someone_who_stands_there_no_more() {
     for change in every_change(When::Ended).await {
-        // Nobody asks for this one: it was decided, and whoever decided it may have gone since.
-        if change.name == "end_by_date" {
+        // Nobody asks for these: the end was decided, and whoever decided it may have gone since, and the
+        // program looks at the domains by itself each day.
+        if ["end_by_date", "domain_value", "looked_daily"].contains(&change.name) {
             continue;
         }
         let refused = Err(Error::NotAllowed(NotAllowed::Permission));

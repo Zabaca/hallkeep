@@ -64,9 +64,8 @@ async function device(browser: Browser, email: string): Promise<Person> {
   return { page, context, email };
 }
 
-/** Starts Hallkeep and the proxy, and sets Hallkeep up as its owner, Robin Vega, whose address is
- * then said to be theirs, since apps are told no other. */
-export async function setUpHallkeep(browser: Browser): Promise<Person> {
+/** Starts Hallkeep and the proxy, and gives the link to set it up with. */
+export async function startHallkeep(): Promise<string> {
   compose("up", "--detach", "--wait", "--quiet-pull", "hallkeep", "proxy");
   let said = "";
   await expect
@@ -75,8 +74,15 @@ export async function setUpHallkeep(browser: Browser): Promise<Person> {
       return said;
     })
     .toContain("/setup/");
+  return linkIn(said);
+}
+
+/** Starts Hallkeep and the proxy, and sets Hallkeep up as its owner, Robin Vega, whose address is
+ * then said to be theirs, since apps are told no other. */
+export async function setUpHallkeep(browser: Browser): Promise<Person> {
+  const link = await startHallkeep();
   const owner = await device(browser, "robin@example.com");
-  await setUpAt(linkIn(said), owner.page);
+  await setUpAt(link, owner.page);
   key = JSON.parse(compose("exec", "-T", "hallkeep", "hallkeep", "key", "create", "--owner", "--json")).secret;
   // A key is an agent's, which is handed no link of an invitation until a person says yes, and that is
   // not what is tried here.

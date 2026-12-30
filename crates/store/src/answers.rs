@@ -3,12 +3,14 @@
 //! As with a whole preview, a yes does nothing in the app: it is kept beside the person, and whoever settles the
 //! account does by it what was read, or asks anew.
 
+use std::collections::{BTreeSet, HashMap};
+
 use hallkeep_core::provisioning::{
-    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, AccountThere, ProvisioningFailure, Read, State,
-    StillUsed, Waiting, YesTo,
+    AGREED_FOR, ANSWERED_AT_ONCE, AccountShown, AccountThere, AsksPeople, ProvisioningFailure,
+    Read, State, StillUsed, Waiting, YesTo,
 };
 use hallkeep_core::{
-    Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref,
+    Acting, Actor, AppId, Event, MembershipId, Named, NotAllowed, Permission, Ref, Role,
 };
 use serde::Deserialize;
 use sqlx::Row;
@@ -71,6 +73,17 @@ macro_rules! account_of {
     };
 }
 
+/// Whether somebody works with the account that is to be deleted, and is asked whether it is theirs. That is answered first.
+macro_rules! is_asked_of_another {
+    () => {
+        "(jsonb_path_exists(waits, '$.**.close.how ? (@ == \"delete\")')
+            AND EXISTS (SELECT FROM app_accounts g WHERE g.organization_id = $1 AND g.app_id = $2
+                AND g.membership_id <> k.membership_id AND g.seen ->> 'should' = 'have'
+                AND jsonb_path_exists(g.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
+                    jsonb_path_query_array(k.waits, '$.**.close.account.id')))))"
+    };
+}
+
 /// What a yes to somebody's question means, whether it names somebody else, and which one it is. How `Waits` of the
 /// crate `scim` is written, which this reads. Of somebody who should have no account, one with an id from elsewhere is
 /// closed by hand in the app. A deletion that the app refused, or did not do for a day, is asked about as before.
@@ -79,6 +92,9 @@ macro_rules! question {
         concat!(
             "CASE
         WHEN waits -> 'step' ?| ARRAY['matched', 'change'] THEN 'theirs'
+        WHEN ",
+            is_asked_of_another!(),
+            " THEN NULL
         WHEN coalesce(waits #>> '{step,close,how}', waits #>> '{refused,step,close,how}',
             waits #>> '{given_up,step,close,how}') = 'delete' THEN 'delete'
         WHEN waits #> '{step,close}' IS NOT NULL THEN 'turn_off'
@@ -87,6 +103,9 @@ macro_rules! question {
             THEN CASE WHEN o.id IS NULL OR o.ended_at IS NOT NULL THEN 'take_over' END
         WHEN o.id IS NOT NULL THEN 'hand_over'
     END AS answer,
+    ",
+            is_asked_of_another!(),
+            " AS comes_after,
     o.id IS NOT NULL OR jsonb_path_exists(waits, '$.**.strange[*].of[*]') AS is_alone,
     coalesce(seen ->> 'should' = 'have_none', false) AS is_out,
     o.id AS had_id, o.name::text AS had_by,
@@ -161,6 +180,18 @@ struct Question {
     read: Read,
 }
 
+impl Question {
+    /// Everybody whose role a yes has to reach, as [`Event::changes_people`] has it of the answer.
+    fn names(&self, member: MembershipId) -> Vec<MembershipId> {
+        let others = self.had_by.iter().chain(&self.beside);
+        others.map(|one| one.id).chain([member]).collect()
+    }
+}
+
+fn whose(row: &PgRow) -> Result<MembershipId> {
+    Ok(MembershipId::from_uuid(row.try_get("membership_id")?))
+}
+
 fn question(row: &PgRow) -> Result<Question> {
     let answer: Option<&str> = row.try_get("answer")?;
     let read: Vec<u8> = row.try_get("read")?;
@@ -181,39 +212,49 @@ fn question(row: &PgRow) -> Result<Question> {
 }
 
 impl Tx<InOrganization> {
-    /// Whether somebody still uses the account that this question is about. Those who can open the app here get what is
-    /// theirs, so of `own` it is asked only when they are to have none.
-    async fn asks_of_one_still_used(
+    /// Whether somebody still uses the account that each of these questions is about. Those who can open the app here get what
+    /// is theirs, so of whoever is asked about it is asked only when they are to have none.
+    ///
+    /// Everybody whom the questions name is asked about at once, each once.
+    async fn ask_which_are_still_used(
         self,
         app: AppId,
-        row: &PgRow,
-        asked: &Question,
-    ) -> Result<(Self, StillUsed)> {
-        let own = MembershipId::from_uuid(row.try_get("membership_id")?);
-        let is_out: bool = row.try_get("is_out")?;
-        let others = asked.had_by.iter().chain(&asked.beside).map(|one| one.id);
-        let members: Vec<_> = others.chain(is_out.then_some(own)).collect();
-        let account = row.try_get::<Option<Json<Account>>, _>("account")?;
-        let account = account.map(|Json(one)| one);
-        let names = account.iter().flat_map(|one| one.addresses.iter());
-        let names = names.chain(account.iter().map(|one| &one.user_name));
-        let addresses: Vec<_> = names.cloned().collect();
-        let account = AccountThere {
-            id: account.as_ref().map(|one| one.id.as_str()),
-            addresses: &addresses,
-        };
-        self.still_used_by_others(app, own, &members, &account)
-            .await
-    }
-}
-
-/// Whether no yes counts to this question. Where it cannot be told whose the account was before, it can be turned off by one,
-/// and not deleted.
-fn takes_no_yes(asked: &Question, is_used: StillUsed) -> bool {
-    match is_used {
-        StillUsed::No => false,
-        StillUsed::Unsure => asked.answer == Some(YesTo::Delete),
-        StillUsed::Yes => true,
+        rows: &[PgRow],
+        asked: &[Question],
+    ) -> Result<(Self, Vec<StillUsed>)> {
+        let mut named = Vec::with_capacity(rows.len());
+        for (row, asked) in rows.iter().zip(asked) {
+            let own = whose(row)?;
+            let is_out: bool = row.try_get("is_out")?;
+            let mut names = asked.names(own);
+            names.retain(|one| is_out || *one != own);
+            named.push(names);
+        }
+        let all: BTreeSet<_> = named.iter().flatten().copied().collect();
+        let all = Vec::from_iter(all);
+        let (mut tx, have) = self.who_has_without(app, &all).await?;
+        let have: HashMap<_, _> = have.into_iter().collect();
+        let mut still_used = Vec::with_capacity(rows.len());
+        for (row, names) in rows.iter().zip(&named) {
+            let of_members = names.iter().filter_map(|one| have.get(one)).max();
+            let of_members = of_members.copied().unwrap_or(StillUsed::No);
+            let account = row.try_get::<Option<Json<Account>>, _>("account")?;
+            let account = account.map(|Json(one)| one);
+            let names = account.iter().flat_map(|one| one.addresses.iter());
+            let names = names.chain(account.iter().map(|one| &one.user_name));
+            let addresses: Vec<_> = names.cloned().collect();
+            let there = AccountThere {
+                id: account.as_ref().map(|one| one.id.as_str()),
+                addresses: &addresses,
+            };
+            let own = whose(row)?;
+            let (back, is_used) = tx
+                .or_used_by_an_address(app, own, of_members, &there)
+                .await?;
+            tx = back;
+            still_used.push(is_used);
+        }
+        Ok((tx, still_used))
     }
 }
 
@@ -245,9 +286,8 @@ fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
     })
 }
 
-impl Store {
-    /// Whose accounts wait for a person, those who have waited longest first, after this one of the page before.
-    pub async fn accounts_that_wait(
+impl AsksPeople for Store {
+    async fn accounts_that_wait(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
@@ -258,9 +298,11 @@ impl Store {
         self.read(by, |mut tx| async move {
             let app = tx.own_app(app).await?.id;
             let rows = sqlx::query(concat!(
-                "SELECT k.membership_id, m.name::text AS name, k.waits_since, ",
+                "SELECT k.membership_id, m.name::text AS name, m.address::text AS address, k.waits_since, ",
                 question!(),
-                ",
+                ", ",
+                named_in!("waits, '$.**.member'"),
+                " AS others,
                     CASE WHEN NOT $3 THEN k.waits::text END AS waits ",
                 whose!(),
                 "                     AND NOT k.waits ? 'agreed'
@@ -280,24 +322,39 @@ impl Store {
                 .map(|row| row.try_get("membership_id"))
                 .collect::<Result<_, _>>()?;
             let mut lost = tx.what_took(app, &ids).await?;
+            let questions = rows.iter().map(question).collect::<Result<Vec<_>>>()?;
+            let (mut tx, still_used) = tx.ask_which_are_still_used(app, &rows, &questions).await?;
+            let names = rows.iter().zip(&questions);
+            let names = names.map(|(row, one)| Ok(one.names(whose(row)?)));
+            let names = names.collect::<Result<Vec<_>>>()?;
+            let roles = tx.highest_of_each(&names.concat()).await?;
             let mut all = Vec::with_capacity(rows.len());
-            for row in &rows {
-                let question = question(row)?;
-                let (back, is_used) = tx.asks_of_one_still_used(app, row, &question).await?;
-                tx = back;
+            let each = rows.iter().zip(questions).zip(names).zip(still_used);
+            for (((row, question), names), is_used) in each {
+                let names_one = row
+                    .try_get::<Option<Json<Account>>, _>("account")?
+                    .is_some();
+                let highest = names.iter().filter_map(|id| roles.get(id)).max();
+                let highest = highest.copied().unwrap_or(Role::Member);
+                let can = |role: &Role| role.may(Permission::ManageApps) && role.reaches(highest);
+                let member = Named {
+                    id: whose(row)?,
+                    name: name_in(row, "name")?,
+                };
+                let mut others = named(row, "others")?;
+                others.retain(|one| *one != member && Some(one) != question.had_by.as_ref());
                 all.push(Waiting {
-                    is_still_used: takes_no_yes(&question, is_used),
-                    can_be_anothers: is_used == StillUsed::Unsure,
-                    member: Named {
-                        id: MembershipId::from_uuid(row.try_get("membership_id")?),
-                        name: name_in(row, "name")?,
-                    },
+                    used: Some(is_used).filter(|used| *used != StillUsed::No || names_one),
+                    member,
+                    address: row.try_get("address")?,
                     since: row.try_get("waits_since")?,
                     answer: question.answer,
+                    comes_after: row.try_get("comes_after")?,
                     is_alone: question.is_alone,
+                    needs: Role::ALL.into_iter().find(can).unwrap_or(Role::Owner),
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),
-                    beside: question.beside,
+                    others,
                     read: question.read,
                     waits: row.try_get("waits")?,
                 });
@@ -307,13 +364,7 @@ impl Store {
         .await
     }
 
-    /// Somebody's yes to the accounts of these people, each as it was read. It counts for [`AGREED_FOR`], and only as
-    /// long as the account is as it was. What somebody has said of the same account for another person before counts no more.
-    /// It is a question again, since a deletion that has waited for a person's word is never done without one.
-    ///
-    /// All of them or none: [`ProvisioningFailure::QuestionOld`] and [`ProvisioningFailure::OneByOne`]. It takes a role that
-    /// reaches that of everybody whom it names: whoever has somebody's account in an app is them there.
-    pub async fn agree_to_accounts(
+    async fn agree_to_accounts(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
@@ -371,14 +422,13 @@ impl Store {
             .bind(each(whom, |(id, _)| id.as_uuid()))
             .fetch_all(tx.connection())
             .await?;
+            let questions = rows.iter().map(question).collect::<Result<Vec<_>>>()?;
+            let (mut tx, are_used) = tx.ask_which_are_still_used(app, &rows, &questions).await?;
             let mut all = Vec::with_capacity(rows.len());
             let mut still_used = Vec::new();
-            for row in &rows {
-                let id = MembershipId::from_uuid(row.try_get("membership_id")?);
-                let asked = question(row)?;
-                let (back, is_used) = tx.asks_of_one_still_used(app, row, &asked).await?;
-                tx = back;
-                if takes_no_yes(&asked, is_used) {
+            for ((row, asked), is_used) in rows.iter().zip(questions).zip(are_used) {
+                let id = whose(row)?;
+                if is_used.takes_no(asked.answer) {
                     still_used.push(id);
                 }
                 let answer = asked.answer.filter(|_| whom.contains(&(id, asked.read)));

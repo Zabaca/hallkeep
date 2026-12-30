@@ -8,7 +8,7 @@ export const Tick = ({
   value,
   onChange,
 }: FieldOf<boolean> & { label: string; note: string }) => (
-  <label className="check">
+  <label className="check under">
     <input
       type="checkbox"
       name={name}

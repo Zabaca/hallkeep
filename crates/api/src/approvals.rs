@@ -11,8 +11,8 @@ use axum::http::{Method, StatusCode};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Event, Failure,
-    MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Risk,
-    RulesCompared, Thing, Through, ToAsk, Told, Yes, without_marks,
+    MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Ref,
+    Risk, RulesCompared, Thing, Through, ToAsk, Told, Yes, without_marks,
 };
 use hallkeep_keys::{Place, Purpose, Sealed, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -126,6 +126,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 pub enum RiskShown {
     /// Someone becomes an owner.
     MakesOwner,
+    /// People come in by an outside login, and whoever runs its server as any of them.
+    BelievesOthers,
     /// Someone becomes an admin.
     MakesAdmin,
     /// An owner or an admin is one no more.
@@ -155,7 +157,7 @@ pub enum RiskShown {
     TakesFromOthers,
     /// An app that more than ten people have gets another secret, another key for its proxy or only new
     /// addresses, or its front check ends. Nobody can sign in to it until it has been told. Or another key
-    /// signs for every app that uses SAML.
+    /// signs for every app that uses SAML, or an outside login by which people come in gets another secret.
     StopsSignIn,
     /// An app gets an address on a host that it did not have, to which people are sent signed in.
     SendsElsewhere,
@@ -181,6 +183,7 @@ impl From<Risk> for RiskShown {
     fn from(risk: Risk) -> Self {
         match risk {
             Risk::MakesOwner => Self::MakesOwner,
+            Risk::BelievesOthers => Self::BelievesOthers,
             Risk::MakesAdmin => Self::MakesAdmin,
             Risk::TakesHighRole => Self::TakesHighRole,
             Risk::HandsLink => Self::HandsLink,
@@ -700,11 +703,16 @@ pub async fn keep<S: Storage>(
             " A person said no to the same request before. It is asked again all the same.",
         );
     }
+    // What is agreed to there is shown for no longer.
+    let within = match request.route.as_str() {
+        "agree_to_preview" => "within an hour of when the app's accounts were read",
+        _ => "within a day",
+    };
     Ok(Answer::waits(&WaitsShown {
         code: Code::WaitsForApproval,
         detail,
         fix: format!(
-            "Tell a person to open {} and to answer there within a day. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
+            "Tell a person to open {} and to answer there {within}. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
             shown.page
         ),
         secret: made.filter(|_| first).and_then(|made| made.shown),
@@ -718,10 +726,21 @@ fn for_a_person(problem: &Problem) -> Option<String> {
     let why = match problem.code {
         _ if problem.approval.is_some() => return None,
         Code::PlanOutdated => return Some(problem.detail.clone()),
+        Code::PreviewOutdated => {
+            "The app's accounts were read more than an hour ago, or something about them has changed since. The agent has to have them read again, and ask once more."
+        }
+        Code::AccountStays => {
+            "Somebody whose account this is or can be still has the app in another way, so it stays as it is."
+        }
         // Nothing about it has changed, and the next time it can be quick enough.
         Code::PlanTooLong => return None,
         // The fault is in who says yes, so it waits for somebody else.
         Code::LeaveDateDecided => return None,
+        Code::SomeRefused
+            if (problem.faults.iter()).all(|one| one.code == Code::LeaveDateDecided) =>
+        {
+            return None;
+        }
         Code::SamlKeySigns => "This key signs already.",
         Code::PlanApplied => {
             "This file was applied, and something has changed since, so it can no longer be applied as it was asked for. A new plan of the file shows what is left to do."
@@ -914,7 +933,11 @@ impl<S: Storage> Approver<S> {
         {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
-        let (says, folds) = words::parts(&words::for_reader(asked, by), &approval.agent);
+        let read = words::for_reader(asked, by);
+        let (mut says, folds) = words::parts(&read, &approval.agent);
+        if approval.state == ApprovalState::Waits {
+            says.extend(self.makes_unasked(by, &read.events).await?);
+        }
         // A page has its own quotes, and nobody who reads it needs the marks.
         let each = |all: Vec<String>| all.iter().map(|one| without_marks(one)).collect();
         let folds = folds.into_iter();
@@ -927,6 +950,39 @@ impl<S: Storage> Approver<S> {
             plan: each(plan),
             notes: each(notes),
         })
+    }
+}
+
+impl<S: Storage> Approver<S> {
+    /// Of a key that these make for apps which let their own key make customers: that it does so unasked.
+    async fn makes_unasked(&self, by: &Acting, events: &[Event]) -> Result<Vec<String>, Problem> {
+        let mut says = Vec::new();
+        for event in events {
+            let Event::KeyMade {
+                role,
+                read_only: false,
+                apps: Some(named),
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if !role.is_none_or(|role| role.may(Permission::ManageApps)) {
+                continue;
+            }
+            for app in named {
+                match self.app.storage.customer_making(by, &Ref::Id(app.id)).await {
+                    Ok(is) if is.on => says.push(words::makes_unasked(&app.title)),
+                    Ok(_) => {}
+                    // Removed since it was asked for, which the yes then says.
+                    Err(error) => match error.into() {
+                        Failure::NotFound(_) => {}
+                        other => return Err(failed(other)),
+                    },
+                }
+            }
+        }
+        Ok(says)
     }
 }
 
@@ -1022,6 +1078,11 @@ impl From<ApprovalFailure> for Problem {
                 Code::SignInAgain,
                 "This is a change that takes a sign-in from the last 15 minutes. Nothing was changed.",
                 "Sign in again, then make the change once more.",
+            ),
+            ApprovalFailure::SignInByOwnMeans => Self::new(
+                Code::SignInAgain,
+                "This is a change that takes a sign-in from the last 15 minutes by something of your own, such as a passkey. An outside login does not count for it. If you have nothing of your own, somebody else whose role is enough can do this, and the page to sign in says how you get a passkey. Nothing was changed.",
+                "Sign in by something of your own, then make the change once more.",
             ),
             ApprovalFailure::AboutThemselves => Self::new(
                 Code::NotPermitted,

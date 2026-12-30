@@ -1868,3 +1868,115 @@ fn a_changed_app_with_saml_is_told_once() {
         "[apps.wiki.saml]\nsigned = \"both\"\nnaming = { from = \"address\", within = \"\" }";
     assert!(plan(&by_saml(), &wanted(nothing)).steps.is_empty());
 }
+
+/// The wiki with an organization that everybody who signs up goes into, as somebody made it by hand.
+fn signed_up_to(there: SignUpThere) -> Setup {
+    let mut is = small();
+    let mut own = is.apps.values_mut().filter_map(|there| there.own.as_mut());
+    own.find(|own| own.app.name == "wiki").unwrap().sign_up = there;
+    is
+}
+
+fn sign_up(is_on: bool, domains: &[&str], waits: bool) -> SignUpThere {
+    SignUpThere {
+        is_on,
+        has_organization: true,
+        rules: SignUpRules {
+            domains: domains.iter().map(|one| (*one).to_owned()).collect(),
+            waits,
+            own: false,
+        },
+    }
+}
+
+#[test]
+fn a_file_says_who_can_sign_up_and_leaves_the_rest() {
+    let on = signed_up_to(sign_up(true, &["a.example"], true));
+    let says = |setup: &Setup, text: &str| {
+        let wanted = wanted(&format!("[apps.wiki.sign_up]\n{text}"));
+        let tells = plan(setup, &wanted).tells;
+        let is = of(&apply(setup, &wanted), "wiki").sign_up.clone();
+        (lines(&tells.changes), is, tells.takes_away)
+    };
+    let at = "Change App apps.wiki.sign_up";
+    assert_eq!(says(&on, "").0, [""; 0]);
+    let (told, is, takes) = says(&on, "domains = [\"B.example\", \"a.example\"]");
+    assert_eq!(
+        told,
+        [format!(
+            "{at}, sign_up.domains \"a.example\" to \"a.example b.example\""
+        )]
+    );
+    assert_eq!(is, sign_up(true, &["a.example", "b.example"], true));
+    assert!(!takes);
+    // Off, with what is to hold once it is on again.
+    let (told, is, takes) = says(&on, "open = false\nwaits = false");
+    assert_eq!(
+        told,
+        [format!(
+            "{at}, sign_up.open \"true\" to \"false\", sign_up.waits \"true\" to \"false\""
+        )]
+    );
+    assert_eq!(is, sign_up(false, &["a.example"], false));
+    assert!(takes);
+    let (told, is, _) = says(&signed_up_to(is), "open = true");
+    assert_eq!(told, [format!("{at}, sign_up.open \"false\" to \"true\"")]);
+    assert_eq!(is, sign_up(true, &["a.example"], false));
+    // An app of which nothing was ever set can be told who will be able to.
+    let (_, is, _) = says(&small(), "open = false\nwaits = true");
+    assert_eq!(is.rules, sign_up(false, &[], true).rules);
+
+    // What is written of it asks for nothing, and an app without it has nothing of it.
+    let written = hallkeep_config::write(&on);
+    let table = "[apps.wiki.sign_up]\nopen = true\ndomains = [\"a.example\"]\nwaits = true\n";
+    assert!(written.contains(table), "{written}");
+    assert_eq!(written.matches("sign_up").count(), 1);
+    assert!(plan(&on, &wanted(&written)).tells.changes.is_empty());
+}
+
+#[test]
+fn a_file_neither_makes_the_organization_nor_gives_somebodys_word() {
+    let text = "[apps.wiki.sign_up]\nopen = true";
+    let at = "apps.wiki.sign_up.open".to_owned();
+    let by_hand = Misfit::SignUpBegunByHand("wiki".to_owned());
+    assert_eq!(fault(text), (2, at.clone(), by_hand));
+    let new = "[apps.new]\nredirect_addresses = [\"https://new.example.com\"]\n[apps.new.sign_up]\nopen = true";
+    assert_eq!(fault(new).2, Misfit::SignUpBegunByHand("new".to_owned()));
+
+    // Where each makes their own, the file changes the rest and leaves that as it is.
+    let mut there = sign_up(false, &[], false);
+    there.rules.own = true;
+    let off = signed_up_to(there.clone());
+    assert_eq!(
+        faults(&off, &wanted(text)),
+        [(2, at, Misfit::SignUpOwnByHand)]
+    );
+    // What its refusal says to do first: whom it lets in is so before anybody turns it on.
+    let first = "[apps.wiki.sign_up]\nopen = false\ndomains = [\"a.example\"]";
+    let is = of(&apply(&off, &wanted(first)), "wiki").sign_up.clone();
+    assert!(is.rules.own && !is.is_on && is.rules.domains.contains("a.example"));
+    let on = signed_up_to(SignUpThere {
+        is_on: true,
+        ..there
+    });
+    let is = apply(
+        &on,
+        &wanted("[apps.wiki.sign_up]\nopen = true\ndomains = [\"a.example\"]"),
+    );
+    assert!(of(&is, "wiki").sign_up.rules.own && of(&is, "wiki").sign_up.is_on);
+    let waits = faults(&on, &wanted("[apps.wiki.sign_up]\nwaits = true"));
+    let at = "apps.wiki.sign_up.waits".to_owned();
+    assert_eq!(waits, [(2, at, Misfit::NobodySaysYes)]);
+    let written = hallkeep_config::write(&on);
+    assert!(written.contains("# Each who signs up makes an organization of their own."));
+    assert!(plan(&on, &wanted(&written)).tells.changes.is_empty());
+
+    for (domains, why) in [
+        ("\"com\"", "no domain"),
+        ("\"a.example\", \"A.example\"", "before"),
+    ] {
+        let faults =
+            try_wanted(&format!("[apps.wiki.sign_up]\ndomains = [{domains}]")).unwrap_err();
+        assert!(faults.first[0].detail.contains(why), "{faults:?}");
+    }
+}

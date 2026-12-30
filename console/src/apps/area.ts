@@ -17,6 +17,11 @@ export const area: Area = {
       needs: "manage_apps",
       part: () => import("../look/AppLook.tsx"),
     },
+    "app-sign-up": {
+      title: words.signUp,
+      needs: "manage_apps",
+      part: () => import("./SignUp.tsx"),
+    },
     "app-from-other": {
       title: words.fromOther,
       needs: "read",

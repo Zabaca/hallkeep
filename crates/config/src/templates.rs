@@ -123,6 +123,10 @@ pub struct Oidc {
     place: Place,
     pub settings: Vec<Setting>,
     reads: Vec<Claim>,
+    /// How somebody gets a role there.
+    roles: Option<String>,
+    /// What has to change in the app beside its settings when it moves here with the ids of its people kept.
+    moving: Option<String>,
 }
 
 /// What Hallkeep is told of the app: the fields of "oidc" when the API adds one.
@@ -608,6 +612,23 @@ impl Oidc {
     pub fn cannot(&self) -> Option<&str> {
         let ready = self.hallkeep == "ready";
         (!ready).then(|| self.why.as_deref().unwrap_or_default())
+    }
+
+    /// How somebody gets rights there by the groups that it is told, if it reads any.
+    pub fn rights_by_groups(&self) -> Option<&str> {
+        let reads = self.reads.iter().any(|one| one.claim == "groups");
+        let roles = self.roles.as_deref();
+        roles.filter(|roles| reads || roles.contains("groups"))
+    }
+
+    /// What it needs beside its settings when it moves here from another login server.
+    pub fn moving(&self) -> Option<&str> {
+        self.moving.as_deref()
+    }
+
+    /// Whether the app does without PKCE, since it cannot use it.
+    pub fn is_without_pkce(&self) -> bool {
+        !self.add.pkce_required
     }
 }
 

@@ -1,5 +1,5 @@
 #![no_main]
 
-libfuzzer_sys::fuzz_target!(|sent: &str| {
-    hallkeep_saml::fuzz::answer(sent);
-});
+use hallkeep_saml::fuzz::{answer, count};
+
+libfuzzer_sys::fuzz_target!(|sent: &str| count(answer(sent)));

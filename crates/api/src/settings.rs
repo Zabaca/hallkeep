@@ -2,7 +2,8 @@
 //! each are here and nowhere else.
 
 use hallkeep_core::{
-    Change, NEED_APPROVAL, RolesToTake, SIGN_UP_DOMAINS, SIGN_UP_OWN, SIGN_UP_WAITS, host_in,
+    Change, NEED_APPROVAL, RolesToTake, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
+    host_in,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -102,6 +103,13 @@ fn one(change: &Change) -> (String, Option<String>) {
         "audit_kept_days" => {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
             return (now, Some(time(from, 24 * 60)));
+        }
+        SIGN_UP_OPEN => {
+            let now = match on {
+                true => "People whom nobody invited can sign up by themselves.",
+                false => "Nobody new can sign up. Whoever has signed up stays.",
+            };
+            return (now.to_owned(), None);
         }
         SIGN_UP_DOMAINS => {
             let now = format!("{} can sign up.", at_domains(to));
@@ -219,6 +227,25 @@ fn one(change: &Change) -> (String, Option<String>) {
             return alone(
                 "What is found to differ in the app at night is put right without asking anyone.",
             );
+        }
+        "provisioning.own_workspace" if on => {
+            return alone(
+                "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
+            );
+        }
+        "provisioning.own_workspace" => {
+            return alone(
+                "Nobody says any more that its workspace is this organization's alone. Whoever loses this app here is asked about, and none of their accounts is deleted.",
+            );
+        }
+        "provisioning.closes" => {
+            let now = match to {
+                "1" => "1 account that waits for that is turned off or deleted by it.".to_owned(),
+                many => format!(
+                    "Up to {many} accounts that wait for that are turned off or deleted by it."
+                ),
+            };
+            return (now, None);
         }
         "provisioning.puts_right" => {
             return alone("What is found to differ in the app at night is only shown.");
@@ -601,6 +628,30 @@ mod tests {
                 "true",
                 "false",
                 "What is found to differ in the app at night is only shown.",
+            ),
+            (
+                "own_workspace",
+                "false",
+                "true",
+                "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
+            ),
+            (
+                "own_workspace",
+                "true",
+                "false",
+                "Nobody says any more that its workspace is this organization's alone. Whoever loses this app here is asked about, and none of their accounts is deleted.",
+            ),
+            (
+                "closes",
+                "0",
+                "3",
+                "Up to 3 accounts that wait for that are turned off or deleted by it.",
+            ),
+            (
+                "closes",
+                "0",
+                "1",
+                "1 account that waits for that is turned off or deleted by it.",
             ),
             (
                 "token",

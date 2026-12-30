@@ -100,6 +100,7 @@ mod asking;
 mod audit;
 mod customers;
 mod departure;
+mod domains;
 mod explain;
 mod explain_saml;
 mod front_check;
@@ -158,7 +159,7 @@ pub use manage::{
     App, AppChange, AppConnection, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered,
     Lacking, Listed, MOST_KEYS, MOST_KEYS_OF_AGENT, MOST_LACKING_NAMED, Made, Maker, Management,
     Member, MemberChanged, MemberFilter, MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS,
-    OidcConnection, Once, Page, RecoveryUnderWay, Ref, Sorted, Thing, Whoami, Words,
+    OidcConnection, Once, Page, RecoveryUnderWay, Ref, RefusedOne, Sorted, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
@@ -186,6 +187,7 @@ pub use approvals::*;
 pub use asking::*;
 pub use customers::*;
 pub use departure::*;
+pub use domains::*;
 pub use explain::*;
 pub use explain_saml::*;
 pub use front_check::*;

@@ -640,6 +640,21 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "No app of another organization with this id is open here.".to_owned(),
             "\"GET /api/v1/organizations/{organization}/apps-from-others\" lists those that are, with their ids. The organization's own apps are under [apps.NAME].".to_owned(),
         ),
+        Misfit::SignUpBegunByHand(app) => (
+            Code::SignUpByHand,
+            "The first time, turning this on makes an organization for whoever signs up and invites its owner. A file does not do that.".to_owned(),
+            format!("Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on once by hand, with \"POST /api/v1/organizations/{{organization}}/apps/{app}/sign-up\" and an \"owner\", or \"hallkeep app sign-up {app} --owner ADDRESS\". After that \"open = true\" fits."),
+        ),
+        Misfit::SignUpOwnByHand => (
+            Code::SignUpByHand,
+            "Whoever signs up to this app makes an organization of their own. Turning that on takes somebody's word each time that the app keeps its customers apart, and a file does not give it.".to_owned(),
+            "Write \"open = false\" here and apply the file, so that only those can sign up from the start whom it says. Then turn it on by hand. After that \"open = true\" fits.".to_owned(),
+        ),
+        Misfit::NobodySaysYes => (
+            Code::NobodySaysYes,
+            "Whoever signs up to this app makes an organization of their own, and nobody else is there to say yes to them.".to_owned(),
+            "Leave this out, or have everybody go into one organization first.".to_owned(),
+        ),
         Misfit::NoHost => (
             Code::SettingMissing,
             "A new front check has to say where people open the app.".to_owned(),

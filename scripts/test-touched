@@ -101,6 +101,7 @@ touched docs/api/openapi.json 'binary(=api)' 'check console'
 touched tests/saml/xmlsec1/Dockerfile 'saml '
 touched tests/saml/mellon/app.conf 'saml '
 touched tests/browser/saml/mellon.spec.ts 'saml ' 'no:check browser'
+touched tests/browser/saml-servers/keycloak.spec.ts 'saml ' 'no:check browser'
 touched tests/browser/apps/common.ts 'saml ' 'no:check browser'
 # Only once a week.
 touched tests/browser/saml/gitlab.spec.ts 'check source' 'no:saml  ' 'no:check browser'

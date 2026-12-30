@@ -146,6 +146,33 @@ async fn many_who_lose_an_app_at_once_are_not_all_deleted() {
     assert_eq!(world.held(&peer).await.len(), 1);
 }
 
+/// Refusal R40. Many wait until somebody says that the workspace is the organization's alone. That is no yes to deleting each:
+/// a few are deleted, as on any day, and the others are turned off and asked about by name.
+#[tokio::test]
+async fn whose_a_workspace_is_said_to_be_deletes_no_more_than_a_day_does() {
+    let (peer, world) = deletes(STRICT).await;
+    world.have(&peer, "stays", 4).await;
+    world.have(&peer, "goes", 8).await;
+    let many = peer.all().await.len();
+    world.said_whose(false).await;
+    world.lose("goes").await;
+    world.closes_all(&peer).await;
+    assert_eq!(peer.all().await.len(), many);
+    let asked = world.asked().await;
+    assert_eq!(asked.len(), 8);
+    assert!(asked.iter().all(|one| one.answer == Some(YesTo::TurnOff)));
+    let app = world.app();
+    let said = world
+        .store()
+        .say_whose_workspace(&world.by, &app, None, Some(8));
+    said.await.unwrap();
+    world.closes_all(&peer).await;
+    assert_eq!(peer.all().await.len(), many - 3);
+    let held = world.held(&peer).await;
+    assert_eq!(held.len(), 5, "{held:?}");
+    assert!(held.iter().all(|(_, is_open)| !is_open), "{held:?}");
+}
+
 /// Refusal R40. An app that can delete and not turn off. The rest stays as it is, and is asked about all the same. It is no
 /// fault of the app, which goes on.
 #[tokio::test]

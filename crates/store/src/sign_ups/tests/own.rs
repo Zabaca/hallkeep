@@ -20,6 +20,7 @@ const OWN: SignUpRulesChange = SignUpRulesChange {
     waits: None,
     own: Some(true),
     keeps_apart: Some(true),
+    version: None,
 };
 
 const B: &str = "member-b@example.com";

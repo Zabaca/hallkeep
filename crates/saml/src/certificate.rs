@@ -55,6 +55,12 @@ impl Certificate {
     pub fn ends(&self) -> Result<OffsetDateTime, Refusal> {
         library::ends(&self.0)
     }
+
+    /// Whether it says that it may sign other certificates (`CA:TRUE`). A server's metadata can bring its authority's
+    /// beside its own, and whoever holds the key of either comes in. Many servers say it of their own too.
+    pub fn is_authority(&self) -> bool {
+        self.0.is_ca()
+    }
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hallkeep_core::by_others;
+use hallkeep_core::{MOST_ENDED_AT_ONCE, MOST_LOSE_ACCESS, by_others};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -228,7 +228,12 @@ struct InvitePerson {
 #[serde(deny_unknown_fields)]
 struct PersonLeaves {
     /// Who: their email address, their whole name or their id.
-    person: String,
+    #[serde(default)]
+    person: Option<String>,
+    /// Instead of person, several at once, each named the same way, at most 50. All of them leave, or none
+    /// does: every one that is refused is named. You are not among them.
+    #[serde(default)]
+    people: Vec<String>,
     /// True to end it now. Leave it out first, and read what will end.
     #[serde(default)]
     now: bool,
@@ -604,7 +609,9 @@ fn rules(rules: &Value) -> Value {
         ways.push_str(" A code by email reaches nobody without a mail server.");
     }
     if has("outside_login") {
-        ways.push_str(" Nobody can sign in with an outside login yet: there is no page for it.");
+        ways.push_str(
+            " By an outside login comes in whoever has connected an account to one that is on.",
+        );
     }
     json!({
         "ways_to_sign_in": shown(rules, "/methods", |method| own(text(method, ""))),
@@ -1895,8 +1902,22 @@ fn one_of_these() -> NotDone {
     )
 }
 
-async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
-    let whom = one_person(asks, &sent.person).await?;
+async fn person_leaves<A: Asks>(asks: &A, mut sent: PersonLeaves) -> Done {
+    if sent.person.is_some() != sent.people.is_empty() {
+        return Err(NotDone::refused(
+            "value_wrong",
+            "Give person, or people for several. Nothing was done.",
+            "person names one, people names several at once.",
+        ));
+    }
+    // A list of one is one.
+    if sent.people.len() == 1 {
+        sent.person = sent.people.pop();
+    }
+    let Some(named) = &sent.person else {
+        return several_leave(asks, sent).await;
+    };
+    let whom = one_person(asks, named).await?;
     let id = text(&whom, "/id");
     if !text(&whom, "/ended_at").is_empty() {
         return Err(NotDone::refused(
@@ -1937,24 +1958,13 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     let before = ask(asks, before).await?;
     let stops_you = before.get("stops_your_key") == Some(&Value::Bool(true));
     if !sent.now {
-        let settings = ask(asks, Ask::get([])).await?;
-        let has = |role: &str| items(&before, "/roles").any(|one| text(one, "") == role);
-        let asks_first = settings.get("agents_need_approval") != Some(&Value::Bool(false));
-        let will_wait = match (has("owner"), has("admin")) {
-            (true, _) if asks_first => {
-                "Yes. Another owner has to allow it, and not the one who leaves."
-            }
-            (_, true) if asks_first => {
-                "Yes. An admin or an owner has to allow it, and not the one who leaves."
-            }
-            _ => "No, unless agents have taken access from many people within a day.",
-        };
+        let will_wait = will_wait(asks, std::slice::from_ref(&before)).await?;
         let mut answer = json!({
             "done": false,
             "person": person(&whom),
             "groups": shown(&before, "/groups", short),
             "roles": shown(&before, "/roles", |role| own(text(role, ""))),
-            "will_end": "Their membership, every sign-in of theirs as a member here to an app but one that uses SAML, which is told nothing, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
+            "will_end": WILL_END,
             BY_HAND: by_hand(&before),
             "will_it_wait": will_wait,
             "next": "Nothing was done yet. Check that this is the one who leaves, then call person_leaves again with now.",
@@ -1988,6 +1998,219 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     }
     if text(&said, "/kept_until").is_empty() {
         put(&mut answer, "only_here", "Hallkeep could not write this report down, so nobody can read it again. Give all of it to the one you act for now.".into());
+    }
+    Ok(warned(answer, warning))
+}
+
+const WILL_END: &str = "Their membership, every sign-in of theirs as a member here to an app but one that uses SAML, which is told nothing, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.";
+
+/// Whether an agent's request to end these would wait, as far as their number and their roles say.
+async fn will_wait<A: Asks>(asks: &A, before: &[Value]) -> Result<&'static str, NotDone> {
+    let settings = ask(asks, Ask::get([])).await?;
+    let has = |role: &str| {
+        let mut roles = before.iter().flat_map(|one| items(one, "/roles"));
+        roles.any(|one| text(one, "") == role)
+    };
+    let asks_first = settings.get("agents_need_approval") != Some(&Value::Bool(false));
+    Ok(match (has("owner"), has("admin")) {
+        (true, _) if asks_first => {
+            "Yes. Another owner has to allow it, and not the one who leaves."
+        }
+        (_, true) if asks_first => {
+            "Yes. An admin or an owner has to allow it, and not the one who leaves."
+        }
+        // Each one who leaves loses their place here, so they alone are too many to go unasked.
+        _ if asks_first && before.len() > MOST_LOSE_ACCESS => {
+            "Yes. So many lose access at once that an admin or an owner has to allow it, and not one who leaves."
+        }
+        _ => "No, unless agents have taken access from many people within a day.",
+    })
+}
+
+/// What is said where some of those who were named are refused.
+fn none_of_them(faults: Vec<Value>) -> NotDone {
+    let gone = faults.iter().all(|one| one["code"] == "person_not_found");
+    let code = if gone {
+        "person_not_found"
+    } else {
+        "some_refused"
+    };
+    NotDone::Refused(json!({
+        "code": code,
+        "detail": "Not all of them can be taken, so nothing was done with any.",
+        "fix": "Leave those out or see to each, then send the list again.",
+        "faults": faults,
+    }))
+}
+
+/// Puts what was refused about one of a list at its place. Anything else is refused as it is.
+fn of_one(
+    faults: &mut Vec<Value>,
+    at: usize,
+    named: &str,
+    refused: NotDone,
+) -> Result<(), NotDone> {
+    let NotDone::Refused(said) = refused else {
+        return Err(refused);
+    };
+    let about_the_one = [
+        "person_not_found",
+        "person_unclear",
+        "person_left",
+        "value_wrong",
+        "last_owner",
+        "role_above_own",
+    ];
+    if !about_the_one.contains(&text(&said, "/code")) {
+        return Err(NotDone::Refused(said));
+    }
+    faults.push(json!({
+        "field": format!("people[{at}]"),
+        "code": text(&said, "/code"),
+        "detail": format!("{}: {}", by_others(named), text(&said, "/detail")),
+        "fix": text(&said, "/fix"),
+    }));
+    Ok(())
+}
+
+/// Several leave at once, or on one date: all of them, or none.
+async fn several_leave<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
+    if sent.stays {
+        return Err(NotDone::refused(
+            "value_wrong",
+            "A date is taken back for one at a time. Nothing was done.",
+            "Call person_leaves with person and stays for each.",
+        ));
+    }
+    if sent.now && sent.on.is_some() {
+        return Err(one_of_these());
+    }
+    if sent.people.len() > MOST_ENDED_AT_ONCE {
+        return Err(NotDone::refused(
+            "value_wrong",
+            format!(
+                "There are {} of these, and at most {MOST_ENDED_AT_ONCE} are taken at once. Nothing was done.",
+                sent.people.len()
+            ),
+            "Send fewer at once, and the rest after that.",
+        ));
+    }
+    let (mut found, mut faults) = (Vec::<(usize, &String, Value)>::new(), Vec::new());
+    for (at, named) in sent.people.iter().enumerate() {
+        let whom = one_person(asks, named).await.and_then(|whom| {
+            if text(&whom, "/ended_at").is_empty() {
+                return Ok(whom);
+            }
+            Err(NotDone::refused(
+                "person_left",
+                "They have left already.",
+                "search_log with about shows when, and who ended it.",
+            ))
+        });
+        match whom {
+            // Named twice is once.
+            Ok(whom)
+                if found
+                    .iter()
+                    .any(|(_, _, one)| text(one, "/id") == text(&whom, "/id")) => {}
+            Ok(whom) => found.push((at, named, whom)),
+            Err(refused) => of_one(&mut faults, at, named, refused)?,
+        }
+    }
+    if !faults.is_empty() {
+        return Err(none_of_them(faults));
+    }
+    let ids: Vec<&str> = found.iter().map(|(_, _, one)| text(one, "/id")).collect();
+    let people = || found.iter().map(|(_, _, one)| person(one));
+    if let Some(on) = &sent.on {
+        let ask = Ask::put(["leaving"], json!({ "people": ids, "at": on }));
+        let Answer { said, warning } = change(asks, ask).await?;
+        let at = items(&said, "/items")
+            .next()
+            .map(|one| text(one, "/date/at"));
+        let answer = json!({
+            "done": true,
+            "people": people().collect::<Vec<_>>(),
+            "leaves_on": own(at.unwrap_or_default()),
+            "until_then": "Nothing of theirs changes, and nobody tells them. The end begins then, and takes longer where many leave at one moment.",
+        });
+        return Ok(warned(answer, warning));
+    }
+    // It is refused with the same words as the end would be.
+    let mut before = Vec::new();
+    for (at, named, one) in &found {
+        let ask_before =
+            Ask::get(["people", text(one, "/id"), "departure"]).with("before", Some("true"));
+        match ask(asks, ask_before).await {
+            Ok(report) => before.push(report),
+            Err(refused) => of_one(&mut faults, *at, named, refused)?,
+        }
+    }
+    if !faults.is_empty() {
+        return Err(none_of_them(faults));
+    }
+    let stops_you =
+        (before.iter()).any(|one| one.get("stops_your_key") == Some(&Value::Bool(true)));
+    if !sent.now {
+        let each: Vec<_> = (people().zip(&before))
+            .map(|(person, before)| {
+                json!({
+                    "person": person,
+                    "groups": shown(before, "/groups", short),
+                    "roles": shown(before, "/roles", |role| own(text(role, ""))),
+                    BY_HAND: by_hand(before),
+                })
+            })
+            .collect();
+        let mut answer = json!({
+            "done": false,
+            "people": each,
+            "will_end": WILL_END,
+            "will_it_wait": will_wait(asks, &before).await?,
+            "next": "Nothing was done yet. Check that these are the ones who leave, then call person_leaves again with now. All of them leave, or none does.",
+        });
+        if stops_you {
+            put(&mut answer, "your_own_key", "The key that you use goes back to one of them, so it stops too, and this is the last that you can do with it.".into());
+        }
+        return Ok(answer);
+    }
+    let by_hand_of = |reports: &[Value]| -> Vec<Value> {
+        (people().zip(reports))
+            .map(|(person, one)| json!({ "person": person, BY_HAND: by_hand(one) }))
+            .collect()
+    };
+    let ended = change(asks, Ask::post(["departures"], json!({ "people": ids }))).await;
+    let Answer { said, warning } = ended.map_err(|error| match error {
+        // Whoever reads this may not come back to it once it is allowed.
+        NotDone::Waits(mut said) => {
+            let each = people().zip(&before).map(|(person, one)| {
+                let mut left = by_hand(one);
+                put(&mut left, "person", person);
+                left
+            });
+            put(&mut said, BY_HAND, each.collect::<Vec<_>>().into());
+            NotDone::Waits(said)
+        }
+        refused @ NotDone::Refused(_) => refused,
+    })?;
+    let reports: Vec<Value> = items(&said, "/departures").cloned().collect();
+    let mut answer = json!({
+        "done": true,
+        "people": by_hand_of(&reports),
+        "next": "As members here they can sign in to nothing any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
+    });
+    if stops_you {
+        put(
+            &mut answer,
+            "your_own_key",
+            "The key that you used went back to one of them, so it does nothing any more.".into(),
+        );
+    }
+    if reports
+        .iter()
+        .any(|one| text(one, "/kept_until").is_empty())
+    {
+        put(&mut answer, "only_here", "Hallkeep could not write some of these reports down, so nobody can read them again. Give all of it to the one you act for now.".into());
     }
     Ok(warned(answer, warning))
 }

@@ -10,6 +10,9 @@ use crate::Certificate;
 /// The most characters that are kept of what they claim, as many as an address can have.
 pub const LONGEST_CLAIM: usize = 320;
 
+/// Bytes in the name that somebody is known by here, which is as much as is kept of one.
+pub const LONGEST_SUBJECT: usize = 255;
+
 /// Who somebody is at one login: the login, the server's entity ID and its name for them. **All three are what
 /// somebody is known again by, and nothing else is.** They are compared letter for letter.
 ///

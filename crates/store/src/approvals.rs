@@ -418,7 +418,7 @@ impl Tx<InOrganization> {
         by: &Acting,
         role: Role,
         waits: &Approval,
-        lately: &mut Option<bool>,
+        lately: &mut Option<Result<(), ApprovalFailure>>,
         now: OffsetDateTime,
     ) -> Result<()> {
         let (Actor::Person(member), Through::Session { person, session }) =
@@ -436,14 +436,10 @@ impl Tx<InOrganization> {
         }
         // Also whoever the agent works for: they could make the change themselves, so it is their word all
         // the same, with a sign-in from now, and the log says whose it was.
-        let lately = match *lately {
-            Some(known) => known,
-            None => *lately.insert(self.signed_in_lately(person, session, now).await?),
-        };
-        if !lately {
-            return Err(ApprovalFailure::SignInAgain.into());
+        if lately.is_none() {
+            *lately = Some(self.signed_in_lately(person, session, now).await?);
         }
-        Ok(())
+        Ok(lately.clone().unwrap_or(Ok(()))?)
     }
 
     /// What whoever reads these can do about each.
@@ -463,14 +459,13 @@ impl Tx<InOrganization> {
             let is_own = |word: &Named<MembershipId>| by.actor() == Actor::Person(word.id);
             one.can = match may {
                 Ok(())
-                | Err(Error::Management(Failure::Approval(ApprovalFailure::SignInAgain)))
-                    if !one.asked.is_readable() =>
-                {
-                    CanAnswer::Unreadable
-                }
+                | Err(Error::Management(Failure::Approval(
+                    ApprovalFailure::SignInAgain | ApprovalFailure::SignInByOwnMeans,
+                ))) if !one.asked.is_readable() => CanAnswer::Unreadable,
                 Ok(()) => CanAnswer::Yes,
                 Err(Error::Management(Failure::Approval(why))) => match why {
                     ApprovalFailure::SignInAgain => CanAnswer::SignInAgain,
+                    ApprovalFailure::SignInByOwnMeans => CanAnswer::SignInByOwnMeans,
                     ApprovalFailure::AboutThemselves => CanAnswer::IsAboutThem,
                     _ => CanAnswer::Look,
                 },
@@ -527,11 +522,14 @@ impl Tx<InOrganization> {
         person: PersonId,
         session: SessionId,
         now: OffsetDateTime,
-    ) -> Result<bool> {
+    ) -> Result<Result<(), ApprovalFailure>> {
         let rules = self.rules(None).await?.rules;
         let found = self.last_session_row(person, session).await?;
         let organization = OrganizationId::from_uuid(self.organization());
-        Ok(found.is_some_and(|row| signed_in_lately(&row, organization, &rules, now)))
+        Ok(match found {
+            Some(row) => signed_in_lately(&row, organization, &rules, now),
+            None => Err(ApprovalFailure::SignInAgain),
+        })
     }
 
     /// Before ways into apps are taken: who has them now.
@@ -817,13 +815,10 @@ impl Tx<InOrganization> {
                 let leaves = |event: &Event| matches!(event, Event::MembershipEnded { member: who, .. } if who.id == member);
                 let is_a_date = risks.iter().all(|risk| *risk == Risk::ChangesLeaving)
                     && !did.events.iter().any(Event::is_date_of_an_admin);
-                if did.events.iter().any(leaves)
-                    || is_a_date
-                    || self.signed_in_lately(person, session, now).await?
-                {
+                if did.events.iter().any(leaves) || is_a_date {
                     return Ok(());
                 }
-                Err(ApprovalFailure::SignInAgain.into())
+                Ok(self.signed_in_lately(person, session, now).await??)
             }
         }
     }

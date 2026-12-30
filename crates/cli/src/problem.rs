@@ -111,6 +111,12 @@ impl Problem {
         self
     }
 
+    /// As one of several that are wrong, about `of` at this field.
+    pub(crate) fn as_fault(&self, field: &str, of: &str) -> Value {
+        let detail = format!("{}: {}", clean(of), self.text("detail"));
+        json!({ "field": field, "code": self.code, "detail": detail, "fix": self.text("fix") })
+    }
+
     /// Of a command that takes a name and an address as `--name` and `--address`.
     pub(crate) fn by_flags(self) -> Self {
         Self {
@@ -317,7 +323,13 @@ impl fmt::Display for Problem {
         let code = clean(&self.code);
         let file = self.text("file");
         if let Some(would) = self.said.get("would_end") {
-            write!(f, "{}\n\n", departure(would))?;
+            // One report, or one for each of several.
+            let each = would
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(would), Vec::as_slice);
+            for one in each {
+                write!(f, "{}\n\n", departure(one))?;
+            }
         }
         match faults {
             // As compilers say it, so that an editor finds the place.
@@ -424,11 +436,19 @@ fn given(field: &str) -> String {
         "host" => "--host",
         "address" => "The address",
         "groups" => "--group",
+        "people" => "Person",
         "send" => "--by-hand",
         "port" => "--port",
         "security" => "--security",
         "login" => "--login",
         "password" => "--password-file",
+        "issuer" => "--issuer",
+        "client_id" => "--client-id",
+        "client_secret" => "--secret-file",
+        "only_domain" => "--only-domain",
+        "only_with" | "only_with.claim" | "only_with.is" => "--claim",
+        "lets_in" => "--lets-in",
+        "end_agents" => "--end-agent",
         "sender" => "--sender",
         "sender_name" => "--sender-name",
         "keeps_apart" => "--keeps-apart",
@@ -517,6 +537,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     let text = &whole_commands(text);
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
+    let text = text.replace("\"without_ids=true\"", "--without-ids");
     let text = text.replace("\"another_account\": true", "--another-account");
     let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");
     let text = text.replace("\"answers_anyway\": true", "--answers-anyway true");
@@ -621,6 +642,25 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["saml", "keys"]) => "hallkeep saml new-key".to_owned(),
         ("POST", ["saml", "keys", key, "sign"]) => format!("hallkeep saml sign-with {key} --app"),
         ("POST", ["apps", app, "saml", "people"]) => format!("hallkeep saml give-id {app}"),
+        ("GET", ["people", person, "outside-accounts"]) => {
+            format!("hallkeep outside-login accounts {person}")
+        }
+        ("DELETE", ["people", person, "outside-accounts", account]) => {
+            format!("hallkeep outside-login remove-account {person} {account}")
+        }
+        ("GET", ["outside-logins"]) => "hallkeep outside-login list".to_owned(),
+        ("GET", ["outside-logins", login]) => format!("hallkeep outside-login show {login}"),
+        ("GET", ["outside-logins", login, "let-in"]) => {
+            format!("hallkeep outside-login let-in {login}")
+        }
+        ("PATCH", ["outside-logins", login]) => format!("hallkeep outside-login set {login}"),
+        ("DELETE", ["outside-logins", login]) => format!("hallkeep outside-login remove {login}"),
+        ("POST", ["outside-logins", login, "turn-on"]) => {
+            format!("hallkeep outside-login turn-on {login}")
+        }
+        ("POST", ["outside-logins", login, "turn-off"]) => {
+            format!("hallkeep outside-login turn-off {login}")
+        }
         ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),

@@ -110,6 +110,14 @@ impl Throwaway {
         Ok(list)
     }
 
+    /// The same, with the list that comes with the program taken in.
+    pub(crate) fn with_what_ships(&self) -> Self {
+        Self {
+            ships: true,
+            ..self.clone()
+        }
+    }
+
     /// Whether an address, as [`mail_address`] gives it, is of such a domain or of one below it. What is said of the
     /// nearest counts, and the operator's word before the list's.
     pub fn has(&self, address: &str) -> bool {

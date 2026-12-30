@@ -68,5 +68,5 @@ export const words = {
     `What apps without a look of their own show: the sign-in page ${what}.`,
   previewOfApp: (what: string) => `The sign-in page of this app ${what}.`,
   follows:
-    "A colour shows here before you save it, a picture as soon as you choose it, and everything else once it is saved. Nothing in it can be pressed.",
+    "A colour shows here before you save it, a picture as soon as you choose it, and everything else once it is saved. It shows the passkey alone: the other ways to sign in that your organization takes stand on the page too. Nothing in it can be pressed.",
 } as const;
