@@ -112,7 +112,7 @@ export const words = {
       `This happens as their turn comes, and at most ${count.format(aDay)} in a day. Some of these may have to wait: whatever is over that number is asked about first.`,
     of_nobody: () => "Hallkeep never touches them.",
     not_told: (_: number, app: string) =>
-      `They have not said that their address is theirs, so ${app} is not told of them. They can say so on the page of their apps.`,
+      `They have not shown here that their address is theirs, so ${app} is not told of them. They can do that on the page of their apps.`,
     address_taken: (_: number, app: string) =>
       `Give the account its own address in ${app}, or the person another one here.`,
     stays: (_: number, app: string) =>

@@ -655,9 +655,13 @@ impl Tx<InOrganization> {
         }
         sqlx::query(
             "UPDATE app_accounts k SET
-                seen = jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb,
-                    'closed', $4 = 'have_none' AND $5::jsonb IS NULL
-                        AND coalesce((seen ->> 'closed')::boolean, false)),
+                -- Nothing was looked at for whoever may not be told of, so what was seen stays. Without `wanted` the
+                -- look for accounts takes them up again, which is how theirs is made once they have shown it.
+                seen = CASE WHEN $6::jsonb ? 'not_told'
+                    THEN (coalesce(seen, '{}') - 'wanted') || jsonb_build_object('should', $4::text)
+                    ELSE jsonb_build_object('should', $4::text, 'wanted', wanted, 'account', $5::jsonb,
+                        'closed', $4 = 'have_none' AND $5::jsonb IS NULL
+                            AND coalesce((seen ->> 'closed')::boolean, false)) END,
                 seen_at = now(), waits = n.waits, only_off = only_off AND $4 <> 'have',
                 waits_since = CASE WHEN n.waits IS NULL THEN NULL
                     WHEN k.waits = n.waits THEN waits_since ELSE now() END

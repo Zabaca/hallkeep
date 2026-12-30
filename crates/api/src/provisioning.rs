@@ -1683,6 +1683,11 @@ pub(crate) fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
     let several;
     let (code, detail, fix) = match puzzle {
         Puzzle::MayBeThere => return may_have_been_made(),
+        Puzzle::NotTold => (
+            "not_told",
+            "They have not shown here that their address is theirs, so the app is not told of them.",
+            "They can do that on the page of their apps. Hallkeep then goes on by itself, within an hour.",
+        ),
         Puzzle::SeveralAccounts(many) => {
             several = format!("{many} accounts in the app are theirs by an address or an id.");
             (
@@ -1884,6 +1889,7 @@ mod tests {
             Puzzle::LeftOut,
             Puzzle::NoFullName,
             Puzzle::MayBeThere,
+            Puzzle::NotTold,
             Puzzle::ByAddress,
             Puzzle::Strange,
         ] {
