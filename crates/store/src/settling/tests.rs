@@ -1435,6 +1435,11 @@ async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
     assert_eq!(says(&setup.by, Some(2)).await, closes(1));
     assert_eq!(says(&setup.by, Some(1)).await, Ok(true));
     assert_eq!(used().await, [StillUsed::No, StillUsed::Perhaps]);
+    let wait = async || {
+        let is = store.provisioning(&setup.by, &app).await.unwrap().unwrap();
+        (is.closed_when_said, is.of_owners)
+    };
+    assert_eq!(wait().await, (0, 1));
     // Nor when they have left.
     let left = format!(
         "SET session_replication_role = replica; DELETE FROM membership_roles WHERE membership_id = '{kim}';
@@ -1447,6 +1452,7 @@ async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
     assert_eq!(says(&owner, Some(1)).await, closes(2));
     assert_eq!(says(&owner, Some(2)).await, Ok(true));
     assert_eq!(used().await, [StillUsed::No; 2]);
+    assert_eq!(wait().await, (0, 0));
     // What an owner said before does not count for another word.
     assert_eq!(says(&setup.by, None).await, Ok(false));
     assert_eq!(says(&setup.by, Some(1)).await, Ok(true));

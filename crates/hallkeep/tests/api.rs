@@ -5796,8 +5796,20 @@ async fn whoever_says_whose_a_workspace_is_has_read_what_it_closes() {
     let (_, closes, not_said) = note().await;
     assert_eq!(closes, 0);
     let not_said = not_said.unwrap()["detail"].to_string();
-    let words = "deletes none. Owners' accounts wait for an owner's word.";
+    let words = "deletes none. One account of an owner waits for an owner's word.";
     assert!(not_said.contains(words), "{not_said}");
+    let said = api.post(&say, json!({ "own": true, "closes": 0 }), &person);
+    let said = said.await.good();
+    assert_eq!(
+        (&said["own_workspace"], &said["waiting_for_owner"]),
+        (&json!(true), &json!(1))
+    );
+    let mut notes = said["notes"].as_array().unwrap().iter();
+    let note = notes
+        .find(|one| one["code"] == "owners_accounts_wait")
+        .unwrap();
+    let words = "One account of an owner still waits, since it was not an owner who said whose the workspace is.";
+    assert_eq!(note["detail"], words);
 }
 
 /// Refusals R26 and R40. Whoever reads who waits is told what a yes would mean, whose word it takes and why somebody has to

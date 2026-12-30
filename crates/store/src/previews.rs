@@ -430,6 +430,7 @@ impl Previews for Store {
                 named_in!("s.step, '$.**.member'"),
                 " AS others,
                     s.step ->> 'used' AS used,
+                    jsonb_path_exists(s.step, '$.step.**.id ? (@ == $.not_theirs[*].id)') AS is_denied,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
@@ -469,6 +470,7 @@ impl Previews for Store {
                         // What a later version says is not known here.
                         StillUsed::from_word(&used).unwrap_or(StillUsed::Unsure)
                     }),
+                    is_denied: row.try_get("is_denied")?,
                     step: row.try_get("step")?,
                 })
             };

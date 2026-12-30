@@ -355,6 +355,9 @@ pub struct ProvisioningShown {
     /// are among them only when you are one.
     #[schema(example = 4)]
     closed_when_said: u32,
+    /// How many accounts of owners wait for an owner. They wait on when anybody else says whose the workspace is.
+    #[schema(example = 0)]
+    waiting_for_owner: u32,
     /// How many are deleted within 24 hours without a word, by how many are known now. The rest is asked about.
     #[schema(example = 8)]
     deletions_in_a_day: u64,
@@ -552,6 +555,10 @@ pub struct LineShown {
     #[schema(required = true, example = "robin@example.com")]
     address: Option<String>,
     kind: KindShown,
+    /// Whether somebody had said, before this was read, that the account in it is not this person's. A yes to it takes that
+    /// back.
+    #[schema(example = false)]
+    said_not_theirs: bool,
     /// Others here whom it has to do with, such as those with the same address.
     others: Vec<Who>,
     /// Null for an agent, and where the app says nothing of them.
@@ -811,6 +818,16 @@ impl ProvisioningShown {
             let deletes = is.connection.closing == Closing::Delete;
             let of_owners = is.closed_when_said - closed;
             notes.push(not_said_whose([closed, of_owners], deletes, at));
+        } else if is.of_owners > 0 {
+            let which = match is.of_owners {
+                1 => "One account of an owner still waits".to_owned(),
+                many => format!("{many} accounts of owners still wait"),
+            };
+            notes.push(Note::new(
+                "owners_accounts_wait",
+                format!("{which}, since it was not an owner who said whose the workspace is."),
+                format!("Have an owner look at who waits with \"GET {at}/waiting\", and answer for each."),
+            ));
         }
         Self {
             app: Short::of(is.app, AppId::as_uuid),
@@ -821,6 +838,7 @@ impl ProvisioningShown {
             being_done: is.being_done,
             own_workspace: is.own_workspace,
             closed_when_said: closed,
+            waiting_for_owner: is.of_owners,
             deletions_in_a_day: deletions_in_a_day(is.known.into()),
             version: is.version,
             notes,
@@ -837,8 +855,9 @@ fn not_said_whose([many, of_owners]: [u32; 2], deletes: bool, at: &str) -> Note 
         many => format!(" {many} accounts wait for that."),
     };
     let for_owner = match of_owners {
-        0 => "",
-        _ => " Owners' accounts wait for an owner's word.",
+        0 => String::new(),
+        1 => " One account of an owner waits for an owner's word.".to_owned(),
+        many => format!(" {many} accounts of owners wait for an owner's word."),
     };
     let stay = if deletes {
         " Whatever somebody says yes to turning off until then is not deleted after that either, unless somebody says yes to that too."
@@ -886,6 +905,7 @@ fn not_connected(app: App, notes: Vec<Note>) -> ProvisioningShown {
         being_done: 0,
         own_workspace: false,
         closed_when_said: 0,
+        waiting_for_owner: 0,
         deletions_in_a_day: deletions_in_a_day(0),
         version: app.version,
         notes,
@@ -1467,6 +1487,7 @@ impl LineShown {
         Self {
             address: line.address,
             kind: line.kind.into(),
+            said_not_theirs: line.is_denied,
             step: line
                 .step
                 .and_then(|kept| told.step(&kept))
