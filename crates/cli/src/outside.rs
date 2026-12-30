@@ -64,6 +64,15 @@ pub enum OutsideCommand {
         #[command(flatten)]
         version: AsRead,
     },
+    /// Turn one on, so that people sign in by it. Whoever runs the other server can come in from then on as anybody
+    /// who is connected to it, so only an owner does it. From a key it waits for an owner's yes.
+    TurnOn {
+        /// Its id, from "hallkeep outside-login list"
+        login: String,
+        /// The version that you read with "show": it is turned on only as you read it
+        #[arg(long, value_name = "NUMBER")]
+        if_version: i64,
+    },
     /// Turn one off at once. Whoever is signed in by it alone is asked to sign in again.
     TurnOff {
         /// Its id, from "hallkeep outside-login list"
@@ -287,6 +296,10 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             }
             let ask = Ask::patch(&["outside-logins", login], Value::Object(body));
             ask.if_version(version.if_version)
+        }
+        OutsideCommand::TurnOn { login, if_version } => {
+            let path = ["outside-logins", named(login)?, "turn-on"];
+            Ask::post(&path, json!({})).if_version(Some(*if_version))
         }
         OutsideCommand::TurnOff { login, end_agents } => {
             let path = ["outside-logins", named(login)?, "turn-off"];
