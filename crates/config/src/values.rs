@@ -181,6 +181,24 @@ pub fn web_address(sent: &str) -> Read<String> {
     address(sent, false)
 }
 
+/// The domain of a company's accounts at Google, in small letters.
+pub fn company_domain(sent: &str) -> Read<String> {
+    let domain = sent.to_ascii_lowercase();
+    let is_one = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    if domain.len() <= 253 && domain.contains('.') && domain.split('.').all(is_one) {
+        return Ok(domain);
+    }
+    wrong(
+        "This is not the name of a domain.",
+        "Give what stands after the @ in the addresses of your company at Google, such as northwind.example.",
+    )
+}
+
 /// The one colour of a look, as it is kept: `#rrggbb`.
 pub fn colour(sent: &str) -> Read<String> {
     match hallkeep_look::colour::accent_for(sent) {

@@ -87,7 +87,6 @@ impl Store {
                 tx.end_agent(&own, by, &Ref::Id(*agent), now).await?;
             }
             let is = tx.outside_login(login).await?;
-            // What it proved is held against its edition, which the database takes away with this.
             Ok((tx, is, Ended::by_the_database()))
         })
         .await
@@ -258,7 +257,8 @@ impl Tx<InOrganization> {
         Ok(another.fetch_one(self.connection()).await?)
     }
 
-    async fn turn_off(
+    /// What it proved is held against its edition, which the database takes away with this.
+    pub(crate) async fn turn_off(
         &mut self,
         by: &Acting,
         is: OutsideLoginSettings,
