@@ -886,6 +886,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It is a yes to what somebody has read, once.",
     ),
     (
+        "try_accounts_again",
+        "It asks an app again at once what it was asked before, and changes no setting.",
+    ),
+    (
         "say_account_not_theirs",
         "It is said of what somebody has read, once.",
     ),
