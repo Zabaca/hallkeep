@@ -349,7 +349,7 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
     assert_eq!(said.problem(), "outside_login_names_are_addresses");
     let told = said
         .text
-        .contains("I make sure that an address never goes to somebody else");
+        .contains("make sure that an address never goes to somebody else");
     assert!(told, "{}", said.text);
     assert!(said.text.contains("added by you on "), "{}", said.text);
     let kept = json!({
@@ -384,4 +384,24 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
     assert_eq!(is_on["enabled"], true);
     assert!(!note(&is_on, "not_audited") && !note(&is_on, "is_off"));
     assert_eq!(is_on["saml"]["certificates"][0]["is_new"], false);
+
+    // What the guide has to copy turns on one of which nothing is to be said, and gives no word for whoever copies it.
+    let guide = include_str!("../../../../docs/saml-login/README.md");
+    let mut lines = guide.lines();
+    let line = lines.find(|line| line.starts_with("api ") && line.contains("/turn-on\""));
+    let sent = line.unwrap().split_once(" -d '").unwrap().1;
+    let sent: Value = serde_json::from_str(sent.split_once('\'').unwrap().0).unwrap();
+    assert_eq!(sent, json!({}));
+    let nothing_to_say = format!(
+        "DELETE FROM outside_certificates WHERE login_id = '{id}' AND certificate = 'another';
+        UPDATE outside_logins SET disabled_at = now(), tried_at = now(), tried_by = '{}',
+            tried_with = '\\x{by_hex}', tried_name_is_address = false WHERE id = '{id}'",
+        a.admin.membership
+    );
+    database.run(nothing_to_say).await;
+    let version = api.get(&at, &admin).await.good()["version"]
+        .as_i64()
+        .unwrap();
+    let is_on = turns_on(sent, version).await.good();
+    assert_eq!(is_on["enabled"], true);
 }

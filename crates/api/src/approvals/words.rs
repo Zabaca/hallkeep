@@ -546,7 +546,7 @@ pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
 }
 
 /// Until somebody from outside has looked at how Hallkeep reads SAML.
-pub const NOT_AUDITED: &str = "New, not audited. Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet.";
+pub const NOT_AUDITED: &str = "New, not audited. Reading SAML is where login servers have been broken most often. This was tried against the known attacks, and by AI agents that its makers set on breaking it. Nobody from outside has audited it yet.";
 
 /// What a login by SAML believes and who put it there, for whoever turns it on. What the last try shows nothing of
 /// comes first.

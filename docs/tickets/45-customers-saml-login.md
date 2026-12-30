@@ -569,7 +569,7 @@ It has shown enough when all three targets went through without a find, each too
 
 **Before it is turned on,** beside 44's "Whoever runs this server can come in as anybody here who uses it, as an owner too":
 
-> **New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet. If your server can do OpenID Connect, use that.
+> **New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks, and by AI agents that its makers set on breaking it. Nobody from outside has audited it yet. If your server can do OpenID Connect, use that.
 >
 > [ ] Your server tells people apart by their email address. I make sure that an address never goes to somebody else, or I take them out here first.
 

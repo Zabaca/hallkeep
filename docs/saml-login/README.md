@@ -2,7 +2,7 @@
 
 Northwind Dental's people sign in at Northwind's own server already: Entra ID, Okta, Google, Keycloak. This page connects that server to Northwind's organization in Hallkeep, so that they come in with what they have.
 
-**New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet. If the server can do OpenID Connect, use that. It is set up in the console, by command or over the API, and an owner turns it on.
+**New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks, and by AI agents that its makers set on breaking it. Nobody from outside has audited it yet. If the server can do OpenID Connect, use that. It is set up in the console, by command or over the API, and an owner turns it on.
 
 | Server | How far this page is tried |
 |---|---|
@@ -94,10 +94,19 @@ In the console the owner ticks these and presses the button. Nothing is ticked b
 ```sh
 api "$logins/ID" > login.json
 jq '.saml | {sign_in_address, sign_in_set_by, last_try, certificates, people}' login.json
-api -X POST "$logins/ID/turn-on" -H "if-match: \"$(jq .version login.json)\"" -d '{"kept_certificates": ["A FINGERPRINT"], "names_are_addresses": true}' | jq .
+api -X POST "$logins/ID/turn-on" -H "if-match: \"$(jq .version login.json)\"" -d '{}' | jq .
 ```
 
-Leave out of the last line what does not hold for you. The sign-in rules may not ask for a second step while such a login is on, since nobody who comes by it is asked for one.
+Send the last line as it is. Where there is something to say first, the answer is a refusal that names it, and nothing is turned on. Weigh it before you say it, and an agent asks a person:
+
+| Refused with | It means | What to do |
+|---|---|---|
+| `outside_login_certificate_doubted` | A certificate did not sign the last try, so nothing shows that it is your server's | Compare it with the fingerprint that your server shows. If it is the same, name it in `kept_certificates`. Otherwise take it out |
+| `outside_login_names_are_addresses` | Your server calls people by their email address. When Robin leaves and somebody else gets the address, they come in as Robin, with all that Robin may do | Have the server send an id that never changes (step 3). If it cannot, somebody has to make sure that no address ever goes to a second person, or end Robin here before it does. If that is so, `"names_are_addresses": true` says it |
+
+**Hallkeep asks this only of what looks like an email address.** A name such as `NORTHWIND\robin` can go to somebody else in the same way, and nobody asks about it. The page after the try shows by which name somebody is known: look at it there.
+
+The sign-in rules may not ask for a second step while such a login is on, since nobody who comes by it is asked for one.
 
 ## What holds for every server
 

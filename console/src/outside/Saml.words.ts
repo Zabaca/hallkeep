@@ -69,7 +69,7 @@ export const words = {
   on: {
     notAudited: "New, not audited.",
     notAuditedMore:
-      "Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet. If your server can do OpenID Connect, use that.",
+      "Reading SAML is where login servers have been broken most often. This was tried against the known attacks, and by AI agents that its makers set on breaking it. Nobody from outside has audited it yet. If your server can do OpenID Connect, use that.",
     read: "Read who put each of these here before you turn it on.",
     list: "What it takes answers by",
     signed: "It signed your try.",

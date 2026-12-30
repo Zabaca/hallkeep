@@ -121,7 +121,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             turn_on,
         )
-        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. With SAML that is each certificate and the address where people sign in, with who set it and when. The last try has to be their own, or an owner's when an agent asks. A certificate that did not sign it, and has not the key of the one that did, is taken out before or named in `kept_certificates`. Where the server called whoever tried it by an email address, `names_are_addresses` has to be true. Reading SAML is new here, and nobody from outside has audited it.")
+        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it. With SAML that is each certificate and the address where people sign in, with who set it and when. The last try has to be their own, or an owner's when an agent asks. A certificate that did not sign it, and has not the key of the one that did, is taken out before or named in `kept_certificates`. Where the server called whoever tried it by an email address, it is refused until whoever turns it on says that an address never goes to somebody else there, or that they take them out here first (`names_are_addresses`). Reading SAML is new here, and nobody from outside has audited it.")
         .takes::<TurnOnSent>()
         .at_a_version_only()
         .tells_version(),
@@ -366,7 +366,7 @@ struct LastTryShown {
     #[schema(example = "AB:CD:EF")]
     certificate: String,
     /// The server called them by an email address. That can go to somebody else one day, who then comes in as the
-    /// person before them. So whoever turns the login on says `names_are_addresses`.
+    /// person before them. So whoever turns the login on is asked about it.
     #[schema(example = false)]
     name_is_address: bool,
 }
@@ -1644,7 +1644,7 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::NamesAreAddresses => Self::new(
                 Code::OutsideLoginNamesAreAddresses,
                 "Its server tells people apart by their email address, and an address can go to somebody else one day, who then comes in as the person before them. It stays off.",
-                "Have that server send an id that never changes, and try it again. Or send \"names_are_addresses\": true, which says: I make sure that an address never goes to somebody else, or I take them out here first.",
+                "Have that server send an id that never changes, and try it again. If it cannot, somebody has to make sure that an address never goes to somebody else, or take them out here first. Only if that is so, send \"names_are_addresses\": true.",
             ),
             OutsideLoginFailure::SecondStep => Self::new(
                 Code::OutsideLoginSecondStep,
