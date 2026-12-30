@@ -1292,7 +1292,7 @@ impl Work<'_> {
 
     /// Which roles whoever signs up can give themselves by it. The page of a yes says so of itself, and whoever applies
     /// a plan by their own word reads it here.
-    fn to_take(&mut self) {
+    fn tell_roles_to_take(&mut self) {
         let own = |there: &AppThere| {
             let sign_up = there.own.as_ref().map(|own| &own.sign_up);
             sign_up.is_some_and(|sign_up| sign_up.is_on && sign_up.rules.own)
@@ -2557,7 +2557,7 @@ impl Work<'_> {
         }
         self.elsewhere();
         self.outlasting();
-        self.to_take();
+        self.tell_roles_to_take();
         if self.effort.is_over() || self.room.is_over() {
             return Err(PlanFailure::TooMuch);
         }

@@ -468,7 +468,7 @@ The pages of somebody new were walked through in Chromium, at the width of a pho
 - **The console:** "Where they go" stands above the owner, with one organization for all or one for each. For each it shows the roles and a box for the word, asks for no owner and hides waiting for a yes. Without the box ticked nothing is sent as said, and the refusal stands at it. Back to one for all it asks who owns that, where there is none.
 - **The command** prints the roles and what follows from them each time that it shows this to be on.
 
-**Broken by hand, and red:** BROKEN
+**Broken by hand, and red:** fourteen lines. In the file: the word, the word again when it is turned on, whoever signed up, `keeps_apart = false`, no owner, waiting for a yes, a role with another title. Under the lock: the word, a place to go into, and that a rule alone turns nothing on. Where the organization came from. In the console: the word as it was ticked, waiting that goes out with it, and a tick that outlives the choice.
 
 **Left as it is:** a role that somebody adds while a person has the console's page open does not make them read again, since a role does not move the app's version. The answer to whoever adds a role after it says so.
 
