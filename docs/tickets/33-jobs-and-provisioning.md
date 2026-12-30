@@ -700,3 +700,23 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - Of what the paper wants from templates nothing is shown: `/templates` gives neither `needs` nor `habits`.
 - A preview does not say whether its deletions have had their yes. 33g-2 needs that.
 - The numbers of an organization with 3,000 people were given by the test in place of the program. No app that really exists was connected.
+
+## Result of 33g-2
+
+**There is,** in the same section of an app's page: the questions, one at a time and the oldest first, with who it is here and what the app says beside each other; those alike in one yes; who may say it, where the reader may not; the yes to deletions; and the word on whose the workspace is, with taking it back.
+
+**Decided here**
+
+- **A question stays where it is until something is pressed.** Whoever looks in the app and comes back presses at once, and by then the list may have been read again: the yes would be to another account. When it is answered or has changed meanwhile, that is said, and there is no yes any more.
+- **Those alike** have the same answer and the same reason, name nobody else and close nothing. None is ticked. Up to 100 go in one yes, which is what the API takes.
+- **Deletions take one press also where nothing else is to be done.** That is so of an app that is looked after, when more lose it in a day than are deleted without a word. The API wants the yes to the rest first, so the press sends both. Each stands among the questions as well.
+- **The number of accounts that the word on the workspace closes** stands in the dialog. When it is another one by the time of the press, nothing is said, and the new number stands there.
+- **The owners are named** where all people came with one read (200). Of more the role alone is said, since `/people` cannot be asked for owners.
+
+**Known**
+
+- For some seconds after the first yes the API says of an account with an id from elsewhere that nobody can say yes to it, until it was looked at (`seen` is empty). The page reads the questions every 5 seconds for ten minutes after a yes, and shows the yes then.
+- After a page is loaded again within the hour, deletions that had their yes are offered once more. The press says that they had it. The preview has no word on it yet.
+- "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
+
+**Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.

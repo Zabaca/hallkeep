@@ -264,6 +264,221 @@ test("the whole of it goes by keyboard alone on a phone", async ({ hallkeep, dev
   app.close();
 });
 
+/** Connected, read, and with the yes to what is usual, all as another admin did it before. */
+async function lookedAfter(page: Page, hallkeep: Hallkeep, path: string, app: AccountsApp, more: object = {}) {
+  app.token = "the-token";
+  await ask(page, hallkeep, "PATCH", path, { address: app.address, token: app.token, ...more });
+  await ask(page, hallkeep, "POST", `${path}/preview`);
+  const last = async () =>
+    (await ask<{ last: { id: string } | null }>(page, hallkeep, "GET", `${path}/preview`)).last?.id;
+  await expect.poll(last, { timeout: 20_000 }).toBeDefined();
+  await ask(page, hallkeep, "POST", `${path}/preview/${await last()}/yes`, { part: "usual" });
+}
+
+const question = (page: Page) => section(page).getByRole("heading", { level: 4 });
+
+test("whoever is asked about is answered one by one, with both sides beside it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  const also = (address: string) => ({ emails: [{ value: address }, { value: "desk@example.org" }] });
+  const app = await AccountsApp.open([
+    by("ana.duarte@example.com", "Ana D.", also("ana.duarte@example.com")),
+    by("jonas.weber@example.com", "J. Weber", { externalId: "from-another-system" }),
+  ]);
+  await lookedAfter(page, hallkeep, path, app);
+  await page.goto(at);
+  const here = section(page);
+  await expect(here).toContainText("1 of 2");
+  await here.getByRole("heading", { level: 4 }).waitFor();
+  const ana = "Is this Ana Duarte's account in Patient recall?";
+  if ((await question(page).textContent()) !== ana) {
+    await here.getByRole("button", { name: "Next question" }).click();
+    await expect(question(page)).toBeFocused();
+  }
+  await expect(question(page)).toHaveText(ana);
+  await expect(here).toContainText("desk@example.org not known as Ana Duarte's");
+  await expect(here).toContainText("Ana D.");
+  await here.getByRole("button", { name: "Yes, it is Ana Duarte's" }).click();
+  await expect(here).toContainText("The yes about Ana Duarte's account is kept.");
+  await expect(question(page)).toBeFocused();
+  // What a yes would mean is known once somebody has looked at it, and stands here then without a press.
+  await expect(question(page)).toHaveText("Another system looks after this account. Is it Jonas Weber's?", {
+    timeout: 15_000,
+  });
+  await expect(here).toContainText("from-another-system");
+  const jonas = app.accounts.find((one) => one.userName.startsWith("jonas"));
+  expect(jonas?.externalId).toBe("from-another-system");
+  await here.getByRole("button", { name: "Yes, it is Jonas Weber's, look after it from here" }).click();
+  await expect(here).toContainText("Nobody waits any more.");
+  await expect.poll(() => jonas?.externalId, { timeout: 20_000 }).not.toBe("from-another-system");
+  app.close();
+});
+
+test("several that are alike take one yes, once each was ticked", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(120_000);
+  const { at, path } = await recall(hallkeep, page);
+  const also = (address: string) => ({ emails: [{ value: address }, { value: `x.${address}` }] });
+  const names = ["ana.duarte", "jonas.weber", "sam.whitlock"];
+  const app = await AccountsApp.open(
+    names.map((name) => by(`${name}@example.com`, name, also(`${name}@example.com`))),
+  );
+  await lookedAfter(page, hallkeep, path, app);
+  await page.goto(at);
+  const here = section(page);
+  await here.getByText("2 more are like this one").click();
+  const ticks = here.getByRole("checkbox");
+  await expect(ticks).toHaveCount(2);
+  for (const one of await ticks.all()) await expect(one).not.toBeChecked();
+  const sent: { accounts: unknown[] }[] = [];
+  page.on("request", (one) => {
+    if (one.url().endsWith("/waiting/yes")) sent.push(one.postDataJSON());
+  });
+  await here.getByRole("button", { name: "Yes to those that are ticked" }).click();
+  await expect(here.getByRole("alert")).toContainText("Tick at least one");
+  expect(sent).toEqual([]);
+  await here.getByRole("button", { name: "Tick all" }).click();
+  await here.getByRole("button", { name: "Yes, these 2 accounts are theirs" }).click();
+  await expect(here).toContainText("The yes to these 2 accounts is kept.");
+  expect(sent[0]?.accounts).toHaveLength(2);
+  await expect(here).toContainText("1 of 1");
+  app.close();
+});
+
+test("whoever loses the app is asked about until the workspace is said to be the organization's own", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { at, path, groups, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  await expect.poll(() => app.accounts.length, { timeout: 20_000 }).toBe(3);
+  const known = async () => (await ask<{ known: number }>(page, hallkeep, "GET", path)).known;
+  await expect.poll(known, { timeout: 20_000 }).toBe(3);
+  const leaves = (name: string) =>
+    ask(page, hallkeep, "DELETE", `/groups/${groups.get("front-desk")}/members/${people.get(name)}`);
+  const isOn = (name: string) => app.accounts.find((one) => one.userName.startsWith(name))?.active;
+  await leaves("Sam Whitlock");
+  const waits = async () => (await ask<{ waiting: number }>(page, hallkeep, "GET", path)).waiting;
+  await expect.poll(waits, { timeout: 20_000 }).toBe(1);
+
+  await page.goto(at);
+  const here = section(page);
+  await expect(question(page)).toHaveText("Turn off Sam Whitlock's account in Patient recall?");
+  await expect(here).toContainText(/Sam Whitlock lost Patient recall today at .*, with the group Front desk\./);
+  await expect(here).toContainText("Robin Vega did that.");
+  await here.getByRole("button", { name: "Yes, turn it off" }).click();
+  await expect.poll(() => isOn("sam"), { timeout: 20_000 }).toBe(false);
+
+  // The number is that of now: somebody else lost it while the dialog was open.
+  await here.getByRole("button", { name: "Nobody else uses it" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).not.toContainText("that waits until now");
+  await leaves("Jonas Weber");
+  await expect.poll(waits, { timeout: 20_000 }).toBe(1);
+  await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).toContainText("Up to 1 account that waits until now is turned off.");
+  expect(isOn("jonas")).toBe(true);
+  await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
+  await expect(here).toContainText("is closed without asking");
+  await expect.poll(() => isOn("jonas"), { timeout: 20_000 }).toBe(false);
+  await here.getByRole("button", { name: "Ask about each again" }).click();
+  await expect(here.getByRole("button", { name: "Nobody else uses it" })).toBeVisible();
+  app.close();
+});
+
+test("a question that changes under the reader takes no yes, and who may say it is named", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { at, path, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  await lookedAfter(page, hallkeep, path, app);
+  const account = (id: string, name: string) => ({
+    ...{ id, external_id: null, name, user_name: name, addresses: [], open: true },
+  });
+  const one = (name: string, read: string, more: object = {}) => ({
+    person: { id: people.get(name), name },
+    ...{ address: null, since: new Date().toISOString(), answer: "delete", alone: false, may_answer: true },
+    ...{ needs_role: "admin", had_by: null, others: [], lost: null, read },
+    step: { account: account(read, name), changes: [], strange: [], why: null, trouble: null },
+    ...more,
+  });
+  let items = [one("Ana Duarte", "first"), one("Jonas Weber", "second")];
+  await page.route("**/provisioning/waiting?**", (route) => route.fulfill({ json: { items, next: null } }));
+  await page.route(`**${path}`, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), waiting: items.length } });
+  });
+  const sent: string[] = [];
+  await page.route("**/provisioning/waiting/yes", (route) => {
+    sent.push(route.request().postData() ?? "");
+    return route.fulfill({ json: { agreed: 1 } });
+  });
+  await page.goto(at);
+  const here = section(page);
+  await expect(question(page)).toHaveText("Delete Ana Duarte's account in Patient recall for good?");
+  await expect(here).toContainText("nothing brings it back");
+  await expect(here.getByText(/more (is|are) like this one/)).toHaveCount(0);
+
+  // Somebody else has answered it, and the list is read again: the one that is read stays, and cannot be said yes to.
+  items = [one("Jonas Weber", "second", { may_answer: false, needs_role: "owner" })];
+  await expect(here).toContainText("This is not what is asked any more", { timeout: 20_000 });
+  await expect(question(page)).toHaveText("Delete Ana Duarte's account in Patient recall for good?");
+  await expect(here.getByRole("button", { name: "Yes, delete it for good" })).toHaveCount(0);
+  await here.getByRole("button", { name: "Go on with what is asked now" }).click();
+  await expect(question(page)).toHaveText("Delete Jonas Weber's account in Patient recall for good?");
+  await expect(here).toContainText(/Only an owner can say this\. Owners: (Person )?Robin Vega/);
+  await expect(here.getByRole("button", { name: /^Yes/ })).toHaveCount(0);
+  expect(sent).toEqual([]);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  app.close();
+});
+
+test("deletions above the limit of a day wait, and take one yes together", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { at, path, groups, people } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  // Three in a day go without a word, however few there are.
+  const others = ["Tomas Lind", "Mina Okafor"];
+  const member = (name: string) => `/groups/${groups.get("front-desk")}/members/${people.get(name)}`;
+  for (const name of others) {
+    await ask(page, hallkeep, "POST", `/groups/${groups.get("front-desk")}/members`, { person: people.get(name) });
+  }
+  await lookedAfter(page, hallkeep, path, app, { closing: "delete" });
+  const now = () =>
+    ask<{ known: number; waiting: number; closed_when_said: number }>(page, hallkeep, "GET", path);
+  await expect.poll(async () => (await now()).known, { timeout: 20_000 }).toBe(5);
+  await ask(page, hallkeep, "POST", `${path}/workspace`, { own: true, closes: 0 });
+  for (const name of [...others, "Ana Duarte", "Jonas Weber", "Sam Whitlock"]) {
+    await ask(page, hallkeep, "DELETE", member(name));
+  }
+  await expect.poll(async () => (await now()).waiting, { timeout: 30_000 }).toBe(2);
+  await page.goto(at);
+  const here = section(page);
+  await expect(question(page)).toHaveText(/^Delete .*'s account in Patient recall for good\?$/);
+  await here.getByRole("button", { name: "See what differs now" }).click();
+  await expect(here).toContainText("2 accounts would be deleted for good", { timeout: 20_000 });
+  expect(app.accounts.length).toBe(2);
+  await here.getByRole("button", { name: "Delete 2 accounts for good" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Yes, delete for good" }).click();
+  await expect(here).toContainText("Somebody said yes to deleting these.");
+  await expect(here.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+  await expect.poll(() => app.accounts.length, { timeout: 30_000 }).toBe(0);
+  app.close();
+});
+
 test("whoever may not manage apps sees nothing of it", async ({ hallkeep, device: _, page }) => {
   const { at } = await recall(hallkeep, page);
   await page.route("**/api/v1/me", async (route) => {
@@ -311,6 +526,18 @@ pictures(async ({ look, apps, people, groups, page, hallkeep }) => {
     const { width } = page.viewportSize() ?? { width: 0 };
     await here.screenshot({ path: `shots/console-accounts-whole-${width}-${test.info().title.split(" ").at(-1)}.png` });
   }
+  const { last } = await ask<{ last: { id: string } }>(page, hallkeep, "GET", `${path}/preview`);
+  await ask(page, hallkeep, "POST", `${path}/preview/${last.id}/yes`, { part: "usual" });
+  // Once somebody has looked at it there is a yes to it.
+  await look("accounts-question", at, async () => {
+    await expect(question(page)).toHaveText(/Is it Jonas Weber's/, { timeout: 20_000 });
+    await question(page).scrollIntoViewIfNeeded();
+  });
+  if (process.env.SHOTS !== undefined) {
+    const { width } = page.viewportSize() ?? { width: 0 };
+    await here.screenshot({ path: `shots/console-accounts-asked-${width}-${test.info().title.split(" ").at(-1)}.png` });
+  }
+  await look("accounts-workspace", at, () => here.getByRole("button", { name: "Nobody else uses it" }).click());
   // It answers no more, which is tried again, and then with a token that it does not take.
   app.fails = 503;
   await ask(page, hallkeep, "POST", `${path}/preview`);

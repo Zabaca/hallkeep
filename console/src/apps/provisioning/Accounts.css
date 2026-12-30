@@ -39,3 +39,44 @@
 .looked-changes dd {
   overflow-wrap: anywhere;
 }
+
+.question {
+  border-block-end: 1px solid var(--rule);
+  padding-block-end: var(--space-5);
+}
+.question-ask {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-l);
+}
+.question-ask > *,
+.sides > section > * {
+  margin: 0;
+}
+.question-ask > h4 {
+  overflow-wrap: anywhere;
+  font-size: var(--text-say);
+}
+.sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-5);
+}
+.sides > section {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.sides-after {
+  grid-column: 1 / -1;
+}
+.sides h5 {
+  font-size: var(--text-small);
+  color: var(--ink-soft);
+}
+.sides > section > dl:not(.looked-changes) > dt {
+  font-size: var(--text-small);
+  color: var(--ink-soft);
+}

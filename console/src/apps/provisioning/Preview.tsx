@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { type Read, readAgain, useList } from "../../api/read.ts";
 import { Lines } from "../../app/Lines.tsx";
@@ -11,6 +11,7 @@ import { ProblemError } from "../../lib/problem.ts";
 import { More } from "../../log/Happened.tsx";
 import { moment, until } from "../../people/moment.ts";
 import { words } from "./Accounts.words.ts";
+import { Changed } from "./Changed.tsx";
 import {
   areFew,
   changesShown,
@@ -33,12 +34,15 @@ export const Preview = ({
   look,
   ask,
   onYes,
+  deletions,
 }: {
   is: Provisioning;
   last: Last;
   look: Read<Look>;
   ask: () => Promise<unknown>;
   onYes: () => void;
+  /** Shown where there is nothing but them to say yes to. */
+  deletions: ReactNode;
 }) => {
   const api = useApi();
   const app = is.app;
@@ -96,7 +100,7 @@ export const Preview = ({
           ))}
         </div>
       )}
-      {!isOld && yes === undefined && <p>{words.nothing}</p>}
+      {!isOld && yes === undefined && (last.counts.delete > 0 ? deletions : <p>{words.nothing}</p>)}
       {!isOld && yes !== undefined && (
         <>
           {closes > 0 && (
@@ -122,7 +126,7 @@ export const Preview = ({
 };
 
 /** Whether that time has come, also while nobody touches the page. */
-const useIsOver = (at: string): boolean => {
+export const useIsOver = (at: string): boolean => {
   const left = Date.parse(at) - Date.now();
   const [, setSeen] = useState(at);
   useEffect(() => {
@@ -134,7 +138,7 @@ const useIsOver = (at: string): boolean => {
 };
 
 /** One number. Whose it is, is read when somebody opens it, or at once where there are few. */
-const Counted = ({
+export const Counted = ({
   is,
   last,
   kind,
@@ -218,20 +222,7 @@ const Side = ({ line, app }: { line: Line; app: string }) => {
           {!account.open && <span className="soft"> {words.closed}</span>}
         </p>
       )}
-      {changes.length > 0 && (
-        <dl className="looked-changes">
-          {changes.map((one) => (
-            <div key={one.field}>
-              <dt>{words.fields[one.field] ?? one.field}</dt>
-              <dd>
-                <bdi>
-                  {one.from === null ? one.to : words.becomes(one.from || words.empty, one.to)}
-                </bdi>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <Changed of={changes} />
       {step?.strange.map((one) => (
         <p key={one.address}>{words.strange(one.address)}</p>
       ))}

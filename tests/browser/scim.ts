@@ -88,7 +88,14 @@ export class AccountsApp {
     if (id === "" && method === "GET") return [200, this.lists(address.searchParams)];
     if (id === "") return [201, this.add(JSON.parse(body))];
     const one = this.accounts.find((account) => account.id === id);
-    if (one === undefined) return [404, {}];
+    // With what makes it the app's own word: a bare 404 can come from anything on the way.
+    if (one === undefined) {
+      return [404, { schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"], status: "404" }];
+    }
+    if (method === "DELETE") {
+      this.accounts = this.accounts.filter((account) => account !== one);
+      return [204, {}];
+    }
     if (method === "PATCH") {
       for (const { path, value } of JSON.parse(body).Operations) {
         const [first, inner] = path.split(".");

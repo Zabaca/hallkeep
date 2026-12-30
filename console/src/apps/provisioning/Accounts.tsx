@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { type Read, useRead } from "../../api/read.ts";
 import { Section } from "../../app/Page.tsx";
@@ -9,15 +9,14 @@ import { moment } from "../../people/moment.ts";
 import { useWasKept } from "../../save/use-kept.ts";
 import { words } from "./Accounts.words.ts";
 import { ConnectionForm, draftOf } from "./ConnectionForm.tsx";
+import { type Deleted, Deletions } from "./Deletions.tsx";
 import { isAsked, type Look, type Provisioning } from "./looked.ts";
 import { Preview } from "./Preview.tsx";
-import { useNowAndThen } from "./use-now-and-then.ts";
+import { Questions } from "./Questions.tsx";
+import { LATER, SOON, useNowAndThen } from "./use-now-and-then.ts";
+import { Workspace } from "./Workspace.tsx";
 import "./Accounts.css";
 
-/** While a list is read, which takes from seconds to minutes. */
-const SOON = 2_000;
-/** While something is done that nobody waits for at the screen. */
-const LATER = 5_000;
 /** For how long after a yes the number of those that are known is looked at again. */
 const DOING = 10 * 60_000;
 
@@ -142,18 +141,49 @@ const Connected = ({
   useNowAndThen(isReading ? SOON : isDoing ? LATER : undefined, () =>
     Promise.all([read.fresh(), look.fresh()]),
   );
+  /** By the preview: what came of the yes to its deletions, which the preview itself does not say. */
+  const [deleted, setDeleted] = useState<Deleted>();
   const { title } = is.app;
   return (
     <>
       {is.state !== "setting_up" && <p>{words.now(title, is.known)}</p>}
       <Said is={is} code="provisioning_new_token" />
       {is.being_done > 0 && <p>{words.beingDone(is.being_done)}</p>}
-      {is.waiting > 0 && <p>{words.waiting(is.waiting)}</p>}
+      {is.waiting > 0 && is.state !== "on" && <p>{words.waiting(is.waiting)}</p>}
+      {is.state === "on" && <Asked is={is} isDoing={isDoing} ask={ask} />}
       <Loaded of={look.load} what={words.preview} rows={2}>
-        {(look_) => <Looked is={is} now={look_} look={look} ask={ask} onYes={onYes} />}
+        {(now_) => (
+          <Looked
+            is={is}
+            now={now_}
+            ask={ask}
+            onYes={onYes}
+            look={look}
+            deletions={
+              now_.last !== null && (
+                <Deletions
+                  is={is}
+                  last={now_.last}
+                  look={look}
+                  deleted={deleted}
+                  onDeleted={setDeleted}
+                />
+              )
+            }
+          />
+        )}
       </Loaded>
+      <Workspace is={is} read={read} />
     </>
   );
+};
+
+/** The questions stay while the last of them is answered, or what came of it would be said nowhere. */
+const Asked = (given: Parameters<typeof Questions>[0]) => {
+  const { is } = given;
+  const [some, setSome] = useState(is.waiting > 0);
+  if (!some && is.waiting > 0) setSome(true);
+  return some || is.waiting > 0 ? <Questions {...given} /> : null;
 };
 
 /** How far the last look has come. */
@@ -163,9 +193,11 @@ const Looked = ({
   look,
   ask,
   onYes,
+  deletions,
 }: {
   is: Provisioning;
   now: Look;
+  deletions: ReactNode;
   look: Read<Look>;
   ask: () => Promise<unknown>;
   onYes: () => void;
@@ -187,12 +219,19 @@ const Looked = ({
   // Nothing is agreed to before one of the accounts that are known was found with another token.
   if (is.state === "new_token") return null;
   if (last !== null && isAsked(last, is.state)) {
-    return <Preview is={is} last={last} look={look} ask={ask} onYes={onYes} />;
+    return (
+      <Preview is={is} last={last} look={look} ask={ask} onYes={onYes} deletions={deletions} />
+    );
   }
   const isNew = is.state === "setting_up";
   return (
     <>
-      {last?.agreed_at != null && <p>{words.saidYes(moment(last.agreed_at))}</p>}
+      {last?.agreed_at != null && (
+        <>
+          <p>{words.saidYes(moment(last.agreed_at))}</p>
+          {deletions}
+        </>
+      )}
       {isNew && <p>{words.nothingRead(title)}</p>}
       <ActionButton
         tone={isNew ? "main" : "plain"}
