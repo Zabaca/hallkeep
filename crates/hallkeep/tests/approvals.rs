@@ -3732,3 +3732,54 @@ async fn my_apps_of_somebody_in_two_have_no_look() {
     let page = one.get("/apps").await;
     assert!(page.body.contains("/look/1a7f64.css"), "{}", page.body);
 }
+
+/// Refusal R51: what an agent takes from everybody who comes by an outside login waits for a person, by a file as by
+/// itself, also where agents ask for nothing else. Whoever is asked reads which login it is and whom it let in.
+#[tokio::test]
+async fn an_outside_login_goes_by_a_file_of_an_agent_only_with_a_persons_yes() {
+    let place = Place::new().await;
+    let database = &place.server.database;
+    let agent = place.agent(Role::Admin).await;
+    let sql = format!(
+        "UPDATE organizations SET agents_need_approval = false,
+            rules = '{{\"methods\": [\"passkey\", \"outside_login\"], \"second_step\": false}}';
+        INSERT INTO managed (organization_id, kind, object_id, file)
+            SELECT '{0}', 'outside_login', id, 'hallkeep.toml' FROM outside_logins
+            WHERE organization_id = '{0}' AND NOT by_saml",
+        place.a.organization
+    );
+    database.run(sql).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let is = format!(
+        "SELECT coalesce(string_agg(CASE WHEN disabled_at IS NULL THEN 'on' ELSE 'off' END, ' '), 'gone')
+        FROM outside_logins WHERE organization_id = '{}' AND NOT by_saml",
+        place.a.organization
+    );
+    for (text, does, becomes) in [
+        (
+            "[outside_logins.Google]\nkind = \"google\"\nenabled = false\n",
+            "Turn off the outside login &#34;Google&#34;",
+            "off",
+        ),
+        ("", "Remove the outside login &#34;Google&#34;", "gone"),
+    ] {
+        let was = database.value(is.as_str()).await;
+        let plan = json!({ "file": "hallkeep.toml", "text": text, "allow_remove": true });
+        let plan = place.post("/plans", plan, &agent).await;
+        let notes = plan.body["notes"].to_string();
+        assert!(notes.contains("waits_for_approval"), "{}", plan.body);
+        let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+        let asked = place.post(&apply, json!({}), &agent).await.page();
+        assert_eq!(
+            database.value(is.as_str()).await,
+            was,
+            "nothing was done yet"
+        );
+        let page = admin.get(&asked).await;
+        for part in [does, "3 people here are connected to it."] {
+            assert!(page.body.contains(part), "{part}: {}", page.body);
+        }
+        assert_eq!(answers(&mut admin, &asked, "yes").await.status, 303);
+        assert_eq!(database.value(is.as_str()).await, becomes);
+    }
+}

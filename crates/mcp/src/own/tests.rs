@@ -12,12 +12,14 @@ use crate::data::is_own_word;
 /// Values in the sentences of the API that stand for one that somebody chooses. They are marked, and are
 /// here so that a new one is either one of these or one of Hallkeep's own.
 const CHOSEN: &[&str] = &[
+    "Google",
     "WIKI_SECRET",
     "ada@example.com",
     "apps.wiki.secret",
     "groups.staff]\\ntitle",
     "https://app.example.com/scim/v2",
     "https://grafana.example.com/login/generic_oauth",
+    "https://login.example.com",
     "https://notes.example.com/saml",
     "login@example.com",
     "smtp.example.com",

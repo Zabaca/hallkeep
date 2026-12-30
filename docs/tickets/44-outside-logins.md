@@ -677,3 +677,20 @@ For one person with an account at Google or GitHub, about five minutes each. The
 5. All of it once more with a GitHub App in place of the OAuth app. Hallkeep cannot tell which of them a client ID is of, so GitHub passes only when both do.
 
 **What it says:** an error in step 4, after step 3 went well, and the server compares. Its kind goes into `KnownServer::TRIED`, with the day and the error here. A token in step 4, and the kind stays out of the list for good. Afterwards delete the client, and with it the secret.
+
+## Result of part 7, in a configuration file
+
+Built 2026-12-29 from 720406496, with no migration. `[outside_logins."Google"]` sets one up, for all four kinds, and `hallkeep export` writes out those there are.
+
+- **By its title**, or by its id where two have one title. Another title is `renamed_from`.
+- **No secret,** and no `{ variable = ... }` for one either: Hallkeep has to keep it whole, so a file is no place to send it by. `client_secret` is refused without being repeated, with the command that gives it.
+- **`enabled = true` turns none on.** For one that is off or new it is refused, with the page where an owner does it. For one that is on it changes nothing. `enabled = false` is done at once by an admin, and by an agent with a person's yes.
+- **One that is on keeps its settings,** but for the title, unless the same file turns it off. What then counts as not tried, and that another client ID can call the same person otherwise, is a note of the plan.
+- **Removing** takes only what this file set before, with `--allow-remove`. One that is on is turned off and removed by one plan, which says each.
+- **Whoever loses their way in** is told by the login's name, with the way to see who that is. A plan names none of the people. The page of an agent's yes has the counts, as for a change by hand.
+- **The rules go along.** With the last login that is on, `outside_login` leaves the ways to sign in, and the plan says so. A file whose rules do not fit the logins that are on is refused in the plan.
+- **An export put in again changes nothing,** also with a certificate that has ended since.
+
+**Known only when it is applied:** that no owner would be left who can sign in, and that somebody is connected to a login by SAML whose certificates or address change. The plan is refused then with the reason, and nothing is done.
+
+**Not in a file:** that one was tried, who is connected, and the agents that go with turning one off by hand.

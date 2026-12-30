@@ -757,6 +757,15 @@ impl<'a> Work<'a> {
                 self.ended
                     .push(tx.remove_app_role(taking, by, app, &role).await?);
             }
+            Step::TurnOffOutsideLogin(id) => {
+                let is = tx.outside_login(id).await?;
+                // Apart, or what it holds would be on the stack of every step.
+                Box::pin(tx.turn_off(by, is, now)).await?;
+                self.ended.push(Ended::by_the_database());
+            }
+            Step::RemoveOutsideLogin(id) => {
+                Box::pin(tx.remove_outside_login(by, id, None)).await?;
+            }
             Step::TakeRole(person, role) => {
                 // Which keys do less by all of the plan is in what it tells.
                 tx.take_role(taking, by, person, role).await?;
@@ -819,6 +828,13 @@ impl<'a> Work<'a> {
                 tx.change_front_check(None, by, &Ref::Id(id), None, &change)
                     .await?;
             }
+            Step::ChangeOutsideLogin(id, change) => {
+                let role = self.judged.role();
+                Box::pin(tx.change_outside_login(by, role, id, None, &change)).await?;
+            }
+            Step::AddOutsideLogin(new) => {
+                Box::pin(tx.add_outside_login(by, &new, now)).await?;
+            }
             Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
             Step::ChangePerson(person, change) => {
                 tx.change_name_parts(self.judged, by, person, &change)
@@ -842,6 +858,8 @@ impl<'a> Work<'a> {
             | Step::TakeMembers(..)
             | Step::RemoveAppRole(..)
             | Step::RemoveGroup(_)
+            | Step::TurnOffOutsideLogin(_)
+            | Step::RemoveOutsideLogin(_)
             | Step::TakeRole(..)
             | Step::ChangeRules(_) => return Err(PlanFailure::Changed(Vec::new()).into()),
         }
@@ -1362,6 +1380,7 @@ impl Tx<InOrganization> {
                 (&["app", "opened_app"], app, None)
             }
             Pointed::Person(person) => (&["person"], Some(person.as_uuid()), None),
+            Pointed::OutsideLogin(login) => (&["outside_login"], Some(login.as_uuid()), None),
         };
         let kinds: Vec<&str> = kinds.to_vec();
         let found = sqlx::query_scalar(

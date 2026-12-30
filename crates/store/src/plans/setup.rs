@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AccessId, AgentId, AppId, AppRole, AppThere, ForGood, FrontCheck, FrontCheckThere, GrantThere,
     Group, GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
-    OrganizationId, OwnApp, PersonThere, Role, RoleId, Rules, SamlSaid, Settings, Setup,
-    SignUpThere,
+    OrganizationId, OutsideLoginSettings, OwnApp, PersonThere, Role, RoleId, Rules, SamlSaid,
+    Settings, Setup, SignUpThere,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -111,6 +111,7 @@ pub(super) struct Rows {
     looks: Vec<PgRow>,
     sign_ups: Vec<PgRow>,
     made_by_signing_up: bool,
+    outside_logins: Vec<OutsideLoginSettings>,
 }
 
 impl Tx<InOrganization> {
@@ -142,6 +143,7 @@ impl Tx<InOrganization> {
             looks: self.every_look().await?,
             sign_ups: self.every_sign_up().await?,
             made_by_signing_up: self.counts_for().await?.is_some(),
+            outside_logins: self.every_outside_login().await?,
         })
     }
 
@@ -180,6 +182,11 @@ impl Rows {
             keys: self.keys.iter().map(key).collect::<Result<_>>()?,
             own_mail_server: !self.own_mail.is_empty(),
             made_by_signing_up: self.made_by_signing_up,
+            outside_logins: self
+                .outside_logins
+                .into_iter()
+                .map(|login| (login.id, login))
+                .collect(),
             settings: self.settings,
             rules: self.rules,
         })

@@ -52,7 +52,20 @@ pub fn nothing() -> Setup {
         keys: Vec::new(),
         own_mail_server: false,
         made_by_signing_up: false,
+        outside_logins: BTreeMap::new(),
     }
+}
+
+/// The same with this login on, and with what an owner's turning it on makes of the rules.
+pub fn turned_on(mut is: Setup, title: &str) -> Setup {
+    let mut logins = is.outside_logins.values_mut();
+    let login = logins.find(|login| login.title == title).unwrap();
+    (login.on, login.tried_at) = (true, Some(NOW));
+    if let Some(change) = is.rules.with_outside() {
+        is.rules = is.rules.changed(&change).unwrap().0;
+    }
+    is.rules.second_step = false;
+    is
 }
 
 pub fn person_id(name: &str) -> MembershipId {
@@ -74,7 +87,18 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
                 .fold(7, |sum: u8, one| sum.wrapping_mul(31).wrapping_add(one)); 32],
         )
     };
-    Ok(file.with_hashes(hash, |_| [0xee; 32], |one| Some(certificate(one))))
+    let theirs = |one: &CertificateText| {
+        let SamlCertificate { der, fingerprint } = certificate(one);
+        Some(TheirCertificate {
+            der,
+            fingerprint,
+            key: fingerprint,
+            ends_at: NOW,
+            added_at: None,
+            last_signed_at: None,
+        })
+    };
+    Ok(file.with_hashes(hash, |_| [0xee; 32], |one| Some(certificate(one)), theirs))
 }
 
 /// What stands between the first and the last line, whatever that is.
@@ -210,6 +234,14 @@ fn hold(is: &Setup, step: &Step) {
             let back = back.map(|there| back_address(&there.check.host));
             assert_eq!(oidc.front_check_address, back, "{step:?}");
         }
+    }
+    let logins = || is.outside_logins.values();
+    let servers = logins().filter_map(|one| one.kind.saml()?.issuer.clone());
+    once(servers.collect(), "a server by SAML");
+    assert!(logins().count() <= 20, "{step:?}");
+    if logins().any(|one| one.on) {
+        let takes = is.rules.methods.contains(&Method::OutsideLogin);
+        assert!(takes && !is.rules.second_step, "{step:?}");
     }
     let owners = is
         .people
@@ -465,6 +497,24 @@ fn one_step(is: &mut Setup, step: &Step) {
             assert!(is.people.get_mut(&person).unwrap().roles.remove(&role));
         }
         Step::ChangeRules(change) => is.rules = is.rules.changed(&change).unwrap().0,
+        Step::TurnOffOutsideLogin(id) => {
+            let login = is.outside_logins.get_mut(&id).unwrap();
+            assert!(std::mem::take(&mut login.on));
+            let last = !is.outside_logins.values().any(|one| one.on);
+            if let Some(change) = is.rules.without_outside().filter(|_| last) {
+                is.rules = is.rules.changed(&change).unwrap().0;
+            }
+        }
+        Step::RemoveOutsideLogin(id) => assert!(!is.outside_logins.remove(&id).unwrap().on),
+        Step::ChangeOutsideLogin(id, change) => {
+            let login = is.outside_logins.get_mut(&id).unwrap();
+            assert!(!login.apply(&change).unwrap().is_empty(), "{change:?}");
+        }
+        Step::AddOutsideLogin(new) => {
+            let mut login = OutsideLoginSettings::new(new.id, new.kind, NOW);
+            login.apply(&new.set).unwrap();
+            assert!(is.outside_logins.insert(new.id, login).is_none());
+        }
         Step::ChangePerson(id, change) => {
             assert!(change.name.is_none() && change.address.is_none());
             let person = is.people.get_mut(&id).unwrap();

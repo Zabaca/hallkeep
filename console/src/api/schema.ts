@@ -6803,7 +6803,7 @@ export interface components {
             does: string;
             /**
              * @description What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,
-             *     `app_secret`, `app_role`, `access`, `front_check` or `proxy_key`.
+             *     `app_secret`, `app_role`, `access`, `front_check`, `proxy_key` or `outside_login`.
              * @example group
              */
             kind: string;

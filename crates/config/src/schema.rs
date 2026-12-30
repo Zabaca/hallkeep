@@ -8,6 +8,8 @@ use crate::values::{MOST_ADDRESSES, MOST_ANSWER_ADDRESSES, MOST_NETWORKS};
 
 const NAME: &str = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$";
 const ID: &str = "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
+/// What stands on the button, or an id.
+const TITLE: &str = "^.{1,200}$";
 /// An address or an id.
 const PERSON: &str = "@|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
 
@@ -64,6 +66,7 @@ fn takes(takes: Takes, at: &str) -> Value {
             let names = match at {
                 "opened_apps" => ID,
                 "people" => PERSON,
+                "outside_logins" => TITLE,
                 _ => NAME,
             };
             json!({
@@ -160,6 +163,15 @@ fn takes(takes: Takes, at: &str) -> Value {
                 "required": ["address"],
                 "additionalProperties": false,
             },
+        }),
+        Takes::OnlyWith => json!({
+            "type": "object",
+            "properties": {
+                "claim": { "type": "string", "description": "Its name, such as department." },
+                "is": { "type": "string", "description": "What it has to say, letter for letter." },
+            },
+            "required": ["claim", "is"],
+            "additionalProperties": false,
         }),
         Takes::Certificates => json!({ "type": "array", "items": { "type": "string" } }),
         Takes::Attributes => json!({
