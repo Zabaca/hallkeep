@@ -478,8 +478,10 @@ impl<S: Storage> App<S> {
                 | Accepted::Unseen
                 | Accepted::MemberAlready,
             ) => Ok(None),
-            // The invitation is over since they read of it.
-            SignedUp::NotOpen if matches!(new.to, SignsUpTo::Invited(_)) => {
+            // The invitation is over, or the domain counts no more, since they read of it.
+            SignedUp::NotOpen
+                if matches!(new.to, SignsUpTo::Invited(_) | SignsUpTo::ByDomain(_)) =>
+            {
                 Err(Problem::from(&CHANGED))
             }
             why_not => Err(refused(why_not)),

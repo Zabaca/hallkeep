@@ -170,67 +170,72 @@ async fn it_goes_around_neither_the_makers_domains_nor_an_end_there() {
 
 #[tokio::test]
 async fn whoever_was_ended_there_stays_out_with_a_sign_behind_their_name() {
-    const TAGGED: &str = "robin+2@lakeside.example";
-    const OWN: &str = "robin+3@lakeside.example";
-    let open = open().await;
-    let lakeside = open.lets_in(5).await;
-    let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
-    assert_eq!(came, SignedUp::Joined(lakeside));
-    let (store, app) = (&open.fixture.store, open.fixture.a.app);
-    let admin = &open.fixture.b.admin;
-    let by = full(store, admin.person, admin.session).await;
-    open.run(&format!(
-        "INSERT INTO person_emails (id, person_id, address, verified_at)
-        VALUES (gen_random_uuid(), '{}', '{OWN}', now())",
-        admin.person.as_uuid()
-    ))
-    .await;
-    open.showed(OWN, "sign_in", 7, 1).await;
-    let to = SignsUpTo::ByDomain(lakeside);
-    let asks = async || {
-        let asked = store.asked_at_sign_up(&by, app, &to, OWN, BROWSER, now());
-        asked.await.unwrap()
-    };
-    // What they are asked while Robin is there, and press once Robin has been ended.
-    let keeps: Vec<_> = asks()
-        .await
-        .unwrap()
-        .joins
-        .opens
-        .iter()
-        .map(Opens::key)
-        .collect();
-    let keeps = Keeps {
-        shown: keeps.iter().cloned().collect(),
-        mine: keeps.into_iter().collect(),
-    };
+    for own in [false, true] {
+        const TAGGED: &str = "robin+2@lakeside.example";
+        const OWN: &str = "robin+3@lakeside.example";
+        let open = open().await;
+        let lakeside = open.lets_in(5).await;
+        if own {
+            open.each_their_own().await;
+        }
+        let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
+        assert_eq!(came, SignedUp::Joined(lakeside));
+        let (store, app) = (&open.fixture.store, open.fixture.a.app);
+        let admin = &open.fixture.b.admin;
+        let by = full(store, admin.person, admin.session).await;
+        open.run(&format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{}', '{OWN}', now())",
+            admin.person.as_uuid()
+        ))
+        .await;
+        open.showed(OWN, "sign_in", 7, 1).await;
+        let to = SignsUpTo::ByDomain(lakeside);
+        let asks = async || {
+            let asked = store.asked_at_sign_up(&by, app, &to, OWN, BROWSER, now());
+            asked.await.unwrap()
+        };
+        // What they are asked while Robin is there, and press once Robin has been ended.
+        let keeps: Vec<_> = asks()
+            .await
+            .unwrap()
+            .joins
+            .opens
+            .iter()
+            .map(Opens::key)
+            .collect();
+        let keeps = Keeps {
+            shown: keeps.iter().cloned().collect(),
+            mine: keeps.into_iter().collect(),
+        };
 
-    let id = format!("SELECT id::text FROM memberships WHERE address = '{ROBIN_AT}'");
-    let id = MembershipId::from_uuid(open.value(&id).await.parse().unwrap());
-    store
-        .end_membership(&operator(lakeside), id, now())
-        .await
-        .unwrap();
+        let id = format!("SELECT id::text FROM memberships WHERE address = '{ROBIN_AT}'");
+        let id = MembershipId::from_uuid(open.value(&id).await.parse().unwrap());
+        store
+            .end_membership(&operator(lakeside), id, now())
+            .await
+            .unwrap();
 
-    assert_eq!(open.offered(TAGGED).await, []);
-    let came = open.comes_by_domain(lakeside, TAGGED).await;
-    assert_eq!(came, SignedUp::HasLeft);
-    assert_eq!(open.offered("noa@lakeside.example").await, [lakeside]);
+        assert_eq!(open.offered(TAGGED).await, []);
+        let came = open.comes_by_domain(lakeside, TAGGED).await;
+        assert_eq!(came, SignedUp::HasLeft);
+        assert_eq!(open.offered("noa@lakeside.example").await, [lakeside]);
 
-    // And who is signed in is offered it with no such address, asked nothing, and not let in.
-    let offers = store.joins_by_domain(admin.person, app, OWN, BROWSER, now());
-    assert_eq!(offers.await.unwrap(), JoinsByDomain::Nowhere);
-    assert_eq!(asks().await.err(), Some(SignedUp::HasLeft));
-    let who = WhoSignsUp::Known {
-        browser: BROWSER,
-        by: &by,
-        address: OWN,
-        keeps: &keeps,
-        passkey: None,
-    };
-    let came = store.sign_up(&signs(app, &to, who), now()).await;
-    assert_eq!(came.unwrap(), SignedUp::HasLeft);
-    assert_eq!(open.members_at(OWN).await, "0");
+        // And who is signed in is offered it with no such address, asked nothing, and not let in.
+        let offers = store.joins_by_domain(admin.person, app, OWN, BROWSER, now());
+        assert_eq!(offers.await.unwrap(), JoinsByDomain::Nowhere);
+        assert_eq!(asks().await.err(), Some(SignedUp::HasLeft));
+        let who = WhoSignsUp::Known {
+            browser: BROWSER,
+            by: &by,
+            address: OWN,
+            keeps: &keeps,
+            passkey: None,
+        };
+        let came = store.sign_up(&signs(app, &to, who), now()).await;
+        assert_eq!(came.unwrap(), SignedUp::HasLeft);
+        assert_eq!(open.members_at(OWN).await, "0");
+    }
 }
 
 #[tokio::test]
@@ -249,43 +254,50 @@ async fn of_two_that_prove_one_domain_both_are_offered() {
 
 #[tokio::test]
 async fn who_is_signed_in_shows_the_address_anew_before_an_organization_is_named() {
-    let open = open().await;
-    let lakeside = open.lets_in(5).await;
-    let (store, app) = (&open.fixture.store, open.fixture.a.app);
-    let admin = &open.fixture.b.admin;
-    // An address of theirs that was shown long ago.
-    let person = admin.person;
-    let by = full(store, person, admin.session).await;
-    open.run(&format!(
-        "INSERT INTO person_emails (id, person_id, address, verified_at)
-        VALUES (gen_random_uuid(), '{}', '{ROBIN_AT}', now() - interval '1 year')",
-        person.as_uuid()
-    ))
-    .await;
-    let asks = async || {
-        let found = store.joins_by_domain(person, app, ROBIN_AT, BROWSER, now());
-        found.await.unwrap()
-    };
-    assert_eq!(asks().await, JoinsByDomain::ShowAgain);
-    let to = SignsUpTo::ByDomain(lakeside);
-    let came = known(store, app, &to, &by, ROBIN_AT).await.unwrap();
-    assert_ne!(came, SignedUp::Joined(lakeside));
+    for own in [false, true] {
+        let open = open().await;
+        let lakeside = open.lets_in(5).await;
+        if own {
+            open.each_their_own().await;
+        }
+        let (store, app) = (&open.fixture.store, open.fixture.a.app);
+        let admin = &open.fixture.b.admin;
+        // An address of theirs that was shown long ago.
+        let person = admin.person;
+        let by = full(store, person, admin.session).await;
+        open.run(&format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{}', '{ROBIN_AT}', now() - interval '1 year')",
+            person.as_uuid()
+        ))
+        .await;
+        let asks = async || {
+            let found = store.joins_by_domain(person, app, ROBIN_AT, BROWSER, now());
+            found.await.unwrap()
+        };
+        assert_eq!(asks().await, JoinsByDomain::ShowAgain);
+        let to = SignsUpTo::ByDomain(lakeside);
+        let came = known(store, app, &to, &by, ROBIN_AT).await.unwrap();
+        assert_ne!(came, SignedUp::Joined(lakeside));
 
-    open.showed(ROBIN_AT, "sign_in", 7, 1).await;
-    // Nothing is offered with an address that the app's own domains do not take.
-    open.set(&only(&["example.com"])).await;
-    assert_eq!(asks().await, JoinsByDomain::Nowhere);
-    open.set(&only(&["example.com", AT])).await;
-    let title = "Lakeside Bakery".to_owned();
-    let one = ByDomain {
-        organization: lakeside,
-        title,
-    };
-    assert_eq!(asks().await, JoinsByDomain::To(vec![one]));
-    let came = known(store, app, &to, &by, ROBIN_AT).await.unwrap();
-    assert_eq!(came, SignedUp::Joined(lakeside));
-    // And then there is nothing more to join.
-    assert_eq!(asks().await, JoinsByDomain::Nowhere);
+        open.showed(ROBIN_AT, "sign_in", 7, 1).await;
+        // Nothing is offered with an address that the app's own domains do not take.
+        open.run("UPDATE sign_ups SET domains = '{example.com}'")
+            .await;
+        assert_eq!(asks().await, JoinsByDomain::Nowhere);
+        let both = format!("UPDATE sign_ups SET domains = '{{example.com,{AT}}}'");
+        open.run(&both).await;
+        let title = "Lakeside Bakery".to_owned();
+        let one = ByDomain {
+            organization: lakeside,
+            title,
+        };
+        assert_eq!(asks().await, JoinsByDomain::To(vec![one]));
+        let came = known(store, app, &to, &by, ROBIN_AT).await.unwrap();
+        assert_eq!(came, SignedUp::Joined(lakeside));
+        // And then there is nothing more to join.
+        assert_eq!(asks().await, JoinsByDomain::Nowhere);
+    }
 }
 
 impl Open {
@@ -312,8 +324,19 @@ async fn where_each_makes_their_own_a_domain_holds_back_whom_it_does_elsewhere()
             "UPDATE sign_ups SET on_since = NULL",
             "UPDATE sign_ups SET on_since = now()",
         ),
+        (
+            "UPDATE apps SET disabled_at = now()",
+            "UPDATE apps SET disabled_at = NULL",
+        ),
+        // The customer has ended.
+        (
+            "INSERT INTO organization_ends (organization_id, ended_at)
+            SELECT organization_id, now() FROM domains",
+            "DELETE FROM organization_ends",
+        ),
     ] {
         open.run(undo).await;
+        assert_eq!(open.offered(ROBIN_AT).await, [], "{undo}");
         let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
         assert_eq!(came, SignedUp::NotOpen, "{undo}");
         open.run(back).await;
