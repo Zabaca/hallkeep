@@ -228,6 +228,9 @@ pub struct AccountNow {
     pub ids: Vec<String>,
     /// The address of an account that was to be made, where nobody heard whether it was.
     pub sought: Option<String>,
+    /// Of somebody who has not left yet: Hallkeep will ask before it turns the account off, since nobody has said that
+    /// nobody outside the organization uses the workspace at the app.
+    pub asks_first: bool,
 }
 
 /// It says done only where the app has shown it.

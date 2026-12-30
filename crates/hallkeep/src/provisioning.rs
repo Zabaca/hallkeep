@@ -764,8 +764,10 @@ impl<S: Sends> Accounts<'_, S> {
         };
         let mut question = None;
         let mut is_new = false;
+        let mut is_off = false;
         let taken = if turns_off {
-            let asks = Box::pin(self.turn_off(&app, &sends, &person, &step, &among)).await;
+            let asks =
+                Box::pin(self.turn_off(&app, &sends, &person, &step, &among, &mut is_off)).await;
             asks.map(|asks| {
                 question = Some(asks).filter(|asks| *asks != Step::Nothing);
                 None
@@ -779,8 +781,11 @@ impl<S: Sends> Accounts<'_, S> {
                 }),
             }
         };
-        // Also when the step went wrong after it, or is this copy's no more.
-        if sends.wrote.into_inner() {
+        // Also when the step went wrong after it, or is this copy's no more. But an app can say yes and do nothing: that an
+        // account is closed is written only where the app was read after and showed it.
+        let is_closing = matches!(step, Step::Close { .. });
+        let is_shown = !is_closing || is_off || !turns_off && taken.is_ok();
+        if sends.wrote.into_inner() && is_shown {
             let did = match &step {
                 _ if turns_off => AccountDid::TurnedOff,
                 Step::Make(_) if is_new => AccountDid::Made,
@@ -853,6 +858,7 @@ impl<S: Sends> Accounts<'_, S> {
         person: &Person,
         step: &Step,
         among: &Everybody,
+        is_off: &mut bool,
     ) -> Result<Step, Stop> {
         let mut off = step.clone();
         if let Step::Close { how, .. } = &mut off {
@@ -864,13 +870,14 @@ impl<S: Sends> Accounts<'_, S> {
         }
         match taken {
             Ok(_) => {
+                *is_off = true;
                 let account = step.account().map(|account| account.id.clone());
-                let is_off = Person {
+                let turned_off = Person {
                     account: account.clone(),
                     turned_off: account,
                     ..person.clone()
                 };
-                Ok(app.look_at(self.sends, &is_off, among, now()).await?)
+                Ok(app.look_at(self.sends, &turned_off, among, now()).await?)
             }
             Err(fault) if later(fault).is_some() || fault == Fault::Different => Err(fault.into()),
             Err(fault) => match self.of_the_app(&sends.to.with, fault).await? {

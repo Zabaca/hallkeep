@@ -4,6 +4,7 @@
 use hallkeep_core::provisioning::Closing as Closes;
 use hallkeep_core::{AccountState, AppLeft, Departures, ReportLine, Reported};
 
+use super::leaving::is_open;
 use super::stays::Through;
 use super::yes::there;
 use super::*;
@@ -232,6 +233,98 @@ async fn the_log_has_what_the_app_took_and_nothing_that_it_did_not() {
     world.wants().await;
     world.hours(&peer).await;
     assert_eq!(world.written().await, format!("{made}, turned_off member"));
+}
+
+#[tokio::test]
+async fn the_log_says_closed_only_where_the_app_shows_it() {
+    for (closing, did) in [
+        (Closes::Deactivate, "turned_off"),
+        (Closes::Delete, "deleted"),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(closing).await;
+        world.works(&peer).await;
+        world.ends_robin().await;
+        // It says yes to every change and does nothing.
+        let says_yes = Way::new(&peer, async |_, method| {
+            if method == Method::Get {
+                None
+            } else {
+                says(200)
+            }
+        });
+        for _ in 0..3 {
+            world.hours(&says_yes).await;
+            world.later().await;
+        }
+        let written = world.written().await;
+        assert!(!written.contains(did), "{written}");
+        world.hours(&peer).await;
+        let written = world.written().await;
+        assert_eq!(written.matches(did).count(), 1, "{written}");
+    }
+}
+
+/// A refusal is no answer and has none. Tried again, whoever said yes is asked once more.
+#[tokio::test]
+async fn what_an_app_refused_after_a_yes_is_asked_again() {
+    for closing in [Closes::Deactivate, Closes::Delete] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.closing(closing).await;
+        world.works(&peer).await;
+        let id = id_of(&peer, ROBIN).await;
+        world.said_whose(false).await;
+        world.ends_robin().await;
+        world.hours(&peer).await;
+        let asked = world.asked().await;
+        world.yes_to(&[&asked[0]]).await.unwrap();
+        let refuses = Way::new(&peer, async |_, method| {
+            if method == Method::Get {
+                None
+            } else {
+                says(400)
+            }
+        });
+        world.hours(&refuses).await;
+        assert!(is_open(&peer, &id).await);
+        world.tries_again().await;
+        world.hours(&peer).await;
+        // Nothing was done by the yes from before.
+        assert!(is_open(&peer, &id).await);
+        let asked = world.asked().await;
+        assert!(
+            asked[0].answer.is_some(),
+            "{closing:?}: {:?}",
+            world.waits().await
+        );
+        world.yes_to(&[&asked[0]]).await.unwrap();
+        world.hours(&peer).await;
+        assert!(!is_open(&peer, &id).await, "{closing:?}");
+    }
+}
+
+/// Whoever is about to end a membership reads that somebody will be asked, where that is so.
+#[tokio::test]
+async fn before_they_leave_it_is_said_whether_somebody_will_be_asked() {
+    for is_said in [true, false] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.works(&peer).await;
+        world.said_whose(is_said).await;
+        let (by, id) = (&world.by, world.robin().membership);
+        let would = world.store().before_leaving(by, id, now()).await.unwrap();
+        let app = world.fixture.a.app;
+        let app = would.apps.iter().find(|one| one.app.id == app).unwrap();
+        let account = app.account.as_ref().unwrap();
+        let expected = if is_said {
+            (AccountState::BeingClosed, false)
+        } else {
+            (AccountState::Waits, true)
+        };
+        assert_eq!((state(app), account.asks_first), expected);
+    }
 }
 
 impl World {

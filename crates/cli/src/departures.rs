@@ -228,6 +228,9 @@ fn accounts(apps: &[Value], is_before: bool) -> Option<String> {
             continue;
         }
         let (rank, became) = match text(app, "/account").as_str() {
+            "waits_for_person" if is_before => {
+                (0, "Hallkeep will ask before it closes it".to_owned())
+            }
             "waits_for_person" => (0, "waits for a yes".to_owned()),
             "not_sure" => (1, "could not be made sure of: look in the app".to_owned()),
             "being_closed" if is_before => (

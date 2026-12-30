@@ -410,7 +410,8 @@ pub enum AccountLeft {
     /// Hallkeep has yet to do it, or tries again. Before they leave: it will, if they then have the app by no other
     /// way.
     BeingClosed,
-    /// Somebody has to say yes first. Until then it stays as it is, which the note says.
+    /// Somebody has to say yes first. Until then it stays as it is, which the note says. Before they leave: somebody will
+    /// be asked.
     WaitsForPerson,
     /// Look in the app. It may still be open.
     NotSure,

@@ -182,6 +182,9 @@ pub struct Undone {
     /// it is not forgotten.
     #[serde(default)]
     pub step: Option<Step>,
+    /// Somebody has had it tried again. Then whatever takes a yes is asked anew, so that it can be answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 impl From<Fault> for Undone {
@@ -189,6 +192,7 @@ impl From<Fault> for Undone {
         Self {
             why: fault.to_string(),
             step: None,
+            again: false,
         }
     }
 }

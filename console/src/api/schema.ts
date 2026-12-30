@@ -768,7 +768,7 @@ export interface paths {
         put?: never;
         /**
          * Has what an app refused, or what was tried for a day and given up, tried again.
-         * @description It allows nothing that was not allowed before: what takes a yes still takes one. Needs the permission `manage_apps`.
+         * @description It allows nothing that was not allowed before. What takes a yes is asked again, also where one was said and the app then refused. Needs the permission `manage_apps`.
          */
         post: operations["try_accounts_again"];
         delete?: never;

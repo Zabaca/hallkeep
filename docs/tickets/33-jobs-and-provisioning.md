@@ -601,8 +601,9 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **Two accounts of one person** are counted as they leave, and the report goes on saying it.
 - **A line of the report is there to tick** only where somebody has something to do: not where Hallkeep has done it, is doing it, or waits for a yes.
 - **The accounts are read with what else ends,** in one statement, so the end asks a database that is far away no more than before. Where that half cannot be read, the report says that the accounts were not read.
-- **Trying again is no yes:** it wants the same accounts looked at anew, and what takes a yes still takes one.
-- **Before somebody leaves** the report cannot say for certain that an account will be closed, since they may have the app by another way: it says "if they then have the app by no other way".
+- **Trying again is no yes:** it wants the same accounts looked at anew. What takes a yes is asked again, also where one was said and the app then refused: a refusal has no answer.
+- **The log says turned off or deleted only where the app was read after and showed it.** An app can say yes and do nothing.
+- **Before somebody leaves** the report cannot say for certain that an account will be closed, since they may have the app by another way: it says "if they then have the app by no other way". Where nobody has said whose the workspace at the app is, it says that somebody will be asked.
 
 **Left out**
 
@@ -611,6 +612,6 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- The log entry is written after the app has answered. A program that is stopped between the two leaves the change without one.
+- The log entry is written after the app has answered. A program that is stopped between the two leaves the change without one, and so does a closing after which the app could not be read: the reading that shows it later writes nothing.
 - The API's sentence for whoever waits names a request (`GET .../provisioning/waiting`), which the command has no words for until 33e-2's commands and this are in one.
 

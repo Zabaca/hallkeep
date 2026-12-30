@@ -73,7 +73,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ProvisioningShown>(),
             again,
         )
-        .more("It allows nothing that was not allowed before: what takes a yes still takes one.")
+        .more("It allows nothing that was not allowed before. What takes a yes is asked again, also where one was said and the app then refused.")
         .tells_version(),
         Route::inside(
             Method::GET,

@@ -27,6 +27,7 @@ pub(super) fn accounts_sql(apps: &str) -> String {
     coalesce(p.ways ->> 'external_ids' = 'not_kept', false) AS keeps_no_id,
     EXISTS (SELECT FROM accounts_once_known o
         WHERE o.organization_id = $1 AND o.app_id = a.id AND o.membership_id = $2) AS was_known,
+    coalesce(p.own_workspace, false) AS is_own,
     k.membership_id IS NOT NULL AS has_row,
     k.seen ->> 'should' AS should,
     coalesce((k.seen ->> 'wanted')::bigint = k.wanted, false) AS is_current,
@@ -66,6 +67,7 @@ pub(super) struct AccountRow {
     deletes: bool,
     keeps_no_id: bool,
     was_known: bool,
+    is_own: bool,
     has_row: bool,
     should: Option<String>,
     is_current: bool,
@@ -85,13 +87,17 @@ pub(super) struct AccountRow {
     sought: Option<String>,
 }
 
-/// Says of each app what these rows say of the account there.
-pub(super) fn say<'a>(rows: Vec<AccountRow>, apps: impl Iterator<Item = &'a mut AppLeft>) {
+/// Says of each app what these rows say of the account there. `before`: they have not left, and it is what would be.
+pub(super) fn say<'a>(
+    rows: Vec<AccountRow>,
+    apps: impl Iterator<Item = &'a mut AppLeft>,
+    before: bool,
+) {
     let read = rows.into_iter().map(|row| (row.app_id, row));
     let mut read: HashMap<_, _> = read.collect();
     for app in apps {
         let row = read.remove(&app.app.id.as_uuid());
-        app.account = row.as_ref().and_then(account);
+        app.account = row.as_ref().and_then(|row| account(row, before));
         // What was so as they left stays in the report.
         let several = row.map(|row| row.several.len()).filter(|many| *many > 1);
         let several = u32::try_from(several.unwrap_or_default()).unwrap_or(u32::MAX);
@@ -121,13 +127,13 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await;
         let read = self.ends(on, &PARTS, read.map_err(Into::into), "").await?;
-        say(read.0, apps.into_iter());
+        say(read.0, apps.into_iter(), false);
         Ok(())
     }
 }
 
 /// What became of the account there. None where nothing is done in the app by Hallkeep, and nothing was.
-fn account(row: &AccountRow) -> Option<AccountNow> {
+fn account(row: &AccountRow, before: bool) -> Option<AccountNow> {
     let now = |state| AccountNow {
         state,
         at: None,
@@ -138,6 +144,7 @@ fn account(row: &AccountRow) -> Option<AccountNow> {
         was_looked_after: false,
         ids: Vec::new(),
         sought: None,
+        asks_first: false,
     };
     if !(row.is_connected && row.is_agreed) {
         return (row.was_known && !row.is_connected).then(|| AccountNow {
@@ -173,6 +180,13 @@ fn account(row: &AccountRow) -> Option<AccountNow> {
     } else {
         AccountState::BeingClosed
     };
+    // Of whoever loses the app at a workspace that nobody has spoken for, a person is asked.
+    let asks_first = before && !row.is_own && state == AccountState::BeingClosed;
+    let state = if asks_first {
+        AccountState::Waits
+    } else {
+        state
+    };
     // A yes to turning it off and no more says so however the account is by now.
     let is_only_off = row.deletes
         && should == Some("have_none")
@@ -190,6 +204,7 @@ fn account(row: &AccountRow) -> Option<AccountNow> {
         is_stopped: row.is_stopped,
         was_looked_after: row.was_known && !row.has_row,
         ids: row.several.clone(),
+        asks_first,
         sought: row
             .sought
             .clone()

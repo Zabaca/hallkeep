@@ -213,7 +213,9 @@ impl Provisioning for Store {
                     SELECT membership_id FROM app_accounts
                     WHERE organization_id = $1 AND app_id = $2 AND waits ?| ARRAY['refused', 'given_up']
                     ORDER BY membership_id FOR NO KEY UPDATE)
-                UPDATE app_accounts SET wanted = wanted + 1
+                UPDATE app_accounts SET wanted = wanted + 1,
+                    waits = CASE WHEN waits ? 'refused' THEN jsonb_set(waits, '{refused,again}', 'true')
+                        ELSE jsonb_set(waits, '{given_up,again}', 'true') END
                 WHERE organization_id = $1 AND app_id = $2
                     AND membership_id = ANY (ARRAY(SELECT membership_id FROM these))",
             )

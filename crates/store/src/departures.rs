@@ -411,7 +411,8 @@ impl Tx<InOrganization> {
             .collect();
         self.read_customers(on, whom.person.as_uuid(), apps.values_mut())
             .await?;
-        accounts::say(ends.accounts.0, apps.values_mut());
+        let would = matches!(done, Done::Would);
+        accounts::say(ends.accounts.0, apps.values_mut(), would);
         let (mut telling, mut missed) = (BTreeMap::new(), BTreeMap::new());
         let is_all_told = ends.is_all_told.unwrap_or_default();
         let now = sign_ins_of(

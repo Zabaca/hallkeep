@@ -65,7 +65,14 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
     };
     said.closed_at = is.at;
     let step = is.waits.as_deref().and_then(|kept| asks.told.waits(kept));
-    if state == AccountState::Waits {
+    if is.asks_first {
+        let detail = "Nobody has said whose the workspace at the app is, so somebody is asked before their account there is turned off, and it is not deleted.";
+        let fix = format!(
+            "Say yes when it asks. If the workspace is this organization's alone, say so first with \"POST /api/v1/organizations/{}/apps/{}/provisioning/workspace\".",
+            asks.organization, app.app.name
+        );
+        said.notes.push(Note::new("will_wait_for_yes", detail, fix));
+    } else if state == AccountState::Waits {
         let at = format!(
             "/api/v1/organizations/{}/apps/{}/provisioning",
             asks.organization, app.app.name

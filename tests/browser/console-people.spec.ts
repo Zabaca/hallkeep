@@ -802,6 +802,9 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("Making new keys for what runs with those of deployer.");
   await expect(page_).toContainText("Taking them out of hallkeep.toml");
   await expect(page_).toContainText("Looking in old.toml for them");
+  // Where Hallkeep will ask first, it does not say that it closes.
+  await expect(page_).toContainText("Their accounts in Chat stay open until somebody says yes");
+  await expect(page_).not.toContainText("Hallkeep closes their accounts");
   await shown(page, "leaving-all");
   await page.getByRole("button", { name: "Yes, end Ana Duarte's membership" }).click();
 
