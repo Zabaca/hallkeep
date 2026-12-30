@@ -27,6 +27,7 @@ use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
 use crate::provisioning::Readings;
 use crate::proxies::Proxies;
+use crate::records::{self, Records};
 use crate::server::{self, LIMITS, Limits, Outside};
 
 /// How often the salts are removed whose half minute is over.
@@ -74,6 +75,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         open_connections,
     } = started;
     let store = opened.store();
+    let records = Records::new(domains.clone());
     let set_up = Arc::new(Notify::new());
     let router = server::router(
         store,
@@ -126,6 +128,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
             }
         }
         () = keep_clean(store) => {}
+        () = records::keep_looking(store, &records) => {}
         () = forget_salts(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
         () = others.keep_doing() => {}

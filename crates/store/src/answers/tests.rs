@@ -17,7 +17,7 @@ fn now() -> OffsetDateTime {
 async fn waits(fixture: &Fixture, side: &Side) -> (MembershipId, Read) {
     let store = &fixture.store;
     let sql = format!(
-        "UPDATE provisioning SET agreed_at = now(), stopped = NULL WHERE app_id = '{app}';
+        "UPDATE provisioning SET agreed_at = now(), stopped = NULL, own_workspace = true WHERE app_id = '{app}';
         INSERT INTO app_accounts AS k (organization_id, app_id, membership_id, wanted, waits, waits_since)
         VALUES ('{organization}', '{app}', '{member}', 1, '{{ \"step\": {{ \"matched\": {{
             \"account\": {{ \"id\": \"7\" }}, \"by\": \"address\",
@@ -131,7 +131,7 @@ async fn waits_with(fixture: &Fixture, side: &Side, waits: &Value) -> Waiting {
     let (app, member) = (side.app, side.member.membership);
     let waits = waits.to_string().replace('\'', "''");
     let sql = format!(
-        "UPDATE provisioning SET agreed_at = now(), stopped = NULL WHERE app_id = '{app}';
+        "UPDATE provisioning SET agreed_at = now(), stopped = NULL, own_workspace = true WHERE app_id = '{app}';
         INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
         VALUES ('{}', '{app}', '{member}', 1, '{{\"should\": \"have\"}}', now(), '{waits}', now())
         ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE
@@ -223,12 +223,18 @@ async fn an_owners_account_goes_to_nobody_without_an_owner() {
         let what = format!("{answer:?} {step}");
         let asked = asks(&fixture, a, step.clone()).await;
         assert_eq!(asked.answer, Some(answer), "{what}");
+        assert_eq!(asked.needs, Role::Admin, "{what}");
         let whom = [(member, asked.read)];
         // As long as neither is an owner, an admin says it.
         let needs = waits_for(store.agree_to_accounts(&low, &app, &whom, now()).await).needs;
         assert_eq!(needs, Role::Admin, "{what}");
 
         gives(&fixture, a, owner, a.roles.owner).await;
+        // Whoever reads the question is told what the yes will need.
+        let told = store.accounts_that_wait(&admin, &app, None, 100).await;
+        let mut told = told.unwrap().into_iter();
+        let told = told.find(|one| one.member.id == member).unwrap();
+        assert_eq!(told.needs, Role::Owner, "{what}");
         for by in [&admin, &low] {
             let said = store.agree_to_accounts(by, &app, &whom, now()).await;
             assert_eq!(said, above(), "{what}");
@@ -294,6 +300,8 @@ async fn the_account_of_an_owner_who_left_goes_to_nobody_without_an_owner() {
     assert_eq!(fixture.database.value(&held).await, "0");
     let whom = [(member, asked.read)];
     let is_for_an_owner = async || {
+        let told = store.accounts_that_wait(&admin, &app, None, 100).await;
+        assert_eq!(told.unwrap()[0].needs, Role::Owner);
         let said = store.agree_to_accounts(&admin, &app, &whom, now()).await;
         assert_eq!(said, above());
         let asks_for = store.agree_to_accounts(&high, &app, &whom, now()).await;
@@ -482,7 +490,7 @@ async fn a_deletion_that_was_not_done_says_which_account_it_is() {
         let waits = json!({ why: { "why": "The app said no.", "step": { "close": close } } });
         let asked = waits_with(&fixture, a, &waits).await;
         assert_eq!((asked.answer, asked.is_alone), (Some(YesTo::Delete), true));
-        assert_eq!(asked.beside[0].id, shared);
+        assert_eq!(asked.others[0].id, shared);
         let whom = [(asked.member.id, asked.read)];
         let asked = waits_for(store.agree_to_accounts(&agent, &app, &whom, now()).await);
         assert_eq!(asked.accounts[0].id, "7", "{why}");
@@ -531,7 +539,7 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
     ] {
         for waits in shapes(&has(address)) {
             let asked = waits_with(&fixture, a, &waits).await;
-            assert_eq!(asked.is_still_used, is_used, "{waits}");
+            assert_eq!(asked.takes_no_yes(), is_used, "{waits}");
         }
     }
     for waits in [
@@ -540,10 +548,8 @@ async fn whatever_waits_says_that_its_account_is_still_used() {
         json!({ "step": { "unclear": { "several_accounts": ["7", "8"] } } }),
         json!({ "refused": { "why": "", "step": null } }),
     ] {
-        assert!(
-            !waits_with(&fixture, a, &waits).await.is_still_used,
-            "{waits}"
-        );
+        // It is not known, and that is not the same as nobody.
+        assert_eq!(waits_with(&fixture, a, &waits).await.used, None, "{waits}");
     }
 }
 
@@ -595,8 +601,8 @@ async fn an_account_that_can_be_an_earlier_persons_is_deleted_by_no_yes() {
         let all = fixture.store.accounts_that_wait(&by, &of_app, None, 10);
         let all = all.await.unwrap();
         let asked = &all[0];
-        assert_eq!(asked.is_still_used, !may, "{waits}");
-        assert_eq!(asked.can_be_anothers, !was_made, "{waits}");
+        assert_eq!(asked.takes_no_yes(), !may, "{waits}");
+        assert_eq!(asked.used == Some(StillUsed::Unsure), !was_made, "{waits}");
         let whom = [(robin.membership, asked.read)];
         let said = fixture
             .store

@@ -192,7 +192,7 @@ impl Tx<InOrganization> {
         if let ToCustomers::Open(tried) = to {
             let not = match KnownServer::from_kind(is.kind.as_str()) {
                 None => Some(OutsideLoginFailure::NotForCustomers),
-                Some(server) if !tried.contains(&server) => Some(OutsideLoginFailure::NotTried),
+                Some(server) if !tried.contains(&server) => Some(OutsideLoginFailure::KindNotTried),
                 Some(_) => (!is.on).then_some(OutsideLoginFailure::IsOff),
             };
             if let Some(not) = not {

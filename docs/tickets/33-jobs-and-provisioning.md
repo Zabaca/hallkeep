@@ -146,6 +146,97 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 
 **Not known:** how long 5,000 first accounts take at a real app. At 0.3 seconds for a request, about four for each person and four people at once, it is 25 minutes.
 
+## 33g on paper (2026-12-28, agreed with the lead)
+
+One section on the app's page, **"Accounts in Notion"**, after "Who can use it", for whoever may manage the app. Whoever only opens apps sees nothing of it. No new page and no new area: 33f's lines on Home lead here. The screen says "account in Notion" or "Kim's Notion account", never "account" alone. SCIM is named once, as help for whoever looks for it in the app's settings.
+
+### Connecting
+
+1. **Before:** "Hallkeep can make an account in Notion for whoever may open it here, and close it when they may not. Nothing happens in Notion before you have seen it and said yes." One button, "Set it up".
+2. **Two fields,** "Address" and "Token". Help: "Notion calls this SCIM, or user provisioning. It gives you both there." Above them, what the app's template knows (below). The token is never shown again.
+3. **"Try it and keep it."** It is asked before anything is kept. A refusal stands at the field, with what to do: the token is refused, it may not look after accounts, the address redirects or speaks something else. Kept, the list is read at once.
+4. **Reading:** "Reading Notion's accounts, since 14:02. You can leave this page." When the app does not answer: "Notion has not answered. It is tried again. Nothing was changed."
+
+### The preview
+
+Numbers first, each a line that opens. Only lines with a number are there, in this order:
+
+| Line | Opens to |
+|---|---|
+| **6 need your word, one by one** (in the colour of what waits) | said here, answered after the first yes |
+| 3 get a new account | name and address as Notion will be told them |
+| 41 have one already | here and in Notion side by side; "nothing changes", or what changes, old and new |
+| 1 account is closed | who, and why |
+| 1 account would be deleted for good | names, and a yes of its own |
+| 12 accounts in Notion are not known here | listed. "Hallkeep never touches them." |
+| 2 get none yet | they have not shown that their address is theirs, and how they do |
+| Notion counts 42 accounts and shows 41 | "Until it shows all, nobody new gets one." |
+
+- **One button: "Yes, look after these accounts".** Where it closes accounts, a tick first: "1 person loses their account in Notion". Deleting is never in it: after the first yes, "Delete 1 account for good" with the names.
+- "Read at 14:02. You can say yes until 15:02." After that, or when the page is refused (`preview_outdated`), "Read again". Whoever signed in more than 15 minutes ago is asked to sign in first, as elsewhere.
+- **After the yes:** "Hallkeep looks after 44 accounts in Notion. 3 are being made." The number goes down as they are done.
+
+### What waits for a person
+
+One question at a time, the oldest first: "1 of 6". Each shows both sides before any button: **here** (name, address) and **in Notion** (name, user name, addresses, its id where two would look the same). An address that is not known as theirs is marked, with "not known as Kim's". There is no "no": whoever will not say yes reads how to put it right in Notion, or takes "Next question", and it goes on waiting.
+
+| Waits because | The question | The button |
+|---|---|---|
+| It has Kim's address, or a strange one too | "Is this Kim's account in Notion?" | "Yes, it is Kim's" |
+| It was set up by another login system | "Another system looks after this account. Is it Kim's?" | "Yes, it is Kim's, look after it here" |
+| Its id is of somebody who has left | "This was Robin's account. Is it Kim's now?" | "Yes, it is Kim's now" |
+| It is known as Robin's, who is here | "Is this Kim's account now?" with what Robin loses, and whether Robin gets a new one | "Yes, take it from Robin" |
+| Kim lost the app | "Close Kim's account in Notion?" with what took the app, who did it and when | "Yes, close it" |
+| The same, and closing is deleting | "Delete Kim's account for good? Nothing brings it back." and why it waits (the app refused, or many at once) | "Yes, delete it" |
+| Several accounts, or several people | what is wrong, and "Put this right in Notion" | "Look again" |
+| Kim has no first and last name | "Notion needs both." | a link to Kim |
+
+**Who may say it** is shown by the question, as 198's round decided: it takes a role that reaches everybody whom it names. Whoever may not reads in the button's place: "Only an owner can say this, since it is about Ada's account. Owners: Sam Li, Robin Vega." No button that would be refused. A question that changed meanwhile (`question_outdated`) is read anew, and says so.
+
+**Many alike:** under the question, "27 more are like this one." They open as a table, both sides on each row, none ticked, with "Tick all", and "Yes to these 27". Only those that name nobody else, up to 100 at once.
+
+### With 3 people and with 3,000
+
+| | 3 | 3,000 |
+|---|---|---|
+| Preview | every line is open, names under it, no second page | closed lines with numbers; each opens 50 and "Show more" |
+| The yes | "Yes, look after these 3 accounts" | says what it does: "Yes: make 2,900, keep 97, close 3" |
+| Questions | one at a time, no table | one at a time, and the tables of those alike |
+| Deletions | the names | the number, the names by pages, and "more than 10 in a day wait for your word" (fewer in a small app) |
+
+### When something is wrong, and at night
+
+- **The app does not answer:** "Notion has not answered since 13:00. What is to be done is done when it answers." Questions can still be answered.
+- **Stopped:** the reason in one sentence, "Nothing is asked of Notion until this is put right", and the field to do it with ("Give a new token").
+- **A new token, accounts known:** nothing is written until one of them is found there. Said so.
+- **The night's look found something:** "Last night 3 accounts were not as they should be: 2 are missing, 1 was closed in Notion." With "Read again" (a yes needs a fresh list). Where putting right is on, the same without the button.
+- **Turning the app off, removing the connection or the app:** where the page asks already, it says "44 accounts stay open in Notion. Nothing here closes them after this."
+
+### Advanced, closed
+
+The address and a new token; what closing is (turning off, or deleting with its warning); "Put right each night what differs", off; how this app differs (the `Ways`, each as a yes-or-no question, all as usual); "Stop looking after accounts here", which asks once, in words, for what stays open.
+
+### What the picker's templates know
+
+`provisioning` in the 28 files: whether the app has SCIM (11 yes, Tailscale no, 16 unknown), what it needs (a plan, mostly) and its habits (AWS: tokens last a year; Slack: nobody can be deleted; Grafana: only with SAML). **None says how the app differs (`Ways`).** That comes with whoever connects a real one, as 33a says.
+
+- With the app's template known, the form shows `needs` and `habits` above the fields, says "Nothing here tells whether this app can" for unknown, and offers no form where it is "no".
+- **An app does not remember its template** (the gap noted under 35c). Without that the page shows none of this. **To decide:** apps keep the template's name (one column, a migration number from the lead), filled when one is made by it; apps that are there have none. My word: do it, in 33g-1.
+
+### What it needs of the API (sent to hk-b12, 33e-1 is his)
+
+State, counts (waiting per answer, being done), since when the app has not answered, and the daily limit of deletions; a try that answers with a fault on the field; lines and questions shaped by the API, not `scim`'s JSON; for each question `may_answer`, the role it needs and who has it; questions filtered by answer; preview lines addressable by kind.
+
+### In parts
+
+| Part | What | Lines, without tests |
+|---|---|---|
+| **33g-1** | the section, connecting, reading, the preview and its yes, stopped | 1,200 |
+| **33g-2** | the questions, those alike, who may say it, deleting | 1,000 |
+| **33g-3** | the night, Advanced, what turning off and removing say | 600 |
+
+Each after the API that it needs. 33g-1 can go in before 33g-2 only if the preview says where the questions are answered until then (the command, when 33e has it). **Tests first:** an admin at an owner's account sees no button; a preview that ran out; a token that is refused is at its field; nothing of the token is in the page afterwards; 3,000 by a stand-in; the whole by keyboard at 360 px.
+
 ## Build
 
 - **Look up, preview, then act.** The first connection reads what the app has and shows: matched by address, to be made, there but not known here. Nothing is sent before a person or an approved agent says yes. What is not known here is never changed or closed, only listed.
@@ -475,7 +566,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 **Decided here** (the first with the lead)
 
 - **Two apps of one organization are not connected at one place.** A second one is refused and names the first (`address_connected`, 409), before the app is asked anything; of two at once one is saved. A place is the origin and the path, however they are written. So several workspaces of one app that share an address, and are told apart by their tokens, cannot be connected side by side in one organization.
-- **Across organizations nothing is said of it.** But whether somebody still uses an account (33d-stays) is asked of the place and not of the one app: whoever has any other app that is connected there, whoever's it is, keeps the account. Where both know the account by an id and the ids differ, it is another account and does not count, since many organizations have one address at a big app. Of whoever is known by nothing but an address in the account, only other apps of the same owner count, by the rule of 33d-stays (ADR 0002).
+- **Across organizations nothing is said of it.** But whether somebody still uses an account (33d-stays) is asked of the place and not of the one app: whoever has another app of the same organization that is connected there keeps the account. Where both know the account by an id and the ids differ, it is another account and does not count. Of what another organization has connected nothing is asked (33e-1c).
 - **An app is tried before it is saved,** whenever a token is given: it is asked for one account. When it does not let Hallkeep in, nothing is saved and the log has nothing. So an agent's request is tried as well before a person is asked, and once more after the yes.
 - **An address is looked at each time,** also without a token. One with a key after a question mark, a name or a password in it, or without https is refused in words that do not repeat it.
 - **What was tried is what is saved.** The change is tied to the version that was read before, so the token goes to no address that somebody else gave the app in between. That one is told `version_old`, also without an `If-Match`.
@@ -534,4 +625,110 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Tried:** 32 guards were taken out one at a time. 27 made a test fail, and for the other five there is a test now.
 
-**Known:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1c there is no way to give one, which the connection itself says.
+**Known then:** the reasons that a line gives speak of a yes, and `good_until` says how long one can come. Until 33e-1d there is no way to give one, which the connection itself says.
+
+## Result of 33e-1c
+
+**There is:** what has to hold before a yes gets a route, in the store and the program. No route is new. Who waits, the yes to a whole preview and the yes by name are 33e-1d.
+
+**Decided here** (the first five by the lead)
+
+- **An app can have one address for all its customers,** and then the token says whose accounts are meant. Whether anybody outside the organization uses the same ones Hallkeep does not look for: of what other organizations have connected nothing is asked, and nothing depends on it, not the answer, not its words and not how long it takes (ADR 0002).
+- **A person says it, of each connection:** "This workspace is this organization's alone." Until then (`own_workspace`, 0087) whoever loses the app is asked about, with a yes to turning the account off and none to deleting it (`StillUsed::Perhaps`). Once it is said, their account is closed as the app closes accounts, within the day's limit of deletions, and that goes for whoever waited for nothing else. An account that was turned off by a yes before is not deleted by it.
+- **It is said of one address and one token.** With another token, path or host, or when the app is connected again, nobody has said it. A trigger sees to that (0087), so it holds also while an older version of the program still runs beside a new one.
+- **It does not go for** whoever has the same app through another organization or as a customer, or has another app of the organization at the same place: their account stays. Nor for an account that has an address which the app was told of somebody else (`StillUsed::Unsure`): that is asked about as before.
+- **Known and borne:** somebody outside the organization can come into the workspace after it was said, and Hallkeep cannot say so, since that would tell who is where. Whoever says it wrongly has the token of that workspace, with which they could close every account in it anyway.
+- **Nobody can say it yet.** Its route is the first thing in 33e-1d, with the role that a yes to a whole preview takes, how many accounts are closed by it, and the words beside it: "Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them." The connection shows that it is not said yet, and how many wait.
+- **The question says only what is so:** "Hallkeep cannot see whether this account is still used. Look in the app whether anybody still works with it." (`may_still_be_used`).
+- **An admin who is asked and does not know** looks in the app whether anybody still works with the account. If that does not tell either, they have it turned off: that can be undone in the app, and whoever misses it will say so. Leaving it is right only for somebody who is known to use it.
+- **What is known of accounts belongs to a place, and not to a host.** With another path all of it is forgotten, as with another host, and the accounts at the old one stay as they are, which the answer says. The token is the host's as before, so it is kept.
+- **An account that has nothing of theirs in it is closed by no yes.** After an app was connected anew, an old id can be a stranger's at the new place. Something of theirs is our id, a name that the app was told, or the address that the organization shows for them.
+- **No question outlives what was done in the app.** With the look of each night everybody who waits is looked at once more. Until then the question stays. What the app refused is tried again for those who should have no account, and for nobody else.
+- **While somebody here is asked whether an account is theirs, no yes to the question of whoever left deletes it.**
+- **Where several accounts are in question it is not known whether somebody uses them** (`Waiting::used` is none), which is not the same as nobody.
+- **Each line of a preview that asks says why,** and says too when somebody still uses the account, whether it would be turned off, deleted or closed by hand.
+
+**Tried:** 13 guards of the rule about workspaces were taken out one at a time. 8 made a test fail, for four there is a test now, and one did nothing and is gone. Of the 19 of what else is here, 16 made a test fail; for two there is a test now, and one did nothing and is gone. With 50,000 accounts known, whoever has the app at another organization too is answered about as fast as whoever has not (6.7 and 6.8 ms, a debug build).
+
+**Known**
+
+- A stranger's account with an old number is asked about for as long as it is open, since nobody can say yet that it is not theirs.
+- Where it cannot be told whether an account is still used, a yes can still give it to somebody else here. Whoever is asked is told to look first (33e-1d).
+- A yes to the question of whoever left can turn off an account that somebody here is asked about. That can be undone in the app.
+
+## Result of 33e-1d, first half
+
+**There is:** four routes at `/apps/{app}/provisioning`. POST `/workspace` says whose the workspace is, or takes that back. GET `/waiting` lists whose accounts wait for a person, and POST `/waiting/yes` says yes to some of them by name. POST `/preview/{preview}/yes` says yes to a whole preview, or to its deletions. All of them take `manage_apps`. The console and the command have none of it yet (33g-1, 33e-2).
+
+**Decided here**
+
+- **Whoever says whose the workspace is sends the number that they have read** (`closed_when_said`), and with another number nothing is said (`question_outdated`). It counts whoever waits for nothing else, and nobody whose account somebody has already said yes to turning off, since that one is not deleted by it. It says "up to", since whoever has the app elsewhere is among them and keeps their account.
+- **An agent's word on it always waits for a person,** as with a whole preview, also where agents do everything else at once. The person reads the same sentence, and the number.
+- **It can be taken back,** and then no yes from before counts any more, since each was given to accounts that were thought to be nobody else's. That another token or address took it back is in the log with that change.
+- **A yes to turning off stays one.** Where it was given before the word on the workspace and is done after it, the account is turned off, and not deleted, also in an app that deletes. Where the app refuses it, or is away for a day, or somebody turns the account on again there, a person is asked whether it is deleted, and nothing is deleted without that yes. So it is kept beside the account (`only_off`, 0091) how much the last yes was to, and not in the yes, which is over by then. It is forgotten with the next yes, and when they have the app again.
+- **What a yes would mean** (`answer`) is null wherever no yes is taken, and then the reason says what is to be done in the app, and nothing of a yes.
+- **The reason that is a question's own comes before the general one,** that Hallkeep cannot see whether the account is still used. Before both come that somebody still uses it, and that it can be somebody else's. Where an account goes to somebody else here, it is said to look first whether anybody still works with it.
+- **Who may say it** is the lowest role that reaches everybody whom the question names (`needs_role`), also as they were when they left. An admin who cannot reads whom to ask.
+- **An agent sees who waits and what a yes would mean,** and nothing that the app says. It can send a yes with `read`, which a person then allows, and is shown the account.
+- **A file has none of the four** (`LEFT_OUT`): each is a yes to what somebody has read, once.
+
+**Tried:** 15 guards of the word on a workspace and of who waits were taken out one at a time. 12 made a test fail, and for three there is a test now. Seven of how much a yes was to: each made one fail.
+
+**Known**
+
+- The report on somebody who leaves does not say yet that their account was turned off and stays, where the app deletes. That comes with 33f.
+- "It is not theirs" is the second half.
+
+## Result of 33g-1
+
+**There is:** the section "Accounts in Notion" on an app's page, after "Who can use it", for whoever may manage apps (`console/src/apps/provisioning/`). An app is connected there, its accounts are read, what would be done stands there in numbers that open, and one yes does it. A stopped app says why and takes a new token.
+
+**Decided here**
+
+- **A token never goes without the address that is on the screen.** With an old `If-Match` and a token alone, `PATCH /apps/{app}/provisioning` tried the token at the address that is saved now, and compared the version after that. So it reached an address that somebody else had just saved (seen with a stand-in). The console sends both. The route itself is not mended here.
+- **A token that was typed for one address is not sent for another.** When somebody else saved an address meanwhile, the token is typed again.
+- **Up to ten people and accounts stand there by name from the start.** Of more, each number is closed and is read when it is opened, 50 at once.
+- **The tick comes before the yes only where accounts are turned off.** Accounts that are deleted without another word (`delete_at_once`) have their own line, which says how many go in a day and that some of them may have to wait for a yes.
+- **A look that nobody asked for is no question** once the accounts are looked after. It is 33g-3's.
+- **A new account is shown without a list of what it gets** where that is only the name and the address on the same line. Our own id is not shown.
+- **That no account is closed yet is said** before "Set it up" and for as long as nobody has said that the workspace is this organization's alone.
+- **Another address says first what it forgets.** While another address stands in the form and accounts are known, the page says that those stay in the app and that nothing here closes them any more. The API says it once, in the answer to the change. The page keeps that sentence, also when it is loaded again, until "I have read this" is pressed. It is kept in the browser where it was changed, so nobody else sees it.
+- **What the app refused is not called a question.** It has the app's reason (`trouble`), and whoever got no account is not counted among those looked after, though the API's `known` counts them. Where more wait than one page of the list, the page says only what it has read ("At least").
+- **The page asks again** every 2 seconds while a list is read and every 5 while something is being done, and only while it is looked at.
+
+**Known**
+
+- What needs somebody's word, and the yes to deleting, are 33g-2's. The preview says that a yes to the rest does not cover them, and names no place where they are answered.
+- The section asks for itself on each app's page, one request for whoever may manage apps, since the app's own answer has no word on provisioning.
+- Of what the paper wants from templates nothing is shown: `/templates` gives neither `needs` nor `habits`.
+- A preview does not say whether its deletions have had their yes. 33g-2 needs that.
+- The numbers of an organization with 3,000 people were given by the test in place of the program. No app that really exists was connected.
+
+## Result of 33g-2
+
+**There is,** in the same section of an app's page: the questions, one at a time and the oldest first, with who it is here and what the app says beside each other; those alike in one yes; who may say it, where the reader may not; the yes to deletions; and the word on whose the workspace is, with taking it back.
+
+**Decided here**
+
+- **A question stays where it is until something is pressed.** Whoever looks in the app and comes back presses at once, and by then the list may have been read again: the yes would be to another account. When it is answered or has changed meanwhile, that is said, and there is no yes any more.
+- **A press counts for what was there before it.** What takes the place of a question that was answered takes no press for half a second after it came into view, and none that began before that: the second click of a double click said yes to the next one (`use-pressed-anew.ts`).
+- **The dialog on deleting names the accounts,** the first ten of them, and belongs to the preview that it was opened on. When the accounts are read again it closes, and the page says that nothing was deleted by it. The names are read before the yes can be pressed.
+- **A preview that is read is not replaced by the next one by itself.** The page says that the accounts were read again, and shows the new one after a press, with nothing ticked. The older one is gone from the API, so its numbers go from the page too.
+- **An account that fits two people** ("This account fits both Kim and Robin. Is it Kim's?") is only said to be known as somebody's where the API's reason is that (`somebody_elses`).
+- **Of an account that goes from somebody or something else to them,** the API marks no address. The page marks each that is not the one that they have here, and says whose it is where it is that of whoever had the account. So an address of theirs from before is marked too.
+- **Those alike** have the same answer and the same reason, name nobody else and close nothing. None is ticked. Up to 100 go in one yes, which is what the API takes.
+- **What the app has refused is none of the questions,** and is not counted among them. It stands above them with the app's reason. Where the first 100 that wait are all refused, a button looks further on.
+- **Whose the workspace is** is said in one place: that no account is closed by itself yet, and under it the button that changes it.
+- **Deletions take one press also where nothing else is to be done.** That is so of an app that is looked after, when more lose it in a day than are deleted without a word. The API wants the yes to the rest first, so the press sends both. Each stands among the questions as well.
+- **The number of accounts that the word on the workspace closes** stands in the dialog. When it is another one by the time of the press, nothing is said, and the new number stands there.
+- **The owners are named** where all people came with one read (200). Of more the role alone is said, since `/people` cannot be asked for owners.
+
+**Known**
+
+- For some seconds after the first yes the API says of an account with an id from elsewhere that nobody can say yes to it, until it was looked at (`seen` is empty). The page reads the questions every 5 seconds for ten minutes after a yes, and shows the yes then.
+- After a page is loaded again within the hour, deletions that had their yes are offered once more. The press says that they had it. The preview has no word on it yet.
+- While who has the app goes on changing, an account that was to be deleted can be only turned off, and somebody is asked about it (`is_never_the_same`). So several who leave at once can bring more questions than the limit of a day alone would.
+- A double click on what opens a dialog can land on a button of that dialog. That is so of all dialogs of the console, and is not mended here.
+- "It is not theirs" is no button yet. It comes with the second half of 33e-1d.
+
+**Not checked:** a real app; a screen reader; a question that takes an account from somebody else here, or gives one of somebody who has left, in a browser (their words are tested by themselves); a yes with a sign-in older than 15 minutes.

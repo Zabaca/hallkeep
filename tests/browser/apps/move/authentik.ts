@@ -69,14 +69,16 @@ export async function starts() {
   await expect.poll(isThere, { timeout: 8 * 60_000, intervals: [3_000] }).toBe(true);
 }
 
-export async function addPeople(people: Somebody[]) {
+/** Everybody is of the staff, and the first of them in the group that leads, if there is one. */
+export async function addPeople(people: Somebody[], leads?: string) {
   const group = await ask("POST", "core/groups/", { name: "staff" });
+  const more = leads && (await ask("POST", "core/groups/", { name: leads }));
   for (const one of people) {
     const { pk } = await ask("POST", "core/users/", {
       username: one.login,
       name: one.name,
       email: one.email,
-      groups: [group.pk],
+      groups: more && one === people[0] ? [group.pk, more.pk] : [group.pk],
       type: "internal",
     });
     await ask("POST", `core/users/${pk}/set_password/`, { password: one.password });
@@ -94,7 +96,7 @@ export async function addPeople(people: Somebody[]) {
 }
 
 /** Adds an app there that everybody of the staff can open, and gives its client id and secret. */
-export async function addApp(slug: string, known: { by: string; back: string; verified: boolean }) {
+export async function addApp(slug: string, known: { by: string; back: string; verified: boolean; isPublic: boolean }) {
   const { results: flows } = await ask("GET", "flows/instances/?page_size=100");
   const flow = (slug: string) => flows.find((one: Json) => one.slug === slug).pk;
   const { results: scopes } = await ask("GET", "propertymappings/provider/scope/?page_size=100");
@@ -115,6 +117,7 @@ export async function addApp(slug: string, known: { by: string; back: string; ve
     authorization_flow: flow("default-provider-authorization-implicit-consent"),
     invalidation_flow: flow("default-provider-invalidation-flow"),
     sub_mode: known.by,
+    client_type: known.isPublic ? "public" : "confidential",
     grant_types: ["authorization_code", "refresh_token"],
     redirect_uris: [{ matching_mode: "strict", url: known.back }],
     property_mappings: wanted.map((one) => one!.pk),
@@ -124,6 +127,12 @@ export async function addApp(slug: string, known: { by: string; back: string; ve
   const { results: groups } = await ask("GET", "core/groups/?name=staff");
   await ask("POST", "policies/bindings/", { target: app.pk, group: groups[0].pk, order: 0 });
   return { client_id: provider.client_id as string, client_secret: provider.client_secret as string };
+}
+
+/** The id of each person that it tells an app when nobody chose otherwise, as its API has it. */
+export async function idsOfAll(): Promise<string[]> {
+  const { results } = await ask("GET", "core/users/?page_size=100");
+  return results.map((one: Json) => one.uid);
 }
 
 /** At authentik's sign-in page: the sign-in name, the password and the digits. */

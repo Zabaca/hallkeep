@@ -44,6 +44,38 @@ pub fn turned_off(before: &Waits) -> Option<AccountId> {
     }
 }
 
+/// The step as it was agreed to, where somebody has said yes to turning this account off and by now it would be deleted: since
+/// then it was said whose the workspace is. Nothing is deleted by a yes to less.
+pub fn only_turned_off(agreed: &Step, now: &Step) -> Option<Step> {
+    let Step::Close {
+        account: seen,
+        how: Closing::Deactivate,
+        ..
+    } = agreed
+    else {
+        return None;
+    };
+    let mut off = now.clone();
+    let Step::Close { account, how, .. } = &mut off else {
+        return None;
+    };
+    let is_it = seen.id == account.id && account.is_open && *how == Closing::Delete;
+    *how = Closing::Deactivate;
+    is_it.then_some(off)
+}
+
+/// Whether a person was asked about this account for no other reason than that it could not be told whether somebody still
+/// uses it, and nobody has answered. When that can be told, nothing is left to ask, and it is closed as any other.
+pub fn was_only_whether_used(before: &Waits, step: &Step) -> bool {
+    let Waits::Step(was) = before else {
+        return false;
+    };
+    let is_of = |one: &Step| one.account().map(|account| account.id.clone());
+    let turns_off =
+        matches!(was, Step::Close { account, how: Closing::Deactivate, .. } if account.is_open);
+    turns_off && !was.waits_for_a_person() && is_of(was) == is_of(step)
+}
+
 /// Whether this closes the account that they were said to have, and nothing in it is another's by now. `person` is what
 /// [`after_their_yes`] gave.
 pub fn is_said(step: &Step, person: Option<&Person>) -> bool {
@@ -109,6 +141,27 @@ pub fn asked(
     all.into_iter().filter(is_new).collect()
 }
 
+/// The same step, unless it closes an account that has nothing of theirs in it: no id of ours, no address or name that is
+/// known as theirs, and not the address that the organization shows for them. It is theirs by nothing but an id that was
+/// known when the app was connected before, and at another place that is somebody else's. Then no yes closes it.
+pub fn has_something(step: Step, person: &Person, shown: &str) -> Step {
+    let Step::Close {
+        account,
+        by: By::Address,
+        ..
+    } = &step
+    else {
+        return step;
+    };
+    let there = account.addresses.iter().chain([&account.user_name]);
+    let there: Vec<_> = there.filter(|one| !one.is_empty()).collect();
+    let mut theirs = person.known_as.iter().map(String::as_str).chain([shown]);
+    if theirs.any(|one| there.iter().any(|there| there.eq_ignore_ascii_case(one))) {
+        return step;
+    }
+    Step::Unclear(Unclear::NoLongerFits(account.clone()))
+}
+
 /// Whether there still is something to ask about the account that such a step is about. It can be closed or gone by
 /// now, or say itself that it is somebody else's.
 pub fn is_open(step: &Step) -> bool {
@@ -147,5 +200,43 @@ pub fn question(step: Step, before: Option<&Waits>, is_known: bool) -> Waits {
     match before.and_then(Waits::account) {
         Some(seen) if !is_known && !names(&step) => Waits::MayBeThere(Some(seen.clone())),
         _ => Waits::Step(step),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Refusal R40. Nothing is deleted without a word because one question about it is over, when that was about anything else
+    /// too, or about another account.
+    #[test]
+    fn a_question_is_over_only_when_nothing_else_was_asked() {
+        let closes = |id: &str, how: &str, is_open: bool, by: &str| {
+            serde_json::from_value::<Step>(json!({ "close": {
+                "account": {
+                    "id": id, "external_id": null, "user_name": "robin", "name": null,
+                    "addresses": [], "is_open": is_open
+                },
+                "by": by,
+                "strange": [],
+                "how": how
+            } }))
+            .unwrap()
+        };
+        let now = closes("7", "delete", true, "external_id");
+        for (was, is_over) in [
+            (closes("7", "deactivate", true, "external_id"), true),
+            (closes("8", "deactivate", true, "external_id"), false),
+            (closes("7", "delete", true, "external_id"), false),
+            (closes("7", "deactivate", false, "external_id"), false),
+            // Whether it is theirs was asked too.
+            (closes("7", "deactivate", true, "address"), false),
+        ] {
+            let is = was_only_whether_used(&Waits::Step(was.clone()), &now);
+            assert_eq!(is, is_over, "{was:?}");
+        }
+        assert!(!was_only_whether_used(&Waits::MayBeThere(None), &now));
     }
 }

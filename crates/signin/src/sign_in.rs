@@ -7,8 +7,8 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
-    AppId, FirstStep, JustShown, Mention, Next, OrganizationId, PendingRequest, PersonId,
-    RequestId, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
+    AppId, FirstStep, GoesInto, JustShown, Mention, Next, OrganizationId, PendingRequest, PersonId,
+    RequestId, Session, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -116,9 +116,10 @@ impl Asked {
         self.only.as_ref().and_then(|_| self.through())
     }
 
-    /// Whether the app opens to whoever comes through this one: it named no other.
-    pub fn lets_in_through(&self, organization: OrganizationId) -> bool {
-        self.named().is_none_or(|named| named == organization)
+    /// Whether the app opens to whoever comes in there: it named no other. One that they make it cannot have named.
+    pub fn lets_in_through(&self, into: &GoesInto) -> bool {
+        let there = into.there().map(|(id, _)| id);
+        self.named().is_none_or(|named| there == Some(named))
     }
 
     fn request(&self) -> Option<RequestId> {
@@ -292,7 +293,7 @@ impl<S: Storage> App<S> {
     ) -> Result<Option<TakesPeople>, Problem> {
         let takes = self.storage.takes_people(app).await;
         let takes = takes.map_err(Problem::stored::<S>)?;
-        Ok(takes.filter(|takes| asked.lets_in_through(takes.into)))
+        Ok(takes.filter(|takes| asked.lets_in_through(&takes.into)))
     }
 
     /// What a page on the way to `app` shows of it. Nothing where there is no app.
@@ -520,7 +521,9 @@ async fn shown<S: Storage>(
         _ => false,
     };
     let way = app.signing_in_to(on_the_way_to.as_ref()).await?;
+    let came_by_own = session.as_ref().is_none_or(Session::has_own_sign_in);
     show(&SignInPage {
+        takes_own: !came_by_own && on_the_way_to.is_none(),
         frame: frame.on(way),
         app: on_the_way_to.map(|app| app.title),
         takes_new,

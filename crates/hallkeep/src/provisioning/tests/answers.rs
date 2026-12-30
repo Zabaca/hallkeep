@@ -1,7 +1,7 @@
 //! A yes to the account of somebody by name.
 
 use hallkeep_core::provisioning::{
-    Closing as Closes, ExternalIds, Part, ProvisioningFailure, Waiting, YesTo,
+    AsksPeople, Closing as Closes, ExternalIds, Part, ProvisioningFailure, Waiting, YesTo,
 };
 
 use hallkeep_scim::Unclear;
@@ -784,7 +784,7 @@ async fn whose_an_account_was_outlives_the_connection() {
         // That it is open is said of whoever left as well, with the admin's name where a yes would close it.
         for one in &leavers {
             assert_eq!(one.member.name, "member", "{what}");
-            let names_the_admin = one.beside.iter().any(|one| one.name == "admin");
+            let names_the_admin = one.others.iter().any(|one| one.name == "admin");
             assert!(one.answer.is_none() || names_the_admin, "{what} {one:?}");
         }
         assert_eq!(asked[0].had_by.as_ref().unwrap().name, "member", "{what}");

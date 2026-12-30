@@ -1503,9 +1503,9 @@ mod tests {
             let url = database.url_as(&login);
             if is_last {
                 // It makes these policies for what was there. Whatever makes its own came to main after it, as
-                // do 0077, 0081, 0084 and 0085, which build on tables of some of those.
+                // do 0061, 0077, 0081, 0083, 0084, 0085 and 0089, which build on tables of some of those.
                 let is_after = |one: &Migration| {
-                    [77, 81, 84, 85].contains(&one.version)
+                    [61, 77, 81, 83, 84, 85, 89].contains(&one.version)
                         || one.sql.as_str().contains("removal_reads")
                 };
                 migrate_only(|one| !is_after(one), &url).await;
@@ -1922,6 +1922,30 @@ mod tests {
                 WHERE name = 'max'";
             assert_eq!(database.value(has).await, expected, "{change}");
         }
+        let walled = walled(&database).await;
+        assert_eq!(forced(&database).await.len(), walled);
+    }
+
+    /// Refusal R40: a yes to turning an account off from before 0091 is one to no more than that, also where the app refused it or
+    /// was away.
+    #[tokio::test]
+    async fn the_yeses_from_before_say_how_much_they_were_to() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(91, &url).await;
+        let rows = r#"SET search_path = hallkeep; SET session_replication_role = replica;
+            INSERT INTO app_accounts (organization_id, app_id, membership_id, known_as, waits, waits_since)
+                SELECT md5('org')::uuid, md5('wiki')::uuid, md5(what || how)::uuid, ARRAY[what || '-' || how],
+                    CASE what WHEN 'step' THEN close ELSE jsonb_build_object(what, close || '{ "why": "", "until": 1 }') END, now()
+                FROM unnest(ARRAY['step', 'agreed', 'refused', 'given_up']) AS what,
+                    unnest(ARRAY['deactivate', 'delete']) AS how,
+                    jsonb_build_object('step', jsonb_build_object('close', jsonb_build_object('how', how))) AS close"#;
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let only_off = "SELECT string_agg(known_as[1], ' ' ORDER BY known_as) FROM app_accounts WHERE only_off";
+        let expected = "agreed-deactivate given_up-deactivate refused-deactivate";
+        assert_eq!(database.value(only_off).await, expected);
         let walled = walled(&database).await;
         assert_eq!(forced(&database).await.len(), walled);
     }

@@ -9,7 +9,10 @@ use std::fmt;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{BegunTry, OrganizationId, OutsideLoginId, OutsideLoginSettings, Storage};
+use crate::{
+    BegunOutside, BegunSignIn, BegunTry, CameFrom, OrganizationId, OutsideLoginId,
+    OutsideLoginSettings, Storage,
+};
 
 /// A login at which somebody waits for an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +41,7 @@ pub struct SamlReturned {
     /// What the sealed part of the answer is sealed for.
     pub id: Uuid,
     pub sealed: Vec<u8>,
-    pub begun: BegunTry,
+    pub begun: BegunOutside,
 }
 
 /// What of an answer is written down as it counts.
@@ -66,12 +69,29 @@ pub trait OutsideSaml: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// The login, while anybody waits for an answer there. It is asked before an answer is read.
+    /// The same for somebody who comes to sign in, of whom nothing is known.
+    fn begin_saml_sign_in(
+        &self,
+        begun: &BegunSignIn,
+        from: Option<CameFrom>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// The login, while anybody waits for an answer there. A sign-in waits for as long as the login stays as it was
+    /// then. It is asked before an answer is read.
     fn saml_waits(
         &self,
         login: OutsideLoginId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<SamlWaits>, Self::Error>> + Send;
+
+    /// What was begun at this login by the request with this SHA-256 of its id, while it waits. It stays there.
+    fn saml_begun(
+        &self,
+        login: OutsideLoginId,
+        request: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<BegunOutside>, Self::Error>> + Send;
 
     /// Keeps an answer for as long as its request waits, in the place of the one before. False when nobody at that
     /// login waits for it.

@@ -1,17 +1,18 @@
 use std::time::Instant;
 
 use hallkeep_core::provisioning::{
-    AccountThere, Closing, ConnectionChange, Provisioning, SealedToken, Side as Settles, StillUsed,
-    Stopped, Ways,
+    AccountThere, AsksPeople, Closing, ConnectionChange, Provisioning, SealedToken,
+    Side as Settles, StillUsed, Stopped, Ways,
 };
 use hallkeep_core::{
-    Acting, Doing, Invitations, Jobs, Management, MemberChange, Met, Organizations, Ref, Whose,
-    Work,
+    Acting, ApprovalFailure, Doing, Failure, Invitations, Jobs, Management, MemberChange, Met,
+    NotAllowed, Organizations, Ref, Risk, Thing, Whose, Work,
 };
 use time::Duration;
 
 use super::*;
-use crate::manage::tests::inside;
+use crate::error::Error;
+use crate::manage::tests::{agent, inside};
 use crate::testing::{Fixture, Side, end_membership};
 
 const HERE: &str = "https://app.example.com/scim/v2";
@@ -63,12 +64,27 @@ impl Setup {
         &self.fixture.a
     }
 
+    /// The workspace there is the organization's alone after that, as somebody has said.
     async fn connect(&self, change: ConnectionChange) -> State {
         let app = Ref::Id(self.a().app);
         let changed = self
             .store()
             .change_provisioning(&self.by, &app, None, &change);
-        changed.await.unwrap().state
+        let state = changed.await.unwrap().state;
+        self.said_whose(true).await;
+        state
+    }
+
+    async fn is_said_whose(&self) -> bool {
+        let with = self
+            .store()
+            .connection_of(self.a().organization, self.a().app);
+        with.await.unwrap().unwrap().own_workspace
+    }
+
+    async fn said_whose(&self, is_said: bool) {
+        let say = format!("UPDATE provisioning SET own_workspace = {is_said}");
+        self.fixture.database.run(say).await;
     }
 
     /// What everything that changes who can open the app does.
@@ -1179,9 +1195,9 @@ async fn an_address_that_somebody_else_had_before_leaves_it_open_whose_an_accoun
     assert_eq!(is_used(Some("7"), &[was_robins]).await, Yes);
 }
 
-/// Refusal R40. Two apps that are connected to one place lead to one account there. Whoever loses the first and has the
-/// second still uses it, whoever's the second is, and also when its organization has ended. Another place, or another
-/// account at the same one, is none of theirs.
+/// Refusal R40. Two apps of an organization that are connected to one place lead to one account there. Whoever loses the
+/// first and has the second still uses it. Another place, or another account at the same one, is none of theirs. Of another
+/// organization's app at that place nothing is said, whatever is known there.
 #[tokio::test]
 async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
     let setup = Setup::new().await;
@@ -1227,8 +1243,8 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
         let connected = async |address: &str| {
             run(format!(
                 "DELETE FROM provisioning WHERE app_id = '{app}';
-                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right)
-                    VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false)"
+                INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right, agreed_at)
+                    VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false, now())"
             ))
             .await;
         };
@@ -1238,7 +1254,8 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
             "INSERT INTO access (id, organization_id, app_id, membership_id) VALUES (gen_random_uuid(), '{owner}', '{app}', '{member}')"
         ))
         .await;
-        assert!(stays().await);
+        let is_ours = owner == a.organization;
+        assert_eq!(stays().await, is_ours);
         assert!(!by_address().await, "it was told nothing yet");
         let kims = a.shared.person.as_uuid();
         run(format!(
@@ -1246,13 +1263,13 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
                 VALUES ('{owner}', '{member}', '{kims}', '{app}', told_address('{app}', 'shared@example.com'))"
         ))
         .await;
-        assert_eq!(by_address().await, owner == a.organization);
+        assert_eq!(by_address().await, is_ours);
         // Also once they have taken it out, which only what the app was told still says.
         let shows = |address: &str| {
             format!("UPDATE person_emails SET address = '{address}' WHERE person_id = '{kims}'")
         };
         run(shows("later@example.com")).await;
-        assert_eq!(by_address().await, owner == a.organization);
+        assert_eq!(by_address().await, is_ours);
         run(shows("shared@example.com")).await;
         for (address, is_one) in [
             ("https://APP.example.com:443/scim/v2/", true),
@@ -1261,7 +1278,7 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
             ("https://other.example.com/scim/v2", false),
         ] {
             connected(address).await;
-            assert_eq!(stays().await, is_one, "{address}");
+            assert_eq!(stays().await, is_one && is_ours, "{address}");
         }
         connected(HERE).await;
         // Another account by its id is another one, and only when both are known.
@@ -1278,30 +1295,13 @@ async fn an_account_is_used_by_who_has_another_app_at_the_same_place() {
                 a.app, a.organization
             ))
             .await;
-            assert_eq!(stays().await, is_one, "{here} {at_the_other}");
+            assert_eq!(stays().await, is_one && is_ours, "{here} {at_the_other}");
         }
         run(format!(
-            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{app}')",
+            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{app}') AND membership_id IN ('{kim}', '{member}')",
             a.app
         ))
         .await;
-        if owner == b.organization {
-            let end = |at: &str| {
-                format!(
-                    "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{owner}', {at})"
-                )
-            };
-            run(format!(
-                "DELETE FROM organization_ends WHERE organization_id = '{owner}'; {}",
-                end("now()")
-            ))
-            .await;
-            assert!(stays().await, "it can be brought back");
-            run(format!(
-                "DELETE FROM organization_ends WHERE organization_id = '{owner}'"
-            ))
-            .await;
-        }
         run(format!("DELETE FROM access WHERE app_id = '{app}'")).await;
         assert!(!stays().await);
     }
@@ -1371,4 +1371,479 @@ async fn what_an_app_was_told_before_it_was_written_down_counts_too() {
     let open = "SELECT count(*) FROM pg_class WHERE relnamespace = 'hallkeep'::regnamespace AND relrowsecurity
         AND NOT relforcerowsecurity";
     assert_eq!(database.value(open).await, "0");
+}
+
+/// Refusal R40. Whether somebody outside the organization uses the same workspace of an app is not looked for. For as long
+/// as nobody has said that nobody does, the answer is that it cannot be told, and what another organization is connected to,
+/// and knows, changes nothing about it. Whoever still has the app is known to use it all the same.
+#[tokio::test]
+async fn whose_a_workspace_is_nobody_but_a_person_says() {
+    use StillUsed::{No, Perhaps, Unsure, Yes};
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let (robin, kim) = (&a.member, &a.shared);
+    let run = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let used = async |own: MembershipId, addresses: &[&str]| {
+        let addresses: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+        let account = AccountThere {
+            id: Some("U07QK3ZP9XA"),
+            addresses: &addresses,
+        };
+        let store = setup.store();
+        let whom = [own];
+        let is = store.still_used(a.organization, a.app, own, &whom, &account);
+        is.await.unwrap()
+    };
+    let (owner, theirs) = (b.organization, b.app);
+    for (nth, elsewhere) in [
+        String::new(),
+        // B has an app at the same place, and knows Kim by the same id, or by another.
+        format!(
+            "INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right, agreed_at)
+                VALUES ('{owner}', '{theirs}', '{HERE}', 'sealed', '{{}}', 'deactivate', false, now());
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), '{owner}', '{theirs}', '{0}' WHERE NOT EXISTS (SELECT FROM access
+                    WHERE organization_id = '{owner}' AND app_id = '{theirs}' AND membership_id = '{0}');
+            INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                VALUES ('{owner}', '{theirs}', '{0}', 'U07QK3ZP9XA'), ('{1}', '{2}', '{3}', 'U07QK3ZP9XA')",
+            b.shared.membership, a.organization, a.app, kim.membership
+        ),
+        "UPDATE app_accounts SET account_id = 'U99AAAAAAAA' WHERE organization_id <> app_id
+            AND app_id IN (SELECT app_id FROM provisioning WHERE NOT own_workspace)"
+            .to_owned(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if !elsewhere.is_empty() {
+            run(elsewhere).await;
+        }
+        for (is_said, is) in [(false, Perhaps), (true, No)] {
+            run(format!(
+                "UPDATE provisioning SET own_workspace = {is_said} WHERE organization_id = '{}'",
+                a.organization
+            ))
+            .await;
+            for one in [robin, kim] {
+                assert_eq!(used(one.membership, &[]).await, is, "{nth} {is_said}");
+            }
+            let both = [robin.membership, kim.membership];
+            let have = setup.store().who_still_has(a.organization, a.app, &both);
+            assert_eq!(have.await.unwrap(), BTreeSet::new(), "{nth} {is_said}");
+        }
+    }
+
+    // Kim comes to have this very app through B, and it was told Robin's address of them.
+    run(format!(
+        "INSERT INTO app_organizations (organization_id, app_id, served_organization_id) VALUES ('{0}', '{1}', '{owner}');
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{owner}', '{1}', '{2}');
+        INSERT INTO told_addresses (organization_id, membership_id, person_id, app_id, address)
+            VALUES ('{owner}', '{2}', '{3}', '{1}', told_address('{1}', 'member-a@example.com'))",
+        a.organization,
+        a.app,
+        b.shared.membership,
+        kim.person.as_uuid()
+    ))
+    .await;
+    for is_said in [false, true] {
+        setup.said_whose(is_said).await;
+        assert_eq!(used(kim.membership, &[]).await, Yes, "{is_said}");
+        let robins = used(robin.membership, &["member-a@example.com"]).await;
+        assert_eq!(robins, Unsure, "{is_said}");
+    }
+}
+
+/// Refusal R40. Whose the workspace at an app is was said of one address and one token. With another one nobody has said it,
+/// and neither when the app is connected again.
+#[tokio::test]
+async fn with_another_address_or_token_nobody_has_said_whose_the_workspace_is() {
+    let setup = Setup::new().await;
+    let app = Ref::Id(setup.a().app);
+    let to = |address: &str| Some(address.to_owned());
+    let mut closing = [Closing::Deactivate, Closing::Delete].into_iter().cycle();
+    for (change, is_said) in [
+        (
+            ConnectionChange {
+                puts_right: Some(true),
+                address: to(HERE),
+                ..ConnectionChange::default()
+            },
+            true,
+        ),
+        // Also the same place, written otherwise: nobody compares here whether it is.
+        (
+            ConnectionChange {
+                address: to("https://APP.example.com:443/scim/v2/"),
+                ..ConnectionChange::default()
+            },
+            false,
+        ),
+        (
+            ConnectionChange {
+                address: to("https://app.example.com/other/v2"),
+                ..ConnectionChange::default()
+            },
+            false,
+        ),
+        (
+            ConnectionChange {
+                address: to("https://other.example.com/scim/v2"),
+                ..token(1)
+            },
+            false,
+        ),
+        (token(2), false),
+    ] {
+        setup.said_whose(true).await;
+        let store = setup.store();
+        let changed = store.change_provisioning(&setup.by, &app, None, &change);
+        changed.await.unwrap();
+        assert_eq!(setup.is_said_whose().await, is_said, "{change:?}");
+        if is_said {
+            continue;
+        }
+        // Nor does the next change bring it back.
+        for closing in closing.by_ref().take(2) {
+            let next = ConnectionChange {
+                closing: Some(closing),
+                ..ConnectionChange::default()
+            };
+            let changed = store.change_provisioning(&setup.by, &app, None, &next);
+            changed.await.unwrap();
+        }
+        assert!(!setup.is_said_whose().await, "{change:?}");
+    }
+    // A version of the program that knows nothing of it saves these too.
+    for change in [
+        "token = 'another'",
+        "address = 'https://app.example.com/v3'",
+    ] {
+        setup.said_whose(true).await;
+        let older = format!("UPDATE provisioning SET {change}");
+        setup.fixture.database.run(older).await;
+        assert!(!setup.is_said_whose().await, "{change}");
+    }
+    setup.said_whose(true).await;
+    let store = setup.store();
+    let removed = store.remove_provisioning(&setup.by, &app, None);
+    removed.await.unwrap();
+    let again = ConnectionChange {
+        address: to(HERE),
+        ..token(2)
+    };
+    let connected = store.change_provisioning(&setup.by, &app, None, &again);
+    connected.await.unwrap();
+    assert!(!setup.is_said_whose().await);
+}
+
+/// Refusal R40. That somebody has said yes to turning an account off, and to no more, outlasts that yes until its person has
+/// the app again.
+#[tokio::test]
+async fn a_yes_to_no_more_is_over_when_they_have_the_app_again() {
+    let setup = Setup::new().await;
+    setup.settle_all().await;
+    let kim = setup.a().shared.membership;
+    let is = async |set: &str| {
+        let sql = format!("UPDATE app_accounts SET {set} WHERE membership_id = '{kim}'");
+        setup.fixture.database.run(sql).await;
+        let member = setup.read(kim).await;
+        let all = setup
+            .store()
+            .who_is_to_read(setup.a().organization, setup.a().app);
+        let all = all.await.unwrap();
+        let listed = all.iter().find(|one| one.known.member == kim).unwrap();
+        assert_eq!(member.only_off, listed.only_off);
+        member.only_off
+    };
+    let agreed = r#"waits = '{ "agreed": { "step": { "close": { "how": "deactivate" } }, "until": 1 } }', waits_since = now()"#;
+    assert!(!is("wanted = wanted").await);
+    assert!(is(agreed).await);
+    assert!(is("waits = NULL, waits_since = NULL").await);
+    // They have the app all the while, so whatever is done next is done for somebody who has it.
+    is("wanted = wanted + 1").await;
+    setup.begin().await;
+    setup.settle_all().await;
+    assert!(!is("wanted = wanted").await);
+}
+
+/// Refusal R40. Whoever says that the workspace is the organization's alone has read how many accounts are closed by that, and
+/// it is said of no other number. Only those who wait for nothing else are looked at again. When it is taken back, or the token
+/// is another one, that is in the log, and no yes from before counts.
+#[tokio::test]
+async fn whose_a_workspace_is_is_said_with_how_many_it_closes() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, admin, kim) = (&a.member, &a.admin, &a.shared);
+    setup.said_whose(false).await;
+    let app = Ref::Id(a.app);
+    let store = setup.store();
+    let waits = async |whom: MembershipId, waits: Value| {
+        setup.fixture.database.run(format!(
+            "INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted, seen, seen_at, waits, waits_since)
+            VALUES ('{}', '{}', '{whom}', 1, '{{\"should\": \"have_none\"}}', now(), '{waits}', now())
+            ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET waits = excluded.waits",
+            a.organization, a.app
+        ))
+        .await;
+    };
+    let closes = |how: &str, by: &str, is_open: bool, strange: Value| {
+        json!({ "close": {
+            "account": { "id": "7", "is_open": is_open }, "by": by, "how": how, "strange": strange
+        } })
+    };
+    let strange = json!([{ "address": "office@example.com", "of": [] }]);
+    let read = async || store.provisioning(&setup.by, &app).await.unwrap().unwrap();
+    for (step, only_that) in [
+        (closes("deactivate", "external_id", true, json!([])), 1),
+        (closes("deactivate", "account", true, json!([])), 1),
+        (
+            closes("deactivate", "external_id", true, strange.clone()),
+            1,
+        ),
+        // Whether it is theirs, or whether it is deleted, is asked too. And one that is closed is closed.
+        (closes("deactivate", "account", true, strange), 0),
+        (closes("deactivate", "address", true, json!([])), 0),
+        (closes("delete", "external_id", true, json!([])), 0),
+        (closes("deactivate", "external_id", false, json!([])), 0),
+        (json!({ "unclear": { "several_accounts": ["7", "8"] } }), 0),
+    ] {
+        waits(kim.membership, json!({ "step": step })).await;
+        assert_eq!(read().await.closed_when_said, only_that, "{step}");
+        for undone in ["refused", "given_up"] {
+            let one = json!({ undone: { "why": "The app says no.", "step": step } });
+            waits(kim.membership, one).await;
+            assert_eq!(read().await.closed_when_said, only_that, "{undone} {step}");
+        }
+    }
+    let only_that = closes("deactivate", "external_id", true, json!([]));
+    waits(kim.membership, json!({ "step": only_that })).await;
+    // Whoever should have one is not closed by it.
+    for (should, closed) in [("have", 0), ("have_none", 1)] {
+        let is = format!(
+            "UPDATE app_accounts SET seen = '{{\"should\": \"{should}\"}}' WHERE membership_id = '{}'",
+            kim.membership
+        );
+        setup.fixture.database.run(is).await;
+        assert_eq!(read().await.closed_when_said, closed, "{should}");
+    }
+    // Whoever has said yes to turning it off has said no more, whatever became of that since. It is over with the next yes, or
+    // once they have the app again.
+    let only_off = "SELECT only_off FROM app_accounts";
+    let agreed = |step: &Value| json!({ "agreed": { "step": step, "until": 4_000_000_000_u64 } });
+    let no = json!({ "refused": { "why": "The app says no.", "step": only_that } });
+    let delete = closes("delete", "external_id", true, json!([]));
+    for (next, is_only_off, closed) in [
+        (agreed(&only_that), "true", 0),
+        (no.clone(), "true", 0),
+        (json!({ "step": only_that }), "true", 0),
+        (agreed(&delete), "false", 0),
+        (no, "false", 1),
+    ] {
+        waits(kim.membership, next.clone()).await;
+        assert_eq!(setup.value(only_off).await, is_only_off, "{next}");
+        assert_eq!(read().await.closed_when_said, closed, "{next}");
+    }
+    let by_address = closes("deactivate", "address", true, json!([]));
+    waits(robin.membership, json!({ "step": by_address })).await;
+    let agreed = json!({ "agreed": { "step": only_that, "until": 4_000_000_000_u64 } });
+    waits(admin.membership, agreed).await;
+    let is = read().await;
+    assert_eq!(
+        (is.own_workspace, is.closed_when_said, is.waiting),
+        (false, 1, 2)
+    );
+
+    let log =
+        "SELECT count(*) FROM audit_log WHERE details::text LIKE '%provisioning.own_workspace%'";
+    for other in [0, 2] {
+        let said = store.say_whose_workspace(&setup.by, &app, None, Some(other));
+        assert_eq!(said.await, Err(ProvisioningFailure::ClosesOthers(1).into()));
+    }
+    let old = Some(is.version - 1);
+    let said = store
+        .say_whose_workspace(&setup.by, &app, old, Some(1))
+        .await;
+    assert!(said.is_err(), "it was read before a change");
+    assert_eq!(read().await, is);
+    assert_eq!(setup.value(log).await, "0");
+
+    let wanted = "SELECT string_agg(wanted::text, ' ' ORDER BY m.name) FROM app_accounts k
+        JOIN memberships m ON m.id = k.membership_id";
+    // One preview without a yes, and one with.
+    setup.fixture.database.run(format!(
+        "DELETE FROM provisioning_previews;
+        INSERT INTO provisioning_previews (organization_id, app_id, id, print, counts, agreed_by, agreed_at)
+        SELECT '{}', '{}', gen_random_uuid(), sha256('a'::bytea), '{{}}', one.by, CASE WHEN one.by IS NOT NULL THEN now() END
+        FROM (VALUES (NULL), ('{}'::uuid)) one (by)",
+        a.organization, a.app, kim.membership
+    ))
+    .await;
+    let version = Some(is.version);
+    let said = store.say_whose_workspace(&setup.by, &app, version, Some(1));
+    let said = said.await.unwrap();
+    assert_eq!((said.own_workspace, said.closed_when_said), (true, 0));
+    assert!(said.version > is.version);
+    // The admin, Robin and Kim.
+    assert_eq!(setup.value(wanted).await, "1 1 2");
+    let left = "SELECT string_agg((agreed_at IS NOT NULL)::text, ' ') FROM provisioning_previews";
+    assert_eq!(setup.value(left).await, "true");
+    // Once more is nothing new.
+    let again = store
+        .say_whose_workspace(&setup.by, &app, None, Some(9))
+        .await;
+    assert_eq!(again, Ok(said));
+    assert_eq!(setup.value(log).await, "1");
+    let details =
+        "SELECT details::text FROM audit_log WHERE details::text LIKE '%provisioning.closes%'";
+    assert!(setup.value(details).await.contains("\"1\""));
+
+    let back = store.say_whose_workspace(&setup.by, &app, None, None).await;
+    assert!(!back.unwrap().own_workspace);
+    assert_eq!(setup.value(log).await, "2");
+    let agreed = "SELECT count(*) FROM app_accounts WHERE waits ? 'agreed'";
+    assert_eq!(setup.value(agreed).await, "0");
+
+    setup.said_whose(true).await;
+    let another = token(2);
+    let changed = store.change_provisioning(&setup.by, &app, None, &another);
+    assert!(!changed.await.unwrap().own_workspace);
+    let last = "SELECT details::text FROM audit_log WHERE kind = 'app_changed' ORDER BY at DESC, id DESC LIMIT 1";
+    assert!(
+        setup
+            .value(last)
+            .await
+            .contains("provisioning.own_workspace")
+    );
+    let removed = store.remove_provisioning(&setup.by, &app, None).await;
+    removed.unwrap();
+    let said = store
+        .say_whose_workspace(&setup.by, &app, None, Some(0))
+        .await;
+    assert_eq!(said, Err(ProvisioningFailure::NotConnected.into()));
+}
+
+/// Refusal R40, R26. An agent does not say whose a workspace is: a person allows it, also where agents do all else at once.
+/// Nobody of another organization says it either, nor whoever may not manage apps.
+#[tokio::test]
+async fn whose_a_workspace_is_is_said_by_a_person_who_may() {
+    let setup = Setup::new().await;
+    let (a, b) = (setup.a(), &setup.fixture.b);
+    let store = setup.store();
+    let app = Ref::Id(a.app);
+    setup.said_whose(false).await;
+    let at_once = "UPDATE organizations SET agents_need_approval = false";
+    setup.fixture.database.run(at_once).await;
+    let (agent, _) = agent(store, a, "agent", [1; 32]).await;
+    let said = store.say_whose_workspace(&agent, &app, None, Some(0)).await;
+    let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) = said else {
+        panic!("it was done")
+    };
+    assert_eq!(asked.risks, [Risk::ChangesAppAccounts].into());
+    let there = inside(&setup.fixture.store, b, &b.admin).await;
+    let said = store.say_whose_workspace(&there, &app, None, Some(0)).await;
+    assert_eq!(said, Err(Failure::NotFound(Thing::App).into()));
+    let robin = inside(&setup.fixture.store, a, &a.member).await;
+    let said = store.say_whose_workspace(&robin, &app, None, Some(0)).await;
+    assert_eq!(said, Err(NotAllowed::Permission.into()));
+    // Whoever signed in long ago shows that it is them now.
+    for (minutes, said) in [
+        (16, Err(ApprovalFailure::SignInAgain.into())),
+        (1, Ok(true)),
+    ] {
+        let ago = format!(
+            "SET session_replication_role = replica;
+            UPDATE session_proofs SET proven_at = now() - interval '{minutes} minutes'"
+        );
+        setup.fixture.database.run(ago).await;
+        let is = store
+            .say_whose_workspace(&setup.by, &app, None, Some(0))
+            .await;
+        assert_eq!(is.map(|is| is.own_workspace), said, "{minutes}");
+        assert_eq!(setup.is_said_whose().await, minutes == 1);
+    }
+}
+
+/// Refusal R40. Many are asked about at once, and nobody gets the answer that another one's app or account gives.
+#[tokio::test]
+async fn of_many_who_leave_at_once_each_has_their_own_answer() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (robin, admin, kim) = (&a.member, &a.admin, &a.shared);
+    let run = async |sql: String| {
+        let sql = format!("SET session_replication_role = replica; {sql}");
+        setup.fixture.database.run(sql).await;
+    };
+    let (first, second) = (AppId::new(), AppId::new());
+    let owner = a.organization;
+    for (app, name) in [(first, "first"), (second, "second")] {
+        run(format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{app}', '{owner}', id, '{name}', 'Theirs' FROM issuers LIMIT 1;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{owner}', '{app}', '{owner}')"
+        ))
+        .await;
+    }
+    let connected = async |app: AppId, address: &str| {
+        run(format!(
+            "DELETE FROM provisioning WHERE app_id = '{app}';
+            INSERT INTO provisioning (organization_id, app_id, address, token, ways, closing, puts_right, agreed_at)
+                VALUES ('{owner}', '{app}', '{address}', 'sealed', '{{}}', 'deactivate', false, now())"
+        ))
+        .await;
+    };
+    connected(first, HERE).await;
+    connected(second, "https://other.example.com/scim/v2").await;
+    let knows = async |here: &str, there: &str| {
+        run(format!(
+            "DELETE FROM app_accounts WHERE app_id IN ('{}', '{first}')",
+            a.app
+        ))
+        .await;
+        for (who, there) in [(robin, here), (admin, there)] {
+            run(format!(
+                "INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                    VALUES ('{}', '{}', '{}', '{who}-id');
+                INSERT INTO app_accounts (organization_id, app_id, membership_id, account_id)
+                    SELECT '{owner}', '{first}', id, '{there}' FROM memberships
+                    WHERE organization_id = '{owner}' AND person_id = '{}'",
+                a.organization,
+                a.app,
+                who.membership,
+                who.person.as_uuid(),
+                who = who.membership,
+            ))
+            .await;
+        }
+    };
+    for (who, app) in [(robin, first), (admin, first), (kim, second)] {
+        run(format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{owner}', '{app}', '{}')",
+            who.membership
+        ))
+        .await;
+    }
+    let all = [robin.membership, admin.membership, kim.membership];
+    let have = async || {
+        let have = setup.store().who_still_has(a.organization, a.app, &all);
+        have.await.unwrap()
+    };
+    let (robins, admins) = (
+        format!("{}-id", robin.membership),
+        format!("{}-id", admin.membership),
+    );
+    knows(&robins, "another").await;
+    assert_eq!(have().await, [robin.membership].into());
+    knows("another", &admins).await;
+    assert_eq!(have().await, [admin.membership].into());
+    // Each other's is another one too.
+    knows(&admins, &robins).await;
+    assert_eq!(have().await, [].into());
+    connected(second, HERE).await;
+    assert_eq!(have().await, [kim.membership].into());
 }

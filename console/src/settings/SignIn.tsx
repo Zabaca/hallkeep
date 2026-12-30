@@ -85,7 +85,8 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
       ],
     };
   };
-  // The two by which others say who somebody is are offered only where they were set already.
+  // Another login comes with one that is turned on, and goes with the last. The one of an app is offered only where it
+  // was set already.
   const offered: Method[] = [
     "passkey",
     "password",

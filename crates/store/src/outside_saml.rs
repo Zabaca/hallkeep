@@ -38,7 +38,7 @@ fn refused(state: &str) -> Result<u64, String> {
 async fn a_login_by_saml_stays_off_by_a_trigger_of_its_own() {
     let fixture = Fixture::create().await;
     let of = fixture.a.organization;
-    let gone = "DROP TRIGGER stays_off ON outside_logins;
+    let gone = "DROP TRIGGER was_tried ON outside_logins;
         UPDATE outside_logins SET disabled_at = now() WHERE NOT by_saml";
     fixture.database.run(gone).await;
     let on = |which: &str| format!("UPDATE outside_logins SET disabled_at = NULL WHERE {which}");

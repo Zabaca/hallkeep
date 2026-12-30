@@ -5,15 +5,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
     Accepted, AccessId, Acting, Actor, AppId, ApprovalId, ApprovalState, ByName, Event,
-    FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo, INVITATION_LASTS, Invitation,
-    InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, InvitedTo, JobId, Keeps, KeyId, LETTERS_OF_ONE_OWN_CUSTOMER,
-    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, MeansVersion, Member, MemberChange,
-    MembershipId, Mention, NameParts, Named, NewInvitation, NewLink, NewMeans, NewPasskey,
-    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, OfApp,
-    OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, RoleId,
-    Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin, highest,
-    may_invite, still_invites, within_makers,
+    FEW_LETTERS_OF_OWN_CUSTOMER, FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo,
+    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
+    InvitationState, Invitations, Invited, InvitedAs, InvitedThere, InvitedTo, JobId, Keeps, KeyId,
+    LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, MeansVersion,
+    Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink,
+    NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
+    OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
+    ProofRow, Ref, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing,
+    Through, ToJoin, WhoInvited, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
-use crate::called::{Called, if_name_in};
+use crate::called::{Called, if_name_in, name_in};
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
@@ -42,9 +42,74 @@ const ENDED_BEFORE: &str =
 /// What Hallkeep says of a letter by itself, also of one for the installation's mail server.
 const OWN_WORDS: [&str; 4] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE, ENDED_BEFORE];
 
+/// Whose letters those of an organization are counted with that came of somebody who signed up.
+pub(crate) struct CountsFor {
+    /// The app that the first one came by.
+    pub(crate) app: Uuid,
+    /// Whether it has a few letters also when all together have none left. Only one that somebody made by signing up
+    /// does: of those that it makes itself there can be any number.
+    pub(crate) has_few: bool,
+}
+
+impl CountsFor {
+    /// After so many within a day.
+    fn is_one_of_few(&self, sent: i64) -> bool {
+        self.has_few && sent < FEW_LETTERS_OF_OWN_CUSTOMER
+    }
+}
+
 impl From<InvitationFailure> for Error {
     fn from(failure: InvitationFailure) -> Self {
         Failure::Invitation(failure).into()
+    }
+}
+
+impl Store {
+    async fn invite_to(
+        &self,
+        by: &Acting,
+        new: &NewInvitation,
+        app: Option<&Ref<AppId>>,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> Result<Made<Invitation>> {
+        self.change(by, Permission::ManagePeople, |mut tx, own| async move {
+            let id = InvitationId::new();
+            if let Some(id) = tx.once(by, once, id.as_uuid(), now).await? {
+                let found = tx.invitation(InvitationId::from_uuid(id), now).await;
+                return Ok((tx, before(found)?));
+            }
+            may_invite(own.role(), new.role)?;
+            let with_app = match app {
+                Some(app) => Some(tx.app_to_bring(own.role(), app).await?),
+                None => None,
+            };
+            let mut groups = Vec::with_capacity(new.groups.len());
+            for group in &new.groups {
+                groups.push(tx.group(group).await?.id);
+            }
+            let to = To {
+                address: &new.address,
+                name: new.name.as_deref(),
+                role: new.role,
+                groups: &groups,
+                with_app: with_app.map(|app| WithApp { app, role: None }),
+                by_app: None,
+            };
+            let mut tx = tx
+                .make_invitation(
+                    id,
+                    (by.actor(), by.through()),
+                    &to,
+                    &new.link,
+                    self.letters_a_day,
+                    now,
+                )
+                .await?;
+            let made = tx.invitation(id, now).await?;
+            Ok((tx, Made::Now(made)))
+        })
+        .await
     }
 }
 
@@ -104,39 +169,18 @@ impl Invitations for Store {
         once: Option<&Once>,
         now: OffsetDateTime,
     ) -> Result<Made<Invitation>> {
-        self.change(by, Permission::ManagePeople, |mut tx, own| async move {
-            let id = InvitationId::new();
-            if let Some(id) = tx.once(by, once, id.as_uuid(), now).await? {
-                let found = tx.invitation(InvitationId::from_uuid(id), now).await;
-                return Ok((tx, before(found)?));
-            }
-            may_invite(own.role(), new.role)?;
-            let mut groups = Vec::with_capacity(new.groups.len());
-            for group in &new.groups {
-                groups.push(tx.group(group).await?.id);
-            }
-            let to = To {
-                address: &new.address,
-                name: new.name.as_deref(),
-                role: new.role,
-                groups: &groups,
-                with_app: None,
-                by_app: None,
-            };
-            let mut tx = tx
-                .make_invitation(
-                    id,
-                    (by.actor(), by.through()),
-                    &to,
-                    &new.link,
-                    self.letters_a_day,
-                    now,
-                )
-                .await?;
-            let made = tx.invitation(id, now).await?;
-            Ok((tx, Made::Now(made)))
-        })
-        .await
+        self.invite_to(by, new, None, once, now).await
+    }
+
+    async fn invite_with_app(
+        &self,
+        by: &Acting,
+        new: &NewInvitation,
+        app: &Ref<AppId>,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> Result<Made<Invitation>> {
+        self.invite_to(by, new, Some(app), once, now).await
     }
 
     async fn invite_again(
@@ -538,6 +582,7 @@ macro_rules! select_invitations {
                         ON g.organization_id = n.organization_id
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
+                given.id AS app_id, given.name::text AS app_name, given.title::text AS app_title,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
                 j.created_at AS letter_created_at, j.next_at AS letter_next_at,
                 j.refusals > 0 AS letter_refused, j.unsure > 0 AS letter_unsure
@@ -547,6 +592,7 @@ macro_rules! select_invitations {
                 ON m.organization_id = i.organization_id AND m.id = i.made_by_membership
             LEFT JOIN agents a ON a.organization_id = i.organization_id AND a.id = i.made_by_agent
             LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
+            LEFT JOIN LATERAL (SELECT * FROM apps WHERE id = i.gives_app OFFSET 0) given ON true
             WHERE i.organization_id = $1 ",
             $($rest),*
         )
@@ -1006,6 +1052,7 @@ impl Tx<InOrganization> {
             address: made.address,
             role: made.role,
             groups: made.groups,
+            app: made.app,
             by_hand: link.letter.is_none(),
             handed: link.handed,
             by_app: to.by_app.clone(),
@@ -1101,7 +1148,7 @@ impl Tx<InOrganization> {
     /// signed up. The letters to the owners of its own customers are its own as well, so a second app is no way to
     /// write to more people.
     async fn within_limits_of_own(mut self, invited: i64, now: OffsetDateTime) -> Result<Self> {
-        let Some(app) = self.counts_for().await? else {
+        let Some(counts) = self.counts_for().await? else {
             return Ok(self);
         };
         let all = invited + self.customers_made(now).await?;
@@ -1110,7 +1157,9 @@ impl Tx<InOrganization> {
             return Err(most.into());
         }
         let here = OrganizationId::from_uuid(self.organization());
-        let (tx, next) = self.counts_with_all_own(app, all, now).await?;
+        let (tx, next) = self
+            .counts_with_all_own(counts.app, counts.is_one_of_few(all), now)
+            .await?;
         if let Some(next) = next {
             return Err(InvitationFailure::TooManyLettersOfAll(next - now).into());
         }
@@ -1125,10 +1174,11 @@ impl Tx<InOrganization> {
 
     /// The app whose customers the letters of this organization are counted with, where somebody has made it by signing
     /// up, or where it is a customer of one that came of that. Nobody else has looked at it.
-    pub(crate) async fn counts_for(&mut self) -> Result<Option<Uuid>> {
-        let app = "SELECT counts_for FROM customers_by_sign_up WHERE organization_id = $1";
-        let app = sqlx::query_scalar(app).bind(self.organization());
-        Ok(app.fetch_optional(self.connection()).await?)
+    pub(crate) async fn counts_for(&mut self) -> Result<Option<CountsFor>> {
+        let counts = "SELECT counts_for, app_id IS NOT NULL FROM customers_by_sign_up WHERE organization_id = $1";
+        let counts = sqlx::query_as(counts).bind(self.organization());
+        let counts: Option<(Uuid, bool)> = counts.fetch_optional(self.connection()).await?;
+        Ok(counts.map(|(app, has_few)| CountsFor { app, has_few }))
     }
 
     /// Whether one more recovery can be started for somebody who belongs here. How many letters went out
@@ -1216,14 +1266,16 @@ impl Tx<InOrganization> {
         if to_one >= LETTERS_TO_ONE_IN_A_DAY || all >= letters_a_day {
             return Ok((self.anywhere(), false));
         }
-        let Some(app) = self.counts_for().await? else {
+        let Some(counts) = self.counts_for().await? else {
             return Ok((self.anywhere(), true));
         };
         let all = all + self.customers_made(now).await?;
         if all >= LETTERS_OF_ONE_OWN_CUSTOMER {
             return Ok((self.anywhere(), false));
         }
-        let (tx, next) = self.counts_with_all_own(app, all, now).await?;
+        let (tx, next) = self
+            .counts_with_all_own(counts.app, counts.is_one_of_few(all), now)
+            .await?;
         Ok((tx, next.is_none()))
     }
 
@@ -1352,21 +1404,44 @@ impl Tx<InOrganization> {
         }))
     }
 
+    /// What somebody is told of it before they accept.
+    pub(crate) async fn invited_there(&mut self, used: &Used) -> Result<InvitedThere> {
+        let by = match used.by_member {
+            _ if used.by_app_key => WhoInvited::App,
+            None => WhoInvited::Unsaid,
+            Some(member) => {
+                let name =
+                    "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2";
+                let name = sqlx::query(name).bind(self.organization()).bind(member);
+                let name = name.fetch_one(self.connection()).await?;
+                WhoInvited::Person(name_in(&name, "name")?)
+            }
+        };
+        Ok(InvitedThere {
+            role: used.role,
+            name: used.name.clone(),
+            by,
+        })
+    }
+
     /// The one that is open for this address, judged in the same way. Only for whoever has shown that it is theirs.
     pub(crate) async fn invited_at(
         mut self,
         address: &str,
+        brings: Option<AppId>,
         now: OffsetDateTime,
     ) -> Result<(Self, Option<Used>)> {
         let link: Option<[u8; 32]> = sqlx::query_scalar(
             "SELECT token_hash::bytea FROM invitations WHERE organization_id = $1
                 AND address_key = lower($2 COLLATE \"C\")
                 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
+                AND ($4::uuid IS NULL OR gives_app = $4)
             ORDER BY id DESC LIMIT 1",
         )
         .bind(self.organization())
         .bind(address)
         .bind(now)
+        .bind(brings.map(AppId::as_uuid))
         .fetch_optional(self.connection())
         .await?;
         let Some(link) = link else {
@@ -1426,6 +1501,33 @@ impl Tx<InOrganization> {
     }
 
     /// The app that this one brings, while the app is open here.
+    /// The app that whoever invites names, which they can then open once they join. Naming it gives it, so it takes
+    /// what giving an app takes. Only the app that this organization is a customer of can be named: of no other
+    /// does the invitation's page say who sees them there.
+    async fn app_to_bring(&mut self, own: Role, app: &Ref<AppId>) -> Result<AppId> {
+        if !own.may(Permission::ManageAccess) {
+            return Err(NotAllowed::Permission.into());
+        }
+        let app = self.app_here(app).await?.name.id;
+        if self.app_of_customer().await? != Some(app) {
+            return Err(InvitationFailure::NotCustomersApp.into());
+        }
+        Ok(app)
+    }
+
+    /// The app that this organization was made for, while it is still open to it.
+    pub(crate) async fn app_of_customer(&mut self) -> Result<Option<AppId>> {
+        let app: Option<Uuid> = sqlx::query_scalar(
+            "SELECT o.customer_of_app FROM organizations o, app_organizations opening
+            WHERE o.id = $1 AND opening.app_id = o.customer_of_app
+                AND opening.served_organization_id = o.id",
+        )
+        .bind(self.organization())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(app.map(AppId::from_uuid))
+    }
+
     async fn with_app(&mut self, id: InvitationId) -> Result<Option<WithApp>> {
         let row: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
             "SELECT gives_app, gives_role FROM invitations WHERE organization_id = $1 AND id = $2",
@@ -1778,6 +1880,17 @@ fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
     })
 }
 
+fn app_given(row: &PgRow) -> Result<Option<Mention<AppId>>> {
+    let Some(id) = row.try_get::<Option<Uuid>, _>("app_id")? else {
+        return Ok(None);
+    };
+    Ok(Some(Mention {
+        id: AppId::from_uuid(id),
+        name: row.try_get("app_name")?,
+        title: row.try_get("app_title")?,
+    }))
+}
+
 fn read(row: &PgRow) -> Result<Invitation> {
     let Json(groups): Json<Vec<(Uuid, String, Called)>> = row.try_get("groups")?;
     let group = |(id, name, Called(title))| Mention {
@@ -1799,6 +1912,7 @@ fn read(row: &PgRow) -> Result<Invitation> {
         name: if_name_in(row, "name")?,
         role: role_in(row, "role")?,
         groups: groups.into_iter().map(group).collect(),
+        app: app_given(row)?,
         made_by: made_by(row)?,
         created_at: row.try_get("created_at")?,
         expires_at: row.try_get("expires_at")?,
@@ -2065,7 +2179,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let new = tests::new("new@example.com", [1; 32]);
     let done = store.invite(by, &new, None, now).await;
     let stands_no_more = matches!(done, Err(Error::NotAllowed(_)));
-    walk.did("invite", done).await;
+    walk.did("invite_to", done).await;
     let first = "SELECT id FROM invitations WHERE organization_id = ";
     let first = format!("{first}'{}' ORDER BY id LIMIT 1", side.organization);
     let first = walk.fixture.database.value(first).await;

@@ -7,6 +7,7 @@ export const words = {
   countWithLeft: (n: number) => `${people(n)}, with those who left`,
   found: (n: number) => `${people(n)} found`,
   add: "Add someone",
+  several: "Several are leaving",
   find: "Find by name or address",
   alone: "So far it is only you. Add your colleagues: one form, as many addresses as you like.",
   waiting: (n: number) =>

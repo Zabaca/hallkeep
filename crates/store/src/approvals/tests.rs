@@ -539,7 +539,7 @@ impl Place {
                 .await
                 .map(drop),
             Try::NewSecret => store
-                .new_app_secret(by, &app, None, [9; 32])
+                .new_app_secret(by, &app, None, [9; 32], false, now())
                 .await
                 .map(drop),
             Try::ReplaceAddresses => {
@@ -1785,11 +1785,13 @@ async fn an_app_is_set_up_alone_until_somebody_has_it() {
     store.end_front_check(&by, &app, None).await.unwrap();
 
     // One person has it. What takes them somewhere else waits, and what only stops them does not.
+    let nobody = "SET session_replication_role = replica; DELETE FROM known_elsewhere";
+    fixture.database.run(nobody).await;
     let person = Holder::Person(a.member.membership);
     let given = store.grant(&by, &app, &person, None, None, now()).await;
     let given = given.unwrap().into_inner().id;
     store
-        .new_app_secret(&by, &app, None, [8; 32])
+        .new_app_secret(&by, &app, None, [8; 32], false, now())
         .await
         .unwrap();
     sends(&["other.example.com"]).await.unwrap();
@@ -1820,13 +1822,17 @@ async fn an_app_that_others_have_counts_as_one_of_many() {
     let (by, _) = agent(store, a, "ops", [1; 32]).await;
     let app = Ref::Id(a.app);
     store
-        .new_app_secret(&by, &app, None, [8; 32])
+        .new_app_secret(&by, &app, None, [8; 32], false, now())
         .await
         .unwrap();
     fixture
         .open_app(a.app, a.organization, fixture.b.organization)
         .await;
-    let asked = waits(store.new_app_secret(&by, &app, None, [9; 32]).await);
+    let asked = waits(
+        store
+            .new_app_secret(&by, &app, None, [9; 32], false, now())
+            .await,
+    );
     assert_eq!(asked.risks, BTreeSet::from([Risk::StopsSignIn]));
 }
 

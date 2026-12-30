@@ -104,6 +104,10 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | "Each a customer of their own" cannot be turned on in an organization that was itself made by signing up | A customer cannot resell the app to customers of its own | 41 |
 | Whoever connects an app that makes accounts is asked once whether its workspace belongs to this organization alone. Until somebody says so, each account of a leaver waits for a person, and none is deleted | One question more while connecting; whoever skips it answers for each leaver | 33 |
 | A login of a customer that leads to Google by SAML cannot be called "Google", since people would take it for Google's own button | They have to find another name for it | 44 |
+| Where everybody has to come by Google or the like, Hallkeep asks for no second step of its own after it; an organization says whether it trusts theirs | Whoever wants both has to wait for a later version | 44 |
+| That everybody has to come through an outside login is set by an owner alone, who names who can still get in with a passkey when that server is away. No agent can ask for it | One thing that a person has to press | 44 |
+| Open sign-up is turned on for the first time by a person in the console or by the command, not by a file: somebody has to own the organization that the app's customers go into | A new installation made from files alone needs one more step by hand for each such app | 41 |
+| A customer proves a domain by a record in DNS, and the answer is not checked by DNSSEC | Whoever can answer falsely for the name server that Hallkeep's own machine asks could let people of a domain join a customer that says so | 42 |
 | Only an owner turns on an outside login (Google, a company's own server); an admin can turn it off at once | An admin has to ask the owner once for each login | 44 |
 | When an outside login is turned off, nobody new comes in by it and their sessions here end, but no app is told: what an app keeps itself goes on until it ends there | Whoever has to be out at once is ended as a member, which apps are told of | 44 |
 

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::{KnownAccount, Side};
+use super::{KnownAccount, Side, StillUsed};
 use crate::saml::words;
 use crate::{Acting, AppId, MembershipId, Named, PreviewId, Ref, Storage};
 
@@ -100,6 +100,8 @@ pub struct ToRead {
     pub known: KnownAccount,
     /// The app's ids of the accounts that were known as theirs when it was connected before.
     pub had: Vec<String>,
+    /// The address that the organization shows for them, also once they have left.
+    pub shown: String,
     pub side: Side,
     pub name: String,
     pub given_name: Option<String>,
@@ -110,6 +112,8 @@ pub struct ToRead {
     pub name_there: Option<String>,
     /// What a person has to do first, or has said yes to: [`Settled::waits`](super::Settled::waits) of the last time.
     pub waits: Option<String>,
+    /// As [`ToSettle`](super::ToSettle) has it.
+    pub only_off: bool,
 }
 
 /// One line of a preview.
@@ -121,9 +125,8 @@ pub struct Line {
     /// JSON of the crate `scim`'s, which the store does not look into: the step, or the account and who here has to
     /// do with it.
     pub step: Option<String>,
-    /// Whether the account can be somebody else's who still uses it ([`StillUsed::Unsure`](super::StillUsed::Unsure)), so
-    /// that a person is asked first.
-    pub can_be_anothers: bool,
+    /// Whether somebody still uses the account all the same, or can. Then nothing is done with it, or a person is asked.
+    pub used: StillUsed,
 }
 
 /// All that was worked out from one reading of an app's list.
@@ -179,8 +182,8 @@ pub struct ShownLine {
     pub kind: Kind,
     /// Everybody else here whom it names.
     pub others: Vec<Named<MembershipId>>,
-    /// As in [`Line::can_be_anothers`].
-    pub can_be_anothers: bool,
+    /// As in [`Line::used`].
+    pub used: StillUsed,
     /// The same JSON. None for an agent, which gets no address out of an app that nobody here wrote.
     pub step: Option<String>,
 }
@@ -213,6 +216,20 @@ pub trait Previews: Storage {
         from: u32,
         limit: u16,
     ) -> impl Future<Output = Result<Vec<ShownLine>, Self::Error>> + Send;
+
+    /// Somebody's yes to a part of what was shown. After the first one the accounts are looked after. Each step that
+    /// it covers is done once if it is still right by then, within [`AGREED_FOR`].
+    ///
+    /// Nothing is agreed to when the preview is not how it is any more:
+    /// [`PreviewOld`](super::ProvisioningFailure::PreviewOld).
+    fn agree_to_preview(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        id: PreviewId,
+        part: Part,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 #[cfg(test)]

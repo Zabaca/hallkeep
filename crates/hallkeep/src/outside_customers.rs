@@ -248,6 +248,36 @@ async fn somebody_new_signs_up_and_brings_the_account() {
     assert_eq!(who(&all, &came).await, Some(kim));
 }
 
+/// Refusals R57 and R60: the organization that somebody new makes for themselves takes the login from its first moment,
+/// so the account goes in with its owner. An app that has each make their own says no less of it.
+#[tokio::test]
+async fn somebody_new_brings_the_account_into_an_organization_of_their_own() {
+    let all = start().await;
+    let own = "UPDATE sign_ups SET own = true, waits = false";
+    all.fixture.database.run(own).await;
+    let browser = stranger();
+    let at = new(&all, &browser, "0042").await;
+    let (to, _) = shows(&all, &browser, &at, "kim@northwind.example").await;
+    let page = all.asks(&browser, &to, None).await;
+    assert!(page.body.contains("your Google account"), "{}", page.body);
+    let [form, request, account, into] =
+        ["form", "request", "account", "into"].map(|name| field(&page.body, name));
+    let form = format!(
+        "form={form}&request={request}&account={account}&into={into}&name=Kim+Lind&organization=Lind"
+    );
+    let done = all.asks(&browser, to.split('?').next().unwrap(), Some(form));
+    let done = done.await;
+    let kim = who(&all, &done).await.expect("a session");
+    let is = format!(
+        "SELECT o.title::text || ' ' || (t.organization_id = o.id) FROM memberships m
+        JOIN organizations o ON o.id = m.organization_id
+        JOIN taken_accounts t ON t.person_id = m.person_id WHERE m.person_id = '{kim}'"
+    );
+    assert_eq!(all.fixture.database.value(is).await, "Lind true");
+    let (_, came) = comes(&all, &stranger(), "0042", "").await;
+    assert_eq!(who(&all, &came).await, Some(kim));
+}
+
 /// Refusal R60: an account that somebody took off is nobody else's to connect, and they read what would help.
 #[tokio::test]
 async fn an_account_stays_with_whoever_connected_it_first() {

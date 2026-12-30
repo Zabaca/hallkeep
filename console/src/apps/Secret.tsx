@@ -49,6 +49,16 @@ const orLost = async <T,>(app: string, what: "secret" | "key", made: Promise<T>)
   }
 };
 
+/** The way on, for whoever looks at a page and not at a command. */
+const inThePage = (thrown: unknown): never => {
+  if (thrown instanceof ProblemError && thrown.problem.code === LACKS_IDS) {
+    throw new ProblemError({ ...thrown.problem, fix: words.secret.fix });
+  }
+  throw thrown;
+};
+
+const LACKS_IDS = "ids_not_kept";
+
 /** A new client secret, after what that stops is said. */
 export const NewSecret = ({
   read,
@@ -77,15 +87,17 @@ export const NewSecret = ({
       yes={{
         label: text.yes,
         busyLabel: text.busy,
-        action: () =>
+        action: (isKnown) =>
           heldTo(read, async (version) => {
             const path = "/apps/{app}/secret";
-            const request = api.post(path, { app: app.id }, undefined, { version });
+            const said = isKnown ? { without_ids: true } : undefined;
+            const request = api.post(path, { app: app.id }, undefined, { version }, said);
             const made = await orLost(app.id, "secret", request);
             keep(app.id, "secret", made.value.settings?.client_secret ?? null);
             readAgain();
-          }),
+          }).catch(inThePage),
       }}
+      unless={{ code: LACKS_IDS, label: text.never, note: text.neverNote }}
       no={text.no}
     />
   );

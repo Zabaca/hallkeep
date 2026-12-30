@@ -14,6 +14,7 @@ use hallkeep_core::{
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
     Fault as Unfit, Kind, Login, Secret, WHOEVER_RUNS_IT, found_at, they_learn, who_could_come,
+    who_joins,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -26,10 +27,11 @@ use crate::approvals::AgentShown;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
+use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Route};
+use crate::route::{Answer, Call, Route, no_version};
 use crate::saml::{CertificateShown, LONGEST_METADATA_BODY, MetadataToRead, sent_metadata};
-use crate::shown::{Note, Short};
+use crate::shown::{ActorShown, Note, Short};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -49,7 +51,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginsShown>(),
             list,
         )
-        .more("An outside login is another login server whose word for who somebody is the organization takes, such as Google. In this version one can be set up and tried, and nobody can sign in with it yet. The secret is never shown."),
+        .more("An outside login is another login server whose word for who somebody is the organization takes, such as Google. It is set up and tried, and then an owner turns it on. With SAML it can only be tried in this version. The secret is never shown."),
         Route::inside(
             Method::POST,
             "/outside-logins",
@@ -94,7 +96,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             change,
         )
-        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title changes. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are.")
+        .more("Which server it is never changes, since another one has other people: add another login for it. With SAML it is said once, in `issuer`. While people sign in by it, only its title and its secret change. Another secret takes an owner then, as turning it on does. While somebody is connected to one by SAML, its certificates and the address where people sign in stay as they are.")
         .takes::<OutsideLoginToChange>()
         .versioned()
         .tells_version(),
@@ -107,8 +109,20 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and stays while somebody of yours is connected to it or an agent that it let in goes on: by it they are found. It is closed to the customers of every app first, too. What their people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. For one at Google or GitHub an agent waits for a person, who reads that.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in.")
         .versioned(),
+        Route::inside(
+            Method::POST,
+            "/outside-logins/{outside_login}/turn-on",
+            "turn_on_outside_login",
+            "Turns an outside login on, so that people sign in by it.",
+            Permission::ChangeOrganization,
+            Shape::of::<OutsideLoginShown>(),
+            turn_on,
+        )
+        .more("Whoever runs the other server can come in from then on as anybody who is connected to it, an owner too. So only an owner turns it on, who signed in within the last 15 minutes by something of their own. An agent asks for it and waits for an owner, also where agents wait for nothing else. Somebody has to have tried it since it was last changed. The sign-in rules take an outside login from then on, and may not ask for a second step while one is on: nobody who comes by it is asked for one. With `lets_in` set to `everybody`, anybody whose account it takes joins without an invitation from then on, as a plain member with no role, group or app. `If-Match` has to be there: whoever turns it on answers for it as they read it.")
+        .at_a_version_only()
+        .tells_version(),
         Route::inside(
             Method::POST,
             "/outside-logins/{outside_login}/turn-off",
@@ -129,7 +143,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             open_to_customers,
         )
-        .more("People of the organizations that were made for the app can then connect an account of their own there and sign in by it, and whoever signs up to the app can bring one. A customer that is made from then on takes it in its sign-in rules, as `outside_login_of_app`. One that was there before adds it to its rules itself, also the one that people sign up into, and each can take it out. You are not told who comes by it. The login has to be on, and keeps letting in your own people as before. One whose address somebody typed is never opened: whoever runs that server could come in as anybody there. That is also why each of the two is opened only once somebody tried that it hands out nothing for a code with another return address than its own: until then the answer is `outside_login_not_tried`, and a customer adds a login of its own. An agent waits for a person."),
+        .more("People of the organizations that were made for the app can then connect an account of their own there and sign in by it, and whoever signs up to the app can bring one. A customer that is made from then on takes it in its sign-in rules, as `outside_login_of_app`. One that was there before adds it to its rules itself, also the one that people sign up into, and each can take it out. You are not told who comes by it. The login has to be on, and keeps letting in your own people as before. One whose address somebody typed is never opened: whoever runs that server could come in as anybody there. That is also why each of the two is opened only once somebody tried that it hands out nothing for a code with another return address than its own: until then the answer is `outside_login_kind_not_tried`, and a customer adds a login of its own. An agent waits for a person."),
         Route::inside(
             Method::DELETE,
             "/outside-logins/{outside_login}/customers-of/{app}",
@@ -153,6 +167,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
     ]
 }
 
+/// What an owner can do where the rules ask for a second step and a login is to be on.
+pub const WITHOUT_A_SECOND_STEP: &str = "A passkey is two steps in one. So let the rules take \"passkey\" as the only one of the \"methods\" that is people's own, with \"second_step\" false, by \"PATCH /api/v1/organizations/{organization}/rules\". Whoever has no passkey makes one first. Whether somebody shows a second step who comes by the other login is up to its server.";
+
 /// Which server says who somebody is.
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -163,7 +180,7 @@ enum KindShown {
     GitHub,
     /// Any other that speaks OpenID Connect, by its issuer.
     OpenId,
-    /// Any that speaks SAML, by its issuer. This version keeps how one is set up, and nobody can try it yet.
+    /// Any that speaks SAML, by its issuer. This version can only try one, and nobody signs in by it.
     Saml,
 }
 
@@ -213,7 +230,7 @@ struct KindTold {
     /// What whoever runs the other server can do.
     #[schema(example = "Whoever runs that server can come in as anybody here who uses it.")]
     whoever_runs_it: &'static str,
-    /// Where the client ID and the secret come from.
+    /// Where the client ID and the secret come from, or with SAML what to enter there.
     #[schema(example = "In the Google Cloud console, under Clients.")]
     found_at: &'static str,
 }
@@ -232,7 +249,7 @@ struct OutsideLoginShown {
     /// What it is called on the button.
     #[schema(example = "Google")]
     title: String,
-    /// What to enter at the other server before it gives out a client ID.
+    /// What to enter at the other server before it gives out a client ID. With SAML, where it sends its answers.
     #[schema(
         example = "https://login.example.com/outside/back/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
     )]
@@ -270,6 +287,15 @@ struct OutsideLoginShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = "2027-01-10T12:00:00Z")]
     tried_at: Option<OffsetDateTime>,
+    /// Who last changed what counts of it. Only where one login is asked for, to whoever may read the audit log, and
+    /// as far as that log goes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    set_up_by: Option<ActorShown>,
+    /// Who tried it since. Given as `set_up_by` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    tried_by: Option<ActorShown>,
     /// Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
     #[schema(example = 1)]
     version: i64,
@@ -488,24 +514,52 @@ struct OutsideLoginToChange {
 fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
     let organization = call.organization();
     let mut notes = Vec::new();
-    if !login.on {
-        let detail = if login.kind.saml().is_some() {
-            "Nobody can sign in with it, or try it: this version of Hallkeep only keeps how a login by SAML is set up."
-        } else {
-            "Nobody can sign in with it: this version of Hallkeep can only try an outside login."
-        };
-        notes.push(Note::new(
-            "only_to_try",
-            detail,
-            "Nothing is to be done about that.",
-        ));
-    }
-    let at = format!(
-        "\"PATCH /api/v1/organizations/{organization}/outside-logins/{}\"",
+    let path = format!(
+        "/api/v1/organizations/{organization}/outside-logins/{}",
         login.id
     );
+    notes.push(if login.on {
+        Note::new(
+            "others_are_believed",
+            "Whoever runs its server can come in as anybody who is connected to it, an owner too.",
+            format!("If that server may have been broken into, send \"POST {path}/turn-off\" first and look into it then."),
+        )
+    } else if login.kind.saml().is_some() {
+        Note::new(
+            "only_to_try",
+            "Nobody signs in by it: this version of Hallkeep can only try a login by SAML.",
+            "Nothing is to be done about that.",
+        )
+    } else {
+        Note::new(
+            "is_off",
+            "Nobody signs in by it.",
+            format!("Once somebody has tried it, an owner turns it on with \"POST {path}/turn-on\"."),
+        )
+    });
+    let at = format!("\"PATCH {path}\"");
+    let is_open = login.lets_in == LetsIn::Everybody;
+    if login.on || is_open {
+        let only = login.only.as_ref().map(|only| quoted(&only.in_a_line()));
+        let fix = match (is_open, login.on) {
+            (false, _) => "Nothing is to be done about that.".to_owned(),
+            (true, true) => format!(
+                "To let in only people who are here or invited, turn it off with \"POST {path}/turn-off\" and set \"lets_in\" with {at}."
+            ),
+            (true, false) => format!(
+                "To let in only people who are here or invited, set \"lets_in\" with {at} before it is turned on."
+            ),
+        };
+        let who = who_joins(login.lets_in.as_str(), only.as_deref());
+        notes.push(Note::new("who_joins", who, fix));
+    }
     if let OutsideKind::Saml(server) = &login.kind {
-        notes.extend(to_do(server, found_at(&login.kind), &at));
+        notes.extend(to_do(
+            server,
+            login.tried_at.is_some(),
+            found_at(&login.kind),
+            &at,
+        ));
     } else if login.client_id.is_none() || !login.has_secret {
         notes.push(Note::new(
             "client_missing",
@@ -513,11 +567,7 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
             format!("{} Then give both with {at}.", found_at(&login.kind)),
         ));
     } else if login.tried_at.is_none() {
-        notes.push(Note::new(
-            "not_tried",
-            "Nobody has tried it as it is now.",
-            "An owner or an admin opens \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot.",
-        ));
+        notes.push(not_tried());
     }
     let only = login.only.as_ref();
     let who_could_come = who_could_come(&login.kind, only);
@@ -567,6 +617,8 @@ fn shown<S>(call: &Call<S>, login: OutsideLoginSettings) -> OutsideLoginShown {
             .collect(),
         who_could_come,
         tried_at: login.tried_at,
+        set_up_by: None,
+        tried_by: None,
         version: login.version,
         notes,
     }
@@ -593,15 +645,44 @@ impl BySamlShown {
     }
 }
 
+fn not_tried() -> Note {
+    Note::new(
+        "not_tried",
+        "Nobody has tried it as it is now.",
+        "An owner or an admin opens \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot.",
+    )
+}
+
 /// What a login by SAML lacks, and which of its certificates count as one.
-fn to_do(server: &TheirSaml, found_at: &str, at: &str) -> Vec<Note> {
+fn to_do(server: &TheirSaml, is_tried: bool, found_at: &str, at: &str) -> Vec<Note> {
     let mut notes = Vec::new();
-    let is_whole = server.issuer.is_some() && server.sign_in.is_some();
-    if !is_whole || server.certificates.is_empty() {
+    let there = [
+        (
+            server.issuer.is_some(),
+            "what it calls itself",
+            "\"issuer\"",
+        ),
+        (
+            server.sign_in.is_some(),
+            "the address where people sign in there",
+            "\"sign_in_address\" in \"saml\"",
+        ),
+        (
+            !server.certificates.is_empty(),
+            "a certificate that it signs with",
+            "\"certificates\" in \"saml\"",
+        ),
+    ];
+    let missing = there.into_iter().filter(|(is_there, ..)| !is_there);
+    let (words, fields): (Vec<_>, Vec<_>) = missing.map(|(_, what, field)| (what, field)).unzip();
+    if words.is_empty() && !is_tried {
+        notes.push(not_tried());
+    }
+    if !words.is_empty() {
         notes.push(Note::new(
             "server_missing",
-            "What the other server calls itself, the address where people sign in there, or a certificate that it signs with is not here yet.",
-            format!("{found_at} Then give \"issuer\", and \"sign_in_address\" and \"certificates\" in \"saml\", with {at}."),
+            format!("Not here yet of the other server: {}.", words.join(", ")),
+            format!("{found_at} Then give {}, with {at}. \"POST /api/v1/organizations/{{organization}}/outside-logins/metadata\" reads all three from the other server's own metadata.", fields.join(", ")),
         ));
     }
     for (first, one) in server.certificates.iter().enumerate() {
@@ -982,7 +1063,16 @@ async fn there<S: Storage>(call: &Call<S>) -> Result<OutsideLoginSettings, Probl
 async fn one<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let login = there(&call).await?;
     let version = login.version;
-    Ok(Answer::of(&shown(&call, login)).at_version(version))
+    let (id, tried) = (login.id, login.tried_at.is_some());
+    let mut shown = shown(&call, login);
+    // Whoever turns it on takes the word of its server, and of whoever set it up.
+    if call.by.may(Permission::ReadAuditLog) {
+        let who = call.storage.who_set_up_outside_login(&call.by, id).await;
+        let (set_up_by, tried_by) = who.map_err(failed)?;
+        shown.set_up_by = set_up_by.map(Into::into);
+        shown.tried_by = tried_by.filter(|_| tried).map(Into::into);
+    }
+    Ok(Answer::of(&shown).at_version(version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1016,7 +1106,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too.";
+    const FIX: &str = "Open it yourself to see what is there. What the server calls itself, its address and its certificate can be typed too. An address that is wrong in there is set right by whoever looks after that server.";
     let (field, metadata) = sent_metadata(&mut call, FIX).await?;
     let is_wrong = |why: String| Fault::new(field, Code::ValueWrong, why, FIX);
     let said = call.saml.read_theirs(&metadata).map_err(is_wrong)?;
@@ -1056,6 +1146,16 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&was))
 }
 
+async fn turn_on<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let read = call.version.ok_or_else(no_version)?;
+    let on = call
+        .storage
+        .turn_on_outside_login(&call.by, wanted(&call)?, read);
+    let login = on.await.map_err(failed)?;
+    let version = login.version;
+    Ok(Answer::of(&shown(&call, login)).at_version(version))
+}
+
 async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let login = wanted(&call)?;
     let mut body = std::mem::take(&mut call.body);
@@ -1078,14 +1178,7 @@ async fn turn_off<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let off = call
         .storage
         .turn_off_outside_login(&call.by, login, &end, call.now);
-    let login = off.await.map_err(|why| match failed(why) {
-        // Whoever comes by the login alone could sign in again by it for ever.
-        again if again.code == Code::SignInAgain => Problem {
-            fix: "Sign in again by something of your own, such as a passkey, then turn it off. An outside login does not count for this. If you have nothing else, ask an owner or another admin to do it.".to_owned(),
-            ..again
-        },
-        problem => problem,
-    })?;
+    let login = off.await.map_err(failed)?;
     Ok(Answer::of(&shown(&call, login)))
 }
 
@@ -1156,7 +1249,7 @@ impl From<OutsideLoginFailure> for Problem {
             ),
             OutsideLoginFailure::IsOn => Self::new(
                 Code::OutsideLoginIsOn,
-                "People sign in by it, so only its title can be changed. Nothing was changed.",
+                "People sign in by it, so only its title and its secret can be changed. Nothing was changed.",
                 "Turn it off first with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off\". Everybody who is signed in by it alone is out then.",
             ),
             OutsideLoginFailure::NotForCustomers => Self::new(
@@ -1164,25 +1257,45 @@ impl From<OutsideLoginFailure> for Problem {
                 "Only Google and GitHub are opened to the customers of an app. Whoever runs a server whose address somebody typed could come in there as anybody. Nothing was changed.",
                 "Add a login of the kind google or github for them, and open that one. A customer with a login server of its own sets that up itself.",
             ),
-            OutsideLoginFailure::NotTried => Self::new(
-                Code::OutsideLoginNotTried,
+            OutsideLoginFailure::KindNotTried => Self::new(
+                Code::OutsideLoginKindNotTried,
                 "This version of Hallkeep opens no login of this kind to customers yet. Whoever makes the app could have another site with the same client ID, and come in as one of the customers' people with what they brought there. Whether the server stops that was not tried. Nothing was changed.",
                 "Until then each customer adds a login of its own there with \"POST /api/v1/organizations/{organization}/outside-logins\".",
             ),
             OutsideLoginFailure::IsOff => Self::new(
                 Code::OutsideLoginIsOff,
                 "Nobody comes in by it while it is off, so it is opened to nobody. Nothing was changed.",
-                "Turn it on first.",
+                "Turn it on first with \"POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-on\".",
             ),
             OutsideLoginFailure::IsOpen => Self::new(
                 Code::OutsideLoginIsOpen,
                 "It is open to the customers of an app. Every account that their people connected goes with it for good, and whether there are any is not known here. Nothing was removed.",
                 "Leave it off to keep them. To remove it all the same, close it first with \"DELETE /api/v1/organizations/{organization}/outside-logins/{outside_login}/customers-of/{app}\", for each app.",
             ),
-            OutsideLoginFailure::WasUsed => Self::new(
-                Code::OutsideLoginWasUsed,
-                "Somebody is connected to it, or an agent that it let in goes on, and they are found by it. Nothing was removed.",
-                "It is off and lets nobody in, so it can stay. \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\" lists them.",
+            OutsideLoginFailure::ByOwner => Self::new(
+                Code::OutsideLoginByOwner,
+                "Whoever runs the other server can come in as anybody who is connected, an owner too. So only an owner turns an outside login on, or gives one that is on another secret. Nothing was changed.",
+                "Ask an owner to do it, signed in. Or have an agent ask for it: then an owner is shown what it does, and says yes or no.",
+            ),
+            OutsideLoginFailure::NotTried => Self::new(
+                Code::OutsideLoginNotTried,
+                "Nobody has gone there and come back with it as it is now, so nobody knows that it works, or it speaks SAML, which this version of Hallkeep can only try. It stays off.",
+                "An owner or an admin opens its \"try_address\" in their browser, and goes there and back with an account of their own. An agent cannot. Then turn it on. One that speaks SAML stays off.",
+            ),
+            OutsideLoginFailure::SecondStep => Self::new(
+                Code::OutsideLoginSecondStep,
+                "The sign-in rules ask for a second step, and nobody is asked for one who comes by an outside login. It stays off.",
+                format!("{WITHOUT_A_SECOND_STEP} Then turn it on."),
+            ),
+            OutsideLoginFailure::NoSuchAccount => Self::new(
+                Code::OutsideAccountNotFound,
+                "The person has no such account, or has it no more. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/people/{person}/outside-accounts\" lists those there are.",
+            ),
+            OutsideLoginFailure::OwnAccount => Self::new(
+                Code::OutsideAccountIsYours,
+                "This account is your own. Nothing was changed.",
+                "Take it off on your own page at /ways-in, signed in.",
             ),
             OutsideLoginFailure::IsConnected => Self::new(
                 Code::OutsideLoginWasUsed,
@@ -1192,7 +1305,7 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::AnotherServer => Fault::new(
                 "issuer",
                 Code::ValueWrong,
-                "What this server calls itself was set already, and people are known by it.",
+                "What this server calls itself was set already, and is set once: whoever connects an account is known by it.",
                 "Leave it out. For another server, or when it was wrong, add another login.",
             )
             .into(),
@@ -1399,7 +1512,7 @@ mod tests {
                 certificates,
                 ..TheirSaml::default()
             };
-            let notes = serde_json::to_value(to_do(&server, "", "")).unwrap();
+            let notes = serde_json::to_value(to_do(&server, true, "", "")).unwrap();
             let codes = notes.as_array().unwrap().iter();
             codes
                 .map(|note| note["code"].as_str().unwrap().to_owned())
@@ -1408,6 +1521,36 @@ mod tests {
         assert_eq!(told(vec![one(1, 1), one(2, 2)]), [""; 0]);
         assert_eq!(told(vec![one(1, 1), one(2, 2), one(3, 1)]), ["same_key"]);
         assert_eq!(told(Vec::new()), ["server_missing"]);
+    }
+
+    #[test]
+    fn a_login_by_saml_says_which_of_three_things_is_missing_and_then_to_try_it() {
+        let told = |server: &TheirSaml| {
+            let notes = serde_json::to_value(to_do(server, false, "", "")).unwrap();
+            let one = |of: &str| notes[0][of].as_str().unwrap().to_owned();
+            (one("code"), one("detail"), one("fix"))
+        };
+        let mut server = TheirSaml::default();
+        let (_, detail, fix) = told(&server);
+        assert!(detail.contains("itself, the address where people sign in there, a certificate"));
+        assert!(fix.contains("\"issuer\", \"sign_in_address\" in \"saml\", \"certificates\""));
+        server.issuer = Some("https://sso.northwind.example".to_owned());
+        server.certificates = vec![TheirCertificate {
+            der: Vec::new(),
+            fingerprint: [1; 32],
+            key: [1; 32],
+            ends_at: OffsetDateTime::UNIX_EPOCH,
+            added_at: None,
+            last_signed_at: None,
+        }];
+        let (code, detail, _) = told(&server);
+        assert_eq!(code, "server_missing");
+        assert!(
+            detail.ends_with("server: the address where people sign in there."),
+            "{detail}"
+        );
+        server.sign_in = Some("https://sso.northwind.example/in".to_owned());
+        assert_eq!(told(&server).0, "not_tried");
     }
 
     #[test]

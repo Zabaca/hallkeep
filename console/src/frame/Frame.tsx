@@ -16,6 +16,8 @@ import "./Frame.css";
 export interface Place {
   href: string;
   title: string;
+  /** Said beside it, to tell apart two that are called the same. */
+  note?: string | undefined;
 }
 
 /** Places under a heading, or without one where it is clear what they are. */
@@ -78,6 +80,7 @@ const PlacesMenu = ({
                 aria-current={place.href === current ? "page" : undefined}
               >
                 {place.title}
+                {place.note !== undefined && <span className="soft"> {place.note}</span>}
               </MenuItem>
             ))}
           </MenuSection>
@@ -93,6 +96,7 @@ const PlacesMenu = ({
  */
 export const Frame = ({
   organization,
+  under,
   home,
   me,
   bar,
@@ -104,6 +108,8 @@ export const Frame = ({
   children,
 }: {
   organization: string;
+  /** Under the organization's name: whose customer it is. */
+  under?: string | undefined;
   /** Where the organization's name leads. */
   home: string;
   me: string;
@@ -132,9 +138,15 @@ export const Frame = ({
         {words.skip}
       </a>
       <header className="bar">
-        <a className="brand" href={home} aria-label={words.home(organization)}>
+        <a
+          className="brand"
+          href={home}
+          aria-label={words.home(under === undefined ? organization : `${organization} ${under}`)}
+        >
           <Logo />
-          <span>{organization}</span>
+          <span>
+            {organization} {under !== undefined && <small className="brand-under">{under}</small>}
+          </span>
         </a>
         <nav className="nav" aria-label={words.nav}>
           {bar.map((place) => (
@@ -164,6 +176,12 @@ export const Frame = ({
             <PlacesMenu label={me} className="me" groups={mine} current={current} />
           ))}
       </header>
+      {/* Where the bar has room for the logo alone, whose customer this is stands here. */}
+      {under !== undefined && (
+        <p className="where">
+          {organization} {under}
+        </p>
+      )}
       <p className="offline-banner" role="status">
         {online ? notice : words.offlineBanner}
       </p>

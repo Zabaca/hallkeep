@@ -187,11 +187,20 @@ fn waits_of(kept: Option<&str>) -> Option<Waits> {
     serde_json::from_str(kept?).ok()
 }
 
-/// `before` is what it waited for the last time, and `said` whoever leaves with the account that a yes gave them.
-fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
+/// `before` is what it waited for the last time, with `only_off` where the last yes was to no more than turning it off, and
+/// `said` whoever leaves with the account that a yes gave them.
+fn is_waiting(
+    step: &Step,
+    (before, only_off): (Option<&Waits>, bool),
+    said: Option<&Person>,
+) -> bool {
     let waits = matches!(step, Step::Unclear(_))
         || step.waits_for_a_person()
-        || deletes(step) && before.is_some_and(Waits::is_for_a_person);
+        || deletes(step)
+            && (only_off
+                || before.is_some_and(|before| {
+                    before.is_for_a_person() && !leaving::was_only_whether_used(before, step)
+                }));
     waits && !leaving::is_said(step, said)
 }
 
@@ -613,9 +622,13 @@ impl<S: Sends> Accounts<'_, S> {
         // Of an account that cannot be told from that of whoever had their address before.
         let mut is_unsure;
         (found, is_unsure) = Box::pin(self.or_turned_off(person.id, found)).await?;
+        if let Some(off) = agreed.and_then(|yes| leaving::only_turned_off(yes, &found)) {
+            (found, is_unsure) = (off, true);
+        }
         let mut others = Vec::new();
         for one in &asked {
             let step = Box::pin(app.look_at(self.sends, one, &among, now())).await?;
+            let step = leaving::has_something(step, one, &to.shown);
             let (step, _) = Box::pin(self.or_turned_off(one.id, step)).await?;
             if let Some(id) = one.account.clone().filter(|_| leaving::is_open(&step)) {
                 others.push((id, step));
@@ -623,7 +636,9 @@ impl<S: Sends> Accounts<'_, S> {
         }
         // Whatever can be done without a word is done first, and then it is looked at once more.
         let is_asked = !others.is_empty()
-            && (found == Step::Nothing || is_unsure || is_waiting(&found, before, said.as_ref()));
+            && (found == Step::Nothing
+                || is_unsure
+                || is_waiting(&found, (before, to.only_off), said.as_ref()));
         if is_asked {
             let is_only = found == Step::Nothing && others.len() == 1;
             found = leaving::beside_others(&found, person.account.as_ref(), &others);
@@ -678,8 +693,9 @@ impl<S: Sends> Accounts<'_, S> {
             return settled(Some(&Box::pin(taken).await?), None);
         }
         // Somebody can have come, or taken an address, while the app was asked.
-        let is_waiting =
-            |step: &Step| is_asked || is_unsure || is_waiting(step, before, said.as_ref());
+        let is_waiting = |step: &Step| {
+            is_asked || is_unsure || is_waiting(step, (before, to.only_off), said.as_ref())
+        };
         let agreed = agreed.filter(|_| is_waiting(&found));
         // It is turned off for now, and once more when somebody has turned it on again.
         let turns_off = |step: &Step| {
@@ -721,7 +737,10 @@ impl<S: Sends> Accounts<'_, S> {
         let touches = step
             .account()
             .filter(|_| is_agreed || person.should == Should::HaveNone)
-            .map(|account| Touched::new(person.id, account, beside(&step)));
+            .map(|account| match person.should {
+                Should::HaveNone => Touched::of_whoever_left(person.id, account, beside(&step)),
+                Should::Have(_) => Touched::new(person.id, account, beside(&step)),
+            });
         if let Some(touched) = &touches
             && Box::pin(self.still_used(touched)).await? == StillUsed::Yes
         {
@@ -862,18 +881,9 @@ impl<S: Sends> Accounts<'_, S> {
         let Step::Close { account, .. } = &step else {
             return Ok((step, false));
         };
-        let touched = Touched::new(own, account, beside(&step));
-        if self.still_used(&touched).await? != StillUsed::Unsure {
-            return Ok((step, false));
-        }
-        if !account.is_open {
-            return Ok((Step::Nothing, false));
-        }
-        let mut step = step;
-        if let Step::Close { how, .. } = &mut step {
-            *how = Closing::Deactivate;
-        }
-        Ok((step, true))
+        let touched = Touched::of_whoever_left(own, account, beside(&step));
+        let is_used = self.still_used(&touched).await?;
+        Ok(turned_off_if(is_used, step))
     }
 
     /// Has an account be theirs that has an id from somewhere else, or that was known as somebody else's until now, as
@@ -1006,11 +1016,26 @@ impl<S: Sends> Accounts<'_, S> {
     }
 }
 
+/// What [`Accounts::or_turned_off`] gives, where it is known whether somebody still uses the account that is closed.
+fn turned_off_if(is_used: StillUsed, mut step: Step) -> (Step, bool) {
+    let Step::Close { account, how, .. } = &mut step else {
+        return (step, false);
+    };
+    if !is_used.is_unsure() {
+        return (step, false);
+    }
+    if !account.is_open {
+        return (Step::Nothing, false);
+    }
+    *how = Closing::Deactivate;
+    (step, true)
+}
+
 /// An account that is closed, or is somebody's from now on, and who else has to do with it.
 struct Touched {
     /// Whose it is to be, or was.
     own: MembershipId,
-    /// Whose it is until now, and others here whose address is in it.
+    /// Whose it is until now, and others here whose address is in it. Whoever left is among them.
     others: Vec<MembershipId>,
     id: AccountId,
     /// All that is in it, by which it can be somebody's who is not here.
@@ -1018,6 +1043,16 @@ struct Touched {
 }
 
 impl Touched {
+    /// The same for whoever is to have none, who can use it elsewhere themselves.
+    fn of_whoever_left(
+        own: MembershipId,
+        account: &AppAccount,
+        mut others: Vec<MembershipId>,
+    ) -> Self {
+        others.push(own);
+        Self::new(own, account, others)
+    }
+
     fn new(own: MembershipId, account: &AppAccount, others: Vec<MembershipId>) -> Self {
         let addresses = account.addresses.iter().chain([&account.user_name]);
         Self {
@@ -1029,12 +1064,17 @@ impl Touched {
     }
 }
 
-/// Members whom the organization shows with an address in the account that this is about.
+/// Members whom the organization shows with an address in the account that this is about, or who are known to have it.
 fn beside(step: &Step) -> Vec<MembershipId> {
-    let all = step.strange().iter().flat_map(|one| &one.of);
+    let have = match step {
+        Step::Unclear(Unclear::SomebodyElses { who, .. }) => std::slice::from_ref(who),
+        Step::Unclear(Unclear::SeveralPeople { who, .. }) => who,
+        _ => &[],
+    };
+    let all = step.strange().iter().flat_map(|one| &one.of).chain(have);
     all.filter_map(|who| match who {
         Who::Member(id) => Some(*id),
-        _ => None,
+        Who::Invited(_) => None,
     })
     .collect()
 }
@@ -1071,7 +1111,7 @@ impl<S: Sends> AsRead<'_, S> {
             let may = match self.accounts.still_used(touched).await? {
                 StillUsed::No => true,
                 // Turned off by a yes, or given to them by one.
-                StillUsed::Unsure => {
+                StillUsed::Perhaps | StillUsed::Unsure => {
                     method != Method::Delete && self.deletes.is_none_or(|(_, is_agreed)| is_agreed)
                 }
                 StillUsed::Yes => false,

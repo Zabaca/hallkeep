@@ -4,6 +4,8 @@ const time = (value: number, unit: "minutes" | "hours" | "days") =>
 
 export const words = {
   title: "Settings",
+  /** What the page is to the admin of a customer of an app. */
+  signIn: "Sign-in",
   usual: "Everything here is as usual",
   unusual: (n: number) =>
     n === 1 ? "1 setting is not the usual" : `${n} settings are not the usual`,

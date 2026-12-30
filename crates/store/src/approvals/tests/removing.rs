@@ -468,12 +468,14 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 50] = [
+const SIDES: [(&str, Side); 51] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
     ("accounts_once_known", Side::ForGood),
     ("admissions", Side::Stay),
+    // That somebody agreed stays so.
+    ("agreements", Side::Stay),
     // It is about an app at a customer, and goes with the opening.
     ("app_access_taken", Side::Again),
     ("app_accounts", Side::ForGood),

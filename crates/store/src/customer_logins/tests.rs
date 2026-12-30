@@ -26,6 +26,7 @@ fn account(subject: &str) -> OutsideAccount {
     OutsideAccount {
         issuer: "https://accounts.google.com".to_owned(),
         subject: subject.to_owned(),
+        by_saml: false,
     }
 }
 
@@ -411,7 +412,7 @@ async fn only_google_and_github_are_opened_and_only_when_on() {
     for tried in [KnownServer::TRIED, &[KnownServer::GitHub]] {
         let to = ToCustomers::Open(tried);
         let done = store.open_to_customers(&by, a.outside.id, &app, to).await;
-        assert_eq!(done.map(drop), failed(OutsideLoginFailure::NotTried));
+        assert_eq!(done.map(drop), failed(OutsideLoginFailure::KindNotTried));
     }
     // Nor past the program: the kind is the login's own.
     let (login, here, app) = (typed, a.organization, a.app);
@@ -483,6 +484,9 @@ async fn one_that_is_open_to_customers_is_not_removed() {
     assert_eq!(fixture.database.value(there).await, "1");
     opens(&fixture, a.outside, false).await.unwrap();
     // Closed, it says nothing any more of what is still there. So an agent waits, and whoever says yes reads that.
+    // Also where agents need no yes.
+    let alone = "UPDATE organizations SET agents_need_approval = false";
+    fixture.database.run(alone).await;
     let agent = agent(store, a, "robot", [91; 32]).await.0;
     let removed = store.remove_outside_login(&agent, a.outside.id, None).await;
     assert_eq!(waits(removed).risks, [Risk::LosesForGood].into());

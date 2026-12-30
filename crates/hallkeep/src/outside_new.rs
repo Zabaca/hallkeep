@@ -79,7 +79,7 @@ async fn shows(all: &All, browser: &Browser, at: &str, address: &str) -> String 
 }
 
 /// Opens the last page, or presses its button when `form` is there.
-async fn joins(all: &All, browser: &Browser, to: &str) -> Page {
+pub async fn joins(all: &All, browser: &Browser, to: &str) -> Page {
     let page = all.asks(browser, to, None).await;
     if page.status != 200 {
         return page;
@@ -100,7 +100,7 @@ async fn change(all: &All, sql: &str) {
 }
 
 /// The link of an invitation, sent by the installation's mail server or passed on by hand.
-async fn invited(all: &All, address: &str, by_mail: bool) -> String {
+pub async fn invited(all: &All, address: &str, by_mail: bool) -> String {
     invited_by(all, &all.by, address, by_mail).await
 }
 

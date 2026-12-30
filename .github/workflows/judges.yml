@@ -38,13 +38,13 @@ jobs:
           save-if: false
       - run: scripts/test-plans
 
-  # What xmlsec1, python3-saml and node-saml say of what is signed for SAML, and people who sign in to
-  # SimpleSAMLphp and mod_auth_mellon with the image.
+  # What xmlsec1, python3-saml and node-saml say of what is signed for SAML, people who sign in to
+  # SimpleSAMLphp and mod_auth_mellon with the image, and people who come from Keycloak, SimpleSAMLphp and authentik.
   saml:
     needs: conformance
     if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'saml') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,7 +226,8 @@ jobs:
   authentik:
     if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'authentik') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 2026.8 takes 45 minutes on a usual machine, and took over 60 on a slow one, where each step was half as long again.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       max-parallel: 1

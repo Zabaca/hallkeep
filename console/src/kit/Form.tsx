@@ -97,6 +97,14 @@ export const Form = ({
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
 
+  // Once nothing is left unsaved, as after "Put it back", what was said of it is over with it.
+  const held = useRef(unsaved);
+  const { clear } = action;
+  useEffect(() => {
+    if (held.current && !unsaved) clear();
+    held.current = unsaved;
+  }, [unsaved, clear]);
+
   const shown = [...fields].filter(([, count]) => count > 0).map(([name]) => name);
   const rest = problem === undefined ? undefined : besides(problem, shown);
 
