@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId, HadBy,
     Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
-    Page, PlanId, Ref, Role, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
+    Page, PlanId, Ref, Role, RolesToTake, Rules, SamlGiven, SessionRow, Sorted, Words, origin_of,
     provisioning::{self, AccountShown, decides_over_accounts},
     saml::{decides_otherwise, field as saml},
 };
@@ -1114,6 +1114,10 @@ pub struct Asked {
     /// [`Did::accounts`]. Only people are told them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<AccountShown>,
+    /// Of an app that a change opens to whoever makes an organization of their own by signing up, or gives a role
+    /// to while it is: what they can give themselves there once it is done.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub to_take: BTreeMap<AppId, RolesToTake>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -1162,6 +1166,7 @@ impl Asked {
             about: BTreeSet::new(),
             names_given: Vec::new(),
             accounts: Vec::new(),
+            to_take: BTreeMap::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -2746,6 +2751,7 @@ mod tests {
             about: BTreeSet::new(),
             names_given: Vec::new(),
             accounts: Vec::new(),
+            to_take: BTreeMap::new(),
             seen: String::new(),
         };
         for (event, risk) in &of {

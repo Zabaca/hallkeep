@@ -952,7 +952,7 @@ export interface paths {
         put?: never;
         /**
          * Lets anybody sign up to an app by themselves, once they have shown an email address by a code.
-         * @description The first time it makes an organization for them, called "Customers of" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With "domains" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With "waits" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With "own" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that "make_customer" makes, and this organization sees what it is called and who there uses the app. That needs "keeps_apart", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by "organization". Whoever is invited to one that is there already is offered that one first. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do. Needs the permission `manage_apps`.
+         * @description The first time it makes an organization for them, called "Customers of" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With "domains" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With "waits" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With "own" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that "make_customer" makes, and this organization sees what it is called and who there uses the app. That needs "keeps_apart", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by "organization". Whoever is new can give themselves every role that the app has, which are in "roles": none of them may open anything of another customer, or of this organization. Whoever the app's key invited to a customer, or was invited to own one, is offered that one first. Whoever a colleague invited is not, and opens the link in that letter. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do. Needs the permission `manage_apps`.
          */
         post: operations["let_people_sign_up"];
         /**
@@ -2872,6 +2872,10 @@ export interface components {
              * @example null
              */
             next: string | null;
+        };
+        /** @description The role as it is from now on, and what that means. */
+        AppRoleSet: components["schemas"]["AppRole"] & {
+            notes: components["schemas"]["Note"][];
         };
         /**
          * @description A role to add to an app.
@@ -7340,6 +7344,11 @@ export interface components {
              *     ]
              */
             domains: string[];
+            /**
+             * @description How many more it has. "list_app_roles" names them all.
+             * @example 0
+             */
+            more_roles: number;
             notes: components["schemas"]["Note"][];
             /** @example true */
             open: boolean;
@@ -7349,6 +7358,12 @@ export interface components {
              * @example false
              */
             own: boolean;
+            /**
+             * @description The first ten roles that the app has, by when they were added. With `own`, whoever signs up can give themselves
+             *     each of them in their own organization, and `more_roles` as well. So none may open anything of another customer
+             *     or of this organization.
+             */
+            roles: components["schemas"]["Short"][];
             /**
              * Format: date-time
              * @description Since when they can. Null while they cannot.
@@ -7386,7 +7401,8 @@ export interface components {
              * @description Your word that the app keeps its customers apart: all that it has is kept by the `organization` that it is told
              *     with each sign-in, and is found by that. An app that asks the library for a session at an organization, and
              *     keeps what it has by the id of that, does so. It has to be true each time that `own` begins to hold, also when
-             *     it is turned on again, and is not kept. Whoever says yes to an agent reads it.
+             *     it is turned on again, and is not kept. Whoever says yes to an agent reads it. False while each makes their own is
+             *     refused: that goes on until it is turned off.
              */
             keeps_apart?: boolean;
             /** @description Whether each who signs up makes an organization of their own, and is its owner. Left out, it stays as it is. */
@@ -14262,11 +14278,18 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "editor",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "title": "Editor",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppRole"];
+                    "application/json": components["schemas"]["AppRoleSet"];
                 };
             };
             /** @description It was created. */
@@ -14286,11 +14309,18 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "editor",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "title": "Editor",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppRole"];
+                    "application/json": components["schemas"]["AppRoleSet"];
                 };
             };
             /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
@@ -14569,11 +14599,18 @@ export interface operations {
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "editor",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "title": "Editor",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppRole"];
+                    "application/json": components["schemas"]["AppRoleSet"];
                 };
             };
             /** @description Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again. */
@@ -15319,6 +15356,7 @@ export interface operations {
                      *       "domains": [
                      *         "northwind.example"
                      *       ],
+                     *       "more_roles": 0,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -15333,6 +15371,13 @@ export interface operations {
                      *         "title": "Staff"
                      *       },
                      *       "own": false,
+                     *       "roles": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
                      *       "since": "2026-08-23T09:30:00Z",
                      *       "waiting": 3,
                      *       "waits": true
@@ -15387,6 +15432,7 @@ export interface operations {
                      *       "domains": [
                      *         "northwind.example"
                      *       ],
+                     *       "more_roles": 0,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -15401,6 +15447,13 @@ export interface operations {
                      *         "title": "Staff"
                      *       },
                      *       "own": false,
+                     *       "roles": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
                      *       "since": "2026-08-23T09:30:00Z",
                      *       "waiting": 3,
                      *       "waits": true
@@ -15511,6 +15564,7 @@ export interface operations {
                      *       "domains": [
                      *         "northwind.example"
                      *       ],
+                     *       "more_roles": 0,
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -15525,6 +15579,13 @@ export interface operations {
                      *         "title": "Staff"
                      *       },
                      *       "own": false,
+                     *       "roles": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
                      *       "since": "2026-08-23T09:30:00Z",
                      *       "waiting": 3,
                      *       "waits": true

@@ -322,8 +322,10 @@ pub enum AppCommand {
         #[arg(long, conflicts_with_all = ["one_for_all", "wait"])]
         own: bool,
         /// Say that the app keeps its customers apart: it keeps all that it has by the "organization" that it is told
-        /// with each sign-in. Otherwise whoever was ended at one customer gets back what they had there once they have
-        /// made another
+        /// with each sign-in. If it does not, whoever signs up can see or change what other customers have there, and
+        /// whoever was ended gets back what they had. Whoever signs up owns their organization, and can give themselves
+        /// every role that the app has. So no role may open anything of another customer, or of yours. Your own people
+        /// are those of your organization's id
         #[arg(long)]
         keeps_apart: bool,
         /// Have whoever signs up go into one organization with all others again

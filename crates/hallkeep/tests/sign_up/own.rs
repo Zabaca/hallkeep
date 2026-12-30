@@ -11,6 +11,9 @@ const HILLSIDE: &str = "Hillside Garage";
 const CHANGED: &str = "Something here has changed";
 /// The id of an organization that nobody has.
 const NOBODYS: &str = "01890000-0000-7000-8000-000000000000";
+const STAFF: &str = "Staff of Northwind Dental";
+const TAKES_EVERY_ROLE: &str = "Whoever signs up owns their organization, and can give themselves every role that the app has.";
+const NO_ROLE_OF_OTHERS: &str = "So no role may open anything of another customer, or of yours. Your own people are those of your organization's id.";
 const NOT_CHECKED: &str = "Anybody can make an organization and call it what they like, and nobody has checked these names. Whoever runs the one that you join sees your name and address, and what you do in Notes belongs to it. Join one only if you expected this.";
 
 /// Who belongs to what somebody made for the app or goes into by it: the organization, the address, the role and how
@@ -21,6 +24,18 @@ const THEIRS: &str = "SELECT coalesce(string_agg(concat_ws(' ', o.title || ':', 
         (SELECT count(*) FROM access c WHERE c.membership_id = m.id)), '; ' ORDER BY m.id), '')
     FROM memberships m JOIN organizations o ON o.id = m.organization_id
     WHERE o.title NOT IN ('Northwind Dental', 'Lakeside Bakery')";
+
+/// The codes of the notes in an answer.
+fn codes(answer: &Page) -> Vec<serde_json::Value> {
+    let notes = answer.json()["notes"].as_array().cloned();
+    let notes = notes.unwrap_or_else(|| panic!("{}", answer.body));
+    notes.iter().map(|one| one["code"].clone()).collect()
+}
+
+/// A page as it is read.
+fn read(page: &Page) -> String {
+    page.body.replace("&#34;", "\"").replace("&#39;", "'")
+}
 
 impl Place {
     /// Each who signs up makes an organization of their own from now on.
@@ -37,6 +52,35 @@ impl Place {
         let place = Self::new().await;
         place.each_their_own().await;
         place
+    }
+
+    /// An agent of an organization that lets agents do all that they may without asking.
+    async fn agent(&mut self) -> Browser {
+        self.run("UPDATE organizations SET agents_need_approval = false")
+            .await;
+        let new = json!({ "agent": "ops-agent", "role": "admin" });
+        let key = self.owner.post(&format!("{HERE}/keys"), &new).await.json();
+        let mut agent = self.server.browser();
+        let key = format!("Bearer {}", key["secret"].as_str().unwrap());
+        agent.headers.insert("authorization", key.parse().unwrap());
+        agent
+    }
+
+    /// The page where a person reads what an agent waits for, with its path.
+    async fn page_of(&mut self, asked: &Page) -> (String, Page) {
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        let page = asked.json()["approval"]["page"].clone();
+        let page = page.as_str().unwrap().strip_prefix(ISSUER).unwrap();
+        (page.to_owned(), self.owner.get(page).await)
+    }
+
+    /// Adds a role to the app, and gives the codes of the notes with it.
+    async fn adds_role(&mut self, name: &str, title: &str) -> Vec<serde_json::Value> {
+        let at = format!("{HERE}/apps/notes/roles");
+        let role = json!({ "name": name, "title": title });
+        let made = self.owner.post(&at, &role).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        codes(&made)
     }
 
     /// Kim, who makes Hillside Garage by signing up.
@@ -603,8 +647,10 @@ async fn each_makes_their_own_only_by_a_word_on_the_app() {
     let said = refused(&mut place, json!({ "own": true }), word).await;
     assert_eq!(said["field"], "keeps_apart", "{said}");
     let detail = said["detail"].as_str().unwrap();
-    let says = "whoever was ended at one customer gets back what they had there";
-    assert!(detail.contains(says), "{detail}");
+    let says = "whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.";
+    for says in [says, TAKES_EVERY_ROLE, NO_ROLE_OF_OTHERS] {
+        assert!(detail.contains(says), "{detail}");
+    }
     let sent = json!({ "own": true, "keeps_apart": false, "owner": KIM });
     refused(&mut place, sent, word).await;
     let sent = json!({ "own": true, "keeps_apart": true, "waits": true });
@@ -632,6 +678,17 @@ async fn each_makes_their_own_only_by_a_word_on_the_app() {
         .await;
     assert_eq!((on.status, &on.json()["own"]), (200, &json!(true)));
     refused(&mut place, json!({ "waits": true }), "nobody_says_yes").await;
+    // Whoever says that the app does not is told that it goes on, and how it is turned off.
+    for sent in [
+        json!({ "keeps_apart": false }),
+        json!({ "own": true, "keeps_apart": false }),
+        json!({ "domains": [], "keeps_apart": false }),
+    ] {
+        let said = refused(&mut place, sent, word).await;
+        assert_eq!(said["field"], "keeps_apart", "{said}");
+        let fix = said["fix"].as_str().unwrap();
+        assert!(fix.contains("Turn it off with \"stop_sign_up\""), "{fix}");
+    }
 
     let off = place.owner.delete(&at).await.json();
     assert_eq!((&off["open"], &off["own"]), (&json!(false), &json!(true)));
@@ -690,35 +747,126 @@ async fn whoever_signed_up_has_nobody_make_customers_of_their_own() {
 #[tokio::test]
 async fn an_agent_has_each_make_their_own_only_with_a_persons_yes() {
     let mut place = Place::new().await;
-    place
-        .run("UPDATE organizations SET agents_need_approval = false")
-        .await;
-    let new = json!({ "agent": "ops-agent", "role": "admin" });
-    let key = place.owner.post(&format!("{HERE}/keys"), &new).await.json();
-    let mut agent = place.server.browser();
-    let key = format!("Bearer {}", key["secret"].as_str().unwrap());
-    agent.headers.insert("authorization", key.parse().unwrap());
+    let mut agent = place.agent().await;
     let at = format!("{HERE}/apps/notes/sign-up");
     let refused = agent.post(&at, &json!({ "own": true })).await;
     assert_eq!(refused.code(), "has_to_keep_apart", "{}", refused.body);
     let sent = json!({ "own": true, "keeps_apart": true });
     let asked = agent.post(&at, &sent).await;
-    assert_eq!(asked.status, 202, "{}", asked.body);
     assert_eq!(place.value(IS_ON).await, "1 none");
-    let asked = asked.json();
-    let page = asked["approval"]["page"].as_str().unwrap();
-    let page = page.strip_prefix(ISSUER).unwrap().to_owned();
-    let shown = place.owner.get(&page).await;
+    let (page, shown) = place.page_of(&asked).await;
+    let text = read(&shown);
     for said in [
         "makes an organization of their own",
         "Whoever asks for this says that the app keeps its customers apart by",
-        "whoever was ended at one customer gets back what they had there",
+        "whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had.",
+        TAKES_EVERY_ROLE,
+        NO_ROLE_OF_OTHERS,
     ] {
-        assert!(shown.body.contains(said), "{said}: {}", shown.body);
+        assert!(text.contains(said), "{said}: {text}");
     }
     let seen = field(&shown.body, "seen");
     let yes = [("seen", seen.as_str()), ("answer", "yes")];
     let done = place.owner.send_in(&page, &shown.form_token(), &yes).await;
     assert_eq!(done.status, 303, "{}", done.body);
     assert_eq!(place.value(IS_ON).await, "1 t t f {}");
+}
+
+/// Refusal: a role of the maker's own staff that whoever signs up has for the taking, and that nobody was told of. The
+/// refusal and the page of the yes name all that there are, and one that is added in between is no part of that yes.
+#[tokio::test]
+async fn whoever_turns_it_on_reads_which_roles_are_for_the_taking() {
+    let mut place = Place::new().await;
+    let at = format!("{HERE}/apps/notes/sign-up");
+    let on = place.owner.post(&at, &json!({ "owner": KIM })).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    // In one organization for all somebody else looks after who has which.
+    assert!(place.adds_role("editor", "Editor").await.is_empty());
+
+    let refused = place.owner.post(&at, &json!({ "own": true })).await;
+    let detail = refused.json()["detail"].as_str().unwrap().to_owned();
+    assert!(
+        detail.contains("In \"Notes\" these are: \"Editor\"."),
+        "{detail}"
+    );
+
+    let mut agent = place.agent().await;
+    let sent = json!({ "own": true, "keeps_apart": true });
+    let asked = agent.post(&at, &sent).await;
+    let (page, shown) = place.page_of(&asked).await;
+    let text = read(&shown);
+    assert!(
+        text.contains("In \"Notes\" these are: \"Editor\"."),
+        "{text}"
+    );
+    assert!(place.adds_role("staff", STAFF).await.is_empty());
+    let seen = field(&shown.body, "seen");
+    let yes = [("seen", seen.as_str()), ("answer", "yes")];
+    let done = place.owner.send_in(&page, &shown.form_token(), &yes).await;
+    assert_ne!(done.status, 303, "{}", done.body);
+    assert_eq!(place.value(IS_ON).await, "2 t f f {}");
+
+    let shown = place.owner.get(&page).await;
+    let text = read(&shown);
+    let both = format!("In \"Notes\" these are: \"Editor\" and \"{STAFF}\".");
+    assert!(text.contains(&both), "{text}");
+    let seen = field(&shown.body, "seen");
+    let yes = [("seen", seen.as_str()), ("answer", "yes")];
+    let done = place.owner.send_in(&page, &shown.form_token(), &yes).await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    assert_eq!(place.value(IS_ON).await, "2 t t f {}");
+
+    // For an agent, that reads what it is before it asks.
+    let set = agent.get(&at).await.json();
+    let titles = set["roles"].as_array().unwrap().iter();
+    let titles: Vec<_> = titles.map(|role| role["title"].clone()).collect();
+    assert_eq!(
+        (titles, &set["more_roles"]),
+        (vec![json!("Editor"), json!(STAFF)], &json!(0))
+    );
+}
+
+/// Refusal: a role that is added while each makes their own, and is taken for one that only the maker's people have.
+#[tokio::test]
+async fn a_role_that_is_added_later_is_said_to_be_for_the_taking() {
+    let mut place = Place::own().await;
+    assert_eq!(
+        place.adds_role("editor", "Editor").await,
+        ["role_for_the_taking"]
+    );
+    let editor = format!("{HERE}/apps/notes/roles/editor");
+    let renamed = place
+        .owner
+        .patch(&editor, &json!({ "title": "Can edit" }))
+        .await;
+    assert_eq!(codes(&renamed), ["role_for_the_taking"]);
+
+    // In a file it is one of many changes, and stands with those that wait all the same.
+    place.kim_makes_hillside().await;
+    let mut agent = place.agent().await;
+    place
+        .run("UPDATE organizations SET agents_need_approval = true")
+        .await;
+    let text = format!(
+        "[apps.notes]\nredirect_addresses = [\"https://notes.example.com/callback\", \"https://new.example.com/back\"]\nroles = {{ editor = \"Can edit\", staff = \"{STAFF}\" }}\n"
+    );
+    let file = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = agent.post(&format!("{HERE}/plans"), &file).await;
+    assert_eq!(plan.status, 200, "{}", plan.body);
+    let id = plan.json()["id"].as_str().unwrap().to_owned();
+    let apply = format!("{HERE}/plans/{id}/apply");
+    let asked = agent.post(&apply, &json!({})).await;
+    let (_, shown) = place.page_of(&asked).await;
+    let text = read(&shown);
+    let said = format!(
+        "Add the role \"staff\" to the app \"Notes\" (notes). Whoever signs up to this app owns their organization, and can give themselves this role too. {NO_ROLE_OF_OTHERS}"
+    );
+    assert!(text.contains(&said), "{text}");
+
+    let off = place
+        .owner
+        .delete(&format!("{HERE}/apps/notes/sign-up"))
+        .await;
+    assert_eq!(off.status, 200, "{}", off.body);
+    assert!(place.adds_role("reader", "Reader").await.is_empty());
 }

@@ -1020,6 +1020,17 @@ impl Tx<InOrganization> {
     /// What is shown to whoever is asked, with the hash of all of it.
     async fn asked(&mut self, did: &Did, risks: BTreeSet<Risk>) -> Result<Asked> {
         let plan = self.word.plan;
+        // Whoever signs up can take a role that nobody waits for a yes to, so whoever is asked for one hears of it.
+        let has_roles = did.events.iter().filter_map(|event| match event {
+            Event::SignUpTurnedOn { app, .. }
+            | Event::SignUpChanged { app, .. }
+            | Event::AppRoleAdded { app, .. }
+            | Event::AppRoleChanged { app, .. } => Some(app.id),
+            _ => None,
+        });
+        let has_roles: BTreeSet<_> = has_roles.collect();
+        let has_roles: Vec<_> = has_roles.into_iter().collect();
+        let to_take = self.whoever_signs_up_can_take(&has_roles).await?;
         let shown = did.events.iter();
         // Whoever gets a role by the same file is not only among all that it does.
         let gives_role = |event: &Event| {
@@ -1028,8 +1039,18 @@ impl Tx<InOrganization> {
                 Event::RoleGiven { .. } | Event::AccessGiven { role: Some(_), .. }
             )
         };
-        let is_shown =
-            |event: &&Event| plan.is_none() || did.risk_of(event).is_some() || gives_role(event);
+        let role_to_take = |event: &Event| match event {
+            Event::AppRoleAdded { app, .. } | Event::AppRoleChanged { app, .. } => {
+                to_take.contains_key(&app.id)
+            }
+            _ => false,
+        };
+        let is_shown = |event: &&Event| {
+            plan.is_none()
+                || did.risk_of(event).is_some()
+                || gives_role(event)
+                || role_to_take(event)
+        };
         let shown = shown.filter(is_shown);
         let shown: Vec<&Event> = shown.collect();
         let AllKnown {
@@ -1050,7 +1071,12 @@ impl Tx<InOrganization> {
             )
         });
         let names = serde_json::to_string(&(names.collect::<Vec<_>>(), not_known));
-        let text = as_text(did)? + &names.map_err(|_| encoding())?;
+        let mut text = as_text(did)? + &names.map_err(|_| encoding())?;
+        // Apart, so that what waits already has the hash that it had. A role that somebody adds meanwhile is one that
+        // whoever says yes has not read of.
+        if !to_take.is_empty() {
+            text.push_str(&serde_json::to_string(&to_take).map_err(|_| encoding())?);
+        }
         let first = i64::try_from(MOST_NAMED).unwrap_or(i64::MAX);
         let row = sqlx::query(
             "SELECT encode(sha256(convert_to($2, 'UTF8')), 'hex') AS seen, ARRAY(
@@ -1100,6 +1126,7 @@ impl Tx<InOrganization> {
             about: hallkeep_core::about(&did.events),
             names_given: did.names_given.clone(),
             accounts: did.accounts.clone(),
+            to_take,
             seen: row.try_get("seen")?,
         })
     }

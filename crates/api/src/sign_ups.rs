@@ -2,8 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, MOST_SIGN_UP_DOMAINS, NewCustomer, OrganizationId, Permission, Ref, SignUpFailure,
-    SignUpRulesChange, SignUpSet, Thing, customers_of,
+    AppId, MOST_SIGN_UP_DOMAINS, NewCustomer, OrganizationId, Permission, Ref, RoleId,
+    SignUpFailure, SignUpRulesChange, SignUpSet, Thing, customers_of,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -15,6 +15,7 @@ use crate::description::Shape;
 use crate::fields::{each, flag};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
+use crate::settings::every_role;
 use crate::shown::{Note, Short};
 use crate::{Storage, rules};
 
@@ -40,7 +41,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignUp>(),
             turn_on,
         )
-        .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With \"own\" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that \"make_customer\" makes, and this organization sees what it is called and who there uses the app. That needs \"keeps_apart\", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by \"organization\". Whoever is invited to one that is there already is offered that one first. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do.")
+        .more("The first time it makes an organization for them, called \"Customers of\" and the app's title, whose owner is invited by a letter. Everybody who signs up is a plain member there and can open the app. That includes people whose membership in this organization was ended: they come as somebody new. The page to sign in to the app then has a link to sign up. This organization sees who uses the app, and the other one looks after its own people. An agent always waits for a person's word on this, whatever else it may do without one. It needs the mail server of whoever runs Hallkeep. With \"domains\" only addresses there can sign up: the page says that some can and not which, and whoever is known here shows the address by a code again. With \"waits\" they belong there and cannot open the app until somebody in that organization gives them access, who gets a letter and finds them among those who asked for it. Whoever is invited there comes in by both. With \"own\" there is no such organization: whoever signs up says what theirs is called, and is its owner. It is a customer of the app like one that \"make_customer\" makes, and this organization sees what it is called and who there uses the app. That needs \"keeps_apart\", which is somebody's word on the app and nothing that is looked up: say it only once you know that the app keeps what it has by \"organization\". Whoever is new can give themselves every role that the app has, which are in \"roles\": none of them may open anything of another customer, or of this organization. Whoever the app's key invited to a customer, or was invited to own one, is offered that one first. Whoever a colleague invited is not, and opens the link in that letter. While it is on, the same changes both: an agent waits for a person's word when more people get in by it than before, and not when fewer do.")
         .takes::<SignUpToOpen>(),
         Route::inside(
             Method::DELETE,
@@ -77,7 +78,8 @@ pub struct SignUpToOpen {
     /// Your word that the app keeps its customers apart: all that it has is kept by the `organization` that it is told
     /// with each sign-in, and is found by that. An app that asks the library for a session at an organization, and
     /// keeps what it has by the id of that, does so. It has to be true each time that `own` begins to hold, also when
-    /// it is turned on again, and is not kept. Whoever says yes to an agent reads it.
+    /// it is turned on again, and is not kept. Whoever says yes to an agent reads it. False while each makes their own is
+    /// refused: that goes on until it is turned off.
     #[schema(nullable = false)]
     keeps_apart: Option<bool>,
 }
@@ -105,6 +107,13 @@ pub struct SignUp {
     /// Whether each who signs up makes an organization of their own, and is its owner.
     #[schema(example = false)]
     own: bool,
+    /// The first ten roles that the app has, by when they were added. With `own`, whoever signs up can give themselves
+    /// each of them in their own organization, and `more_roles` as well. So none may open anything of another customer
+    /// or of this organization.
+    roles: Vec<Short>,
+    /// How many more it has. "list_app_roles" names them all.
+    #[schema(example = 0)]
+    more_roles: usize,
     /// How many have signed up and wait for that.
     #[schema(example = 3)]
     waiting: u64,
@@ -125,6 +134,13 @@ impl SignUp {
             organization: set
                 .into
                 .map(|into| Short::of(into, OrganizationId::as_uuid)),
+            roles: set
+                .roles
+                .first
+                .into_iter()
+                .map(|role| Short::of(role, RoleId::as_uuid))
+                .collect(),
+            more_roles: set.roles.more,
             waits: set.rules.waits_for_a_yes(),
             own: set.rules.own,
             domains: set.rules.domains.into_iter().collect(),
@@ -159,11 +175,21 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 impl From<SignUpFailure> for Problem {
     fn from(why: SignUpFailure) -> Self {
         match why {
-            SignUpFailure::HasToKeepApart => Fault::new(
+            SignUpFailure::HasToKeepApart(of) => Fault::new(
                 "keeps_apart",
                 Code::HasToKeepApart,
-                "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it looks at the person alone, whoever was ended at one customer gets back what they had there once they have made another. Nothing was changed.",
+                format!(
+                    "Whoever signs up would make an organization of their own, and nobody has said that the app keeps its customers apart. The app knows a person by the same id in each of them. If it does not keep them apart, whoever signs up can see or change what other customers have there, and whoever was ended gets back what they had. {} Nothing was changed.",
+                    every_role(&of.0.title, Some(&of.1))
+                ),
                 "Have the app keep what it has by \"organization\", which it is told with each person who signs in. The library for apps shows how. Then say so with \"keeps_apart\".",
+            )
+            .as_problem(),
+            SignUpFailure::DoesNotKeepApart => Fault::new(
+                "keeps_apart",
+                Code::HasToKeepApart,
+                "Whoever signs up makes an organization of their own now, and goes on doing so: saying that the app does not keep its customers apart does not stop it. Nothing was changed.",
+                "Turn it off with \"stop_sign_up\", and nobody new signs up. Or send \"own\" as false, and whoever signs up from then on goes into one organization with all others. Whoever has signed up stays in the app either way, until \"close_app\" closes it to their organization.",
             )
             .as_problem(),
             SignUpFailure::NobodySaysYes => Self::new(
@@ -202,7 +228,7 @@ async fn turn_on<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         domains: domains.map(|all| all.into_iter().collect()),
         waits: body.may("waits", flag),
         own: body.may("own", flag),
-        keeps_apart: body.may("keeps_apart", flag) == Some(true),
+        keeps_apart: body.may("keeps_apart", flag),
     };
     body.done(Some(()))?;
     if !call.post.has_server() {
