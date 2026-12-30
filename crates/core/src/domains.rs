@@ -1,6 +1,7 @@
 //! Domains that an organization shows to be its own, by a record that only whoever holds the domain can set in
 //! DNS (ticket 42g). Nothing here asks DNS or keeps anything: that is [`ReadsRecords`] and [`Domains`].
 
+use crate::Storage;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -131,9 +132,7 @@ pub enum DomainFailure {
 }
 
 /// What Hallkeep keeps of them.
-pub trait Domains: Send + Sync {
-    type Error;
-
+pub trait Domains: Storage {
     fn domains(
         &self,
         by: &Acting,
@@ -168,7 +167,7 @@ pub trait Domains: Send + Sync {
         &self,
         by: &Acting,
         domain: &DomainName,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<OwnDomain, Self::Error>> + Send;
 }
 
 /// The name server did not answer in time, or what it sent could not be read.

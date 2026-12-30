@@ -807,7 +807,7 @@ async fn side(
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO app_access_taken (organization_id, app_id, membership_id) VALUES ($1, $2, $7)",
         "INSERT INTO customer_letters (organization_id, address_mark, at) VALUES ($1, $8, now())",
-        "INSERT INTO domains (organization_id, domain, value, added_at) VALUES ($1, 'example.com', 'hallkeep-domain=1', now())",
+        "INSERT INTO domains (organization_id, domain, value, added_at) VALUES ($1, $1::text || '.example', 'hallkeep-domain=1', now())",
         "INSERT INTO app_their_ids (organization_id, app_id, their_id, customer_id) VALUES ($1, $2, 'acct-1', gen_random_uuid())",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {

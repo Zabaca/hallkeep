@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Customers, DrawsPreview, Event, ForCustomer, GroupId, KeyId, Mail,
-    Management, MayTry, NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer,
-    Permission, PersonId, Postbox, Preview, Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy,
-    Undelivered, decide_for_customer,
+    ASKS, Acting, Asking, Customers, DomainName, DrawsPreview, Event, ForCustomer, GroupId, KeyId,
+    Mail, Management, MayTry, NewCustomer, NewKey, NewLink, NotAnswered, OrganizationId,
+    Organizations, OwnMailServer, Permission, PersonId, Postbox, Preview, ReadsRecords, Ref, Role,
+    SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
@@ -62,6 +62,22 @@ impl Postbox for Post {
             Ok(())
         };
         Box::pin(async { sent })
+    }
+}
+
+/// DNS in which no domain has a record, and in which anybody can have an address at one domain.
+struct Dns;
+
+impl ReadsRecords for Dns {
+    fn texts<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, NotAnswered>> + Send + 'a>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn is_for_anybody(&self, domain: &DomainName) -> bool {
+        domain.as_str() == "mail.example"
     }
 }
 
@@ -245,6 +261,7 @@ impl Api {
             Arc::new(saml),
             Arc::new(Draws),
             Arc::new(apps),
+            Arc::new(Dns),
         );
         let router = api.routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

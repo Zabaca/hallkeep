@@ -39,7 +39,6 @@ mod pages;
 mod provisioning;
 mod proxies;
 mod ready;
-#[cfg_attr(not(test), allow(dead_code, reason = "the routes of 42g ask it"))]
 mod records;
 mod serve;
 mod server;

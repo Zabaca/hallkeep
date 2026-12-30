@@ -21,8 +21,8 @@ use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
     Acting, ActingForApp, Actor, AppId, ByName, DrawsPreview, ForCustomer, NotForCustomer, Once,
-    OrganizationId, Page, Permission, Postbox, Ref, SamlSetup, Thing, Through, Words, json_takes,
-    let_in_at_customer, without_marks,
+    OrganizationId, Page, Permission, Postbox, ReadsRecords, Ref, SamlSetup, Thing, Through, Words,
+    json_takes, let_in_at_customer, without_marks,
 };
 use hallkeep_keys::{KeyRing, TokenKind};
 use hallkeep_look::picture;
@@ -481,6 +481,7 @@ impl<S: Storage> Route<S> {
             post: app.post.clone(),
             saml: app.saml.clone(),
             draws: app.draws.clone(),
+            records: app.records.clone(),
             provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
@@ -551,6 +552,7 @@ impl<S: Storage> Route<S> {
             post: app.post.clone(),
             saml: app.saml.clone(),
             draws: app.draws.clone(),
+            records: app.records.clone(),
             provisioning: app.provisioning.clone(),
             tests: app.tests.clone(),
             by,
@@ -793,6 +795,7 @@ pub struct Call<S> {
     pub post: Arc<dyn Postbox>,
     pub saml: Arc<dyn SamlSetup>,
     pub draws: Arc<dyn DrawsPreview>,
+    pub records: Arc<dyn ReadsRecords>,
     pub provisioning: Arc<dyn AppSetup>,
     pub tests: Arc<Tests>,
     pub by: Acting,

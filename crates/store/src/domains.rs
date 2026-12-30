@@ -128,8 +128,6 @@ impl Tx<InOrganization> {
 }
 
 impl Domains for Store {
-    type Error = Error;
-
     async fn domains(&self, by: &Acting) -> Result<Vec<OwnDomain>> {
         self.read(by, |mut tx| async move {
             let rows = sqlx::query(select_domains!("ORDER BY domain"))
@@ -241,22 +239,19 @@ impl Domains for Store {
         .await
     }
 
-    async fn remove_domain(&self, by: &Acting, domain: &DomainName) -> Result<()> {
+    async fn remove_domain(&self, by: &Acting, domain: &DomainName) -> Result<OwnDomain> {
         self.take_away(by, Permission::ChangeOrganization, |mut tx, _| async move {
-            let removed =
-                sqlx::query("DELETE FROM domains WHERE organization_id = $1 AND domain = $2")
-                    .bind(tx.organization())
-                    .bind(domain.as_str())
-                    .execute(tx.connection())
-                    .await?;
-            if removed.rows_affected() == 0 {
-                return Err(missing(Thing::Domain));
-            }
+            let was = tx.domain_row(domain).await?.0;
+            sqlx::query("DELETE FROM domains WHERE organization_id = $1 AND domain = $2")
+                .bind(tx.organization())
+                .bind(domain.as_str())
+                .execute(tx.connection())
+                .await?;
             let event = Event::DomainRemoved {
                 domain: domain.as_str().to_owned(),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, (), Ended::no_access()))
+            Ok((tx, was, Ended::no_access()))
         })
         .await
     }
@@ -388,7 +383,8 @@ mod tests {
         assert_eq!(look.map(|_| ()), no_such);
         let looked = store.looked(&other, &lakeside, Found::Here, now()).await;
         assert_eq!(looked.map(|_| ()), no_such);
-        assert_eq!(store.remove_domain(&other, &lakeside).await, no_such);
+        let removed = store.remove_domain(&other, &lakeside).await;
+        assert_eq!(removed.map(|_| ()), no_such);
         // The other one may have the same, with a value of its own, and is told nothing.
         let added = store.add_domain(&other, &lakeside, "two", now()).await;
         assert_eq!(added.unwrap().value, "two");
