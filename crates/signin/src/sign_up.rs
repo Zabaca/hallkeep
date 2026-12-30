@@ -19,9 +19,8 @@ use axum::{Extension, Router};
 use hallkeep_core::{
     AppId, Attempt, ByDomain, CameTo, CodeFor, InvitedThere, JustShown, MaySignUp, MeansVersion,
     NameParts, NewMeans, NewPasskey, OrganizationId, PersonId, Role, ShownCode, SignInRefusal,
-    SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp,
+    SignedInBy, SignedUp, SignsUp, SignsUpTo, TakesPeople, Try, WhoSignsUp, mailbox,
 };
-use hallkeep_sign_up::mailbox;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
