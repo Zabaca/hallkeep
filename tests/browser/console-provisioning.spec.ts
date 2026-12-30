@@ -739,6 +739,17 @@ test("the word that an account is not theirs is about the one that was read, and
   await inViewForAMoment(page);
   await trigger.click();
   await expect(dialog).toContainText("Is this not Sam Whitlock's account?");
+  // It is kept, and the answer is lost. Nobody is told that nothing was said.
+  await page.unroute("**/provisioning/waiting/not-theirs");
+  await page.route("**/provisioning/waiting/not-theirs", async (route) => {
+    items = [];
+    await route.abort("connectionreset");
+  });
+  await dialog.getByRole("button", { name: "Yes, it is not Sam Whitlock's" }).click();
+  await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+  const unsure = here.getByText("so that may be kept or not");
+  await expect(unsure).toBeFocused();
+  await expect(here).not.toContainText("nothing was said of the account");
   await page.unrouteAll({ behavior: "ignoreErrors" });
   app.close();
 });

@@ -13,7 +13,6 @@ import { Deletions } from "./Deletions.tsx";
 import { isAsked, type Look, type Provisioning } from "./looked.ts";
 import { Preview } from "./Preview.tsx";
 import { Questions } from "./Questions.tsx";
-import { words as asks } from "./Questions.words.ts";
 import { Standing } from "./Standing.tsx";
 import { LATER, SOON, useNowAndThen } from "./use-now-and-then.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -145,10 +144,10 @@ const Connected = ({
   const api = useApi();
   const params = { app: is.app.id };
   const look = useRead("/apps/{app}/provisioning/preview", params);
-  const [isGone, setGone] = useState(false);
+  const [gone, setGone] = useState<string>();
   const ask = async () => {
     look.put(await api.post("/apps/{app}/provisioning/preview", params, undefined));
-    setGone(false);
+    setGone(undefined);
   };
   const now = look.load.state === "ready" ? look.load.value : undefined;
   const isReading = now !== undefined && now.under_way !== null;
@@ -161,19 +160,19 @@ const Connected = ({
   useNowAndThen(isReading ? SOON : isDoing ? LATER : undefined, () =>
     Promise.all([read.fresh(), look.fresh()]),
   );
-  const gone = useRef<HTMLParagraphElement>(null);
+  const goneLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (isGone) moveFocus(gone.current);
-  }, [isGone]);
+    if (gone !== undefined) moveFocus(goneLine.current);
+  }, [gone]);
   return (
     <>
       <Standing is={is} isDoing={isDoing} />
       <Said is={is} code="provisioning_new_token" />
       {is.being_done > 0 && <p>{words.beingDone(is.being_done)}</p>}
       {is.state === "on" && <Asked is={is} ask={ask} />}
-      {isGone && (
-        <p ref={gone} tabIndex={-1} role="status">
-          {asks.deletions.gone}
+      {gone !== undefined && (
+        <p ref={goneLine} tabIndex={-1} role="status">
+          {gone}
         </p>
       )}
       <Loaded of={look.load} what={words.preview} rows={2}>
