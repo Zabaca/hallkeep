@@ -758,8 +758,8 @@ test("after an admin's word on the workspace, the account of an owner still wait
   await here.getByRole("button", { name: "Nobody else uses it" }).click();
   await expect(dialog).not.toContainText("For those, an owner has to say it.");
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
-  await expect(here).toContainText("If it was not an owner who said it, the accounts of owners are still asked about.");
-  await expect(here).toContainText("then say it yourself, as an owner.");
+  await expect(here).toContainText("without asking");
+  await expect(here).not.toContainText("accounts of owners");
   await here.getByRole("button", { name: "Ask about each again" }).click();
   await expect(here.getByRole("button", { name: "Nobody else uses it" })).toBeVisible();
 
@@ -781,22 +781,24 @@ test("after an admin's word on the workspace, the account of an owner still wait
   await expect(dialog).toContainText("1 account of an owner waits, and waits on after this.");
   await expect(dialog).toContainText("The accounts of owners are still asked about. For those, an owner has to say it.");
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
-  await expect(here).toContainText("1 account of an owner still waits, since it was not an owner who said so.");
-  await expect(here).not.toContainText("say it yourself");
+  const still = "It was not an owner who said so, so the accounts of owners are still asked about. 1 waits now.";
+  await expect(here).toContainText(still);
+  const asOwner = here.getByRole("button", { name: "Say it as an owner" });
+  await expect(asOwner).toHaveCount(0);
   const isOn = () => app.accounts.find((one) => one.userName.startsWith("sam"))?.active;
   expect(isOn()).toBe(true);
 
-  // An owner takes it back and says it anew, and then it holds for the accounts of owners too.
+  // An owner says it on top, and then it holds for the accounts of owners too.
   await becomes("owner", "Robin Vega");
   await page.reload();
-  await expect(here).toContainText("1 account of an owner still waits");
-  await expect(here).toContainText("then say it yourself, as an owner.");
-  await here.getByRole("button", { name: "Ask about each again" }).click();
-  await here.getByRole("button", { name: "Nobody else uses it" }).click();
+  await expect(here).toContainText(still);
+  await asOwner.click();
   await expect(dialog).toContainText("Up to 1 account that waits until now is turned off.");
-  await expect(dialog).not.toContainText("of an owner");
+  await expect(dialog).toContainText("the account of an owner who loses Patient recall here is turned off");
+  await expect(dialog).not.toContainText("The accounts of owners are still asked about.");
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
-  await expect(here).not.toContainText("still waits");
+  await expect(asOwner).toHaveCount(0);
+  await expect(here).not.toContainText("accounts of owners");
   await expect.poll(isOn, { timeout: 20_000 }).toBe(false);
   app.close();
 });

@@ -166,15 +166,14 @@ export const words = {
     busy: "Saying so…",
     said: (own: string, app: string, deletes: boolean) =>
       `Somebody has said that nobody outside ${own} uses this workspace of ${app}. So the account of whoever loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking.`,
-    ownersStill: (n: number) =>
-      n === 1
-        ? "1 account of an owner still waits, since it was not an owner who said so."
-        : `${count.format(n)} accounts of owners still wait, since it was not an owner who said so.`,
-    /** While none of them waits, the API does not say who it was. */
-    unlessOwner:
-      "If it was not an owner who said it, the accounts of owners are still asked about.",
-    forOwner:
-      "Answer those one by one. Or have each asked about again, and then say it yourself, as an owner.",
+    /** Until an owner says it too. */
+    notForOwners: (n: number) => {
+      const wait = n === 0 ? "" : n === 1 ? " 1 waits now." : ` ${count.format(n)} wait now.`;
+      return `It was not an owner who said so, so the accounts of owners are still asked about.${wait}`;
+    },
+    ownersToo: "Say it as an owner",
+    fromOwners: (app: string, own: string, deletes: boolean) =>
+      `From then on, the account of an owner who loses ${app} here is ${deletes ? "deleted for good" : "turned off"} without asking too, also if somebody outside ${own} uses it.`,
     back: "Ask about each again",
     takingBack: "Taking it back…",
   },

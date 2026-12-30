@@ -785,7 +785,7 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 - **The dialog is about the account that it was opened on.** When that is not what is asked any more, it closes, and the page says that nothing was said of the account. The next question does not come into it.
 - **A second click counts for it as for a yes:** where the next question takes the place of the last, its button opens nothing for half a second.
 - **In an account that goes from another system or person to somebody,** an address is called "not Kim's address here", and no more "not known as Kim's". The API says of such a question nothing about any address, also not which was theirs before.
-- **An admin's word on the workspace leaves out the accounts of owners.** The dialog says so to whoever is no owner, with how many wait now. Afterwards the page says how many still wait, and tells an owner the two ways: answer by name, or take it back and say it anew. While none waits, it says "if it was not an owner who said it", since the API does not say who it was.
+- **An admin's word on the workspace leaves out the accounts of owners.** The dialog says so to whoever is no owner, with how many wait now. Afterwards the page says that it was not an owner who said so, with how many wait, and an owner can say it on top there, after reading how many that closes.
 - **What somebody had said of an account stands on its line of a preview:** "Somebody had said that this is not Ana Duarte's account", and that a yes takes it back where one is asked for. The dialog that deletes says it by the name too. A yes to a long preview does not say how many there are: they stand in the numbers that open.
 
 **Known**
