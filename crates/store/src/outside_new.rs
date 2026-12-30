@@ -1209,4 +1209,25 @@ pub(crate) mod tests {
         );
         assert_eq!(kim.fixture.database.value(is_out).await, "true");
     }
+
+    /// Refusal R60: digits from an address that somebody had here before they were ended bring in nobody new either.
+    #[tokio::test]
+    async fn an_address_that_somebody_had_before_they_were_ended_brings_nobody_in() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let login = open(&fixture, a).await;
+        let place = a.member.membership;
+        for address in ["kim@example.com", "kim.lind@example.com"] {
+            let becomes =
+                format!("UPDATE memberships SET address = '{address}' WHERE id = '{place}'");
+            fixture.database.run(becomes).await;
+        }
+        let by = Acting::operator(a.organization);
+        let ended = store.end_membership(&by, place, OffsetDateTime::now_utc());
+        ended.await.unwrap();
+        let unknown = came(store, login).await;
+        let shown = shows(&fixture, &unknown, "Kim@example.com").await;
+        let done = joins(store, &unknown, "kims", JoinsBy::Digits(shown)).await;
+        assert_eq!(done, Ok(Err(StaysOut::WasThere)));
+    }
 }

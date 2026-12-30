@@ -566,13 +566,14 @@ mod tests {
     use hallkeep_core::{AccessId, GroupId, Holder, MembershipId, OrganizationId, Ref, Thing};
     use hallkeep_core::{AccessRequestId, Answer, Answers};
     use hallkeep_core::{JobId, Letter, MailRoute, NewJob, Whose, Work};
+    use hallkeep_core::{Keeps, SignedUp, SignsUpTo, WhoSignsUp};
     use hallkeep_core::{NameParts, NewMeans, NewPasskey, NewPerson, NotAllowed, PersonId};
     use sqlx::{AssertSqlSafe, Executor};
     use uuid::Uuid;
 
     use super::*;
     use crate::customers::ByAddress;
-    use crate::customers::tests::{customer, full, key};
+    use crate::customers::tests::{customer, full, key, opens_to, shown, signs, with};
     use crate::invitations::tests::joins;
     use crate::testing::{Fixture, open, patient, until};
 
@@ -1593,6 +1594,102 @@ mod tests {
                 there.robin.as_uuid()
             );
             assert_eq!(database.value(has).await, "0", "{no_first}");
+        }
+    }
+
+    /// Refusals R57 and R58: nor by signing up, whatever invitation from before is open for it. One that an admin has made
+    /// since brings them in.
+    #[tokio::test]
+    async fn nobody_who_was_ended_signs_up_by_an_earlier_address() {
+        for (invited, expected) in [
+            ("not", SignedUp::HasLeft),
+            ("by the key", SignedUp::HasLeft),
+            ("before, as an owner", SignedUp::HasLeft),
+            (
+                "since",
+                SignedUp::Joined(OrganizationId::from_uuid(Uuid::nil())),
+            ),
+        ] {
+            let there = there().await;
+            let (store, database) = (&there.fixture.store, &there.fixture.database);
+            let (app, address) = (there.fixture.a.app, "robin.first@example.com");
+            for address in [address, ADDRESS] {
+                let robin = there.robin.as_uuid();
+                let becomes =
+                    format!("UPDATE memberships SET address = '{address}' WHERE id = '{robin}'");
+                database.run(becomes).await;
+            }
+            let invites = async |role: Role| {
+                let new = NewInvitation {
+                    address: address.to_owned(),
+                    name: None,
+                    role,
+                    groups: Vec::new(),
+                    link: there.invitation().link,
+                };
+                let made = store.invite(&there.admin, &new, None, now()).await;
+                made.unwrap();
+            };
+            if invited.starts_with("before") {
+                invites(Role::Owner).await;
+            }
+            let ended = store.end_membership(&there.admin, there.robin, now()).await;
+            ended.unwrap();
+            match invited {
+                "by the key" => {
+                    let new = InvitesToApp {
+                        address: address.to_owned(),
+                        ..there.invitation()
+                    };
+                    store.invite_to_app(&there.key, &new, now()).await.unwrap();
+                }
+                "since" => invites(Role::Member).await,
+                _ => {}
+            }
+            let to = SignsUpTo::Customer(there.id);
+            opens_to(&there.fixture, app, &to).await;
+            // Somebody who is signed in here and has shown it is told the same, on the page and by the button.
+            let other = &there.fixture.b.admin;
+            let theirs = format!(
+                "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), '{}', '{address}', now())",
+                other.person.as_uuid()
+            );
+            let expected = match expected {
+                SignedUp::Joined(_) => SignedUp::Joined(there.id),
+                other => other,
+            };
+            if expected == SignedUp::HasLeft {
+                let by = full(store, other.person, other.session).await;
+                // What of their own opens this, as the page says it while the address is not theirs yet.
+                let page = store.asked_at_sign_up(&by, app, &to, address, [7; 32], now());
+                let opens = page.await.unwrap().unwrap().joins.opens;
+                let all: Vec<_> = opens.iter().map(|one| one.key()).collect();
+                let keeps = Keeps {
+                    shown: all.iter().cloned().collect(),
+                    mine: all.into_iter().collect(),
+                };
+                database.run(theirs).await;
+                let asked = store.asked_at_sign_up(&by, app, &to, address, [7; 32], now());
+                let asked = asked.await.unwrap().err();
+                assert_eq!(asked, Some(SignedUp::HasLeft), "{invited}");
+                let who = WhoSignsUp::Known {
+                    by: &by,
+                    address,
+                    browser: [7; 32],
+                    keeps: &keeps,
+                    passkey: None,
+                };
+                let done = store.sign_up(&signs(app, &to, who), now()).await;
+                assert_eq!(done, Ok(SignedUp::HasLeft), "{invited}");
+                database
+                    .run(format!(
+                        "DELETE FROM person_emails WHERE address = '{address}'"
+                    ))
+                    .await;
+            }
+            let shown = shown(store, app, address).await;
+            assert_eq!(with(store, app, &to, shown).await, expected, "{invited}");
         }
     }
 }
