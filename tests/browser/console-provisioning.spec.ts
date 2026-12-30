@@ -763,43 +763,46 @@ test("after an admin's word on the workspace, the account of an owner still wait
   await here.getByRole("button", { name: "Ask about each again" }).click();
   await expect(here.getByRole("button", { name: "Nobody else uses it" })).toBeVisible();
 
-  // Sam is an owner too, and loses the app. The same page for an admin.
+  // Sam and Jonas are owners too. Sam loses the app, and Jonas leaves. The same page for an admin.
   const becomes = (role: string, name: string) => hallkeep.database`
     UPDATE membership_roles SET role_id = (
       SELECT id FROM roles r WHERE key = ${role} AND r.organization_id IS NOT DISTINCT FROM
         (SELECT organization_id FROM roles WHERE id = role_id))
     WHERE membership_id = (SELECT id FROM memberships WHERE name = ${name})`;
-  await ask(page, hallkeep, "POST", `/people/${people.get("Sam Whitlock")}/roles`, { role: "owner" });
+  for (const name of ["Sam Whitlock", "Jonas Weber"]) {
+    await ask(page, hallkeep, "POST", `/people/${people.get(name)}/roles`, { role: "owner" });
+  }
   const known = async () => (await ask<{ known: number }>(page, hallkeep, "GET", path)).known;
   await expect.poll(known, { timeout: 20_000 }).toBe(3);
   await ask(page, hallkeep, "DELETE", `/groups/${groups.get("front-desk")}/members/${people.get("Sam Whitlock")}`);
+  await ask(page, hallkeep, "DELETE", `/people/${people.get("Jonas Weber")}`);
   const waits = async () => (await ask<{ waiting: number }>(page, hallkeep, "GET", path)).waiting;
-  await expect.poll(waits, { timeout: 20_000 }).toBe(1);
+  await expect.poll(waits, { timeout: 20_000 }).toBe(2);
   await becomes("admin", "Robin Vega");
   await page.reload();
   await here.getByRole("button", { name: "Nobody else uses it" }).click();
-  await expect(dialog).toContainText("1 account of an owner waits, and waits on after this.");
+  await expect(dialog).toContainText("2 accounts of owners wait, and wait on after this.");
   await expect(dialog).toContainText("The accounts of owners are still asked about. For those, an owner has to say it.");
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
-  const still = "It was not an owner who said so, so the accounts of owners are still asked about. 1 waits now.";
+  const still = "It was not an owner who said so, so the accounts of owners are still asked about. 2 wait now.";
   await expect(here).toContainText(still);
   const asOwner = here.getByRole("button", { name: "Say it as an owner" });
   await expect(asOwner).toHaveCount(0);
-  const isOn = () => app.accounts.find((one) => one.userName.startsWith("sam"))?.active;
-  expect(isOn()).toBe(true);
+  const on = () => app.accounts.filter((one) => one.active).map((one) => one.userName.split(".")[0]);
+  expect(on().sort()).toEqual(["ana", "jonas", "sam"]);
 
   // An owner says it on top, and then it holds for the accounts of owners too.
   await becomes("owner", "Robin Vega");
   await page.reload();
   await expect(here).toContainText(still);
   await asOwner.click();
-  await expect(dialog).toContainText("Up to 1 account that waits until now is turned off.");
+  await expect(dialog).toContainText("Up to 2 accounts that wait until now are turned off.");
   await expect(dialog).toContainText("the account of an owner who loses Patient recall here is turned off");
   await expect(dialog).not.toContainText("The accounts of owners are still asked about.");
   await dialog.getByRole("button", { name: "Yes, only Northwind Dental uses it" }).click();
   await expect(asOwner).toHaveCount(0);
   await expect(here).not.toContainText("accounts of owners");
-  await expect.poll(isOn, { timeout: 20_000 }).toBe(false);
+  await expect.poll(on, { timeout: 20_000 }).toEqual(["ana"]);
   app.close();
 });
 
