@@ -2846,7 +2846,7 @@ async fn a_picture_is_set_from_a_file_and_taken_away_again() {
 #[tokio::test]
 async fn an_outside_login_is_set_up_with_the_command() {
     let server = Server::start().await;
-    server.set_up().await;
+    let (mut browser, _) = server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     let none = owner.types("outside-login list").good();
     assert!(none.contains("There is no outside login."), "{none}");
@@ -2935,8 +2935,10 @@ async fn an_outside_login_is_set_up_with_the_command() {
         "{let_in}"
     );
     owner.types(&format!("outside-login turn-off {id}")).good();
-    let removed = owner.types(&format!("outside-login remove {id}")).good();
-    assert!(removed.contains("is removed"), "{removed}");
+    // Accounts of an app's customers could go with one at Google, so an agent waits for a person.
+    let waits = owner.types(&format!("outside-login remove {id}"));
+    let read = person_allows(&mut browser, waits).await;
+    assert!(read.contains("the customers of an app"), "{read}");
     assert!(
         owner
             .types("outside-login list")
