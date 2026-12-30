@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
-    ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
-    Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
+    ForGood, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, IdsMissing, KeyId,
+    KeyLowered, Look, LookChange, MemberChange, MembershipId, Mention, Named, NewApp, NewAppRole,
     NewFrontCheck, NewGroup, NewSamlApp, NewSamlKey, OrganizationId, Permission, PlanId, Role,
     RoleId, Rules, RulesChange, RulesFault, SamlAddress, SamlAttribute, SamlCertificate,
     SamlChange, SamlConnection, SamlDoes, SamlNamingChange, SamlSigned, Settings, SettingsChange,
@@ -85,6 +85,9 @@ pub struct Wanted {
     /// change by hand stays, and what a file sets is left to that file.
     #[serde(default)]
     pub once: bool,
+    /// Whether an app gets its secret though it would know nobody again who came from another login server.
+    #[serde(default)]
+    pub without_ids: bool,
     pub organization: Option<WantedOrganization>,
     pub rules: Option<WantedRules>,
     /// Who is to have which role inside Hallkeep.
@@ -909,6 +912,8 @@ pub struct Planned {
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
     /// the hash of a secret, so it is saved as a hash itself.
     pub seen: BTreeMap<String, String>,
+    /// The apps that are here and get a secret, with whoever can open each once the plan is done and it is on.
+    pub get_secrets: BTreeMap<AppId, Vec<MembershipId>>,
 }
 
 impl Planned {
@@ -985,6 +990,16 @@ pub struct Tells {
     /// Apps that get a secret which nobody knows, and their front checks a key.
     pub without_secret: Vec<String>,
     pub without_proxy_key: Vec<String>,
+    /// New apps that get the secret that the file refers to.
+    #[serde(default)]
+    pub with_secret: Vec<String>,
+    /// Whether there are people here who came from another login server, so that a new app can be one that they had
+    /// there. Only the database knows this, and the next.
+    #[serde(default)]
+    pub some_came: bool,
+    /// The apps that are here, get a secret and would not know all of those again.
+    #[serde(default)]
+    pub ids_missing: Vec<(String, IdsMissing)>,
     /// Whether whom the file names is written down only once this is applied. It has nothing to do with what the
     /// plan changes.
     #[serde(default)]
@@ -1010,6 +1025,8 @@ impl Tells {
         for entry in &mut self.left {
             entry.for_good = ForGood::default();
         }
+        self.some_came = false;
+        self.ids_missing.clear();
         self
     }
 

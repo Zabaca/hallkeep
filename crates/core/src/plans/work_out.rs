@@ -1355,8 +1355,13 @@ impl Work<'_> {
                 client_id: id.to_string(),
             });
         }
-        if !public && signs_in && wanted.secret.is_none() {
-            self.tells.without_secret.push(new.name.clone());
+        if !public && signs_in {
+            let tells = &mut self.tells;
+            let names = match wanted.secret {
+                Some(_) => &mut tells.with_secret,
+                None => &mut tells.without_secret,
+            };
+            names.push(new.name.clone());
         }
         self.is.apps.insert(id, there);
         self.tell(Step::AddApp(id, new), entry);
@@ -2487,6 +2492,7 @@ impl Work<'_> {
         }
         self.elsewhere();
         self.outlasting();
+        let get_secrets = self.get_secrets();
         if self.effort.is_over() || self.room.is_over() {
             return Err(PlanFailure::TooMuch);
         }
@@ -2500,7 +2506,24 @@ impl Work<'_> {
             marks: self.marks,
             named: self.named,
             seen: self.seen,
+            get_secrets,
         })
+    }
+
+    fn get_secrets(&mut self) -> BTreeMap<AppId, Vec<MembershipId>> {
+        let mut all = BTreeMap::new();
+        for step in &self.steps {
+            if let Step::NewSecret(id, _) = step {
+                // One that is off can be turned on again, and has its secret by then.
+                let mut app = self.is.apps.get(id).cloned();
+                if let Some(app) = &mut app {
+                    app.row.disabled_at = None;
+                }
+                let after = app.as_ref().map(|app| (&self.is, app));
+                all.insert(*id, openings(None, after, self.now, self.effort).gain);
+            }
+        }
+        all
     }
 }
 

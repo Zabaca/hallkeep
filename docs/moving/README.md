@@ -218,7 +218,7 @@ For each app you change **three settings, once: the issuer, the client id and th
 
 1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
 2. Write down what the three are now, with the names of the settings that have them. `look` named the settings, if it knows the app.
-3. **Read first [what each app needs](#what-each-app-needs),** also when `check` said yes. Then make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. It makes none before the ids of step 6 are kept, and neither does the button in the console. When only some have one, it says for how many there is none: `check` names them. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account. An app that was connected without a secret gets none: `hallkeep app show wiki` has what you need.
+3. **Read first [what each app needs](#what-each-app-needs),** also when `check` said yes. Then make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. It makes none before the ids of step 6 are kept, and neither does the button in the console. A file with a secret in it gives the app none before that either. When only some have one, it says how many it knows again: `check` names the others. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account. An app that was connected without a secret gets none: `hallkeep app show wiki` has what you need.
 4. **If `look` said that the app cannot use PKCE,** let it do without, before you change the settings: `hallkeep app change wiki --pkce false`. Nobody gets in otherwise, with "This app has to use PKCE". Do it for no other app: PKCE is what makes a stolen code of a sign-in worth nothing. If the app has no secret at authentik either, it needs one here, and `look` says how.
 5. **If the app gives rights by a group's name, write the new name of the group into its settings:** `check` has both. Otherwise its admins are none from their next sign-in on, and nothing says so. Write down the old one for the way back.
 6. Let one person sign in who is no admin, and see that they find what is theirs. **Then an admin,** and see that they still are one. Both sign out of the app first, or do it in a private window: whoever is signed in goes on as before, and that hides what is wrong.
@@ -291,6 +291,7 @@ Somebody opened it from here before its ids were kept, or an id was changed in a
 
 1. `hallkeep app remove wiki --for-good`. If the app was switched already, put authentik's three back into it first.
 2. Plan and apply its file again: step 5.
-3. Keep the ids: step 6, after a new yes if the day is over. Then go on with step 7.
+3. Make the login for authentik's database once more, as in step 4, and a token as in step 1: step 6 took both away.
+4. Keep the ids: step 6, after a new yes if the day is over. Then go on with step 7.
 
 It costs this: the app has a new client id and a new secret. What was set for it here beside its file is gone, such as access that somebody gave by hand. Whoever is not in authentik any more gets no id from there again. And an account that the app made for somebody meanwhile is still in it. **Look first whether they put something into it,** and have them move that to their old one. Then remove it there.

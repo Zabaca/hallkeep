@@ -135,6 +135,11 @@ pub struct PlanToMake {
     /// with `allow_remove`.
     #[schema(nullable = false, example = false)]
     let_go: Option<bool>,
+    /// Whether an app that is here gets the secret in the file though no id is kept by which it knows people who came
+    /// from another login server: it never was there, or is to take everybody for somebody new. Without it, false,
+    /// and such a plan is `ids_not_kept`. An app that the file adds is a new one, and a note says what comes first.
+    #[schema(nullable = false, example = false)]
+    without_ids: Option<bool>,
     /// The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
     /// their hashes are kept.
     #[schema(nullable = false, example = json!({}))]
@@ -448,6 +453,8 @@ impl PlanShown {
         let is_done = plan.applied_at.is_some();
         notes.extend(words::of_saml(&tells, is_done));
         notes.extend(words::of_new_apps(&tells, is_done));
+        let ids = tells.ids_missing.iter();
+        notes.extend(ids.map(|(app, ids)| crate::apps::ids_missing(Some(app), *ids)));
         if tells.needs_owner && plan.applied_at.is_none() && asked_by != Role::Owner {
             notes.push(Note::new(
                 "owner_needed",
@@ -679,6 +686,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         Ok(let_go)
     });
     let let_go = let_go.unwrap_or(false);
+    let without_ids = body.may("without_ids", flag).unwrap_or(false);
     let secrets = body.may("secrets", secrets).unwrap_or_default();
     let made = || Some((name?, sent?));
     let (name, sent) = body.done(made())?;
@@ -697,6 +705,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             takes_over,
             let_go,
             once,
+            without_ids,
             ..wanted
         })
     };

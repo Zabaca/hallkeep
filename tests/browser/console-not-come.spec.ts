@@ -245,6 +245,11 @@ test("an app that would know nobody again gets a new secret only by a tick", asy
   const dialog = page.getByRole("alertdialog");
   const make = dialog.getByRole("button", { name: "Yes, make a new secret" });
   const tick = dialog.getByRole("checkbox", { name: /It never was at the other login server/ });
+  // Nobody is asked to try what the guide says not to try yet.
+  await expect(page.getByText("knows nobody yet of those who came from another")).toBeVisible();
+  await expect(page.getByText("let nobody open it from here, not even to try it")).toBeVisible();
+  await expect(page.getByText(/Then sign in once under/)).toHaveCount(0);
+  await shown(page, "app-knows-nobody");
   await page.getByRole("button", { name: "Make a new one" }).click();
   // Whoever moved nothing never sees it, so it is there only once it is refused.
   await expect(tick).toHaveCount(0);
@@ -269,4 +274,14 @@ test("an app that would know nobody again gets a new secret only by a tick", asy
   await page.keyboard.press("Space");
   await make.click();
   await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+  // When it knows some again it gets one, and the page says how many, as the command does.
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  const bea = people.get("Bea Lindqvist") ?? "";
+  await hallkeep.database`INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
+    SELECT organization_id, ${wiki}, person_id, 'bea-there' FROM memberships WHERE id = ${bea}`;
+  await page.reload();
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await make.click();
+  await expect(page.getByText("it would know 1 again. No id is kept for 1")).toBeVisible();
+  await shown(page, "secret-ids-missing");
 });

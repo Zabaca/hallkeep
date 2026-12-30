@@ -2046,11 +2046,17 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
     let again = api.get(&format!("{APPS}/notes"), &admin).await;
     assert!(!again.text.contains(secret));
     let again = again.good();
-    assert_eq!(codes(&again), ["nobody_has_access", "secret_not_shown"]);
+    // There are people here who came from another login server, and it could be theirs.
+    let expected = ["nobody_has_access", "secret_not_shown", "ids_missing"];
+    assert_eq!(codes(&again), expected);
     assert_eq!(again["settings"]["client_secret"], Value::Null);
 
     let new = api
-        .post(&format!("{APPS}/{id}/secret"), json!({}), &admin)
+        .post(
+            &format!("{APPS}/{id}/secret?without_ids=true"),
+            json!({}),
+            &admin,
+        )
         .await;
     assert_eq!(new.header("etag"), etag(first + 1));
     assert_ne!(new.good()["settings"]["client_secret"], secret);

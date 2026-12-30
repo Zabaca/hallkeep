@@ -446,6 +446,136 @@ async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
     assert!(exit == 6 && said.contains("move_not_agreed"), "{said}");
 }
 
+/// Refusal R41: a secret in a file goes no other way than one that is made. An app that is here gets neither while it
+/// would know nobody again, and of a new one it is said what comes first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_gives_an_app_no_secret_before_it_knows_people() {
+    let all = [
+        person(1, "Kim Aziz"),
+        person(2, "Lee Boro"),
+        person(3, "Mo Cole"),
+    ];
+    let mut there = Move::of(all.to_vec()).await;
+    let id = there.agreed().await;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().join("from-authentik");
+    there.brings(&id, &format!("--into {}", folder.display()));
+    there.applies(&folder).await;
+    let key = there.key().await;
+    let secret = there.types_elsewhere(&key, &["new-secret", "app"]);
+    std::fs::write(folder.join("wiki.secret"), &secret).unwrap();
+    let text = std::fs::read_to_string(folder.join("app-wiki.toml")).unwrap();
+    let with_secret = |app: &str| {
+        let table = format!("[apps.{app}]\nsecret = {{ file = \"wiki.secret\" }}\n");
+        let file = folder.join(format!("app-{app}.toml"));
+        std::fs::write(&file, text.replace("[apps.wiki]\n", &table)).unwrap();
+        file.display().to_string()
+    };
+    let wiki = with_secret("wiki");
+    let plans = ["plan", &wiki];
+    let id_of = |planned: &str| planned.trim().rsplit(' ').next().unwrap().to_owned();
+    let is_refused = |words: &[&str], told: bool| {
+        let (exit, _, said) = there.tries_elsewhere(&key, words);
+        assert!(exit == 6 && said.contains("[ids_not_kept]"), "{said}");
+        for part in [
+            "3 people came from another login server",
+            "with --move once more",
+            "send it again with --without-ids",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert_eq!(said.contains("1 of them opened it"), told, "{said}");
+        assert!(!said.contains(secret.trim()), "{said}");
+    };
+    let had = "SELECT client_secret_hash::text FROM oidc_connections";
+    let before = there.value(had).await;
+    is_refused(&plans, false);
+    // Nor by giving people the app with the same plan.
+    let access = "SET session_replication_role = replica; DELETE FROM access";
+    there.server.database.run(access).await;
+    is_refused(&plans, false);
+    // Nor before anybody has access to it, nor while it is off: both are over in a moment.
+    let secret_of_wiki = ["app", "new-secret", "wiki"];
+    is_refused(&secret_of_wiki, false);
+    let grant = ["access", "grant", "--app", "wiki", "--group", "clinic"];
+    assert_eq!(there.tries_elsewhere(&key, &grant).0, 0);
+    for (enabled, is_off) in [("false", true), ("true", false)] {
+        let turned = ["app", "change", "wiki", "--enabled", enabled];
+        assert_eq!(there.tries_elsewhere(&key, &turned).0, 0);
+        is_refused(&secret_of_wiki, false);
+        is_refused(&plans, false);
+        let off = there
+            .value("SELECT disabled_at IS NOT NULL FROM apps")
+            .await;
+        assert_eq!(off, is_off.to_string());
+    }
+    // Whoever knows better says so, and reads what it means.
+    let knows_better = there.types_elsewhere(&key, &["plan", &wiki, "--without-ids"]);
+    let planned = &knows_better;
+    assert!(
+        planned.contains("it would know 0 again. No id is kept for 3"),
+        "{planned}"
+    );
+
+    // An app that the plan makes can have none yet, and both say what comes before its secret is used.
+    let planned = there.types_elsewhere(&key, &["plan", &with_secret("notes")]);
+    let applied = there.types_elsewhere(&key, &["apply", &id_of(&planned)]);
+    for said in [planned, applied] {
+        assert!(
+            said.contains("know nobody yet who came from another login server: notes")
+                && said.contains("only after \"hallkeep import authentik people\" with --move"),
+            "{said}"
+        );
+    }
+    let removed = ["app", "remove", "notes", "--for-good"];
+    assert_eq!(there.tries_elsewhere(&key, &removed).0, 0);
+    // Without one it is not led to put one into the file.
+    let new = with_secret("notes").replace("app-notes", "app-later");
+    std::fs::write(&new, text.replace("[apps.wiki]", "[apps.later]")).unwrap();
+    let planned = there.types_elsewhere(&key, &["plan", &new]);
+    assert!(
+        planned.contains("get a secret that nobody knows") && !planned.contains("refer to one"),
+        "{planned}"
+    );
+    assert_eq!(there.value(had).await, before);
+
+    // Kim came in too early, and of Lee and Mo none is kept: both ways count as `check` does.
+    let opened = "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        SELECT m.organization_id, m.id, a.id, now(), 'wiki', 'Wiki' FROM memberships m, apps a
+        WHERE m.address = 'person1@example.com' AND a.name = 'wiki'";
+    there.server.database.run(opened).await;
+    let (_, _, app) = there.checks(&key, "wiki");
+    assert_eq!(app["known_again"], json!(0));
+    let count = |of: &str| app[of].as_array().unwrap().len();
+    assert_eq!((count("none_kept"), count("told_already")), (2, 1));
+    is_refused(&secret_of_wiki, true);
+    is_refused(&plans, true);
+    there.server.database.run("DELETE FROM last_opened").await;
+
+    // Once they are kept the file gives it, but not when they went while the plan waited.
+    there.brings(&id, "");
+    let plan = id_of(&there.types_elsewhere(&key, &plans));
+    let gone = "SET session_replication_role = replica; DELETE FROM app_person_ids";
+    there.server.database.run(gone).await;
+    is_refused(&["apply", &plan], false);
+    // What it says of them is so as it is done, and not as it was when the plan was made.
+    there.brings(&id, "");
+    let applied = there.types_elsewhere(&key, &["apply", &id_of(&knows_better)]);
+    assert!(!applied.contains("No id is kept"), "{applied}");
+    assert_ne!(there.value(had).await, before);
+    let another = there.types_elsewhere(&key, &["new-secret", "app"]);
+    std::fs::write(folder.join("wiki.secret"), &another).unwrap();
+    let plan = there.types_elsewhere(&key, &plans);
+    assert!(!plan.contains("No id is kept"), "{plan}");
+    let one = format!("{gone} WHERE called <> 'hash-2'");
+    there.server.database.run(one).await;
+    let applied = there.types_elsewhere(&key, &["apply", &id_of(&plan)]);
+    assert!(
+        applied.contains("it would know 1 again. No id is kept for 2"),
+        "{applied}"
+    );
+}
+
 /// Once the app is here, the same command keeps the ids by which it knew people, and it knows them again. Refusal
 /// R41: whoever is another there by now, or opened the app from here before, keeps none, and is named.
 #[tokio::test(flavor = "multi_thread")]
@@ -1361,12 +1491,13 @@ async fn a_name_that_an_app_was_told_stays_and_is_put_right_there() {
     let (exit, said, _) = there.tries_elsewhere(&key, &secret);
     assert_eq!(exit, 0, "{said}");
     assert!(
-        said.contains("Of 2 people who came") && said.contains("no id is kept for 1 by which"),
+        said.contains("Of 2 people who came")
+            && said.contains("it would know 1 again. No id is kept for 1"),
         "{said}"
     );
     there.brings(&id, "");
     let (_, said, _) = there.tries_elsewhere(&key, &secret);
-    assert!(!said.contains("no id is kept"), "{said}");
+    assert!(!said.contains("came from another login"), "{said}");
 
     let told = "UPDATE app_person_ids SET told_at = now();
         INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)

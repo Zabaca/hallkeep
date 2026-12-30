@@ -4,6 +4,10 @@ export const words = {
   untried: (app: string) => `Nobody has signed in to ${app} yet.`,
   either: (app: string) =>
     `Have you set it up in ${app}? Then sign in once under “Try it”, below: this page then says how it went. If not, set it up first, with what is below.`,
+  knowsNobody: (app: string) =>
+    `${app} knows nobody yet of those who came from another login server.`,
+  idsFirst: (app: string) =>
+    `Was ${app} there too? Then let nobody open it from here, not even to try it, before whoever runs the move has kept the ids by which it knows people, and says that it can be switched. If it never was there, set it up with what is below, and sign in once under “Try it”.`,
   eitherFront: (app: string) =>
     `Is your proxy set up? Then sign in to ${app} under “Try it”, below: this page then says how it went. If not, set up the proxy first, with what is below.`,
   lately: "Nobody has signed in lately.",

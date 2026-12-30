@@ -980,7 +980,7 @@ fn whether_to_switch(app: &Value) -> String {
         (
             "/none_kept",
             "None is kept",
-            "\"hallkeep import authentik people\" makes a new page, which says of whom it can be put right. Let nobody open the app from here before.",
+            "Give \"hallkeep import authentik people\" with the same --move once more: that keeps them, within the day of the owner's yes. After it the command without --move makes a new page, which says of whom it can be put right. Let nobody open the app from here before.",
         ),
         (
             "/another",
