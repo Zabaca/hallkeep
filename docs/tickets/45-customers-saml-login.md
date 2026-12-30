@@ -127,13 +127,13 @@ Built 2026-12-29. A login of the kind `saml` can be added, filled in, listed, ch
 | Our side | `outside_saml_id` and `outside_saml_answers_at` in `core`. The metadata is at the id itself, without a sign-in and without a look into the database. It says the same of a login that does not exist |
 | Their side | `OutsideKind::Saml(TheirSaml)`. The issuer can come later, once, and is one login's in the organization. `POST .../outside-logins/metadata` reads a file or a link and saves nothing |
 | Certificates | A list of up to ten in `saml.certificates`, all that there are to be; one that is there is named by its fingerprint and stays as it was added. Each row has the hash of its public key (`key_hash`), and two with one key are a note on the login |
-| Who set what | Written with each certificate and with the address, by membership or agent, and when, by the database. The API shows when and not yet who: that is 45g's list |
+| Who set what | Written with each certificate and with the address, by membership or agent, and when, by the database. The API shows when and not yet who: that is the list of 45g-2. Since 45g-1 also on whose word an agent did it |
 | The version | Goes up with every certificate that comes or goes, so a switch that names the version it was shown is refused when one did in between. The edition stays, so nobody is signed out |
 | 0078 has for the walk | `saml_seen`, and three kinds of row in `outside_begun`: `saml_try`, `saml_sign_in`, and `saml_answer`, one for each of the others. No `state` finds them. Nothing writes them yet |
 
 **Decided here**
 
-- **While the login is on, or somebody is connected by it, the certificates and the address are changed by nobody,** owners included. 45g opens that to an owner by means from just now.
+- **While the login is on, or somebody is connected by it, the certificates and the address were changed by nobody.** Since 45g-1 an owner may.
 - **A change holds the login's row**, for every kind of outside login, as the switch does.
 - **A title is asked for.** The server has no name yet when our side is made, and "SAML" on a button tells nobody anything.
 - **The address where people sign in goes through the rule for links** (`link_address`), so a host that a browser reads in another way than it is written is refused. An address of numbers that says what it is stands, since a server inside a company can have one. Its host stands by itself in the answers of the API, in the log and in what somebody says yes to.
@@ -158,7 +158,7 @@ Built 2026-12-29. An owner or an admin goes from the page of a login by SAML to 
 - **A certificate that a change names by its fingerprint and that somebody took away meanwhile** refuses the change as too old, and does not come back by it.
 - **An issuer with `{` in it is refused:** it is the one from a file for everybody, with a place to fill in.
 
-**Not done, or not checked:** no real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is 45g's list.
+**Not done, or not checked:** no real server was asked; that is 45f's. The page after a try does not say who added a certificate; that is the list of 45g-2.
 
 ## Result of 45e-2, the sign-in
 
@@ -186,12 +186,12 @@ Built 2026-12-29. Whoever goes on with a login by SAML comes back signed in for 
 | | |
 |---|---|
 | An honest answer beside 0, 1, 4, 20 and 60 networks that post three at a time without end, on a Mac | at most 38, 172, 51, 164 and 503 ms; none of 25 was told to come again |
-| Memory in a container of 256 MB, 60 networks, six kinds, 20 seconds each, 11,000 answers read | 96 MiB at most, 50 before; never ended or restarted |
+| Memory in a container of 256 MB, 60 networks, six kinds, 20 seconds each, 11,000 answers read | 96 MiB at most, 50 before; never ended or restarted. **Beside sign-ins by password up to 246 MiB,** as a reader measured afterwards |
 | One such answer | 18 ms of a processor, the worst kind |
 
-Each network has one place in the line, so the wait grows with the networks: 3 seconds, after which somebody is told that many are signing in, would take some 350 of them at that speed.
+Each network has one place in the line, so the wait grows with the networks. Somebody waits 3 seconds, and is told then that many are signing in. **A reader saw that from 110 networks on;** the 350 that stood here were reckoned from the speed alone. Since 45g the line goes by the site, which for IPv6 is a /48.
 
-**Not done, or not checked:** no real server and no real browser; that is 45f's. Memory while passwords are checked too was not measured. Whether networks of IPv6, of which one machine can have many, need a tighter limit was not looked at.
+**Not done, or not checked:** no real server and no real browser; that is 45f's.
 
 ## Result of 45f-1, real servers and the guide
 
@@ -221,11 +221,59 @@ Built 2026-12-29. Somebody signs in from a real Keycloak, SimpleSAMLphp and auth
 **Not done, or not checked**
 
 - Nobody has signed in from Entra ID, Okta, Google or AD FS. The guide says so beside each.
-- A certificate that changes while the login is on: nothing but the title can change then, so that is 45g's.
+- A certificate that changes while the login is on, at a real server. The program lets it change since 45g-1.
 - `ForceAuthn` at a real server, and one Keycloak realm by OpenID Connect and by SAML at once.
 - The new scripts have run on a Mac only. The time limit of the job `saml` went from 30 to 45 minutes unmeasured.
 
 **45f-2** is below. The weekly job on `samael`'s issues and the one try of Shibboleth are rows of their own in [later.md](../later.md).
+
+## Result of 45g-1, a certificate that changes while people come in
+
+Built 2026-12-29, migration 0079. 45g grew past 1,500 lines, so it is two parts. **45g-2 is the list that whoever turns a login on is shown,** with who set each certificate and the address, and the owner's own try. Nothing can be turned on before it.
+
+| | |
+|---|---|
+| A new certificate, or another address to sign in at | An owner who has just signed in, or an agent with an owner's yes, while the login is on or somebody is connected. A new certificate signs nobody out. After another address, everybody who came by the login signs in again |
+| One that goes | An owner or an admin, with `saml.taken_because`. `replaced` ends nothing. `key_may_be_known` takes each certificate with that key and gives the login a new edition, so everybody who came by it signs in again. No answer that it signed counts from then on, one that waits neither. After `replaced`, an account that it brought just before, and that waits on the page that connects it, can still be connected |
+| Refused while it is on | A change of the certificates that does not say which version was read, so that nobody takes one out that they never saw. One after which no owner would come in: when nobody came in by a certificate that stays, and no owner tried it |
+| The last one | Stays while the login is on: turning it off is quicker |
+| The attributes for address and name | May change while it is on: nobody is known by them |
+| 60 days before the last one ends | A note on the login, `certificate_ends`, and a sentence on Home for whoever may change it. It has no link: the page is 45i's |
+| After a try | The page names each certificate that did not sign it, when it last signed and in whose try, and which one has the key of the one that did |
+| The log | By which certificate somebody came (`outside_login_connected`, `outside_login_used`), why one went, and whether anybody was connected |
+
+**Decided here**
+
+- **One goes past the changes that wait,** as whatever takes something away.
+- **A new certificate with a key that is said to be known is refused** in the same change.
+- **A change leaves the login on** and takes away that it was tried, so whoever turns it on the next time tries it again.
+- **Each site has one place in the line** (a /48 of IPv6), where each network had one.
+
+**Not done, or not checked**
+
+- That a key was known to somebody is not kept: who adds a certificate with it a year later is told nothing.
+- How long an answer takes beside a flood was not measured again after the last of these.
+- No real server changed its certificate against this.
+
+## Result of 45g-2, what whoever turns it on is shown
+
+Built 2026-12-29, without a migration. The database still keeps such a login off, and says so once all else is right.
+
+| What 45h and 45i have to know | |
+|---|---|
+| The list | `saml` of a login has who set the address and each certificate, on whose word an agent did, when, whether that was since it was last on (`is_new`), and what the last try shows of each certificate (`in_last_try`: `signed`, `same_key`, `nothing`). `people` has the address of whoever is named, what they were called in the last 30 days, and which one is you |
+| Turning it on | Takes the version that was read, an owner who made the last try themselves, and in `kept_certificates` each certificate that the try shows nothing of. Nothing is filled in for them: the form of 45i ticks none beforehand |
+| Refused | `outside_login_tried_by_another`, `outside_login_certificate_doubted`, or `version_old`. The last two say the list as it is now |
+| An agent | Names the same, and waits for an owner. The last try has to be by somebody who is an owner now. The page of the yes has the list, what the try shows nothing of first, and the yes is for that list: another try, name or certificate, and it is asked for anew |
+| 45h | Drops the trigger, and with it `OutsideLoginFailure::OnlyToTry`, `stays_off` in the store and the note `only_to_try`. The guide gets its last step: try it last yourself, read the list, turn it on |
+
+**Decided here**
+
+- **When a certificate last signed shows nothing for it,** since whoever put a false one there can sign with it in a try of their own. Only the last try counts, and whose it was.
+- **One with the key of the certificate that signed needs no word,** since whoever has that key is that server.
+- **`CA:TRUE` is said and refuses nothing.** Many servers say it of their own certificate.
+
+**Not done, or not checked:** nobody has read the list on a page yet but on that of a yes. What the log has of a switch is the certificates by their fingerprints, and not which of them were kept with a word.
 
 ## Result of 45f-2, the nights alone
 
@@ -259,6 +307,51 @@ gh workflow run fuzz.yml -R Zabaca/hallkeep --ref main -f targets="saml_answer s
 - The workflow has not run on GitHub. `actionlint` takes it.
 - **The bytes of a few hundred that were taken, against `xmlsec1`:** by hand after the eight hours, with `scripts/compare-saml-nights`. Whoever has the key opens what the run kept, and the script writes down each answer that is taken, mixes more out of those, and wants 300 at least. After fourteen minutes of the fuzzer on a Mac it had 332, and `xmlsec1` had hashed the very bytes of each.
 - What `saml_signed` makes up is text. It signs no assertion with two names or a second statement in it.
+
+## Result of 45i, the console's form and the command
+
+Built 2026-12-29. A company's own server is set up, looked at, changed, tried and removed in the console and by `hallkeep outside-login`, and its certificates come and go there. Nothing turns it on, and both say so.
+
+| | |
+|---|---|
+| Adding | It asks for what stands on the button, and then shows our values: each login has an ID of its own, so there is none before there is the login. Theirs is read from their metadata, which stands there in sentences before it is saved, or typed |
+| Certificates | Each with when it last signed and until when. One more, and one taken away with why. A change is held to the version that was read, so that a list from before takes nothing out |
+| By command | `read` shows what metadata says and saves nothing. `set --metadata-file` saves it. `add-certificate` and `remove-certificate` make the list from the login as they read it |
+| Home | The sentence about a certificate that ends leads to the login's page |
+
+**Not done, or not checked:** no real server was set up from the console; the page of somebody who is no owner, while somebody is connected, was not walked in a browser (the API refuses them there). Who set each certificate and the address is 45g-2's list, which the console shows since 45h.
+
+## Result of 45h, the switch
+
+Built 2026-12-30, migration 0080. An owner turns a login by SAML on, in the console or over the API, and an agent asks for it. The trigger that kept these logins off is gone; what holds every kind (0083) holds them now.
+
+| | |
+|---|---|
+| Who | An owner who signed in within 15 minutes by something of their own, and who made the last try. An agent waits for an owner's yes, and the last try has to be by somebody who is an owner now |
+| Read before | "New, not audited", each certificate and the address where people sign in, in full, with who set it, their address, whether they left since (`left_at` of `saml.people`), when, on whose word, and what the try shows of it. In the console above the button, by command in `show`, over the API in `saml`, for an agent's yes on its page |
+| Said | `kept_certificates` for each that the try shows nothing of. `names_are_addresses` where the server called whoever tried it by an email address, without which it is refused (`outside_login_names_are_addresses`). Nothing is ticked beforehand, and what was ticked counts for the version that was read |
+| Owners who can still come in | Another login counts only if a certificate of it has signed, and one that stays only if it signed after the one that goes, unless the key may be known. An owner who is disabled counts for nothing |
+| New in the API | `last_try.name_is_address`, and `same_key_as` of a certificate |
+| Gone | `OutsideLoginFailure::OnlyToTry`, the note `only_to_try`, and the console's sentence that it cannot be done |
+
+**Decided here**
+
+- **A login that is on says "not audited" no more.** The sentence is for whoever is about to turn it on.
+- **A try from before 0080 counts for nothing:** what the name was is not known of it, so it is made again.
+- **No configuration file says whom a login in use believes.** A file adds a login by SAML, sets one up that nobody uses yet, gives it another title or other names of attributes, and removes it. While it is on or somebody is connected, its certificates and the address where people sign in are an owner's word by hand, so a plan that changes them is refused with that reason. A file that turns one off or removes it is held by the same rule for the owners who can still come in.
+- **The column says what the last name was, and no more.** A server that calls some people by an address and others not shows only what whoever tried it was called.
+
+**A trial, for whoever attacks it.** Each of these has everything of its own, listens on this machine only and is gone afterwards. They need what `scripts/check` needs, and Docker.
+
+| What | How |
+|---|---|
+| Answers of your own against the real routes and the real database, in under a second each | `Saml::start()` in `crates/hallkeep/src/outside_saml_try.rs` is an organization with such a login, whose keys you hold. `goes` sets off, `says` is what an honest server answers, `signed` signs it, `posts` sends whatever you make of it. Put a test beside those there, and run it: `cargo test -p hallkeep --bin hallkeep outside_saml`. Whole sign-ins are in `outside_saml_coming.rs` |
+| A browser, over https and between two sites | `scripts/test-browser -c journeys.config.ts outside-saml`. The login server is the function `answer` in `tests/browser/journeys/outside-saml.spec.ts`: change what it says. With `await owner.pause()` at the place that you want, and `--headed --project chromium` behind, it stands still with an owner signed in, and `around.api` asks the API with an owner's key |
+| Real login servers | `scripts/test-saml-servers keycloak`, or `simplesamlphp`, or `authentik`. `SAML_ANSWERS=FOLDER` keeps what they send, signed and whole |
+| The setting up, the switch and the yes, without anybody coming in | `scripts/demo` is a program on http://localhost:8480, with a link for the owner and a key for an agent. The steps are in [the guide](../saml-login/README.md). `scripts/demo end` ends it |
+| Answers that are refused already | `tests/saml/hostile`, with `cases.json` |
+
+**Not done, or not checked:** nobody has turned one on that leads to Entra ID, Okta, Google or AD FS. The page of a yes has all of its certificates in one paragraph. What the log has of a switch does not say which certificates were kept with a word, nor that names were addresses.
 
 ## On paper (2026-12-29), agreed
 
@@ -427,15 +520,20 @@ It has shown enough when all three targets went through without a find, each too
 
 ### 8. The words
 
-**The form** (console; the API's sentences are the same). Our side first, since most servers show theirs only afterwards:
+**The form** (console; the API's sentences are the same). It is added by its title first, since our values have the login's own ID in them. Then our side, since most servers show theirs only afterwards:
 
 ```
- Add a login: your company's own server, by SAML
+ Add your company's own server, by SAML
 
  For Entra ID, Okta, Google Workspace, Keycloak, AD FS and others. If
  yours can do OpenID Connect too, take that: it changes its keys by itself.
 
- 1. Put these into your server
+ What stands on the button       [ Northwind                            ]
+ [ Add it, turned off ]
+
+ Then, on the login's own page:
+
+ Put these into your server
  Where it adds an app by hand. Many read the first and need nothing else:
    Our metadata          https://login.example.com/outside/saml/0193...   [Copy]
  v It asks for them one at a time
@@ -447,7 +545,7 @@ It has shown enough when all three targets went through without a find, each too
  email address. An address can go to somebody else one day, and whoever
  has it then comes in as the person before them.
 
- 2. Tell Hallkeep about your server
+ Tell Hallkeep about your server
    Its metadata: the link, or the text of the file
                                  [                                      ]
                                  [ Read it ]
@@ -457,9 +555,6 @@ It has shown enough when all three targets went through without a find, each too
    Where people sign in          [                                      ]
      Also called SSO URL or login URL.
    Its certificate               [ -----BEGIN CERTIFICATE-----          ]
-
- What stands on the button?      [ Northwind                            ]
- [ Add it, turned off ]          Nobody can sign in by it yet.
 ```
 
 **After "Read it":** "Read from sso.northwind.example. Nothing is saved yet. It calls itself ... People sign in at ... Look at this address: is it your company's? It signs with one certificate, good until 9 February 2031." It says what is missing where something is: "It takes sign-ins only by POST, which Hallkeep does not send. Look for an address with HTTP-Redirect." The link is read once. Hallkeep never goes back by itself, because whoever changed that page could then come in as anybody.
@@ -475,7 +570,7 @@ It has shown enough when all three targets went through without a find, each too
 
 **Before it is turned on,** beside 44's "Whoever runs this server can come in as anybody here who uses it, as an owner too":
 
-> **New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks and by people who tried to break it, and nobody from outside has looked at it yet. If your server can do OpenID Connect, use that.
+> **New, not audited.** Reading SAML is where login servers have been broken most often. This was tried against the known attacks, and by AI agents that its makers set on breaking it. Nobody from outside has audited it yet. If your server can do OpenID Connect, use that.
 >
 > [ ] Your server tells people apart by their email address. I make sure that an address never goes to somebody else, or I take them out here first.
 

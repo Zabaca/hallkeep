@@ -59,6 +59,39 @@ test("an owner with one passkey and nothing else is told what losing it would do
   await expect(page.getByRole("region", { name: "Your ways to sign in" })).toBeVisible();
 });
 
+// Refusal R69: sign-ins go on after its last day, so nobody would notice before the server has another.
+test("that the certificate of a login by SAML ends is said until there is another", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const db = hallkeep.database;
+  const certificate = (name: string, days: number) => db`INSERT INTO outside_certificates
+      (organization_id, login_id, certificate, key_hash, ends_at)
+    SELECT organization_id, id, convert_to(${name}, 'UTF8'), sha256(convert_to(${name}, 'UTF8')),
+      now() + make_interval(days => ${days}) FROM outside_logins WHERE by_saml`;
+  await db`INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in, disabled_at)
+    SELECT gen_random_uuid(), id, 'saml', 'Company login', 'https://sso.example.com', 'https://sso.example.com/in', now()
+    FROM organizations`;
+  await certificate("first", 40);
+  const told = page.getByText("The certificate of the login “Company login” ends on");
+  const log = page.getByRole("heading", { name: "What happened" });
+  // Nobody comes in by it.
+  await page.goto(home);
+  await expect(log).toBeVisible();
+  await expect(told).toHaveCount(0);
+  await db`UPDATE outside_logins SET disabled_at = NULL WHERE by_saml`;
+  await page.reload();
+  await expect(told).toBeVisible();
+  await expect(told).toContainText("Sign-ins go on after this day.");
+  await expect(title(page)).toHaveText(/to do$/);
+  await certificate("next", 900);
+  await page.reload();
+  await expect(log).toBeVisible();
+  await expect(told).toHaveCount(0);
+});
+
 test("that an address is not shown to be theirs is said once, until it is", async ({
   hallkeep,
   device: _,

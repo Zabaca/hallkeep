@@ -18,7 +18,6 @@ export const words = {
     cannot: "Only an owner or an admin sets one up.",
   },
   state: {
-    saml: "Kept, not in use",
     missing: "Off, not set up",
     untried: "Off, not tried",
     ready: "Off",
@@ -43,13 +42,11 @@ export const words = {
   },
   one: {
     under: {
-      saml: "Kept, and nobody can sign in with it.",
       missing: "Off. The client ID or the secret is not here yet.",
       untried: "Off. Nobody has tried it since it was last changed.",
       ready: (when: string) => `Off. It was tried ${when}.`,
       on: "On. People sign in with it.",
     },
-    saml: "Nothing here sets up a login by SAML yet.",
     returnTitle: (name: string) => `Give ${name} this return address`,
     returnLabel: "Return address",
     clientId: "Client ID",
@@ -104,6 +101,7 @@ export const words = {
   },
   leads: {
     server: "Server",
+    signIn: "People sign in at",
     setUp: "Set up by",
     tried: "Tried by",
     triedOn: (who: string, date: string) => `${who} on ${date}`,

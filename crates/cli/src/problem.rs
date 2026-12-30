@@ -456,6 +456,8 @@ fn given(field: &str) -> String {
         "only_with" | "only_with.claim" | "only_with.is" => "--claim",
         "lets_in" => "--lets-in",
         "end_agents" => "--end-agent",
+        "kept_certificates" => "--keep-certificate",
+        "names_are_addresses" => "--names-are-addresses",
         "sender" => "--sender",
         "sender_name" => "--sender-name",
         "keeps_apart" => "--keeps-apart",
@@ -544,6 +546,8 @@ pub(crate) fn with_commands(text: &str) -> String {
     let text = &whole_commands(text);
     let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
+    let text = text.replace("\"names_are_addresses\": true", "--names-are-addresses");
+    let text = text.replace("\"kept_certificates\"", "--keep-certificate");
     let text = text.replace("\"without_ids\" as true", "--without-ids");
     let text = text.replace("\"another_account\": true", "--another-account");
     let text = text.replace("\"saml.answers_anyway\": true", "--answers-anyway true");

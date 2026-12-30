@@ -1,4 +1,4 @@
-//! What the database holds of an outside login that speaks SAML, whatever the program asks of it (migration 0078,
+//! What the database holds of an outside login that speaks SAML, whatever the program asks of it (migrations 0078 and 0080,
 //! refusal R68).
 
 use hallkeep_core::OrganizationId;
@@ -33,27 +33,31 @@ fn refused(state: &str) -> Result<u64, String> {
     Err(state.to_owned())
 }
 
-/// The program has no way round it, also once the trigger that holds every login goes.
+/// Nothing but a try turns one on, whoever asks the database, and what came of it goes with whatever it was of.
 #[tokio::test]
-async fn a_login_by_saml_stays_off_by_a_trigger_of_its_own() {
+async fn a_login_by_saml_is_turned_on_only_as_it_was_tried() {
     let fixture = Fixture::create().await;
     let of = fixture.a.organization;
-    let gone = "DROP TRIGGER was_tried ON outside_logins;
-        UPDATE outside_logins SET disabled_at = now() WHERE NOT by_saml";
-    fixture.database.run(gone).await;
-    let on = |which: &str| format!("UPDATE outside_logins SET disabled_at = NULL WHERE {which}");
-    assert_eq!(does(&fixture, of, &on("by_saml")).await, refused(TRIGGER));
+    let off = "UPDATE outside_logins SET disabled_at = now() WHERE by_saml";
+    fixture.database.run(off).await;
+    let on = "UPDATE outside_logins SET disabled_at = NULL WHERE by_saml";
+    assert_eq!(does(&fixture, of, on).await, refused(TRIGGER));
     let new = format!(
-        "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in)
-        VALUES (gen_random_uuid(), '{of}', 'saml', 'Another', 'another', 'https://sso.example.com/')"
+        "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in, tried_at)
+        VALUES (gen_random_uuid(), '{of}', 'saml', 'Another', 'another', 'https://sso.example.com/', now())"
     );
     assert_eq!(does(&fixture, of, &new).await, refused(TRIGGER));
-    // The other kinds are not held by it.
-    assert_eq!(does(&fixture, of, &on("NOT by_saml")).await, Ok(1));
-    // Whoever runs the database can, but not one that would lead nowhere.
-    fixture.database.run(on("by_saml")).await;
-    let on = "SELECT count(*) FROM outside_logins WHERE by_saml AND disabled_at IS NULL";
-    assert_eq!(fixture.database.value(on).await, "2");
+    let tried =
+        "UPDATE outside_logins SET tried_at = now(), tried_name_is_address = true WHERE by_saml";
+    assert_eq!(does(&fixture, of, tried).await, Ok(1));
+    let known = "SELECT count(*) FROM outside_logins WHERE tried_name_is_address";
+    assert_eq!(fixture.database.value(known).await, "1");
+    let elsewhere = "UPDATE outside_logins SET sign_in = 'https://sso.example.com/2' WHERE by_saml";
+    assert_eq!(does(&fixture, of, elsewhere).await, Ok(1));
+    assert_eq!(fixture.database.value(known).await, "0");
+    assert_eq!(does(&fixture, of, on).await, refused(TRIGGER));
+    assert_eq!(does(&fixture, of, tried).await, Ok(1));
+    assert_eq!(does(&fixture, of, on).await, Ok(1));
 }
 
 #[tokio::test]
@@ -65,6 +69,7 @@ async fn no_kind_of_login_has_what_is_anothers() {
     for set in [
         "sign_in = 'https://sso.example.com/' WHERE NOT by_saml",
         "address_in = 'mail' WHERE NOT by_saml",
+        "tried_at = now(), tried_name_is_address = false WHERE NOT by_saml",
         "name_in = 'cn' WHERE NOT by_saml",
         "issuer = 'https://sso.example.com' WHERE NOT by_saml",
         "client_id = 'hallkeep' WHERE by_saml",

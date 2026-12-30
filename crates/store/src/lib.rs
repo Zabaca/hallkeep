@@ -59,6 +59,10 @@ mod organization;
 mod outside_accounts;
 mod outside_answers;
 #[cfg(test)]
+mod outside_believed;
+#[cfg(test)]
+mod outside_in_use;
+#[cfg(test)]
 mod outside_logins;
 mod outside_new;
 mod outside_people;

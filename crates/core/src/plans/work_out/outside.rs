@@ -54,6 +54,8 @@ impl WantedOutsideLogin {
                 certificates: is(self.saml.certificates.as_ref()),
                 address_in: or_none(self.saml.address_in.as_ref()),
                 name_in: or_none(self.saml.name_in.as_ref()),
+                // Only one in use has to be told, of which no file says whom it believes.
+                taken_because: None,
             },
         }
     }
@@ -71,6 +73,7 @@ impl WantedOutsideLogin {
             "only_domain" | "only_with" => at(self.only.as_ref()),
             "lets_in" => at(self.lets_in.as_ref()),
             "saml.sign_in_address" => at(saml.sign_in.as_ref()),
+            "saml.certificates" => at(saml.certificates.as_ref()),
             "saml.address_attribute" => at(saml.address_in.as_ref()),
             "saml.name_attribute" => at(saml.name_in.as_ref()),
             _ => None,
@@ -116,7 +119,8 @@ fn as_in_a_file(kind: &OutsideKind, changes: Vec<Change>) -> Vec<Change> {
     changes.into_iter().map(one).collect()
 }
 
-/// All that a plan rests on. When somebody last tried it or signed in by it changes nothing that a file says.
+/// All that a plan rests on. When somebody last tried it or signed in by it changes nothing that a file says. Who set
+/// what is not read for a file at all.
 fn as_set(login: &OutsideLoginSettings) -> String {
     let mut login = OutsideLoginSettings {
         tried_at: None,
@@ -406,6 +410,13 @@ impl Work<'_> {
             return;
         };
         let change = wanted.change();
+        // Whether somebody is connected to one that is off, only the store knows. It says the same then.
+        let server = login.kind.saml().filter(|_| there.on);
+        if let Some(of) = server.and_then(|server| server.believes_another(&change.saml)) {
+            let of = format!("saml.{of}");
+            let why = Misfit::OutsideLogin(OutsideLoginFailure::NotByFile);
+            return self.fault(wanted.spot_at(&of), &format!("{at}.{of}"), why);
+        }
         let changes = match login.apply(&change) {
             Ok(changes) => changes,
             Err(why) => return self.login_misfit(wanted, &at, why),

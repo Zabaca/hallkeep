@@ -33,6 +33,7 @@ crates/cli/src/import/look.rs: hallkeep plan {}
 crates/cli/src/problem.rs: --at-other-accounts {what}
 crates/cli/src/problem.rs: hallkeep app templates {word}
 crates/cli/src/run.rs: hallkeep outside-login turn-on {} --if-version {}
+crates/cli/src/run.rs: hallkeep outside-login turn-on {} --if-version {}
 crates/cli/src/run.rs: hallkeep person show {word}
 crates/cli/src/saml.rs: --address={}
 crates/cli/src/saml.rs: hallkeep saml add NAME --id={}
@@ -178,6 +179,11 @@ crates/cli/src/run.rs: hallkeep group add-member {name}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
+crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
+crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login set {0}
 crates/cli/src/run.rs: hallkeep provisioning change {}
 crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/ending.rs: hallkeep end-organization {}

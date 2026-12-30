@@ -396,8 +396,8 @@ async fn no_organization_that_invites_is_put_before_another() {
     for page in [new.get(&name).await, place.owner.get(&to).await] {
         let words = &page.body;
         assert!(!words.contains("b yes"), "{words}");
-        // Whoever invited typed their own name, and a letter leaves this one out.
-        assert!(!words.contains("555"), "{words}");
+        // Whoever invited typed their own name, and a letter leaves this one out. An id can have "555" in it by chance.
+        assert!(!words.contains("800 555"), "{words}");
         let mut before = 0;
         for says in [
             NOT_CHECKED,

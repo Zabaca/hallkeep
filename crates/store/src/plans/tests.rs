@@ -8,7 +8,8 @@ use hallkeep_core::{
     Management, Method, NewKey, OrganizationFailure, Organizations, OutsideLoginFailure,
     OutsideLoginId, Page, Risk, RulesChange, SamlAddress, Sessions, SignedInBy, Spot, WantedAccess,
     WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
-    WantedOutsideLogin, WantedProvisioning, WantedRole, WantedRules, WantedSaml, Who, decide_key,
+    WantedOutsideLogin, WantedProvisioning, WantedRole, WantedRules, WantedSaml, WantedTheirSaml,
+    Who, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -17,6 +18,7 @@ use tokio::task::JoinSet;
 use super::*;
 use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
+use crate::outside_in_use::{Is, Tried, by_logins_alone, certificate};
 use crate::testing::{Fixture, Side, until};
 use hallkeep_core::Role::{Admin, Auditor, Helper, Owner};
 
@@ -2305,4 +2307,121 @@ async fn a_file_does_not_have_everybody_come_through_an_outside_login() {
             hallkeep_core::Misfit::OnlyOutsideByOwner
         );
     }
+}
+
+/// Refusal R69: no file says anew whom a login by SAML believes that is on or that somebody is connected to, whoever
+/// applies it. It is told when the plan is made, and asked again when it is applied: then nothing of the file is done.
+#[tokio::test]
+async fn no_file_says_whom_a_login_by_saml_in_use_believes() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let database = &tried.fixture.database;
+    database.run("TRUNCATE managed").await;
+    let by = Acting::operator(a.organization);
+    let said = |saml: WantedTheirSaml| Wanted {
+        groups: vec![group("new")],
+        ..of_login(WantedOutsideLogin {
+            called: LoginCalled::Id(tried.login),
+            kind: at(LoginKind::Saml),
+            saml,
+            ..outside("")
+        })
+    };
+    let certificates = |all: &[u8]| {
+        said(WantedTheirSaml {
+            certificates: Some(at(all.iter().map(|of| certificate(*of, *of)).collect())),
+            ..WantedTheirSaml::default()
+        })
+    };
+    let elsewhere = said(WantedTheirSaml {
+        sign_in: Some(at("https://sso.example.com/other".to_owned())),
+        ..WantedTheirSaml::default()
+    });
+    let refused = Err(Error::from(OutsideLoginFailure::NotByFile));
+    let anew = [certificates(&[1, 2, 3]), certificates(&[1]), elsewhere];
+    for is in [Is::On, Is::Connected] {
+        let is_on = matches!(is, Is::On);
+        tried.set(is).await;
+        for wanted in &anew {
+            let made = store.make_plan(&by, wanted, now()).await;
+            if is_on {
+                let Err(Error::Management(Failure::Plan(PlanFailure::Misfits(faults)))) = made
+                else {
+                    panic!("{made:?}")
+                };
+                let why = hallkeep_core::Misfit::OutsideLogin(OutsideLoginFailure::NotByFile);
+                assert_eq!(faults.first[0].why, why);
+            } else {
+                assert_eq!(made.map(drop), refused);
+            }
+        }
+        // What is there fits, and what lets nobody in is changed beside it.
+        let mut same = certificates(&[1, 2]);
+        same.outside_logins[0].saml.name_in = Some(at(String::from(if is_on { "cn" } else { "" })));
+        let made = store.make_plan(&by, &same, now()).await.unwrap();
+        store.apply_plan(&by, made.id, now()).await.unwrap();
+        let server = tried.is().await.kind;
+        let server = server.saml().unwrap();
+        assert_eq!(server.name_in.as_deref(), is_on.then_some("cn"));
+        assert_eq!(server.certificates.len(), 2);
+        database.run("DELETE FROM groups WHERE name = 'new'").await;
+    }
+    // Somebody connects an account after the plan was made.
+    tried.set(Is::Off).await;
+    let connects = format!(
+        "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+        VALUES (gen_random_uuid(), '{}', '{}', '{}', 'https://sso.example.com/metadata', 'a', now(), true)",
+        a.organization, a.member.person.as_uuid(), tried.login
+    );
+    let new = "SELECT count(*)::text FROM groups WHERE name = 'new'";
+    for wanted in &anew {
+        let made = store.make_plan(&by, wanted, now()).await.unwrap();
+        database.run(connects.clone()).await;
+        let applied = store.apply_plan(&by, made.id, now()).await;
+        assert_eq!(applied.map(drop), refused);
+        assert_eq!(database.value(new).await, "0");
+        database.run("DELETE FROM outside_people").await;
+    }
+    // Nobody is connected, so a file sets it up.
+    let made = store.make_plan(&by, &anew[0], now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let server = tried.is().await.kind;
+    assert_eq!(server.saml().unwrap().certificates.len(), 3);
+}
+
+/// Refusals R51 and R69: a login by SAML that is on holds up no file that turns the owners' other one off, unless a
+/// certificate of it is known to be its server's. By hand it is the same.
+#[tokio::test]
+async fn a_file_counts_no_login_as_a_way_in_whose_certificates_never_signed() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    let database = &tried.fixture.database;
+    tried.make_owner(a, &a.member).await;
+    tried.set(Is::Connected).await;
+    let google = format!(
+        "TRUNCATE managed;
+        UPDATE outside_logins SET disabled_at = NULL WHERE id = '{0}';
+        INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at)
+        VALUES (gen_random_uuid(), '{1}', '{2}', '{0}', 'https://accounts.google.com', 'b', now())",
+        a.outside.id, a.organization, a.member.person.as_uuid()
+    );
+    let never = "UPDATE outside_certificates SET last_signed_at = NULL";
+    let ready = [&google, &by_logins_alone(&tried), never].join(";");
+    database.run(ready).await;
+    let by = Acting::operator(a.organization);
+    let off = of_login(WantedOutsideLogin {
+        kind: at(LoginKind::Google),
+        enabled: Some(at(false)),
+        ..outside("Google")
+    });
+    let refused = store.make_plan(&by, &off, now()).await.map(drop);
+    assert_eq!(refused, Err(OutsideLoginFailure::NoOwnerLeft.into()));
+    database
+        .run("UPDATE outside_certificates SET last_signed_at = now()")
+        .await;
+    let made = store.make_plan(&by, &off, now()).await.unwrap();
+    // It is asked again when it is applied.
+    database.run(never).await;
+    let refused = store.apply_plan(&by, made.id, now()).await.map(drop);
+    assert_eq!(refused, Err(OutsideLoginFailure::NoOwnerLeft.into()));
 }

@@ -7,9 +7,9 @@ use std::time::Duration;
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
     Holder, IdsMissing, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen,
-    NewSamlKey, NotAllowed, OutsideLoginId, PLAN_LASTS, Permission, Plan, PlanFailure, PlanId,
-    Planned, Plans, Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned, SettingsChange, Setup,
-    Step, Tells, Thing, Through, Wanted, work_out,
+    NewSamlKey, NotAllowed, OutsideLoginChange, OutsideLoginId, PLAN_LASTS, Permission, Plan,
+    PlanFailure, PlanId, Planned, Plans, Pointed, Ref, Role, RoleId, SamlChange, SamlPlanned,
+    SettingsChange, Setup, Step, Tells, Thing, Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -44,6 +44,15 @@ fn logins_going_off(steps: &[Step]) -> Vec<OutsideLoginId> {
     off.collect()
 }
 
+/// The outside logins that these change, with how.
+fn logins_changed(steps: &[Step]) -> Vec<(OutsideLoginId, OutsideLoginChange)> {
+    let changed = steps.iter().filter_map(|step| match step {
+        Step::ChangeOutsideLogin(id, change) => Some((*id, change.as_ref().clone())),
+        _ => None,
+    });
+    changed.collect()
+}
+
 impl Plans for Store {
     async fn setup(&self, by: &Acting) -> Result<Setup> {
         let rows = self.read_one_moment(by, |mut tx| async move {
@@ -75,7 +84,10 @@ impl Plans for Store {
             };
             let to_count = (planned.to_count(), planned.say_again());
             let get_secrets = planned.get_secrets;
-            let go_off = logins_going_off(&planned.steps);
+            let logins = (
+                logins_going_off(&planned.steps),
+                logins_changed(&planned.steps),
+            );
             // Those who are named beside them.
             let mut named = planned.named;
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
@@ -93,17 +105,23 @@ impl Plans for Store {
                 (plan, planned.seen, named, asked, tells),
                 to_count,
                 get_secrets,
-                go_off,
+                logins,
             ))
         });
-        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets, go_off) =
+        let ((mut plan, seen, named, saved, mut tells), to_count, get_secrets, logins) =
             made.await?;
         // Whoever may turn one off hears it now and not only once it is applied. To others it would tell what an owner
         // has to sign in with.
-        if !go_off.is_empty() && by.may(Permission::ChangeOrganization) {
-            let go_off = &go_off;
+        let (go_off, changed) = &logins;
+        let is_any = !go_off.is_empty() || !changed.is_empty();
+        if is_any && by.may(Permission::ChangeOrganization) {
             self.read(by, |mut tx| async move {
-                tx.leaves_an_owner(by, go_off, now).await?;
+                for (login, change) in changed {
+                    tx.may_be_changed_by_file(*login, change).await?;
+                }
+                if !go_off.is_empty() {
+                    tx.leaves_an_owner(by, go_off, now).await?;
+                }
                 Ok((tx, ()))
             })
             .await?;
@@ -863,7 +881,7 @@ impl<'a> Work<'a> {
             }
             Step::ChangeOutsideLogin(id, change) => {
                 let role = self.judged.role();
-                Box::pin(tx.change_outside_login(by, role, id, None, &change)).await?;
+                Box::pin(tx.change_outside_login_by_file(by, role, id, &change)).await?;
             }
             Step::AddOutsideLogin(new) => {
                 Box::pin(tx.add_outside_login(by, &new, now)).await?;

@@ -23,7 +23,7 @@ async fn a_login_by_saml_is_set_up_from_what_the_other_server_says() {
         (&login["issuer"], &login["enabled"]),
         (&json!(null), &json!(false))
     );
-    assert!(note(&login, "server_missing") && note(&login, "only_to_try"));
+    assert!(note(&login, "server_missing") && note(&login, "not_audited"));
 
     let read = json!({ "text": THEIR_METADATA });
     let read = api
@@ -133,4 +133,275 @@ async fn what_a_login_by_saml_cannot_have_is_refused_at_its_field() {
     }
     let address = json!({ "address": "https://notes.example.com/metadata" });
     assert_eq!(refused("POST", &at, address).await, ["address"]);
+}
+
+/// A certificate that stays is named by its fingerprint, in either case of its letters. Of one that the login does not
+/// have it is said that the list was changed, and not that a certificate does not read.
+#[tokio::test]
+async fn a_certificate_that_stays_is_named_by_its_fingerprint() {
+    let (api, admin) = start().await;
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account",
+        "saml": { "certificates": [read["certificates"][0]["pem"]] },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let at = format!("{LOGINS}/{}", login["id"].as_str().unwrap());
+    let there = login["saml"]["certificates"][0].clone();
+    let small = there["fingerprint"].as_str().unwrap().to_lowercase();
+    let kept = json!({ "saml": { "certificates": [format!(" {small} ")] } });
+    let kept = api.patch(&at, kept, &admin).await.good();
+    assert_eq!(kept["saml"]["certificates"], json!([there]));
+
+    let of_none = ["AB"; 32].join(":");
+    let gone = json!({ "saml": { "certificates": [of_none] } });
+    let said = api.patch(&at, gone, &admin).await;
+    assert_eq!(faults(&said)[0].0, "saml.certificates[0]", "{}", said.text);
+    let is_said = "It was changed since you read it: this login has no certificate with that fingerprint now.";
+    assert!(said.text.contains(is_said), "{}", said.text);
+}
+
+/// Refusal R69: which of the two reasons it is decides who is signed out, so nobody is given one.
+#[tokio::test]
+async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
+    let (api, admin) = start().await;
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
+        "saml": {
+            "sign_in_address": read["sign_in_address"],
+            "certificates": [read["certificates"][0]["pem"]],
+        },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let id = login["id"].as_str().unwrap();
+    let at = format!("{LOGINS}/{id}");
+    let is_there = &login["saml"]["certificates"][0]["fingerprint"];
+    let turn = async |to: &str| {
+        let sql = format!("UPDATE outside_logins SET disabled_at = {to} WHERE id = '{id}'");
+        api.fixture.database.run(sql).await;
+    };
+    turn("NULL").await;
+    assert!(note(
+        &api.get(&at, &admin).await.good(),
+        "certificate_not_used"
+    ));
+    // The list takes the place of what is there, so it is for what was read.
+    let one = json!({ "saml": { "certificates": [is_there], "taken_because": "replaced" } });
+    let blind = api.patch(&at, one, &admin).await;
+    assert_eq!(faults(&blind)[0].0, "If-Match", "{}", blind.text);
+    let read = etag(login["version"].as_i64().unwrap());
+    for (sent, field) in [
+        (json!({ "certificates": [] }), "taken_because"),
+        (
+            json!({ "certificates": [], "taken_because": "old" }),
+            "taken_because",
+        ),
+        (
+            json!({ "certificates": [], "taken_because": "replaced" }),
+            "certificates",
+        ),
+        (
+            json!({ "certificates": [is_there], "taken_because": "replaced" }),
+            "taken_because",
+        ),
+        (json!({ "taken_because": "replaced" }), "taken_because"),
+    ] {
+        let asked = Asked {
+            path: at.clone(),
+            body: Some(json!({ "saml": sent })),
+            version: Some(read.clone()),
+        };
+        let said = api.ask(&Method::PATCH, &asked, &admin).await;
+        let fields = faults(&said).into_iter().map(|(field, _)| field);
+        assert_eq!(
+            fields.collect::<Vec<_>>(),
+            [format!("saml.{field}")],
+            "{sent}"
+        );
+    }
+    turn("now()").await;
+    // One with the same key goes with it, so each says which that is.
+    let twin = format!(
+        "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        SELECT organization_id, login_id, 'twin', key_hash, ends_at FROM outside_certificates
+        WHERE login_id = '{id}'"
+    );
+    api.fixture.database.run(twin).await;
+    let two = api.get(&at, &admin).await.good();
+    let two = two["saml"]["certificates"].as_array().unwrap();
+    let twins: Vec<_> = two.iter().map(|one| &one["fingerprint"]).collect();
+    assert_eq!(two[0]["same_key_as"], json!([twins[1]]));
+    assert_eq!(two[1]["same_key_as"], json!([twins[0]]));
+    let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
+    let gone = api.patch(&at, known, &admin).await.good();
+    assert_eq!(gone["saml"]["certificates"], json!([]));
+    assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
+}
+
+/// Refusal R69: whoever turns it on is told what it believes and who put that there, and is refused with the same when
+/// they had not said it.
+#[tokio::test]
+async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
+    let (api, admin) = start().await;
+    let (database, a) = (&api.fixture.database, &api.fixture.a);
+    let read = json!({ "text": THEIR_METADATA });
+    let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
+    let read = read.good();
+    let new = json!({
+        "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
+        "saml": {
+            "sign_in_address": read["sign_in_address"],
+            "certificates": [read["certificates"][0]["pem"]],
+        },
+    });
+    let login = api.post(LOGINS, new, &admin).await.good();
+    let (id, at) = (
+        login["id"].as_str().unwrap(),
+        format!("{LOGINS}/{}", login["id"].as_str().unwrap()),
+    );
+    let theirs = login["saml"]["certificates"][0]["fingerprint"].clone();
+    assert_eq!(login["saml"]["last_try"], json!(null));
+    let by_hex = theirs.as_str().unwrap().replace(':', "");
+    let ready = format!(
+        "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at,
+            added_by_membership) VALUES ('{0}', '{id}', 'another', sha256('another'::bytea),
+            now() + interval '900 days', '{1}');
+        INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, '{2}', id FROM roles WHERE organization_id = '{0}' AND key = 'owner';
+        UPDATE organizations SET rules = '{{\"methods\": [\"passkey\"], \"second_step\": false}}' WHERE id = '{0}';
+        UPDATE outside_logins SET tried_at = now(), tried_by = '{2}', tried_with = '\\x{by_hex}',
+            tried_name_is_address = true WHERE id = '{id}'",
+        a.organization, a.member.membership, a.admin.membership
+    );
+    database.run(ready).await;
+
+    let is = api.get(&at, &admin).await.good();
+    let saml = &is["saml"];
+    let all = saml["certificates"].as_array().unwrap();
+    let other = all.iter().find(|one| one["fingerprint"] != theirs).unwrap();
+    let signed = all.iter().find(|one| one["fingerprint"] == theirs).unwrap();
+    assert_eq!(signed["in_last_try"], "signed");
+    assert_eq!(other["in_last_try"], "nothing");
+    // The one of the made-up server is an authority's, and `another` is nothing that could be read.
+    assert_eq!(signed["is_authority"], true);
+    assert_eq!(other["is_authority"], false);
+    assert_eq!(other["same_key_as"], json!([]));
+    let member = a.member.membership.to_string();
+    assert_eq!(other["added_by"]["id"], member);
+    assert_eq!(saml["last_try"]["certificate"], theirs);
+    let people = saml["people"].as_array().unwrap();
+    let you: Vec<_> = people
+        .iter()
+        .map(|one| (&one["id"], &one["is_you"]))
+        .collect();
+    assert_eq!(you.len(), 2, "{people:?}");
+    assert!(you.contains(&(&json!(member), &json!(false))));
+
+    let on = format!("{at}/turn-on");
+    let version = is["version"].as_i64().unwrap();
+    let turns_on = async |sent: Value, version: i64| {
+        let asked = Asked {
+            path: on.clone(),
+            body: Some(sent),
+            version: Some(etag(version)),
+        };
+        api.ask(&Method::POST, &asked, &admin).await
+    };
+    let doubt = "did not sign the last try, so nothing shows that it is that server's";
+    for (sent, version, code) in [
+        (json!({}), version, "outside_login_certificate_doubted"),
+        (
+            json!({ "kept_certificates": [theirs] }),
+            version,
+            "outside_login_certificate_doubted",
+        ),
+        (
+            json!({ "kept_certificates": [other["fingerprint"]] }),
+            version - 1,
+            "version_old",
+        ),
+    ] {
+        let said = turns_on(sent, version).await;
+        assert_eq!(said.problem(), code, "{}", said.text);
+        let detail = said.json()["detail"].as_str().unwrap().to_owned();
+        for told in [
+            doubt,
+            "signed the last try. It was added by you on ",
+            "It says that it may sign other certificates.",
+            "\"https://sso.northwind.example/sign-in?a=b\"",
+            "tells people apart by their email address",
+            "\"member\" has the address \"",
+        ] {
+            assert!(detail.contains(told), "{told}: {detail}");
+        }
+    }
+    let unknown = turns_on(json!({ "kept_certificates": ["AB:CD"] }), version).await;
+    assert_eq!(faults(&unknown)[0].0, "kept_certificates[0]");
+    assert_eq!(saml["last_try"]["name_is_address"], true);
+    let small = other["fingerprint"].as_str().unwrap().to_lowercase();
+    let kept = json!({ "kept_certificates": [small] });
+    let said = turns_on(kept, version).await;
+    assert_eq!(said.problem(), "outside_login_names_are_addresses");
+    let told = said
+        .text
+        .contains("make sure that an address never goes to somebody else");
+    assert!(told, "{}", said.text);
+    assert!(said.text.contains("added by you on "), "{}", said.text);
+    let kept = json!({
+        "kept_certificates": [other["fingerprint"]],
+        "names_are_addresses": true,
+    });
+
+    // An agent waits for an owner, who reads the same.
+    let asked = Asked {
+        path: on.clone(),
+        body: Some(kept.clone()),
+        version: Some(etag(version)),
+    };
+    let key = api.admin(a).await;
+    let waits = api.ask(&Method::POST, &asked, &key).await;
+    assert_eq!(waits.status, 202, "{}", waits.text);
+    let waits = "/api/v1/organizations/org-a/approvals?waiting=true";
+    let waits = api.get(waits, &admin).await;
+    for told in [
+        doubt,
+        "added by you on ",
+        "and tried by you on ",
+        "Say no if you do not know",
+        "New, not audited.",
+        "tells people apart by their email address",
+        "https://sso.northwind.example/sign-in?a=b",
+    ] {
+        assert!(waits.text.contains(told), "{told}: {}", waits.text);
+    }
+
+    let is_on = turns_on(kept, version).await.good();
+    assert_eq!(is_on["enabled"], true);
+    assert!(!note(&is_on, "not_audited") && !note(&is_on, "is_off"));
+    assert_eq!(is_on["saml"]["certificates"][0]["is_new"], false);
+
+    // What the guide has to copy turns on one of which nothing is to be said, and gives no word for whoever copies it.
+    let guide = include_str!("../../../../docs/saml-login/README.md");
+    let mut lines = guide.lines();
+    let line = lines.find(|line| line.starts_with("api ") && line.contains("/turn-on\""));
+    let sent = line.unwrap().split_once(" -d '").unwrap().1;
+    let sent: Value = serde_json::from_str(sent.split_once('\'').unwrap().0).unwrap();
+    assert_eq!(sent, json!({}));
+    let nothing_to_say = format!(
+        "DELETE FROM outside_certificates WHERE login_id = '{id}' AND certificate = 'another';
+        UPDATE outside_logins SET disabled_at = now(), tried_at = now(), tried_by = '{}',
+            tried_with = '\\x{by_hex}', tried_name_is_address = false WHERE id = '{id}'",
+        a.admin.membership
+    );
+    database.run(nothing_to_say).await;
+    let version = api.get(&at, &admin).await.good()["version"]
+        .as_i64()
+        .unwrap();
+    let is_on = turns_on(sent, version).await.good();
+    assert_eq!(is_on["enabled"], true);
 }

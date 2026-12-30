@@ -110,6 +110,7 @@ for (const host of THEIRS) {
 
       // A stranger's page posts one of its own while they wait, in the same browser. It says nothing to them.
       await goes();
+      await expect(owner.getByText("You can mend this")).toBeVisible();
       const other = await owner.context().newPage();
       await other.goto(`https://${STRANGER}/?to=${encodeURIComponent(answers)}`);
       await other.waitForURL(/\/no\b/);
@@ -126,8 +127,17 @@ test("whoever connected their account signs in by it at a browser that knows not
 }) => {
   const northwind = new Northwind();
   await northwind.walk(browser, complaints, async (around) => {
-    const { owner, id } = await northwind.setUp(around, "sso.northwind.example");
-    await around.turnOn(id);
+    const { owner, id, tried } = await northwind.setUp(around, "sso.northwind.example");
+    // The owner tries it, reads what it believes, and turns it on.
+    const rules = JSON.stringify({ methods: ["passkey"], second_step: false });
+    await around.hallkeep.database`UPDATE organizations SET rules = ${rules}::text::jsonb`;
+    await owner.goto(tried);
+    await press(owner, "Go on to Northwind");
+    await expect(owner.getByText("Northwind works")).toBeVisible();
+    await owner.goto(`${CONSOLE}/settings?open=outside.${id}`);
+    await expect(owner.getByText("It signed your try.")).toBeVisible();
+    await press(owner, "Turn on Northwind");
+    await expect(owner.getByText("On. People sign in with it.")).toBeVisible();
 
     const fresh = await around.somebody();
     const comes = async (page: Page) => {

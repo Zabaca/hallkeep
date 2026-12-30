@@ -1,7 +1,7 @@
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, type ReadList, useList, useRead } from "../api/read.ts";
-import { addressIn, areas } from "../app/areas.ts";
+import { addressIn, areas, thingId } from "../app/areas.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
 import { words as certificate } from "../apps/saml/certificate/Certificate.words.ts";
 import { type Login, type Owed, owedOf } from "../apps/saml/certificate/keys.ts";
@@ -36,6 +36,17 @@ export default function Home() {
 
 const useWaiting = () => useList("/approvals", {}, { waiting: true });
 
+type Outside = Answer<"get", "/outside-logins">;
+/** Those by which people come in, and whose last certificate ends soon. When that is, the API says. */
+const endingOf = ({ logins }: Outside) =>
+  logins.flatMap(({ id, title, enabled, notes, saml }) => {
+    const ends = saml?.certificates
+      .map((one) => one.ends_at)
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    const isSoon = enabled && notes.some((note) => note.code === "certificate_ends");
+    return isSoon && ends !== undefined ? [{ id, title, ends }] : [];
+  });
+
 type ToSeeTo = Answer<"get", "/provisioning">;
 type NotCome = Answer<"get", "/not-come/counts">;
 const useNotCome = () => useRead("/not-come/counts", {});
@@ -46,6 +57,7 @@ const WhoeverAnswers = () => (
     agents={useWaiting()}
     dates={useRead("/leaving", {})}
     saml={useRead("/saml", {})}
+    outside={useRead("/outside-logins", {})}
     notCome={useNotCome()}
     accounts={useRead("/provisioning", {})}
   />
@@ -66,6 +78,7 @@ const Shown = ({
   agents,
   dates,
   saml,
+  outside,
   notCome,
   accounts,
 }: {
@@ -73,6 +86,7 @@ const Shown = ({
   agents?: ReadList<Approval>;
   dates?: Dates;
   saml?: Read<Login>;
+  outside?: Read<Outside>;
   notCome?: Read<NotCome>;
   accounts?: Read<ToSeeTo>;
 }) => {
@@ -98,7 +112,7 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const reads = [asked, agents, dates, saml, notCome, accounts];
+  const reads = [asked, agents, dates, saml, outside, notCome, accounts];
   const settled = [load, ...reads.map((one) => one?.load)].every((one) => one?.state !== "loading");
   const brought = notCome?.load.state === "ready" ? notCome.load.value : undefined;
   const { unverified } = organization;
@@ -107,12 +121,17 @@ const Shown = ({
     organization.may("manage_apps") && saml?.load.state === "ready"
       ? owedOf(saml.load.value)
       : undefined;
+  const ending =
+    organization.may("change_organization") && outside?.load.state === "ready"
+      ? endingOf(outside.load.value)
+      : [];
   const write = brought?.is_due === true && organization.may("start_recovery");
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
   const theirs = [trusted !== undefined, unverified, onePasskey, write];
   const apps = accounts?.load.state === "ready" ? accounts.load.value.apps : [];
-  const owed = list || !settled ? 0 : theirs.filter(Boolean).length + apps.length;
+  const mine = theirs.filter(Boolean).length + ending.length + apps.length;
+  const owed = list || !settled ? 0 : mine;
   return (
     <Page
       title={words.title}
@@ -137,6 +156,18 @@ const Shown = ({
       ) : settled ? (
         <>
           {trusted !== undefined && <Trusted of={trusted} organization={organization.name} />}
+          {ending.map(({ id, title, ends }) => (
+            <div key={id} className="home-owed">
+              <p>{words.theirCertificate(title, theDate(ends), Date.parse(ends) <= Date.now())}</p>
+              <p>
+                <a
+                  href={`${addressIn(organization.name, "settings")}?open=${thingId("outside", id)}`}
+                >
+                  {words.seeCertificates}
+                </a>
+              </p>
+            </div>
+          ))}
           {unverified && (
             <div className="home-owed stack-tight">
               <p>{words.unverified}</p>

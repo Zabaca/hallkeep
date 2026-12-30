@@ -1206,7 +1206,9 @@ fn certificates_of_the_other_server_go_to_their_login() {
             key: [0; 32],
             ends_at: time::OffsetDateTime::UNIX_EPOCH,
             added_at: None,
+            added_by: None,
             last_signed_at: None,
+            last_tried_by: None,
         })
     };
     let wanted = file.with_hashes(|_| None, |_| [0; 32], of_app, theirs);

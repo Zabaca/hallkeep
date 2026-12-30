@@ -30,6 +30,7 @@ fn account(subject: &str) -> OutsideAccount {
         issuer: "https://accounts.google.com".to_owned(),
         subject: subject.to_owned(),
         by_saml: false,
+        signed_by: None,
     }
 }
 

@@ -44,6 +44,10 @@ export const words = {
     if (ends === null) return `${who} They get in by a letter alone.`;
     return `${who} The first of their passwords ends ${onDay(ends)}.`;
   },
+  /** Of a login by SAML: the other server signs with it, and Hallkeep takes answers by it after that day as well. */
+  theirCertificate: (login: string, day: string, over: boolean) =>
+    `The certificate of the login “${login}” ${over ? "ended" : "ends"} on ${day}. That server will need a new one, and Hallkeep has to have it before the server uses it. Sign-ins go on after this day.`,
+  seeCertificates: "See its certificates",
   writeToThem: "See who, and send them a letter",
   seeNotCome: "See who",
   /** What waits in the apps where Hallkeep looks after the accounts. */

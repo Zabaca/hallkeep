@@ -188,6 +188,9 @@ pub struct Came {
     /// The other server gives an address, and does not say that they have shown it there.
     #[serde(default)]
     is_unverified: bool,
+    /// The certificate that signed for them, by its fingerprint.
+    #[serde(default)]
+    signed_by: Option<[u8; 32]>,
     #[serde(default)]
     to: Option<ToApp>,
     going: Going,
@@ -213,6 +216,7 @@ impl Came {
             subject,
             address,
             is_unverified,
+            signed_by: None,
             to: None,
             going,
         })
@@ -235,6 +239,7 @@ impl Came {
             address,
             // No server can say so by SAML, so nothing is missing where one does not.
             is_unverified: false,
+            signed_by: Some(said.certificate().fingerprint()),
             to: None,
             going,
         }
@@ -245,6 +250,7 @@ impl Came {
             issuer: self.issuer.clone(),
             subject: self.subject.clone(),
             by_saml: way.login.settings.kind.saml().is_some(),
+            signed_by: self.signed_by,
         }
     }
 }
@@ -696,6 +702,7 @@ pub async fn comes<S: Storage, O: Sends>(
         issuer: said.who().issuer().to_owned(),
         subject: said.who().subject().to_owned(),
         by_saml: false,
+        signed_by: None,
     };
     // Their clock can be behind ours, and they did it after they set off.
     let signed_in_at = said.signed_in_at().map(|at| at.max(set_off_at));
@@ -769,6 +776,11 @@ pub async fn came_in<S: Storage>(
     let shown = there.shown(app, person, by, None, now).await?;
     let why = match shown {
         Ok(cookie) => {
+            // Before they have the cookie, so that nobody is in of whom the log does not say it.
+            if let Some(signed) = account.signed_by {
+                let noted = app.storage.outside_login_used(login, person, signed);
+                noted.await.map_err(Problem::stored::<S>)?;
+            }
             let onward = app.goes_to(there, &going.asked).await?;
             return Ok((with_cookie(&onward.to, cookie), true));
         }

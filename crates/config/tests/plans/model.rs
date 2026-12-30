@@ -95,7 +95,9 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
             key: fingerprint,
             ends_at: NOW,
             added_at: None,
+            added_by: None,
             last_signed_at: None,
+            last_tried_by: None,
         })
     };
     Ok(file.with_hashes(hash, |_| [0xee; 32], |one| Some(certificate(one)), theirs))

@@ -39,6 +39,7 @@ use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
 use crate::turns::{Asker, Turns, WAITS};
+use crate::when::When;
 use crate::{App, Storage, coming, outside_saml};
 
 const AT: &str = "/outside/try";
@@ -313,8 +314,19 @@ pub struct BySaml {
     pub is_address: bool,
     /// The fingerprint of the certificate that signed.
     pub signed: String,
-    /// The others that never did.
-    pub never: Vec<String>,
+    /// All the others there are. Whoever has the key to one comes in as anybody.
+    pub others: Vec<Unsigned>,
+}
+
+/// A certificate that did not sign this answer.
+pub struct Unsigned {
+    pub fingerprint: String,
+    /// It has the key of the one that did, so whoever signs by the one signs by the other too.
+    pub has_the_key: bool,
+    /// When it last signed, before this. **That says nothing for it:** whoever put it there can have signed with it.
+    pub last: Option<When>,
+    /// So in whose try that was stands beside it. None for somebody who signed in.
+    pub tried_by: Option<String>,
 }
 
 /// Who somebody unknown would be here.
@@ -334,7 +346,7 @@ pub fn what_is_next(login: &OutsideLoginSettings) -> &'static str {
     if login.on {
         "Nothing. It is on, and people sign in by it. An owner or an admin can turn it off at any time."
     } else if login.kind.saml().is_some() {
-        "Nothing for now. It is off, and this version of Hallkeep can only try a login by SAML. Whoever changes more of it than its title has to try it again."
+        "It is off, so nobody signs in by it yet. An owner who has tried it last can turn it on, where who set each certificate and the address stands beside it. Whoever changes more of it than its title has to try it again first."
     } else {
         "It is off, so nobody signs in by it yet. An owner can turn it on now, by the API. Whoever changes more of it than its title has to try it again first."
     }
@@ -490,6 +502,8 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
 #[derive(Deserialize)]
 struct Pressed {
     form: String,
+    /// The version of the login that the page showed, where it says where people go.
+    version: Option<i64>,
 }
 
 /// Sends the browser off. A page of ours goes on there by itself: `form-action` in our policy holds for where the answer
@@ -509,7 +523,8 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     let login = app.to_try(&by, &names.1).await?;
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
     if login.settings.kind.saml().is_some() {
-        return outside_saml::go(&app, &here, &by, session.person, login.settings).await;
+        let (person, seen) = (session.person, sent.version);
+        return outside_saml::go(&app, &here, &by, person, login.settings, seen).await;
     }
     let again = outside_tried_at(&here.site.issuer, by.organization(), login.settings.id);
     let failed = |fault| not_gone(&here, &login.settings.title, again, Trouble::of(fault));
@@ -660,7 +675,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     };
     let tried = app
         .storage
-        .outside_login_tried(&by, begun.login, begun.version, now)
+        .outside_login_tried(&by, begun.login, begun.version, None, now)
         .await;
     if !tried.map_err(stored_or_missing::<S>)? {
         return failed(Fault::Over);

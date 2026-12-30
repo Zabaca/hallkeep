@@ -149,7 +149,7 @@ impl Tx<InOrganization> {
             looks: self.every_look().await?,
             sign_ups: self.every_sign_up().await?,
             made_by_signing_up: self.counts_for().await?.is_some(),
-            outside_logins: self.every_outside_login().await?,
+            outside_logins: self.outside_logins_of_a_file().await?,
         })
     }
 

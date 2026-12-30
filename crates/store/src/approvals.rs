@@ -180,6 +180,19 @@ struct AllKnown {
     not_known: usize,
 }
 
+/// Somebody with their name and address, and when they left. Of a name that was taken out the address is none.
+type PersonRow = (Uuid, Called, Option<String>, Option<OffsetDateTime>);
+
+macro_rules! select_people {
+    () => {
+        "SELECT id, name::text AS name,
+            CASE WHEN ended_at IS NULL OR name_removed_at IS NULL OR name_removed_at < last_ended_at
+                THEN address::text END AS address,
+            ended_at AS left_at
+        FROM memberships WHERE organization_id = $1 AND id = ANY ($2)"
+    };
+}
+
 type RenamedRow = (
     Uuid,
     bool,
@@ -1067,8 +1080,11 @@ impl Tx<InOrganization> {
             )
         });
         let names = serde_json::to_string(&(names.collect::<Vec<_>>(), not_known));
+        // Whoever leaves in between was read as somebody who belongs here.
+        let left = known.iter().filter(|one| one.left_at.is_some());
+        let left: String = left.map(|one| format!("left {}", one.id)).collect();
         let all_to_take = self.names_of_roles(to_take.keys().copied()).await?;
-        let text = as_text(did, &all_to_take)? + &names.map_err(|_| encoding())?;
+        let text = as_text(did, &all_to_take)? + &names.map_err(|_| encoding())? + &left;
         let first = i64::try_from(MOST_NAMED).unwrap_or(i64::MAX);
         let row = sqlx::query(
             "SELECT encode(sha256(convert_to($2, 'UTF8')), 'hex') AS seen, ARRAY(
@@ -1193,33 +1209,41 @@ impl Tx<InOrganization> {
             all.not_known += usize::from(more.len() >= MOST_RENAMED);
             renamed.entry(id).or_default().extend(more);
         }
-        let rows: Vec<(Uuid, Called, String)> = sqlx::query_as(
-            "SELECT id, title::text, '' FROM apps WHERE organization_id = $1 AND id = ANY($2)
-            UNION ALL SELECT id, title::text, '' FROM groups
+        let rows: Vec<PersonRow> = sqlx::query_as(concat!(
+            select_people!(),
+            " UNION ALL SELECT id, title::text, NULL, NULL FROM apps
             WHERE organization_id = $1 AND id = ANY($2)
-            UNION ALL SELECT id, name::text, address::text FROM memberships
+            UNION ALL SELECT id, title::text, NULL, NULL FROM groups
             WHERE organization_id = $1 AND id = ANY($2)",
-        )
+        ))
         .bind(self.organization())
         .bind(&ids)
         .fetch_all(self.connection())
         .await?;
         let rows = rows
             .into_iter()
-            .map(|(id, Called(name), at)| (id, (name, at)));
-        let now: HashMap<Uuid, (String, String)> = rows.collect();
+            .map(|(id, Called(name), at, left_at)| (id, (name, at, left_at)));
+        let now: HashMap<Uuid, (String, Option<String>, Option<OffsetDateTime>)> = rows.collect();
+        // Whoever ends by this very change is still here for whoever reads of it.
+        let end_now = did.events.iter().filter_map(|event| match event {
+            Event::MembershipEnded { member, .. } => Some(member.id.as_uuid()),
+            _ => None,
+        });
+        let end_now: BTreeSet<Uuid> = end_now.collect();
         let known = names.into_iter().map(|(kind, id, called)| {
             // What this very change removes is not there, and neither is what belongs to another
             // organization. A role goes by the name that it has in the change.
             let there = now.get(&id).filter(|_| kind != KnownKind::AppRole);
-            let name = there.map_or(called, |(name, _)| name).to_owned();
+            let name = there.map_or(called, |(name, ..)| name).to_owned();
+            let left_at = there.and_then(|(.., left_at)| *left_at);
+            let left_at = left_at.filter(|_| !end_now.contains(&id));
             let renamed = renamed.get(&id).map(Vec::as_slice).unwrap_or_default();
             let field = match kind {
                 KnownKind::App | KnownKind::Group => "title",
                 KnownKind::AppRole | KnownKind::Person => "name",
             };
-            let address = there.filter(|_| kind == KnownKind::Person);
-            let address = address.map(|(_, now)| address_before(did, id, now));
+            let address = there.and_then(|(_, address, _)| address.as_deref());
+            let address = address.map(|now| address_before(did, id, now));
             Known {
                 id,
                 kind,
@@ -1231,6 +1255,7 @@ impl Tx<InOrganization> {
                 at: address.into_iter().collect(),
                 people: None,
                 came: None,
+                left_at,
             }
         });
         all.known = known.collect();
@@ -1307,8 +1332,8 @@ impl Tx<InOrganization> {
 
     /// Fills in for each person how they came to be here.
     async fn how_they_came(&mut self, known: &mut [Known]) -> Result<()> {
-        let people = known.iter().filter(|one| one.kind == KnownKind::Person);
-        let people: Vec<Uuid> = people.map(|one| one.id).collect();
+        let here = |one: &&Known| one.kind == KnownKind::Person && one.left_at.is_none();
+        let people: Vec<Uuid> = known.iter().filter(here).map(|one| one.id).collect();
         if people.is_empty() {
             return Ok(());
         }
@@ -1317,7 +1342,7 @@ impl Tx<InOrganization> {
         let rows: Vec<CameRow> = sqlx::query_as(
             "WITH joined AS (
                 SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
-                    l.details ->> 'invitation' AS invitation, l.at
+                    l.details ->> 'invitation' AS invitation
                 FROM audit_log l
                 WHERE l.organization_id = $1 AND l.kind = 'invitation_accepted'
                     AND l.details #>> '{member,id}' = ANY($2::uuid[]::text[])
@@ -1351,8 +1376,8 @@ impl Tx<InOrganization> {
                 SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
                 FROM alike)
             SELECT m.id, m.person_id, m.address::text, m.address_said,
-                CASE WHEN m.last_ended_at IS NULL THEN m.created_at
-                    ELSE greatest(j.at, m.last_ended_at) END,
+                -- Not by when they left last: that is now, where this very change ends it.
+                greatest(m.created_at, m.came_back_at),
                 i.actor, i.actor_name, i.handed,
                 (SELECT coalesce(array_agg(o.name::text ORDER BY o.place), '{}')
                     FROM first_alike o WHERE o.member = m.id AND o.place <= $4),
@@ -1423,6 +1448,39 @@ impl Tx<InOrganization> {
             }
         }
         Ok(())
+    }
+
+    /// These people as they are called now, with their address, and what both were lately.
+    pub(crate) async fn people_known(&mut self, ids: &[Uuid]) -> Result<Vec<Known>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut renamed = self.renamed_lately(ids).await?;
+        let rows: Vec<PersonRow> = sqlx::query_as(concat!(select_people!(), " ORDER BY name, id"))
+            .bind(self.organization())
+            .bind(ids)
+            .fetch_all(self.connection())
+            .await?;
+        let kind = KnownKind::Person;
+        let known = rows
+            .into_iter()
+            .map(|(id, Called(name), address, left_at)| {
+                let renamed = renamed.remove(&id).unwrap_or_default();
+                Known {
+                    id,
+                    kind,
+                    before: before(kind, &renamed, "name", &name),
+                    was_at: address.as_ref().map_or_else(Vec::new, |address| {
+                        before(kind, &renamed, "address", address)
+                    }),
+                    name,
+                    at: address.into_iter().collect(),
+                    people: None,
+                    came: None,
+                    left_at,
+                }
+            });
+        Ok(known.collect())
     }
 
     /// The names and addresses that each of these had, the last first. Those of the roles in an app are

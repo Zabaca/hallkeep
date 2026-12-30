@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hallkeep_config::write;
-use hallkeep_core::{AppId, AppThere, SamlConnection, Setup, There, Wanted};
+use hallkeep_core::{AppId, AppThere, OutsideLoginSettings, SamlConnection, Setup, There, Wanted};
 use proptest::prelude::*;
 
 use crate::model::*;
@@ -396,7 +396,13 @@ fn made(files: &[Vec<u8>]) -> Setup {
 fn made_and_on(files: &[Vec<u8>], on: u8) -> Setup {
     let mut is = made(files);
     for (number, (title, _)) in LOGINS.iter().enumerate() {
-        let is_there = is.outside_logins.values().any(|one| one.title == *title);
+        // One by SAML is on with a certificate alone.
+        let can_be_on = |one: &OutsideLoginSettings| {
+            let server = one.kind.saml();
+            server.is_none_or(|server| !server.certificates.is_empty())
+        };
+        let mut logins = is.outside_logins.values();
+        let is_there = logins.any(|one| one.title == *title && can_be_on(one));
         if is_there && on & (1 << number) != 0 {
             is = turned_on(is, title);
         }

@@ -1503,9 +1503,10 @@ mod tests {
             let url = database.url_as(&login);
             if is_last {
                 // It makes these policies for what was there. Whatever makes its own came to main after it, as
-                // do 0061, 0077, 0081, 0083, 0084, 0085, 0089 and 0093, which build on tables of some of those.
+                // do 0061, 0077, 0079, 0080, 0081, 0083, 0084, 0085, 0089 and 0093, which build on tables of some of
+                // those.
                 let is_after = |one: &Migration| {
-                    [61, 77, 81, 83, 84, 85, 89, 93].contains(&one.version)
+                    [61, 77, 79, 80, 81, 83, 84, 85, 89, 93].contains(&one.version)
                         || one.sql.as_str().contains("removal_reads")
                 };
                 migrate_only(|one| !is_after(one), &url).await;

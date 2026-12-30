@@ -1191,6 +1191,14 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Hallkeep needs the secret itself at the other server, and a plan would have to keep it. It is given by itself, from a file or standard input.",
     ),
     ("change_outside_login.client_secret", "As for adding one."),
+    (
+        "change_outside_login.saml.taken_because",
+        "It goes with a certificate that is taken from a login in use, which no file does.",
+    ),
+    (
+        "add_outside_login.saml.taken_because",
+        "As for changing one.",
+    ),
     ("read_outside_login_metadata", "It only looks."),
     (
         "remove_outside_account",

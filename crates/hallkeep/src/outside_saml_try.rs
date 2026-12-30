@@ -38,22 +38,45 @@ pub const ELSEWHERE: &str = "begun in another browser";
 /// The other server's key, with the certificate that an admin has of it.
 pub struct Key {
     pair: EcdsaKeyPair,
+    made: rcgen::KeyPair,
     pub certificate: TheirCertificate,
 }
 
 pub fn key(all: &All) -> Key {
-    let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let made = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let pair = made.serialize_der();
+    Key {
+        pair: EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pair).unwrap(),
+        certificate: certificate(all, &made),
+        made,
+    }
+}
+
+impl Key {
+    /// Another certificate with this key.
+    pub fn again(&self, all: &All) -> TheirCertificate {
+        certificate(all, &self.made)
+    }
+}
+
+fn certificate(all: &All, key: &rcgen::KeyPair) -> TheirCertificate {
     let named = rcgen::CertificateParams::new(vec!["sso.northwind.example".to_owned()]).unwrap();
-    let certificate = STANDARD.encode(named.self_signed(&pair).unwrap().der());
+    let certificate = STANDARD.encode(named.self_signed(key).unwrap().der());
     let reads = hallkeep_saml_sign_in::Setup {
         ring: all.ring.clone(),
         reads: crate::outgoing::outgoing(""),
     };
-    let pair = pair.serialize_der();
-    Key {
-        pair: EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pair).unwrap(),
-        certificate: reads.their_certificate(&certificate).unwrap(),
-    }
+    reads.their_certificate(&certificate).unwrap()
+}
+
+/// What the form on a page of ours sends as it is.
+fn button(page: &Page) -> String {
+    let fields = page.body.split("<input type=\"hidden\" name=\"").skip(1);
+    let fields = fields.map(|field| {
+        let (name, value) = field.split_once("\" value=\"").unwrap();
+        format!("{name}={}", value.split('"').next().unwrap())
+    });
+    fields.collect::<Vec<_>>().join("&")
 }
 
 /// What an answer says. The parts are text, so that a test puts there what it wants.
@@ -170,12 +193,8 @@ impl Saml {
     async fn goes(&self, browser: &Browser) -> String {
         let page = self.all.asks(browser, &self.page(), None).await;
         assert_eq!(page.status, 200, "{}", page.body);
-        let (_, form) = page
-            .body
-            .split_once("name=\"form\" value=\"")
-            .expect("a button");
-        let form = format!("form={}", form.split('"').next().unwrap());
-        let page = self.all.asks(browser, &self.page(), Some(form)).await;
+        let pressed = Some(button(&page));
+        let page = self.all.asks(browser, &self.page(), pressed).await;
         assert_eq!(page.status, 200, "{}", page.body);
         let (_, to) = page.body.split_once("content=\"0;url=").unwrap();
         let to = to.split('"').next().unwrap().replace("&#38;", "&");
@@ -255,7 +274,11 @@ impl Saml {
 
     /// Where the browser is sent on to with an answer that holds.
     pub async fn posted(&self, says: &Says) -> String {
-        let to = sent_to(&self.posts(form(&says.signed(&self.key))).await);
+        self.posted_by(says, &self.key).await
+    }
+
+    pub async fn posted_by(&self, says: &Says, key: &Key) -> String {
+        let to = sent_to(&self.posts(form(&says.signed(key))).await);
         assert!(to.starts_with("/outside/answer/hk_code_"), "{to}");
         to
     }
@@ -332,6 +355,7 @@ pub async fn add(
                 certificates: Some(certificates),
                 address_in: Some(Some("mail".to_owned())),
                 name_in: Some(Some("cn".to_owned())),
+                ..TheirSamlChange::default()
             },
             ..OutsideLoginChange::default()
         },
@@ -375,7 +399,7 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
         "Nobody was signed in, connected or let in by it.",
         &format!("This one</dt><dd><code>{}</code>", shown(&saml.key)),
         &format!(
-            "This one has never signed anything</dt><dd><code>{}</code>",
+            "This one did not</dt><dd><code>{}</code><br>It has never signed anything.",
             shown(&saml.unused)
         ),
     ] {
@@ -408,18 +432,15 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
     );
     assert_eq!(all.fixture.database.value(of_login).await, "ttt");
 
-    // One that signed once is nothing to take out.
-    let signed = "UPDATE outside_certificates SET last_signed_at = now() - interval '9 days'";
-    all.fixture.database.run(signed).await;
-    let asked = saml.goes(&admin).await;
-    let to = saml.posted(&saml.says(&asked)).await;
-    let page = all.asks(&admin, &to, None).await.body;
-    assert!(
-        page.contains("Northwind works") && !page.contains("never signed"),
-        "{page}"
-    );
-    assert!(page.contains("can only try a login by SAML"), "{page}");
+    let next = "An owner who has tried it last can turn it on";
+    assert!(page.body.contains(next), "{}", page.body);
 
+    let known = format!(
+        "SELECT tried_name_is_address FROM outside_logins WHERE id = '{}'",
+        saml.login.id
+    );
+    let is_address = async || all.fixture.database.value(known.clone()).await;
+    assert_eq!(is_address().await, "false");
     // Whoever is known by an address is somebody else one day.
     for name in [
         "<saml:NameID>robin@northwind.example</saml:NameID>",
@@ -437,7 +458,99 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
             "{name}: {}",
             page.body
         );
+        // Whoever turns it on is told.
+        assert_eq!(is_address().await, "true");
     }
+}
+
+/// Changes the login as an owner at the machine does.
+async fn changes(saml: &Saml, change: TheirSamlChange) {
+    let change = OutsideLoginChange {
+        saml: change,
+        ..OutsideLoginChange::default()
+    };
+    let store = &saml.all.fixture.store;
+    let changed = store.change_outside_login(&saml.all.by, saml.login.id, None, &change);
+    changed.await.unwrap();
+}
+
+/// Refusal R69: an admin who put a false certificate there can sign a try with it. The page that an owner reads after
+/// theirs names it all the same, with whose try that was. One with the key of the server's own says so, since whoever
+/// takes the one away takes the other.
+#[tokio::test]
+async fn the_page_after_a_try_names_every_certificate_that_did_not_sign_it() {
+    let saml = Saml::start().await;
+    let all = &saml.all;
+    let a = &all.fixture.a;
+    let again = saml.key.again(all);
+    let certificates = [&saml.key.certificate, &saml.unused.certificate, &again];
+    let certificates = TheirSamlChange {
+        certificates: Some(certificates.map(Clone::clone).to_vec()),
+        ..TheirSamlChange::default()
+    };
+    changes(&saml, certificates).await;
+    let owner = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.member.membership, a.roles.owner
+    );
+    all.fixture.database.run(owner).await;
+    let (admin, owner) = (all.admin().await, all.signed_in(a.member.session).await);
+    let asked = saml.goes(&admin).await;
+    let to = saml.posted_by(&saml.says(&asked), &saml.unused).await;
+    let page = all.asks(&admin, &to, None).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+
+    let asked = saml.goes(&owner).await;
+    let to = saml.posted(&saml.says(&asked)).await;
+    let page = all.asks(&owner, &to, None).await.body;
+    let of = |start: &str, one: &TheirCertificate| {
+        let shown = hallkeep_core::shown_fingerprint(&one.fingerprint);
+        let start = format!("{start}</dt><dd><code>{shown}</code><br>");
+        let found = page.split_once(&start);
+        let (_, says) = found.unwrap_or_else(|| panic!("{start}: {page}"));
+        says.split("</dd>").next().unwrap().to_owned()
+    };
+    let who = format!(
+        "SELECT name FROM memberships WHERE id = '{}'",
+        a.admin.membership
+    );
+    let who = all.fixture.database.value(who).await;
+    let theirs = of("This one did not", &saml.unused.certificate);
+    assert!(
+        theirs.starts_with("It last signed on ")
+            && theirs.ends_with(&format!("when <bdi>{who}</bdi> tried the login.")),
+        "{theirs}"
+    );
+    let same = of("This one has the same key as the one that signed", &again);
+    assert_eq!(same, "It has never signed anything.");
+}
+
+/// Refusal R69: whoever read where people sign in is sent nowhere else, though somebody changed it meanwhile.
+#[tokio::test]
+async fn an_address_that_changed_since_the_page_is_shown_before_anybody_goes_there() {
+    let saml = Saml::start().await;
+    let all = &saml.all;
+    let admin = all.admin().await;
+    let page = all.asks(&admin, &saml.page(), None).await;
+    let elsewhere = TheirSamlChange {
+        sign_in: Some("https://other.northwind.example/in".to_owned()),
+        ..TheirSamlChange::default()
+    };
+    changes(&saml, elsewhere).await;
+    let whole = button(&page);
+    let without = whole.split('&').next().unwrap().to_owned();
+    assert_ne!(whole, without);
+    for form in [whole, without] {
+        let page = all.asks(&admin, &saml.page(), Some(form)).await;
+        assert_eq!(page.status, 200);
+        let shown = "<b>other.northwind.example</b>";
+        assert!(
+            page.body.contains(shown) && !page.body.contains("0;url="),
+            "{}",
+            page.body
+        );
+    }
+    assert_eq!(saml.waiting().await, "");
 }
 
 /// Refusal R68: anybody can post, and an answer that is refused changes nothing. Whoever waits still waits, and their
@@ -981,11 +1094,9 @@ async fn the_page_of_a_try_by_saml_is_for_an_admin_and_says_what_is_missing() {
         },
     };
     let now = OffsetDateTime::now_utc();
-    all.fixture
-        .store
-        .add_outside_login(&all.by, &bare, None, now)
-        .await
-        .unwrap();
+    let store = &all.fixture.store;
+    let added = store.add_outside_login(&all.by, &bare, None, now).await;
+    let version = added.unwrap().into_inner().version;
     let bare = all.page_of(&all.fixture.a, bare.id);
     let page = all.asks(&admin, &bare, None).await.body;
     let missing =
@@ -994,7 +1105,8 @@ async fn the_page_of_a_try_by_saml_is_for_an_admin_and_says_what_is_missing() {
     // Nor by the button, with the form token of another page.
     let own = all.asks(&admin, "/sign-out", None).await.body;
     let (_, token) = own.split_once("name=\"form\" value=\"").unwrap();
-    let token = format!("form={}", token.split('"').next().unwrap());
+    let token = token.split('"').next().unwrap();
+    let token = format!("form={token}&version={version}");
     let page = all.asks(&admin, &bare, Some(token)).await;
     assert_eq!(page.status, 400, "{}", page.body);
     assert_eq!(saml.waiting().await, "");

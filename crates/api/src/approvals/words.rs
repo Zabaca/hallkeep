@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::provisioning::{AccountShown, Part, YesTo};
 use hallkeep_core::{
-    Acting, Agent, AgentId, AppId, Asked, Before, Came, Change, Event, ForGood, HadBy, Holder,
-    InvitedBy, Key, Known, KnownKind, KnownServer, Maker, MembershipId, Mention, Named,
-    OrganizationId, OutsideBefore, OutsideLetIn, OutsideLoginNoted, Permission, Risk, Role,
-    RolesToTake, SIGN_UP_OWN, SamlAccount, SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld,
-    SamlSetUp, by_others, day_and_time, host_in, saml_place,
+    Acting, Actor, Agent, AgentId, AppId, Asked, Before, Believed, BelievedCertificate, Came,
+    Change, Event, ForGood, HadBy, Holder, InTry, InUse, InvitedBy, Key, Known, KnownKind,
+    KnownServer, Maker, MembershipId, Mention, Named, OrganizationId, OutsideBefore, OutsideLetIn,
+    OutsideLoginNoted, Permission, Put, Risk, Role, RolesToTake, SIGN_UP_OWN, SamlAccount,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, SamlNameHeld, SamlSetUp, by_others, day_and_time,
+    host_in, saml_place,
 };
 use hallkeep_outside::who_joins;
 use time::{OffsetDateTime, UtcOffset};
@@ -153,11 +154,21 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::OutsideLoginTurnedOn { login, .. } => {
             format!("Let people in by the outside login {}", short(&login.name))
         }
-        Event::OutsideLoginChanged { login, .. } => {
-            format!(
-                "Give the outside login {} another secret",
-                short(&login.name)
-            )
+        Event::OutsideLoginChanged { login, changes, .. } => {
+            let login = short(&login.name);
+            let has = |field: &str| changes.iter().any(|change| change.field == field);
+            match risk {
+                Risk::BelievesOthers if has("sign_in_address") => {
+                    format!("Send people to another address to sign in with {login}")
+                }
+                Risk::BelievesOthers => {
+                    format!("Let people in by another certificate of the outside login {login}")
+                }
+                _ if has("certificates") => {
+                    format!("Take a certificate away from the outside login {login}")
+                }
+                _ => format!("Give the outside login {login} another secret"),
+            }
         }
         Event::OutsideLoginOpened { app, .. } => {
             format!("Let customers of {} sign in elsewhere", short(&app.title))
@@ -505,27 +516,144 @@ pub fn makes_unasked(app: &str) -> String {
 /// The same for whoever reads it. How many an outside login let in, and what they have besides, is for whoever may
 /// ask for it (`let-in`).
 pub fn for_reader<'a>(asked: &'a Asked, by: &Acting) -> Cow<'a, Asked> {
-    if by.may(Permission::ChangeOrganization) {
+    let is_told = by.may(Permission::ChangeOrganization);
+    let is_named = |event: &Event| {
+        matches!(event, Event::OutsideLoginTurnedOn { before: Some(before), .. }
+            if before.believes.is_some())
+    };
+    if is_told && !asked.events.iter().any(is_named) {
         return Cow::Borrowed(asked);
     }
     let mut asked = asked.clone();
     for event in &mut asked.events {
         match event {
             Event::OutsideLoginTurnedOff { let_in, .. }
-            | Event::OutsideLoginRemoved { let_in, .. } => *let_in = None,
+            | Event::OutsideLoginRemoved { let_in, .. }
+                if !is_told =>
+            {
+                *let_in = None
+            }
             Event::OutsideLoginTurnedOn {
                 before: Some(before),
                 ..
-            } => before.owners = None,
+            } => {
+                before.owners = before.owners.filter(|_| is_told);
+                before.reader = match by.actor() {
+                    Actor::Person(member) => Some(member),
+                    _ => None,
+                };
+            }
             _ => {}
         }
     }
     Cow::Owned(asked)
 }
 
+/// Until somebody from outside has looked at how Hallkeep reads SAML.
+pub const NOT_AUDITED: &str = "New, not audited. Reading SAML is where login servers have been broken most often. This was tried against the known attacks, and by AI agents that its makers set on breaking it. Nobody from outside has audited it yet.";
+
+/// What a login by SAML believes and who put it there, for whoever turns it on. What the last try shows nothing of
+/// comes first. `people` are those who are named in it.
+pub fn who_is_believed(
+    believed: &Believed,
+    reader: Option<MembershipId>,
+    people: &[Known],
+) -> Vec<String> {
+    let left = |one: &Named<MembershipId>| {
+        let mut people = people.iter();
+        let one = people.find(|known| known.id == one.id.as_uuid())?;
+        one.left_at.map(|at| (day(at), one.at.is_empty()))
+    };
+    let name = |one: &Named<MembershipId>| match left(one) {
+        _ if reader == Some(one.id) => "you".to_owned(),
+        None => quoted(&one.name),
+        Some((day, false)) => format!("{}, who left on {day}", quoted(&one.name)),
+        Some((day, true)) => {
+            format!("somebody who left on {day} and whose name was taken out since")
+        }
+    };
+    let has_left = |put: &Put| {
+        let by = match &put.who.by {
+            Maker::Person(one) => Some(one),
+            _ => put.who.on_word_of.as_ref(),
+        };
+        by.and_then(left).is_some()
+    };
+    let puts = believed.certificates.iter().map(|one| &one.put);
+    let is_all_new = puts.chain([&believed.sign_in]).all(|put| put.is_new);
+    let put = |put: &Put| {
+        let by = match &put.who.by {
+            Maker::Person(one) => name(one),
+            Maker::Agent(one) => format!("the agent {}", quoted(&one.name)),
+            Maker::Operator => "somebody at the machine".to_owned(),
+        };
+        let word = put.who.on_word_of.as_ref();
+        let word = word.map_or_else(String::new, |one| format!(", on the word of {}", name(one)));
+        let comma = if put.who.on_word_of.is_some() || has_left(put) {
+            ","
+        } else {
+            ""
+        };
+        let new = if put.is_new && !is_all_new {
+            ", after the login was last turned on"
+        } else {
+            ""
+        };
+        format!("by {by}{word}{comma} on {}{new}", day_and_time(put.at))
+    };
+    let mut says = Vec::new();
+    let mut all: Vec<_> = believed.certificates.iter().collect();
+    all.sort_by_key(|one| match one.in_try {
+        InTry::Nothing => 0,
+        InTry::SameKey => 1,
+        InTry::Signed => 2,
+    });
+    for one in all {
+        let tried = match one.in_try {
+            InTry::Signed => "signed the last try",
+            InTry::SameKey => "has the same key as the one that signed the last try",
+            InTry::Nothing => {
+                "did not sign the last try, so nothing shows that it is that server's, and whoever has its key can come in as anybody who is connected"
+            }
+        };
+        says.push(format!(
+            "The certificate {} {tried}. It was added {}, and ends on {}.",
+            one.fingerprint,
+            put(&one.put),
+            day(one.ends_at)
+        ));
+        if has_left(&one.put) {
+            // Of one that did not sign, the sentence before says what its key can do.
+            says.push(match one.in_try {
+                InTry::Nothing => "Whoever left may still have its key.".to_owned(),
+                _ => "Whoever left may still have its key, and whoever has it can come in as anybody who is connected.".to_owned(),
+            });
+        }
+        if one.is_authority {
+            says.push("It says that it may sign other certificates. Many servers say so of their own, but if it is an authority's, whoever has the authority's key can come in too.".to_owned());
+        }
+    }
+    says.push(format!(
+        "The address where people sign in, {}, was set {}.",
+        quoted(&believed.sign_in_address),
+        put(&believed.sign_in)
+    ));
+    if has_left(&believed.sign_in) {
+        says.push("Whoever left chose it, so see that it is still that server's.".to_owned());
+    }
+    if believed.names_are_addresses {
+        says.push("That server tells people apart by their email address. When an address goes to somebody else there, they come in as the person before them.".to_owned());
+    }
+    if is_all_new {
+        says.push("All of this was set since the login was last on, or it never was.".to_owned());
+    }
+    says
+}
+
 /// Who set an outside login up and tried it, and which owners it lets in at once, in counts.
-fn what_was_before(before: &OutsideBefore) -> String {
+fn what_was_before(before: &OutsideBefore, known: &[Known]) -> String {
     let by = |who: &Option<Maker>| match who {
+        Some(Maker::Person(one)) if before.reader == Some(one.id) => "you".to_owned(),
         Some(Maker::Person(one)) => quoted(&one.name),
         Some(Maker::Agent(one)) => format!("the agent {}", quoted(&one.name)),
         Some(Maker::Operator) => "somebody at the machine".to_owned(),
@@ -537,6 +665,14 @@ fn what_was_before(before: &OutsideBefore) -> String {
         by(&before.tried_by),
         day_and_time(before.tried_at)
     )];
+    if let Some(believed) = &before.believes {
+        says.push(NOT_AUDITED.to_owned());
+        says.extend(who_is_believed(believed, before.reader, known));
+        let is_doubted = |one: &BelievedCertificate| one.in_try == InTry::Nothing;
+        if believed.certificates.iter().any(is_doubted) {
+            says.push("Say no if you do not know each certificate that did not sign, and have it taken out.".to_owned());
+        }
+    }
     let Some(owners) = before.owners else {
         says.push("How many owners come in by it is told to an admin.".to_owned());
         return says.join(" ");
@@ -725,17 +861,23 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
 
 /// Where there are many people, how many of them to look at first.
 fn to_look_at(told: &[&Known]) -> Option<String> {
-    let people = told.iter().filter(|one| one.kind == KnownKind::Person);
-    let came: Vec<_> = people.filter_map(|one| one.came.as_ref()).collect();
-    if came.len() <= FEW {
+    let is_person = |one: &&&Known| one.kind == KnownKind::Person;
+    let people = told.iter().filter(is_person).count();
+    if people <= FEW {
         return None;
     }
+    let came: Vec<_> = told.iter().filter_map(|one| one.came.as_ref()).collect();
     let of_agents = |came: &&&Came| came.invited.as_ref().is_some_and(|by| by.by_agent);
     let by_agent = came.iter().filter(of_agents).count();
     let not_shown = came.iter().filter(|came| !came.shown).count();
     let mut to_look_at = Vec::new();
     if by_agent > 0 {
         to_look_at.push(format!("{} invited by an agent", were(by_agent)));
+    }
+    let left = told.iter().filter(|one| one.left_at.is_some()).count();
+    if left > 0 {
+        let have = if left == 1 { "has" } else { "have" };
+        to_look_at.push(format!("{left} {have} left"));
     }
     if not_shown > 0 {
         let have = if not_shown == 1 { "has" } else { "have" };
@@ -745,8 +887,7 @@ fn to_look_at(told: &[&Known]) -> Option<String> {
     }
     (!to_look_at.is_empty()).then(|| {
         format!(
-            "Of the {} people told of here, {}. They stand first.",
-            came.len(),
+            "Of the {people} people told of here, {}. They stand first.",
             listed(&to_look_at)
         )
     })
@@ -769,7 +910,7 @@ fn stands_out(known: &Known) -> bool {
             || came.invited.as_ref().is_some_and(by_agent)
             || !came.like_them.is_empty()
     });
-    came || !known.before.is_empty() || !known.was_at.is_empty()
+    came || known.left_at.is_some() || !known.before.is_empty() || !known.was_at.is_empty()
 }
 
 /// Many of a kind in one line, of which nothing stands out.
@@ -848,10 +989,18 @@ fn is(known: &Known) -> Option<String> {
     let mut said = Vec::new();
     match known.kind {
         KnownKind::App if !at.is_empty() => said.push(format!("leads to {}", listed(&at))),
-        KnownKind::Person if !at.is_empty() => {
+        KnownKind::Person if !at.is_empty() && known.left_at.is_none() => {
             said.push(format!("has the address {}", listed(&at)));
         }
         _ => {}
+    }
+    if let Some(left_at) = known.left_at {
+        said.push(format!("left on {}", day(left_at)));
+        said.push(if at.is_empty() {
+            "had their name taken out since".to_owned()
+        } else {
+            format!("had the address {} here", listed(&at))
+        });
     }
     match known.people {
         Some(0) => said.push("is open to nobody here yet".to_owned()),
@@ -1545,12 +1694,16 @@ fn will(event: &Event, known: &[Known]) -> String {
             login,
             changes,
             set_up,
-        } if set_up.kind == "saml" => format!(
-            "Change the outside login {}. {} After that: {}",
-            quoted(&login.name),
-            settings::say(changes),
-            by_saml(set_up)
-        ),
+        } if set_up.kind == "saml" => {
+            let mut says = vec![format!(
+                "Change the outside login {}. {} After that: {}",
+                quoted(&login.name),
+                settings::say(changes),
+                by_saml(set_up)
+            )];
+            says.extend(to_one_in_use(changes, set_up).map(str::to_owned));
+            says.join(" ")
+        }
         Event::OutsideLoginTurnedOff {
             login,
             set_up,
@@ -1627,7 +1780,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             }
             let only = set_up.only.as_deref().map(quoted);
             says.push(who_joins(&set_up.lets_in, only.as_deref()));
-            says.extend(before.iter().map(|before| what_was_before(before)));
+            says.extend(before.iter().map(|before| what_was_before(before, known)));
             says.join(" ")
         }
         Event::OutsideLoginChanged {
@@ -2033,6 +2186,40 @@ fn will(event: &Event, known: &[Known]) -> String {
     }
 }
 
+/// What whoever says yes to a change of a login by SAML has to know, where people come in by it or could.
+fn to_one_in_use(
+    changes: &[Change],
+    set_up: &OutsideLoginNoted,
+) -> impl Iterator<Item = &'static str> {
+    let does = InUse::of(changes, set_up);
+    let has = |field: &str| changes.iter().any(|change| change.field == field);
+    let believes = does == Some(InUse::BelievesAnother);
+    [
+        (
+            believes && set_up.on,
+            "People sign in by it, so this counts at once, for everybody who is connected, owners too.",
+        ),
+        (
+            believes && !set_up.on,
+            "It is off, and somebody is connected: once it is on, this counts for them, owners too.",
+        ),
+        (
+            believes && has("certificates"),
+            "Nobody can try a new certificate before that server uses it, so compare its fingerprint with the one that the server shows.",
+        ),
+        (
+            set_up.on && has("sign_in_address"),
+            "Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
+        ),
+        (
+            does.is_some() && set_up.none_signed,
+            "None of the certificates that stay has ever signed anything here, so it may be that nobody comes in by it from then on.",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_so, says)| is_so.then_some(says))
+}
+
 /// Where a login by SAML sends people, and whoever has which keys comes in by it.
 fn by_saml(set_up: &OutsideLoginNoted) -> String {
     let leads = set_up.sign_in_address.as_ref().map_or_else(
@@ -2098,6 +2285,8 @@ mod tests {
     use hallkeep_core::provisioning::Kind;
     use hallkeep_core::{KeyId, RolesToTake, SamlGiven, without_marks};
     use time::macros::datetime;
+
+    use hallkeep_core::WhoSet;
 
     use super::*;
 
@@ -2194,6 +2383,7 @@ mod tests {
             people: None,
             id: AppId::new().as_uuid(),
             came: None,
+            left_at: None,
         }
     }
 
@@ -3083,6 +3273,91 @@ mod tests {
                 "Change the outside login \"Northwind\". The certificates that its answers are taken by: \"AB:CD, EF:01\". Before: \"AB:CD\". After that: {leads}"
             )
         );
+        // Refusal R69: where people come in by it, or are connected, it says what that means for them.
+        let of = |field: &str, from: &str, to: &str| Change {
+            field: field.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        let in_use = |changes: &[Change], more: serde_json::Value| {
+            let mut all = serde_json::json!({
+                "sign_in_address": "https://sso.northwind.example/in", "certificates": ["AB:CD"],
+            });
+            let all_of = all.as_object_mut().unwrap();
+            all_of.extend(more.as_object().unwrap().clone());
+            let event = Event::OutsideLoginChanged {
+                login: login(),
+                changes: changes.to_vec(),
+                set_up: set_up(all),
+            };
+            let risk = event.risk().unwrap();
+            (in_short(&event, risk, &[]), will(&event, &[]))
+        };
+        let (on, off) = (
+            serde_json::json!({ "on": true }),
+            serde_json::json!({ "connected": true }),
+        );
+        let more = [of("certificates", "AB:CD", "AB:CD, EF:01")];
+        let address = [of(
+            "sign_in_address",
+            "https://a.example/",
+            "https://b.example/",
+        )];
+        let known = [
+            of("certificates", "AB:CD, EF:01", "AB:CD"),
+            of("taken_because", "", "key_may_be_known"),
+        ];
+        let replaced = [
+            of("certificates", "AB:CD, EF:01", "AB:CD"),
+            of("taken_because", "", "replaced"),
+        ];
+        let none_signed = serde_json::json!({ "on": true, "none_signed": true });
+        for (changes, how, short, says) in [
+            (
+                &more[..],
+                &on,
+                "Let people in by another certificate of",
+                "counts at once, for everybody who is connected, owners too. Nobody can try a new certificate before that server uses it",
+            ),
+            (
+                &more[..],
+                &off,
+                "Let people in by another certificate of",
+                "It is off, and somebody is connected: once it is on, this counts for them",
+            ),
+            (
+                &address[..],
+                &on,
+                "Send people to another address",
+                "owners too. Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
+            ),
+            (
+                &known[..],
+                &on,
+                "Take a certificate away from",
+                "Somebody else may have the key of one that goes. So each certificate with that key goes too, and whoever came in by this login has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again. Whoever had the key may have come in as anybody who is connected, so see afterwards whom it let in, and end their sessions in the apps themselves.",
+            ),
+            (
+                &replaced[..],
+                &on,
+                "Take a certificate away from",
+                "Nobody is signed out by it, and nothing that is signed by one that goes counts from then on.",
+            ),
+            (
+                &replaced[..],
+                &none_signed,
+                "Take a certificate away from",
+                "None of the certificates that stay has ever signed anything here",
+            ),
+        ] {
+            let (title, whole) = in_use(changes, how.clone());
+            assert!(title.starts_with(short), "{title}");
+            assert!(whole.contains(says), "{whole}");
+            assert_eq!(
+                whole.contains("None of the certificates"),
+                *how == none_signed
+            );
+        }
         let empty = Event::OutsideLoginAdded {
             login: login(),
             set_up: set_up(serde_json::json!({})),
@@ -3230,6 +3505,8 @@ mod tests {
                 tried_by: Some(Maker::Operator),
                 tried_at: time::macros::datetime!(2026-12-29 10:05 UTC),
                 owners,
+                believes: None,
+                reader: None,
             })),
         };
         let says = will(&on(None, Some(OutsideLetIn::default())), &[]);
@@ -3265,6 +3542,171 @@ mod tests {
         assert!(
             says.ends_with("How many owners come in by it is told to an admin."),
             "{says}"
+        );
+    }
+
+    /// Refusal R69: what the last try shows nothing of stands first, and whoever reads it is "you".
+    #[test]
+    fn a_yes_to_a_login_by_saml_is_told_what_it_believes() {
+        let person = |name: &str| Named {
+            id: MembershipId::new(),
+            name: name.to_owned(),
+        };
+        let (robin, vera) = (person("Robin"), person("Vera"));
+        let at = time::macros::datetime!(2026-12-29 10:05 UTC);
+        let put = |by: &Named<MembershipId>, is_new| Put {
+            who: WhoSet {
+                by: Maker::Person(by.clone()),
+                on_word_of: None,
+            },
+            at,
+            is_new,
+        };
+        let certificate = |fingerprint: &str, put, in_try| BelievedCertificate {
+            fingerprint: fingerprint.to_owned(),
+            ends_at: at,
+            put,
+            in_try,
+            is_authority: false,
+        };
+        let mut by_agent = put(&vera, true);
+        by_agent.who = WhoSet {
+            by: Maker::Agent(Named {
+                id: AgentId::new(),
+                name: "watcher".to_owned(),
+            }),
+            on_word_of: Some(vera.clone()),
+        };
+        let mut believed = Believed {
+            sign_in_address: "https://sso.example.com/in".to_owned(),
+            sign_in: put(&robin, false),
+            names_are_addresses: false,
+            certificates: vec![
+                certificate("AA", put(&robin, false), InTry::Signed),
+                certificate("BB", put(&robin, false), InTry::SameKey),
+                BelievedCertificate {
+                    is_authority: true,
+                    ..certificate("CC", by_agent, InTry::Nothing)
+                },
+            ],
+        };
+        let told = |believed: &Believed, reader| -> Vec<_> {
+            let says = who_is_believed(believed, reader, &[]);
+            says.iter().map(|one| without_marks(one)).collect()
+        };
+        let says = told(&believed, Some(robin.id));
+        assert_eq!(
+            says,
+            [
+                "The certificate CC did not sign the last try, so nothing shows that it is that server's, and whoever has its key can come in as anybody who is connected. It was added by the agent \"watcher\", on the word of \"Vera\", on 29 December 2026 at 10:05 UTC, after the login was last turned on, and ends on 29 December 2026.",
+                "It says that it may sign other certificates. Many servers say so of their own, but if it is an authority's, whoever has the authority's key can come in too.",
+                "The certificate BB has the same key as the one that signed the last try. It was added by you on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026.",
+                "The certificate AA signed the last try. It was added by you on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026.",
+                "The address where people sign in, \"https://sso.example.com/in\", was set by you on 29 December 2026 at 10:05 UTC.",
+            ]
+        );
+        believed.certificates.truncate(1);
+        believed.sign_in.is_new = true;
+        believed.names_are_addresses = true;
+        believed.certificates[0].put.is_new = true;
+        let says = told(&believed, None);
+        assert!(says[0].contains("added by \"Robin\" on"), "{says:?}");
+        assert!(says[2].contains("by their email address"), "{says:?}");
+        assert!(says[3].starts_with("All of this was set since"), "{says:?}");
+    }
+
+    /// Refusal R69: whoever set something and left since does not belong here, and may still have a key.
+    #[test]
+    fn whoever_set_something_and_left_is_said_to_have_left() {
+        let at = time::macros::datetime!(2026-12-29 10:05 UTC);
+        let left_at = Some(time::macros::datetime!(2026-12-30 9:00 UTC));
+        let person = |name: &str, address: Option<&str>| Known {
+            name: name.to_owned(),
+            before: Vec::new(),
+            at: address.into_iter().map(str::to_owned).collect(),
+            left_at,
+            ..known(KnownKind::Person)
+        };
+        let mal = person("Mal", Some("mal@example.com"));
+        let nameless = person("somebody who left", None);
+        let robin = Known {
+            left_at: None,
+            ..person("Robin", Some("robin@example.com"))
+        };
+        let named = |known: &Known| Named {
+            id: MembershipId::from_uuid(known.id),
+            name: known.name.clone(),
+        };
+        let watcher = Maker::Agent(Named {
+            id: AgentId::new(),
+            name: "watcher".to_owned(),
+        });
+        let put = |by: Maker, on_word_of: Option<&Known>| Put {
+            who: WhoSet {
+                by,
+                on_word_of: on_word_of.map(named),
+            },
+            at,
+            is_new: true,
+        };
+        let certificate = |fingerprint: &str, put, in_try| BelievedCertificate {
+            fingerprint: fingerprint.to_owned(),
+            ends_at: at,
+            put,
+            in_try,
+            is_authority: false,
+        };
+        let before = OutsideBefore {
+            set_up_by: None,
+            tried_by: None,
+            tried_at: at,
+            reader: None,
+            owners: None,
+            believes: Some(Believed {
+                sign_in_address: "https://sso.example.com/in".to_owned(),
+                sign_in: put(Maker::Person(named(&mal)), None),
+                names_are_addresses: false,
+                certificates: vec![
+                    certificate("AA", put(watcher, Some(&mal)), InTry::Signed),
+                    certificate(
+                        "BB",
+                        put(Maker::Person(named(&nameless)), None),
+                        InTry::Nothing,
+                    ),
+                    certificate(
+                        "CC",
+                        put(Maker::Person(named(&robin)), None),
+                        InTry::SameKey,
+                    ),
+                ],
+            }),
+        };
+        let people = [mal, nameless, robin];
+        let says = without_marks(&what_was_before(&before, &people));
+        for one in [
+            "whoever has its key can come in as anybody who is connected. It was added by somebody who left on 30 December 2026 and whose name was taken out since, on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026. Whoever left may still have its key. The certificate CC",
+            "It was added by \"Robin\" on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026. The certificate AA signed the last try. It was added by the agent \"watcher\", on the word of \"Mal\", who left on 30 December 2026, on 29 December 2026 at 10:05 UTC, and ends on 29 December 2026. Whoever left may still have its key, and whoever has it can come in as anybody who is connected. The address",
+            "was set by \"Mal\", who left on 30 December 2026, on 29 December 2026 at 10:05 UTC. Whoever left chose it, so see that it is still that server's.",
+        ] {
+            assert!(says.contains(one), "{one}\n{says}");
+        }
+        let lines: Vec<_> = people.iter().filter_map(is).collect();
+        let lines: Vec<_> = lines.iter().map(|one| without_marks(one)).collect();
+        assert_eq!(
+            lines,
+            [
+                "\"Mal\" left on 30 December 2026 and had the address \"mal@example.com\" here.",
+                "\"somebody who left\" left on 30 December 2026 and had their name taken out since.",
+                "\"Robin\" has the address \"robin@example.com\".",
+            ]
+        );
+        // Among many they stand first, and are counted.
+        assert!(stands_out(&people[0]) && !stands_out(&people[2]));
+        let [mal, _, robin] = &people;
+        let many = [mal, robin, robin, robin, robin, robin];
+        assert_eq!(
+            to_look_at(&many).as_deref(),
+            Some("Of the 6 people told of here, 1 has left. They stand first.")
         );
     }
 

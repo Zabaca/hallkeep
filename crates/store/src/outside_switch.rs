@@ -4,10 +4,10 @@
 //! what the login let in is read after it as well as before.
 
 use hallkeep_core::{
-    Acting, AgentId, Change, Event, JOINED_LATELY, MOST_SHOWN, Maker, MembershipId, Method, Named,
-    NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn, OutsideLoginFailure,
-    OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role, Rules, RulesChange,
-    Through, Weighing, WhoCameBy,
+    Acting, Actor, AgentId, Change, Event, JOINED_LATELY, LastTry, MOST_SHOWN, Maker, MembershipId,
+    Method, Named, NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn,
+    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role,
+    Rules, RulesChange, Through, TurnOnOutside, Weighing, WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -50,16 +50,16 @@ impl Store {
         &self,
         by: &Acting,
         login: OutsideLoginId,
-        version: i64,
+        read: &TurnOnOutside,
     ) -> Result<OutsideLoginSettings> {
         let permission = Permission::ChangeOrganization;
         // The rules change with it, and that goes past those who wait.
         self.take_away(by, permission, |mut tx, own| async move {
             let is = tx.outside_login(login).await?;
             tx.takes_an_owner(by, own.role())?;
-            expected(Some(version), is.version)?;
+            expected(Some(read.version), is.version)?;
             if !is.on {
-                tx.turn_on(by, is).await?;
+                tx.turn_on(by, is, read).await?;
             }
             let is = tx.outside_login(login).await?;
             Ok((tx, is, Ended::no_access()))
@@ -138,9 +138,38 @@ impl Tx<InOrganization> {
         }
     }
 
-    async fn turn_on(&mut self, by: &Acting, is: OutsideLoginSettings) -> Result<()> {
+    /// Whether an owner of now made the last try: the one who turns it on, or any where an agent asks and an owner says
+    /// yes. An admin who put a false certificate there would try it with that one.
+    async fn is_tried_by_an_owner(&mut self, by: &Acting, last: Option<&LastTry>) -> Result<bool> {
+        let Some(tried_by) = last.and_then(|last| last.by.as_ref()) else {
+            return Ok(false);
+        };
+        if !self.is_of_an_agent() {
+            return Ok(by.actor() == Actor::Person(tried_by.id));
+        }
+        self.is_owner(tried_by.id).await
+    }
+
+    async fn turn_on(
+        &mut self,
+        by: &Acting,
+        is: OutsideLoginSettings,
+        read: &TurnOnOutside,
+    ) -> Result<()> {
         if let Some(why) = is.keeps_off() {
             return Err(why.into());
+        }
+        if let Some(server) = is.kind.saml() {
+            let last = server.history.last_try.as_ref();
+            if !self.is_tried_by_an_owner(by, last).await? {
+                return Err(OutsideLoginFailure::TriedByAnother.into());
+            }
+            if !server.not_kept(&read.kept).is_empty() {
+                return Err(OutsideLoginFailure::NotKept.into());
+            }
+            if server.names_are_addresses() && !read.names_are_addresses {
+                return Err(OutsideLoginFailure::NamesAreAddresses.into());
+            }
         }
         let was = self.rules(None).await?.rules;
         // Rules that cannot be read are refused by this as well.
@@ -158,7 +187,15 @@ impl Tx<InOrganization> {
         .await?;
         let before = match is.tried_at {
             Some(tried_at) if self.is_of_an_agent() => {
-                Some(Box::new(self.before(is.id, tried_at, &then).await?))
+                let mut before = self.before(is.id, tried_at, &then).await?;
+                if let Some(server) = is.kind.saml() {
+                    before.believes = server.believes(&read.authorities);
+                    // The log lets go of it one day, and the login does not.
+                    let last = server.history.last_try.as_ref();
+                    let tried_by = last.and_then(|last| last.by.clone());
+                    before.tried_by = tried_by.map(Maker::Person);
+                }
+                Some(Box::new(before))
             }
             _ => None,
         };
@@ -226,6 +263,8 @@ impl Tx<InOrganization> {
             tried_by,
             tried_at,
             owners: Some(owners),
+            believes: None,
+            reader: None,
         })
     }
 
@@ -307,8 +346,8 @@ impl Tx<InOrganization> {
         Ok((rules, change))
     }
 
-    /// Refuses to take the last way in from the owners by turning these logins off. Where none of them comes by one, none
-    /// loses one. What becomes of the rules, when something does. It changes nothing.
+    /// Refuses to take the last way in from the owners by turning these logins off, or by taking away what the server of
+    /// one signs with. Where none of them comes by one, none loses one. What becomes of the rules, when something does. It changes nothing.
     pub(crate) async fn leaves_an_owner(
         &mut self,
         by: &Acting,
@@ -323,12 +362,17 @@ impl Tx<InOrganization> {
         let mut loses = false;
         for owner in self.owners(None).await? {
             let comes_by = self.comes_by(owner).await?;
-            let goes = |one: &Uuid| logins.contains(&OutsideLoginId::from_uuid(*one));
-            // The rules take it still where another one is on.
-            if !comes_by.iter().all(goes) {
-                return Ok(change);
+            // The rules take it still where another one is on. One by SAML is no way in before a certificate of it is
+            // known to be the server's.
+            for one in &comes_by {
+                let one = OutsideLoginId::from_uuid(*one);
+                if !logins.contains(&one) && self.lets_them_in(one).await? {
+                    return Ok(change);
+                }
             }
-            loses |= !comes_by.is_empty();
+            loses |= comes_by
+                .iter()
+                .any(|one| logins.contains(&OutsideLoginId::from_uuid(*one)));
         }
         let maker = match by.through() {
             Through::Session { person, .. } => Some(person),
@@ -517,7 +561,10 @@ pub(crate) mod tests {
     /// As whoever has just read it.
     async fn turns_on(fixture: &Fixture, by: &Acting, login: OutsideLoginId) -> Result<bool> {
         let is = version(fixture, login).await;
-        let on = fixture.store.turn_on_outside_login(by, login, is).await;
+        let on = fixture
+            .store
+            .turn_on_outside_login(by, login, &TurnOnOutside::at(is))
+            .await;
         on.map(|is| is.on)
     }
 
@@ -1115,7 +1162,7 @@ pub(crate) mod tests {
         let is = is.iter().find(|one| one.id == login).unwrap().version;
         assert!(
             store
-                .outside_login_tried(&admin, login, is, now())
+                .outside_login_tried(&admin, login, is, None, now())
                 .await
                 .unwrap()
         );
@@ -1177,7 +1224,9 @@ pub(crate) mod tests {
                 by: by.clone(),
                 seen: seen.to_owned(),
             });
-            let on = yes.turn_on_outside_login(&with_key, login, read).await;
+            let on = yes
+                .turn_on_outside_login(&with_key, login, &TurnOnOutside::at(read))
+                .await;
             on.map(|is| is.on)
         };
         let owner = inside(store, a, &a.admin).await;
@@ -1201,7 +1250,7 @@ pub(crate) mod tests {
         };
         let changed = store.change_outside_login(&admin, login, None, &secret);
         let is = changed.await.unwrap().version;
-        let tried = store.outside_login_tried(&admin, login, is, now());
+        let tried = store.outside_login_tried(&admin, login, is, None, now());
         assert!(tried.await.unwrap());
         assert_eq!(
             says_yes(&owner, &asked.seen, was_read).await,
@@ -1243,7 +1292,8 @@ pub(crate) mod tests {
             };
             let turns = async |waiting: i64| {
                 second(waiting).await;
-                copy.turn_on_outside_login(&by, login, read).await
+                copy.turn_on_outside_login(&by, login, &TurnOnOutside::at(read))
+                    .await
             };
             let changes = async |waiting: i64| {
                 second(waiting).await;

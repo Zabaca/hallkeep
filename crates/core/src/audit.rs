@@ -972,6 +972,15 @@ pub enum Event {
         /// the page said that its admins read this. The account's id there is told to nobody.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<String>,
+        /// Where the login speaks SAML, the fingerprint of the certificate that signed for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate: Option<String>,
+    },
+    /// Whoever did this signed in by it, and the certificate with this fingerprint signed for them. Whoever has its key
+    /// can sign for anybody, so when one is taken away the log says who came by it.
+    OutsideLoginUsed {
+        login: Named<OutsideLoginId>,
+        certificate: String,
     },
     /// An account there does not sign this person in any more: they took it off, came back by a recovery, or joined
     /// another organization and did not say that it is theirs.
@@ -1144,6 +1153,9 @@ pub struct Gravest {
     pub saml_key: Option<SamlKeyId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outside_login: Option<Named<OutsideLoginId>>,
+    /// Whom that login believes, where this changes it: `certificates` or `sign_in_address`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_field: Option<String>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -1169,6 +1181,8 @@ impl Event {
             Self::AppOfferAnswered { accepted, .. } => !accepted,
             Self::DomainJoinsChanged { joins, .. } => !joins,
             Self::ApprovalAnswered { approved, .. } => !approved,
+            // A certificate that somebody else may sign with.
+            Self::OutsideLoginChanged { changes, .. } => crate::takes_a_certificate(changes),
             Self::SessionEnded
             | Self::RoleTaken { .. }
             | Self::MembershipEnded { .. }
@@ -1318,10 +1332,10 @@ impl Event {
             | Self::AccountWritten { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
-            | Self::OutsideLoginChanged { .. }
             | Self::OutsideLoginTried { .. }
             | Self::OutsideLoginTurnedOn { .. }
             | Self::OutsideLoginConnected { .. }
+            | Self::OutsideLoginUsed { .. }
             | Self::OutsideLoginRefused { .. }
             | Self::OutsideLoginDisconnected { .. }
             | Self::OutsideLoginFailed { .. }
@@ -1465,6 +1479,7 @@ impl Event {
         "outside_login_turned_on",
         "outside_login_turned_off",
         "outside_login_connected",
+        "outside_login_used",
         "outside_login_disconnected",
         "outside_login_refused",
         "outside_login_failed",
@@ -1518,6 +1533,8 @@ mod tests {
             sign_in_address: None,
             certificates: Vec::new(),
             on: false,
+            connected: false,
+            none_signed: false,
         };
         let whole = OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -1528,6 +1545,8 @@ mod tests {
             sign_in_address: Some("https://sso.example.com/in".to_owned()),
             certificates: vec!["AB:CD".to_owned()],
             on: true,
+            connected: false,
+            none_signed: false,
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",
@@ -2680,6 +2699,8 @@ mod tests {
                         tried_by: Some(Maker::Operator),
                         tried_at: OffsetDateTime::UNIX_EPOCH,
                         owners: None,
+                        believes: None,
+                        reader: None,
                     })),
                 },
                 json!({
@@ -2707,9 +2728,19 @@ mod tests {
                 Event::OutsideLoginConnected {
                     login: google.clone(),
                     address: Some("robin@example.com".to_owned()),
+                    certificate: None,
                 },
                 json!({
                     "kind": "outside_login_connected", "login": named_google, "address": "robin@example.com",
+                }),
+            ),
+            (
+                Event::OutsideLoginUsed {
+                    login: google.clone(),
+                    certificate: "AB:CD".to_owned(),
+                },
+                json!({
+                    "kind": "outside_login_used", "login": named_google, "certificate": "AB:CD",
                 }),
             ),
             (

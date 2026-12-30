@@ -2038,9 +2038,20 @@ async fn a_file_gives_a_login_that_was_used_no_other_certificate() {
     let (first, rest) = is.split_once("certificates = ").unwrap();
     let after = rest.split_once(']').unwrap().1;
     let text = format!("{first}certificates = []{after}");
-    let plan = api.plan("a.toml", &text, json!({}), &owner).await.good();
-    let said = api.apply(&plan, &owner).await;
-    assert_eq!(said.problem(), "outside_login_was_used", "{}", said.text);
+    let off = "UPDATE outside_logins SET disabled_at = now() WHERE by_saml";
+    api.fixture.database.run(off).await;
+    let said = api.plan("a.toml", &text, json!({}), &owner).await;
+    assert_eq!(said.problem(), "outside_login_by_owner", "{}", said.text);
+    // The sentence is about what the file asks for, and says who does it, and where.
+    let told = said.json();
+    let (detail, fix) = (
+        told["detail"].as_str().unwrap(),
+        told["fix"].as_str().unwrap(),
+    );
+    assert!(
+        detail.contains("no file says") && fix.contains("in the console"),
+        "{told}"
+    );
     assert_eq!(api.exported(&owner).await, before);
 }
 

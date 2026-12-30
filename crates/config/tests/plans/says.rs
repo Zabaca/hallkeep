@@ -2348,6 +2348,48 @@ fn an_outside_login_that_is_on_is_not_changed() {
     ));
 }
 
+/// Refusal R69: a file says nothing anew of whom a login by SAML believes that is on, also where it is to go off in the
+/// same file. What is there already fits, and so does all that lets nobody in.
+#[test]
+fn no_file_says_whom_a_login_by_saml_in_use_believes() {
+    let file = |title: &str, more: &str, saml: &str| {
+        format!(
+            "[outside_logins.{title}]\nkind = \"saml\"\n{more}[outside_logins.{title}.saml]\n{saml}"
+        )
+    };
+    let pem =
+        |of: &str| format!("\"-----BEGIN CERTIFICATE-----\\n{of}\\n-----END CERTIFICATE-----\"");
+    let certificates = |all: &[&str]| {
+        let all: Vec<_> = all.iter().map(|one| pem(one)).collect();
+        format!("certificates = [{}]\n", all.join(", "))
+    };
+    let at = |host: &str| format!("sign_in_address = \"https://{host}.example.com/in\"\n");
+    let own = certificates(&["AQID"]) + &at("sso");
+    let was = turned_on(applied(&nothing(), &file("S", "", &own)), "S");
+    let why = Misfit::OutsideLogin(OutsideLoginFailure::NotByFile);
+    for (saml, of) in [
+        (certificates(&["AQID", "BAUG"]), "certificates"),
+        (certificates(&["BAUG"]), "certificates"),
+        ("certificates = []\n".to_owned(), "certificates"),
+        (at("other"), "sign_in_address"),
+    ] {
+        for more in ["", "enabled = false\n"] {
+            let text = file("S", more, &saml);
+            let found = faults(&was, &wanted(&text));
+            let line = if more.is_empty() { 4 } else { 5 };
+            let place = format!("outside_logins.S.saml.{of}");
+            assert_eq!(found, [(line, place, why.clone())], "{text}");
+        }
+    }
+    let same = plan(&was, &wanted(&file("S", "", &own)));
+    assert!(same.tells.is_empty(), "{:?}", same.steps);
+    let more = own.clone() + "name_attribute = \"cn\"\n";
+    let renamed = file("T", "renamed_from = \"S\"\n", &more);
+    let is = apply(&was, &wanted(&renamed));
+    let login = &is.outside_logins[&login(&is, "T")];
+    assert!(login.on && login.kind.saml().unwrap().name_in.as_deref() == Some("cn"));
+}
+
 /// Refusal: it goes only when that is allowed, and only one that this file set.
 #[test]
 fn an_outside_login_that_is_left_out_goes_when_that_is_allowed() {

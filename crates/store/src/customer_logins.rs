@@ -366,6 +366,8 @@ impl Tx<AsPerson> {
                 let event = Event::OutsideLoginConnected {
                     login: called(login, server),
                     address: new.address.map(str::to_owned),
+                    // Customers come only by a server of which Hallkeep knows the address, and none speaks SAML.
+                    certificate: None,
                 };
                 self.record(Some(place), None, &event).await?;
                 return Ok(Connected::Done);
