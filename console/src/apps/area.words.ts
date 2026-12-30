@@ -51,6 +51,9 @@ export const words = {
     app_not_found: "It may have been removed meanwhile. Look in the list of apps.",
     access_not_found: "It may have been taken away meanwhile. Load the page again.",
     nobody_has_access: "Give a group or a person access to it.",
+    has_to_keep_apart:
+      "Look whether the app keeps what it has by “organization”, and then tick that it does.",
+    made_by_signing_up: "Have all go into one organization.",
     host_taken: "Give another address, or ask whoever runs Hallkeep to free this one.",
   },
 } as const;

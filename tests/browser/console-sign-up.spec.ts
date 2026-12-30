@@ -8,6 +8,7 @@ interface SignUp {
   open: boolean;
   domains: string[];
   waits: boolean;
+  own: boolean;
   organization: { title: string } | null;
 }
 
@@ -93,6 +94,79 @@ test("an admin lets people sign up, says who, and stops it", async ({ hallkeep, 
   await expect(panel).toContainText(only);
 });
 
+test("each makes an organization of their own only with the word on the app", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(90_000);
+  const { home, apps } = await northwind(hallkeep, page);
+  const wiki = `/apps/${apps.get("wiki")}`;
+  const read = () => ask<SignUp>(page, hallkeep, "GET", `${wiki}/sign-up`);
+  await ask(page, hallkeep, "POST", `${wiki}/roles`, { name: "staff", title: "Staff of Northwind" });
+  await page.goto(`${home}/apps?open=app-sign-up.${apps.get("wiki")}`);
+  const panel = beside(page);
+  const each = panel.getByLabel("Each makes an organization of their own");
+  const one = panel.getByLabel("All go into one organization");
+  const word = panel.getByLabel("This app keeps its customers apart by “organization”");
+  const owner = panel.getByLabel("Who owns the organization that is made for them");
+  const begin = panel.getByRole("button", { name: "Let people sign up" });
+  await expect(one).toBeChecked();
+  await expect(word).toHaveCount(0);
+  await panel.getByText("Advanced").click();
+  await panel.getByLabel("New people wait for a yes").check();
+
+  // What comes of it, with the roles by name, stands there before anything is pressed.
+  await each.check();
+  const so = panel.getByLabel("Once people can sign up");
+  await expect(so).toContainText("Each makes an organization of their own and owns it. Wiki opens to them at once.");
+  await expect(so).toContainText("every role that the app has. In Wiki these are: “Staff of Northwind”. So no role may");
+  await expect(panel).toContainText("whoever was ended gets back what they had.");
+  await expect(owner).toHaveCount(0);
+  await expect(panel.getByLabel("New people wait for a yes")).toHaveCount(0);
+
+  // Without the word nothing is turned on, and a word on what is not chosen any more is none.
+  await begin.click();
+  await expect(panel.getByRole("alert")).toContainText("then tick that it does");
+  await expect(word).toBeFocused();
+  expect(await read()).toMatchObject({ open: false, own: false });
+  await word.check();
+  await one.check();
+  await expect(owner).toBeVisible();
+  await each.check();
+  await expect(word).not.toBeChecked();
+  await word.check();
+  await begin.click();
+  await expect(panel.getByLabel("As it is now")).toContainText("Each makes an organization of their own");
+  await expect(word).toHaveCount(0);
+  expect(await read()).toMatchObject({ open: true, own: true, waits: false, organization: null });
+
+  // Stopped, it takes the word again.
+  await panel.getByRole("button", { name: "Let nobody new sign up" }).click();
+  await expect(begin).toBeVisible();
+  await expect(each).toBeChecked();
+  await expect(word).not.toBeChecked();
+  await word.check();
+  await begin.click();
+  await expect(panel.getByRole("button", { name: "Let nobody new sign up" })).toBeVisible();
+
+  // Back to one for all somebody has to own it, and the page goes on to say what is so until that is saved.
+  await one.check();
+  await expect(panel).toContainText("Whoever has made an organization of their own keeps it.");
+  await owner.fill("ops@example.com");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByRole("status").filter({ hasText: "ops@example.com" })).toBeVisible();
+  await expect(panel.getByLabel("As it is now")).toContainText("They belong to Customers of Wiki");
+  expect(await read()).toMatchObject({ open: true, own: false, organization: { title: "Customers of Wiki" } });
+
+  // On, and to each their own: the roles are said again beside the word.
+  await each.check();
+  await expect(panel.getByRole("status").filter({ hasText: "Staff of Northwind" })).toBeVisible();
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByRole("alert")).toContainText("then tick that it does");
+  expect((await read()).own).toBe(false);
+  await word.check();
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByLabel("As it is now")).toContainText("Each makes an organization of their own");
+  expect((await read()).own).toBe(true);
+});
+
 test("two admins at one page undo nothing of each other's", async ({ hallkeep, device: _, page }) => {
   test.setTimeout(90_000);
   const { home, apps } = await northwind(hallkeep, page);
@@ -144,11 +218,11 @@ test("two admins at one page undo nothing of each other's", async ({ hallkeep, d
 test("what the page has no place for is named and left alone", async ({ hallkeep, device: _, page }) => {
   const { home, apps } = await northwind(hallkeep, page);
   const wiki = `/apps/${apps.get("wiki")}/sign-up`;
-  await ask(page, hallkeep, "POST", wiki, { owner: "ops@example.com" });
+  await ask(page, hallkeep, "POST", wiki, { own: true, keeps_apart: true });
   // As a later version of the API answers.
   await page.route(`**${wiki}`, async (route) => {
     const answer = await route.fetch();
-    const json = { ...(await answer.json()), own: true, later: 3 };
+    const json = { ...(await answer.json()), later: 3 };
     await route.fulfill({ response: answer, json });
   });
   await page.goto(`${home}/apps?open=app-sign-up.${apps.get("wiki")}`);
@@ -213,4 +287,10 @@ pictures(async ({ look, apps, page, hallkeep }) => {
     for (const at of [2, 1]) await page.getByLabel(`Only addresses at these domains, ${at}`, { exact: true }).fill("");
     await page.getByText("Once this is saved").scrollIntoViewIfNeeded();
   });
+  // Last: what is chosen here is kept, and opens the rest of the form from then on.
+  const eachOwn = async () => {
+    await page.getByLabel("Each makes an organization of their own").check();
+    await page.getByLabel("This app keeps its customers apart").scrollIntoViewIfNeeded();
+  };
+  await look("sign-up-each-own", `/apps?open=app-sign-up.${app}`, eachOwn);
 });
