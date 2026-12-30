@@ -325,7 +325,10 @@ test("an owner turns it on for the list that they read", async ({ hallkeep, devi
   await expect(panel).toContainText(/by Ana Duarte \(.+@.+\), who left on /);
   await expect(panel.getByText("Whoever left may still have its key")).toHaveCount(1);
   await shown(page, "saml-ready-left");
-  await database`UPDATE memberships SET ended_at = NULL WHERE name = 'Ana Duarte'`;
+  await database.begin(async (all) => {
+    await all`SET LOCAL session_replication_role = replica`;
+    await all`UPDATE memberships SET ended_at = NULL WHERE name = 'Ana Duarte'`;
+  });
   await open();
   const list = panel.getByRole("list", { name: "What it takes answers by" });
   const [doubted, signed, address] = [0, 1, 2].map((n) => list.getByRole("listitem").nth(n));
