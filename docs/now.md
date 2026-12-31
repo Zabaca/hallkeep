@@ -8,7 +8,7 @@
 
 **Next, whatever the owner answers**
 1. The sweep of `main` with PR 278 has to be green. The two before it were red by two browser tests alone (`console-settings.spec.ts:331`, `console-provisioning.spec.ts:694`), whose own press came late while the page was right; mended by PR 278. All else in them was green.
-2. A run of `mutants.yml` by hand over what came in: the first three nights judged little or nothing (their causes are mended: PR 233, and `scripts/limited` with 14413f8). Survivors get a test or a row, in stage 6.
+2. The nights of mutants judge since 30 December, and are far too slow for what has come together (119 of 11,023 in the first; ticket [51](tickets/51-long-runs.md) says what to do). Each is red until all is judged, which tells nothing: only a survivor in its summary does, and it gets a test or a row, in stage 6.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
 **Waits on the owner**
