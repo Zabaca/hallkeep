@@ -7,7 +7,7 @@
 **In flight:** nothing. No pull request is open and no agent is at work. Held: nothing.
 
 **Next, whatever the owner answers**
-1. The sweep of 914fc25 (52857744168) was red by one browser test alone, `console-provisioning.spec.ts:694`: its own press came late, the page was right. The one before it was red by another test in the same way. All else is green; that group is judged again. The cause is one row in [later](later.md), and the first piece of stage 6.
+1. The sweep of `main` with PR 278 has to be green. The two before it were red by two browser tests alone (`console-settings.spec.ts:331`, `console-provisioning.spec.ts:694`), whose own press came late while the page was right; mended by PR 278. All else in them was green.
 2. A run of `mutants.yml` by hand over what came in: the first three nights judged little or nothing (their causes are mended: PR 233, and `scripts/limited` with 14413f8). Survivors get a test or a row, in stage 6.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
@@ -16,7 +16,7 @@
 - The landing page: public or not.
 - Later: one person who tries Google and GitHub as a login for customers (`KnownServer::TRIED` is empty).
 
-**The private trial (27)** runs c7474512 of 27 December, with a real Grafana beside its old ways in. Its migrations (to 0032, 0037 and 0038) may not change any more; nor may any that is on `main`. An update of it goes over all migrations since, so it is tried on a copy of its database first.
+**The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
 
 **Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0093 (0013, 0035 and 0075 stay empty). **Next free: 0094.** A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R74.**
 
