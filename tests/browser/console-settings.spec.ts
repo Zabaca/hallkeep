@@ -381,7 +381,11 @@ test("a domain is added, proven, lets people join and is removed", async ({
   await expect(stop).toBeVisible();
   await page.waitForTimeout(700);
   await stop.press("Enter");
-  await expect(join).toBeFocused();
+  // Looked for at each frame: `expect` looks again after up to a whole second, and by then it takes a press.
+  await page.waitForFunction(
+    (says) => document.activeElement?.textContent?.trim() === says,
+    "Let people at lakeside.example join",
+  );
   await page.keyboard.press("Enter");
   await join.dblclick();
   await page.waitForTimeout(700);

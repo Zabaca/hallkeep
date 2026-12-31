@@ -2,19 +2,18 @@
 
 **Lead: after a compaction read [your rules](../.claude/agents/lead.md) before anything else,** "A finding: now or later" above all. Rewritten by the lead at each step; git wins where they disagree. What stood here before is in its history (`git log -p docs/now.md`).
 
-**STAGES 1 TO 5 ARE ON `main` since 22:59 UTC, 30 December 2026 (6c4c265, PR 276). THE LEAD HOLDS HERE.** The owner, 2026-12-29: "hold after, do not proceed to 6". Nothing of stage 6 (50 to 55) begins and nobody is sent for it until the owner says so. The nights go on by themselves.
+**STAGES 1 TO 5 ARE ON `main` since 22:58 UTC, 30 December 2026 (6c4c265, PR 276). THE LEAD HOLDS HERE.** The owner, 2026-12-29: "hold after, do not proceed to 6". Nothing of stage 6 (50 to 55) begins and nobody is sent for it until the owner says so. The nights go on by themselves.
 
 **In flight:** nothing. No pull request is open and no agent is at work. Held: nothing.
 
 **Next, whatever the owner answers**
-1. The sweep of `main` after PR 276 has to be green. The one before it (52763831696) was red by one browser test alone, `console-settings.spec.ts:331`, whose own look came 490 ms late while the page was right; a row in [later](later.md). A red by it is this one.
+1. The sweep of 914fc25 (52857744168) was red by one browser test alone, `console-provisioning.spec.ts:694`: its own press came late, the page was right. The one before it was red by another test in the same way. All else is green; that group is judged again. The cause is one row in [later](later.md), and the first piece of stage 6.
 2. A run of `mutants.yml` by hand over what came in: the first three nights judged little or nothing (their causes are mended: PR 233, and `scripts/limited` with 14413f8). Survivors get a test or a row, in stage 6.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
 **Waits on the owner**
-- What comes next: the new version on the private trial, stage 6, or go on holding.
+- Whether stage 6 begins. (On 30 December the owner chose first to have the new version on the private trial.)
 - The landing page: public or not.
-- More machines at GitHub: a question with a safe default (free until answered).
 - Later: one person who tries Google and GitHub as a login for customers (`KnownServer::TRIED` is empty).
 
 **The private trial (27)** runs c7474512 of 27 December, with a real Grafana beside its old ways in. Its migrations (to 0032, 0037 and 0038) may not change any more; nor may any that is on `main`. An update of it goes over all migrations since, so it is tried on a copy of its database first.
