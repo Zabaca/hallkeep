@@ -13,7 +13,7 @@
 
 **Waits on the owner**
 - Whether stage 6 begins. (On 30 December the owner chose first to have the new version on the private trial.)
-- The landing page: public or not.
+- The landing page stays private until the owner says otherwise (31 December); nobody asks again.
 - Later: one person who tries Google and GitHub as a login for customers (`KnownServer::TRIED` is empty).
 
 **The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
