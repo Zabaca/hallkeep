@@ -7,7 +7,7 @@ import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { heldTo } from "./held-to.ts";
-import { keep, lacksIds, saved, unsure, useMade } from "./made.ts";
+import { keep, lacksIds, saved, unsure, useMade, useOnScreen } from "./made.ts";
 import { words } from "./Secret.words.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
@@ -163,6 +163,7 @@ const Place = ({
   holds?: boolean | undefined;
 }) => {
   const { value, known, warning } = useMade(app, what);
+  useOnScreen(app, what, value !== undefined);
   const warns = warning !== undefined && (
     <p>
       <b>{warning.detail}</b> {warning.fix}

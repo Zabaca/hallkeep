@@ -2,7 +2,7 @@
 // goes, and what a press lands on.
 
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { ask, beside, held, northwind, pressedAsSoonAs } from "./console.ts";
+import { ask, beside, comesBackTo, held, heldBack, northwind, pressedAsSoonAs } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
@@ -634,3 +634,222 @@ test("one question of who is there that gets no answer takes nothing off the pag
   await page.waitForTimeout(1000);
   await expect(secret).toHaveText(value);
 });
+
+/** The console finds that Noor is there, and they look at the page first. */
+async function looksFirst(page: Page) {
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
+  }).toPass();
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+
+const main = (page: Page, name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
+
+/** To an app by way of another page, without loading anything anew. */
+async function opens(page: Page, app: string) {
+  await main(page, "People").click();
+  await main(page, "Apps").click();
+  await page.getByRole("list", { name: "Apps", exact: true }).getByText(app).first().click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(app);
+}
+
+const clientSecret = (answer: Record<string, unknown>) =>
+  (answer.settings as { client_secret: string }).client_secret;
+
+/** Robin asks for a new secret of the wiki, and goes back in the browser before the answer is there. */
+async function leftWhileMade(hallkeep: Hallkeep, page: Page) {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.getByRole("list", { name: "Apps", exact: true }).getByText("Wiki").first().click();
+  const held = await heldBack(page, /\/apps\/[^/]+\/secret$/);
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await dialog(page).getByRole("button", { name: "Yes, make a new secret" }).click();
+  const value = clientSecret(await held.answer);
+  await page.goBack();
+  await expect(page).toHaveURL(`${home}/apps`);
+  await expect(dialog(page)).toHaveCount(0);
+  return { held, value };
+}
+
+test("who comes back alone finds the new secret that they asked for", async ({ hallkeep, device: _, page }) => {
+  const { held, value } = await leftWhileMade(hallkeep, page);
+  await held.letCome();
+  await opens(page, "Wiki");
+  await expect(beside(page).locator(".secret-value code").first()).toHaveText(value);
+});
+
+test("a new client secret is kept only for who made it", async ({ hallkeep, context, device: _, page }) => {
+  const { held, value } = await leftWhileMade(hallkeep, page);
+  await held.letCome();
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await opens(page, "Wiki");
+  await expect(beside(page).getByText("Client ID").first()).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(value);
+});
+
+test("a new proxy key is kept only for who made it", async ({ hallkeep, context, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any`);
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("No, it has none", { exact: true }).check();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await opens(page, "Rota");
+  const held = await heldBack(page, /\/front-check\/proxy-key$/);
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await dialog(page).getByRole("button", { name: "Yes, make a new key" }).click();
+  const { proxy_key: value } = (await held.answer) as { proxy_key: string };
+  await page.goBack();
+  await expect(dialog(page)).toHaveCount(0);
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await held.letCome();
+  await opens(page, "Rota");
+  await expect(beside(page).getByRole("group", { name: /^Which/ })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(value);
+});
+
+test("the secret of an app that was just added is kept only for who made it", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.getByRole("button", { name: "Add an app" }).or(page.getByRole("link", { name: "Add an app" })).click();
+  await page.getByText("Any app with OpenID Connect").click();
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("Yes", { exact: true }).check();
+  const held = await heldBack(page, /\/organizations\/[^/]+\/apps$/);
+  await page.getByRole("button", { name: "Add the app" }).click();
+  const value = clientSecret(await held.answer);
+  await page.goBack();
+  await expect(page.getByLabel("What is it called?")).toHaveCount(0);
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await held.letCome();
+  // Who may open it would be written next: that is not sent, and is said.
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await opens(page, "Rota");
+  await expect(beside(page).getByText("Client ID").first()).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(value);
+});
+
+/** Robin signs in again in another tab, with the passkey, and comes back to the page as it was left. */
+async function robinAgain(context: BrowserContext, hallkeep: Hallkeep, device: Device, page: Page) {
+  const tab = await context.newPage();
+  await device.giveAll(await Device.in(context, tab));
+  await tab.goto(`${hallkeep.address}/apps`);
+  await tab.getByRole("button", { name: "Sign out" }).click();
+  await tab.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(tab.getByRole("button", { name: "Robin Vega" })).toBeVisible();
+  await tab.close();
+  await page.bringToFront();
+}
+
+const lost = (page: Page) => page.getByText(/^Lost: nobody saw/);
+
+test("a key that comes once somebody else is there is shown to nobody, and who made it is told", async ({
+  hallkeep,
+  context,
+  device,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await ask(page, hallkeep, "POST", "/keys", { agent: "deploy-agent", role: "auditor" });
+  await page.goto(`${home}/agents`);
+  await page.getByRole("list", { name: "Agents", exact: true }).getByText("deploy-agent").first().click();
+  await beside(page).getByRole("button", { name: "Make a new key" }).click();
+  const answered = await heldBack(page, /\/keys$/);
+  await beside(page).getByRole("button", { name: "Make the key" }).click();
+  const { secret } = (await answered.answer) as { secret: string };
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await answered.letCome();
+  await expect(page.locator("body")).not.toContainText(secret);
+  await expect(lost(page)).toHaveCount(0);
+
+  await robinAgain(context, hallkeep, device, page);
+  await comesBackTo(page, lost(page));
+  await expect(lost(page)).toContainText("the new key of deploy-agent. It works until it is ended");
+  await expect(page.locator("body")).not.toContainText(secret);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await held(page, "common-lost-key", "360-dark");
+  await page.getByRole("button", { name: "End that key" }).click();
+  await expect(lost(page)).toHaveCount(0);
+  const ended = await hallkeep.database`SELECT 1 FROM keys WHERE ended_at IS NOT NULL`;
+  expect(ended.length).toBe(1);
+});
+
+test("a link that comes while its maker is asked to sign in once more is not shown, and they are told", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const { id } = await ask(page, hallkeep, "POST", "/invitations", { address: "ben@example.com" });
+  await page.goto(`${home}/people?open=invitation.${id}`);
+  const held = await heldBack(page, /\/send-again$/);
+  const make = beside(page).getByRole("button", { name: "Make a new link to hand on" });
+  await make.click();
+  const { link } = (await held.answer) as { link: string };
+  // By a password only, Robin has still to show one.
+  await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["password"]}'`;
+  await comesBackTo(page, page.getByRole("alertdialog", { name: /asks for another sign-in/ }));
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await held.letCome();
+  await expect(page.locator("body")).not.toContainText(link);
+  await expect(lost(page)).toHaveCount(0);
+
+  await hallkeep.database`UPDATE organizations SET rules = '{}'`;
+  await comesBackTo(page, lost(page));
+  await expect(lost(page)).toContainText("the invitation link for ben@example.com");
+  await expect(page.locator("body")).not.toContainText(link);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.getByRole("link", { name: "Open the invitation" }).click();
+  await make.click();
+  await expect(beside(page).locator(".secret-value code")).toContainText("/invitation/");
+  await expect(lost(page)).toHaveCount(0);
+});
+
+for (const [who, addresses, button, passed] of [
+  ["one person", ["ben@example.com"], "Make the link", 0],
+  ["several people", ["ben@example.com", "cara@example.com"], "Make 2 links", 1],
+] as const) {
+  test(`the invite form's links for ${who}, once somebody else is there, are told only to who asked`, async ({
+    hallkeep,
+    context,
+    device: _,
+    page,
+  }) => {
+    const { home } = await northwind(hallkeep, page);
+    await page.goto(`${home}/people?open=new-person`);
+    await page.getByLabel("Email address").fill(addresses.join("\n"));
+    await beside(page).getByText("Advanced").click();
+    await page.getByLabel("I will pass the link on myself").check();
+    // With several, the first is answered while nobody else is there, and is not on the screen yet.
+    const held = await heldBack(page, /\/invitations$/, passed);
+    await page.getByRole("button", { name: button }).click();
+    await held.answer;
+    await somebodyElse(context, hallkeep, page);
+    await looksFirst(page);
+    await held.letCome();
+    await expect(beside(page).getByRole("heading", { name: /invited/ })).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("/invitation/");
+    await expect(beside(page).getByText(`Nobody saw the link for ${addresses[0]}.`)).toBeVisible();
+    await expect(lost(page)).toHaveCount(0);
+
+    await beside(page).getByRole("button", { name: "Make a new link" }).first().click();
+    await dialog(page).getByRole("button", { name: "Sign in again as Robin Vega" }).click();
+    await page.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(lost(page)).toHaveCount(addresses.length);
+    for (const address of addresses) await expect(lost(page).filter({ hasText: address })).toHaveCount(1);
+  });
+}
