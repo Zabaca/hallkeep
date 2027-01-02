@@ -156,11 +156,12 @@ pub async fn to_an_app<S: Storage>(call: &Call<S>) -> Result<ToAnApp, Problem> {
     let mut certificate = None;
     match &keys {
         Some(keys) => {
-            let told = call.saml.told(keys).into_iter();
-            let mut signs = told.filter(|(id, _)| *id == keys.active().id);
-            certificate = signs.next().map(|(_, text)| text.pem);
+            let told = call.saml.told(keys);
+            let open: Vec<_> = told.iter().map(|(id, _)| *id).collect();
+            let signs = told.iter().find(|(id, _)| *id == keys.active().id);
+            certificate = signs.map(|(_, text)| text.pem.clone());
             if certificate.is_none() {
-                notes.push(closed(SamlKeyState::Active));
+                notes.push(closed_active(keys, &open, organization));
             }
             notes.extend(two_keys(keys, organization));
         }
@@ -228,6 +229,7 @@ fn login<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> SamlLogin {
     let mut shown = Vec::new();
     if let Some(keys) = keys {
         let mut told = call.saml.told(keys);
+        let open: Vec<_> = told.iter().map(|(id, _)| *id).collect();
         for key in [Some(keys.active()), keys.beside()].into_iter().flatten() {
             let at = told.iter().position(|(id, _)| *id == key.id);
             let certificate = at.map(|at| told.remove(at).1.into());
@@ -235,6 +237,8 @@ fn login<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> SamlLogin {
                 notes.push(
                     if key.state == SamlKeyState::Former && !keys.staying().is_empty() {
                         closed_for(&staying(keys))
+                    } else if key.state == SamlKeyState::Active {
+                        closed_active(keys, &open, organization)
                     } else {
                         closed(key.state)
                     },
@@ -259,7 +263,11 @@ fn login<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> SamlLogin {
                     before.ends_at.date(),
                     staying(keys)
                 ),
-                format!("Give each the certificate of the key that signs, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". The key from before can be ended when none is left.", keys.active().id),
+                if open.contains(&keys.active().id) {
+                    format!("Give each the certificate of the key that signs, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". The key from before can be ended when none is left.", keys.active().id)
+                } else {
+                    "Do not put them on the key that signs, which does not open. The note on that key says what to do.".to_owned()
+                },
             ));
         }
         if keys.ends_soon(call.now) {
@@ -315,6 +323,28 @@ pub fn closed_for(apps: &str) -> Note {
             "The key from before does not open, so nobody can sign in to the apps that stay with it: {apps}."
         ),
         "Whoever runs Hallkeep finds in its log what to do. If the key ring is lost, give the app the certificate of the key that signs, and say so of it.",
+    )
+}
+
+/// Of the key that signs, when it does not open. The apps that stay with the one before get their people in as long as
+/// that one opens, and to have a key sign for every app at once would put those out too.
+pub fn closed_active(keys: &SamlKeys, open: &[SamlKeyId], organization: &str) -> Note {
+    let before = keys
+        .beside()
+        .filter(|before| !keys.staying().is_empty() && open.contains(&before.id));
+    let Some(before) = before else {
+        return closed(SamlKeyState::Active);
+    };
+    Note::new(
+        "saml_key_closed",
+        format!(
+            "The key that signs does not open, so nobody can sign in to the apps with SAML that are answered with it, and to none that is added now. Those that stay with the key from before are not touched by it: {}.",
+            staying(keys)
+        ),
+        format!(
+            "Whoever runs Hallkeep finds in its log what to do. If the key ring is lost, give each app that is answered with this key the certificate of the key from before, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". Once every app stays with that key, send the same with \"apps_stay\": true, and end this one.",
+            before.id
+        ),
     )
 }
 
