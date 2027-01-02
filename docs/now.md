@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | A small one after PR 297 (letter `after-297.md`) | hk-piece-10 | PR 304, draft: two more places of the same; then hk-r297-b |
-| Piece 21 | hk-piece-21: done | PR 300 at 1ee248669: mended, with hk-r300-a and hk-r300-b again |
+| Piece 21 | hk-piece-21: done | PR 300 at 1ee248669: hk-r300-b says yes, hk-r300-a looks again; three sentences wait in the letter `later-21-last.md` |
 | Piece 23 (and half of 670) | hk-piece-9: done | PR 303 at 85c39bd86, with hk-r303-a and hk-r303-b |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
 | Piece 22, from the branch `45i-signs`, which no longer joins cleanly | hk-piece-20 | branch `later-22-outside-console`; two readers |
