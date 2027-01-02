@@ -451,11 +451,12 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     let (ok, before, wrong) = command(&["app", "templates", "github"]);
     assert!(ok, "{wrong}");
     for part in [
-        "GitHub, before it is added.",
+        "What the template for GitHub says.",
         "Before you start:\n  - Single sign-on there is paid for: GitHub Enterprise Cloud",
         "Sign on URL",
         "/sign-in",
         "--blank organization=...",
+        "or in a file for \"hallkeep apply\": under [apps.NAME], template = \"github\" and blanks = { organization = \"...\" }.",
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }

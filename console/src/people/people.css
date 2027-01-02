@@ -59,3 +59,8 @@ details.more > summary {
 details.more[open] > summary {
   margin-block-end: var(--space-3);
 }
+/* What waits for a yes, where there is no Home to list it. */
+.waiting.asked {
+  padding: var(--space-4) 1.125rem;
+  border-radius: var(--radius-l);
+}

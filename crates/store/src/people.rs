@@ -193,12 +193,25 @@ pub struct Holder {
     pub name: String,
     /// The short names of the organizations that they belong to.
     pub organizations: Vec<String>,
+    /// What they are in each of those, in the same order.
+    pub standings: Vec<Standing>,
     /// Those that show them with this address, which their admins can change at any time.
     pub shown_by: Vec<String>,
     /// They typed the address themselves, or accepted an invitation to it.
     pub gave_it: bool,
     /// When they said that it is not theirs after all.
     pub gave_it_up_at: Option<OffsetDateTime>,
+}
+
+/// What somebody is in an organization, as whoever runs the machine is shown it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// The names of their roles. None for a member who has no other.
+    pub roles: Vec<String>,
+    /// No other owner there is able to sign in: every other one is disabled, or there is none.
+    pub is_only_owner: bool,
+    /// They have left it.
+    pub has_left: bool,
 }
 
 /// What came of saying that an address is somebody's.
@@ -242,7 +255,7 @@ struct HeldPlace {
     shows_it: bool,
     /// Whether they said there that the address which it shows is theirs.
     is_said: bool,
-    has_left: bool,
+    standing: Standing,
 }
 
 impl Candidate {
@@ -256,6 +269,11 @@ impl Candidate {
                 .map(|place| place.member.name.clone())
                 .unwrap_or_default(),
             organizations: names.map(|place| place.organization.name.clone()).collect(),
+            standings: self
+                .places
+                .iter()
+                .map(|place| place.standing.clone())
+                .collect(),
             shown_by: shown_by
                 .map(|place| place.organization.name.clone())
                 .collect(),
@@ -265,7 +283,7 @@ impl Candidate {
     }
 
     fn belongs(&self) -> bool {
-        self.places.iter().any(|place| !place.has_left)
+        self.places.iter().any(|place| !place.standing.has_left)
     }
 
     /// Whether the operator's word is enough. An address that only an organization shows is what its admins
@@ -480,8 +498,9 @@ impl Tx<System> {
     ) -> Result<Self> {
         let mut tx = self;
         let belongs = one.belongs();
-        let is_to_know =
-            |place: &&HeldPlace| place.shows_it && place.is_said && !(belongs && place.has_left);
+        let is_to_know = |place: &&HeldPlace| {
+            place.shows_it && place.is_said && !(belongs && place.standing.has_left)
+        };
         if !one.places.iter().any(|place| is_to_know(&place)) {
             if let Some(place) = one.places.first() {
                 tx.record(Actor::Operator, &event(place.member.clone()))
@@ -522,6 +541,18 @@ impl Tx<System> {
                 o.id, o.name::text, o.title::text,
                 m.address_key = lower($1 COLLATE \"C\") AS shows_it,
                 m.address_said, m.ended_at IS NOT NULL AS has_left,
+                ARRAY(SELECT r.key::text FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
+                    ORDER BY r.key) AS roles,
+                EXISTS (SELECT FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    JOIN memberships other ON other.organization_id = h.organization_id
+                        AND other.id = h.membership_id
+                    JOIN people p ON p.id = other.person_id
+                    WHERE h.organization_id = m.organization_id AND h.membership_id <> m.id
+                        AND r.key = 'owner' AND other.ended_at IS NULL
+                        AND p.disabled_at IS NULL) AS has_other_owner,
                 EXISTS (SELECT FROM person_emails g WHERE g.person_id = m.person_id
                     AND g.address_key = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
@@ -546,6 +577,13 @@ impl Tx<System> {
         let mut all: Vec<Candidate> = Vec::new();
         for row in &rows {
             let person = PersonId::from_uuid(row.try_get("person_id")?);
+            let roles: Vec<String> = row.try_get("roles")?;
+            let is_owner = roles.iter().any(|role| role == Role::Owner.as_str());
+            let standing = Standing {
+                is_only_owner: is_owner && !row.try_get::<bool, _>("has_other_owner")?,
+                has_left: row.try_get("has_left")?,
+                roles,
+            };
             let place = HeldPlace {
                 organization: mention(row, ORGANIZATION, OrganizationId::from_uuid)?,
                 member: Named {
@@ -554,7 +592,7 @@ impl Tx<System> {
                 },
                 shows_it: row.try_get("shows_it")?,
                 is_said: row.try_get("address_said")?,
-                has_left: row.try_get("has_left")?,
+                standing,
             };
             match all.last_mut().filter(|one| one.person == person) {
                 Some(one) => one.places.push(place),

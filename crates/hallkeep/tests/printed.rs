@@ -37,6 +37,7 @@ crates/cli/src/run.rs: hallkeep outside-login turn-on {} --if-version {}
 crates/cli/src/run.rs: hallkeep person show {word}
 crates/cli/src/saml.rs: --address={}
 crates/cli/src/saml.rs: hallkeep saml add NAME --id={}
+crates/cli/src/saml.rs: hallkeep saml change {app} --look{addresses}
 crates/hallkeep/src/links.rs: hallkeep invitation send-again {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
@@ -73,6 +74,7 @@ console/src/apps/explaining.ts: hallkeep saml give-id ${app} --person ${person} 
 console/src/apps/FromOther.tsx: hallkeep access list --app ${app.id}
 console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
 console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
+crates/cli/src/saml.rs: hallkeep saml change {app}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}
 console/src/groups/groups.words.ts: hallkeep group show ${name}
 console/src/people/NameOut.tsx: hallkeep saml take-id ${app.name} --person ${person.id}

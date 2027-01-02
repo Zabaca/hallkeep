@@ -138,7 +138,7 @@ pub struct AppShown {
     #[schema(example = true)]
     enabled: bool,
     /// Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     /// How many times access to it was given, each to a person or a group. With 0, nobody can open
     /// it.

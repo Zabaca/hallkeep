@@ -274,6 +274,35 @@ async fn a_letter_brings_somebody_new_in_and_to_an_app_with_their_address() {
     assert!(by_hand.body.contains("Your name"), "{}", by_hand.body);
 }
 
+/// An only owner whose address goes to somebody else leaves the organization with nobody who gets in as its
+/// owner, so `vouch` says who that is, before anything is done.
+#[tokio::test]
+async fn whose_an_address_is_comes_with_what_they_are_there_and_an_only_owner_is_marked() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let says = async |what: &str| {
+        let (good, said) = run(&server.database, &["vouch", "robin@example.com"]);
+        assert!(!good && said.contains("[not_sure]"), "{said}");
+        let expected = format!("Robin Vega (northwind-dental: {what}),");
+        assert!(said.contains(&expected), "{expected} {said}");
+    };
+    says("only owner").await;
+
+    let link = invite(&mut owner, json!({ "address": SAM, "role": "owner" })).await;
+    let mut browser = server.browser();
+    let done = browser
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(done.onward(), "/");
+    says("owner").await;
+
+    // One who is disabled signs in to nothing, and counts as no other owner.
+    let disabled = "UPDATE people SET disabled_at = now() WHERE id =
+        (SELECT person_id FROM memberships WHERE name = 'Sam Ito')";
+    server.database.run(disabled).await;
+    says("only owner").await;
+}
+
 /// Refusal R12, for an address that is only said to be somebody's.
 #[tokio::test]
 async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does() {
@@ -293,14 +322,17 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     // First it says whose it would be, for whoever types it to see.
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com"]);
     assert!(!good && said.contains("[not_sure]"), "{said}");
-    assert!(said.contains("Sam Ito (northwind-dental)"), "{said}");
+    assert!(
+        said.contains("Sam Ito (northwind-dental: member)"),
+        "{said}"
+    );
     assert!(said.contains("accepted an invitation to it"), "{said}");
     assert!(said.contains("able to sign in as them"), "{said}");
     let claims = app.opened_by(&mut browser).await;
     assert_eq!(claims.get("email"), None, "{claims}");
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com", "--yes"]);
     assert!(
-        good && said.contains("Sam Ito (northwind-dental)"),
+        good && said.contains("Sam Ito (northwind-dental: member)"),
         "{said}"
     );
     let (good, said) = run(&server.database, &["vouch", SAM]);
@@ -1785,7 +1817,7 @@ async fn whoever_comes_back_is_asked_to_be_who_they_were() {
     assert_eq!(app.opened_by(&mut browser).await.get("email"), None);
     // It counts as that of who they were, who belongs nowhere any more, and that is said first.
     let (good, said) = run(&server.database, &["vouch", SAM]);
-    let from = "It counts now as the address of Sam Ito (northwind-dental), who belongs to no organization";
+    let from = "It counts now as the address of Sam Ito (northwind-dental: has left), who belongs to no organization";
     assert!(!good && said.contains(from), "{said}");
     // Whoever was disabled keeps it, as when somebody new is invited, and the operator reads why.
     let disabled = |at: &str| {
@@ -2030,7 +2062,8 @@ async fn letters_through_a_mail_server_without_a_login_are_counted() {
     }
     // With a login there is no such limit, for as long as there is one.
     let login = json!({
-        "login": "northwind", "password": "correct-horse-battery", "security": "tls",
+        "host": "127.0.0.1", "security": "tls",
+        "login": "northwind", "password": "correct-horse-battery",
     });
     let set = owner.patch(&mail, &login).await;
     assert_eq!(set.json()["notes"], json!([]), "{}", set.body);
@@ -3708,4 +3741,194 @@ async fn one_address_is_written_to_five_times_a_day_about_an_apps_customers() {
     server.database.run(day).await;
     let again = owner.post(&customers, &new("Six", SAM)).await;
     assert_eq!(again.status, 201, "{}", again.body);
+}
+
+/// What whoever is invited will find is said before they join, as it is when they read it: the apps that are open to
+/// the groups of the invitation, and the one that it brings, with the role in it.
+#[tokio::test]
+async fn an_invitation_says_which_apps_open_by_it_now() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let on = async |is: bool| {
+        let off = if is { "NULL" } else { "now()" };
+        let set = format!("UPDATE apps SET disabled_at = {off} WHERE name = 'wiki'");
+        server.database.run(set).await;
+    };
+    let none = "No app is open to you there at first.";
+    let plain = invite(&mut owner, json!({ "address": "ana@example.com" })).await;
+    let staff = json!({ "address": SAM, "groups": ["staff"] });
+    let staff = invite(&mut owner, staff).await;
+    let mut browser = server.browser();
+    let page = browser.get(&plain).await.body;
+    assert!(page.contains(none) && !page.contains("Wiki"), "{page}");
+    let page = browser.get(&staff).await.body;
+    assert!(page.contains("You can open Wiki once you join."), "{page}");
+    assert!(!page.contains(none), "{page}");
+    // Of an app that is off it says nothing, and it is read again each time.
+    on(false).await;
+    let page = browser.get(&staff).await.body;
+    assert!(page.contains(none) && !page.contains("Wiki"), "{page}");
+    on(true).await;
+    // Many are not all named.
+    server
+        .database
+        .run(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT gen_random_uuid(), a.organization_id, a.issuer_id, 'app-' || n, 'App ' || n
+                FROM apps a, generate_series(1, 6) n WHERE a.name = 'wiki';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, organization_id FROM apps WHERE name LIKE 'app-%';
+            INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), a.organization_id, a.id, g.id FROM apps a, groups g
+                WHERE a.name LIKE 'app-%'",
+        )
+        .await;
+    let page = browser.get(&staff).await.body;
+    let some = "You can open App 1, App 2, App 3, App 4, App 5 and 2 more once you join.";
+    assert!(page.contains(some), "{page}");
+
+    // The app that the invitation brings.
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": "kim@example.com" });
+    let made = owner
+        .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
+        .await;
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(ISSUER).unwrap();
+    let page = browser.get(link).await.body;
+    assert!(page.contains("You can open Wiki once you join."), "{page}");
+    assert!(!page.contains(none), "{page}");
+    server
+        .database
+        .run(
+            "INSERT INTO roles (id, organization_id, app_id, key, title)
+                SELECT gen_random_uuid(), organization_id, id, 'editor', 'Editor' FROM apps WHERE name = 'wiki';
+            UPDATE invitations SET gives_role = (SELECT id FROM roles WHERE key = 'editor')
+                WHERE gives_app IS NOT NULL",
+        )
+        .await;
+    let page = browser.get(link).await.body;
+    let says = "You can open Wiki once you join, with the role Editor.";
+    assert!(page.contains(says), "{page}");
+    on(false).await;
+    let page = browser.get(link).await.body;
+    let says = "Wiki is turned off now. Once you have joined and it is on again, you can open it, with the role Editor.";
+    assert!(
+        page.contains(says) && !page.contains("You can open"),
+        "{page}"
+    );
+}
+
+/// Whoever says yes to an agent reads what the invitation opens: nothing at first, or the app that it brings with the
+/// role in it, also when it is one that the app's own key made.
+#[tokio::test]
+async fn a_yes_to_an_invitation_says_what_opens_by_it() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    App::add(&mut owner).await;
+    let lakeside = json!({ "title": "Lakeside Bakery", "owner": SAM });
+    let made = owner
+        .post(&format!("{HERE}/apps/wiki/customers"), &lakeside)
+        .await
+        .json();
+    let link = made["link"].as_str().unwrap().strip_prefix(ISSUER).unwrap();
+    let mut sam = server.browser();
+    let done = sam.make(link, called("Sam Ito"), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    let there = format!("/api/v1/organizations/{}", made["id"].as_str().unwrap());
+    let kim = json!({ "address": "kim@example.com", "app": "wiki", "send": false });
+    let kim = sam.post(&format!("{there}/invitations"), &kim).await.json();
+    // As the key of the app makes one that brings a role.
+    server
+        .database
+        .run(
+            "INSERT INTO roles (id, organization_id, app_id, key, title)
+                SELECT gen_random_uuid(), organization_id, id, 'editor', 'Editor' FROM apps WHERE name = 'wiki';
+            UPDATE invitations SET gives_role = (SELECT id FROM roles WHERE key = 'editor')
+                WHERE address = 'kim@example.com'",
+        )
+        .await;
+    let key = json!({ "agent": "ops", "role": "admin", "expires_in_days": 1 });
+    let key = sam.post(&format!("{there}/keys"), &key).await.json();
+    let key = key["secret"].as_str().unwrap().to_owned();
+    let asks = async |sam: &mut Browser, path: &str, body: Value| {
+        let url = format!("{}{there}/{path}", server.base);
+        let asked = server.http.post(url).bearer_auth(&key).json(&body);
+        let asked = asked.send().await.unwrap();
+        assert_eq!(asked.status().as_u16(), 202);
+        let asked: Value = asked.json().await.unwrap();
+        let page = asked["approval"]["page"].as_str().unwrap();
+        sam.get(page.strip_prefix(ISSUER).unwrap()).await
+    };
+    let again = format!("invitations/{}/send-again", kim["id"].as_str().unwrap());
+    let handed = json!({ "send": false, "hand_me_the_link": true });
+    let page = asks(&mut sam, &again, handed).await;
+    let says = "They can open the app &#34;Wiki&#34; (wiki) with the role &#34;editor&#34; once they join.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let none = "They are put in no group, so no app is open to them at first.";
+    assert!(!page.body.contains(none), "{}", page.body);
+
+    let lee = json!({ "address": "lee@example.com", "send": false, "hand_me_the_link": true });
+    let page = asks(&mut sam, "invitations", lee).await;
+    assert!(page.body.contains(none), "{}", page.body);
+}
+
+/// The apps may still know somebody by an address that they had before, or by theirs without what stands behind a
+/// plus sign. Whoever invites there reads whose it was, and the invitation's page tells its reader of none of it.
+#[tokio::test]
+async fn whoever_invites_reads_of_a_mailbox_that_somebody_had() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let link = invite(&mut owner, json!({ "address": "sam+old@example.com" })).await;
+    let new = server
+        .browser()
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(new.onward(), "/");
+    let people = owner.get(&format!("{HERE}/people")).await.json();
+    let people = people["items"].as_array().unwrap();
+    let id = people.iter().find(|one| one["name"] == "Sam Ito").unwrap()["id"].clone();
+    let at = format!("{HERE}/people/{}", id.as_str().unwrap());
+    let changed = owner
+        .patch(&at, &json!({ "address": "ito@books.example.com" }))
+        .await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let note = async |owner: &mut Browser, address: &str| {
+        let new = json!({ "address": address, "send": false });
+        let made = owner.post(&format!("{HERE}/invitations"), &new).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        let made = made.json();
+        let notes = made["notes"].as_array().unwrap();
+        let note = notes.iter().find(|note| note["code"] == "begins_again");
+        let link = made["link"].as_str().unwrap().strip_prefix(ISSUER).unwrap();
+        let page = server.browser().get(link).await.body;
+        (
+            note.map(|note| note["detail"].as_str().unwrap().to_owned()),
+            page,
+        )
+    };
+    // Not while they are here.
+    assert_eq!(note(&mut owner, "sam@example.com").await.0, None);
+    let ended = owner.delete(&at).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    for (address, says) in [
+        (
+            "sam+old@example.com",
+            "\"Sam Ito\" belonged here with this address and has left.",
+        ),
+        (
+            "Sam+new@example.com",
+            "\"Sam Ito\" belonged here with \"sam+old@example.com\", whose mail comes to the same mailbox, and has left.",
+        ),
+        (
+            "ito+x@books.example.com",
+            "\"Sam Ito\" belonged here with \"ito@books.example.com\", whose mail comes to the same mailbox, and has left.",
+        ),
+    ] {
+        let (told, page) = note(&mut owner, address).await;
+        let told = told.unwrap_or_default();
+        assert!(told.starts_with(says), "{address}: {told}");
+        assert!(!page.contains("belonged to"), "{address}: {page}");
+    }
+    assert_eq!(note(&mut owner, "samuel@example.com").await.0, None);
 }

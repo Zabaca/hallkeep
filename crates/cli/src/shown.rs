@@ -72,6 +72,26 @@ pub fn text(value: &Value, at: &str) -> String {
     }
 }
 
+/// A person's name where it stands among our words: in quotes, so that it reads as none of them. In a column
+/// of its own it needs none.
+pub fn quoted(value: &Value, at: &str) -> String {
+    let name = text(value, at);
+    if name.is_empty() {
+        return name;
+    }
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The same of a person as the answer has them, with the address beside it: two can have one name.
+pub fn called(person: &Value) -> String {
+    let (name, address) = (quoted(person, "/name"), text(person, "/address"));
+    if address.is_empty() {
+        name
+    } else {
+        format!("{name} ({address})")
+    }
+}
+
 pub fn flag(value: &Value, at: &str) -> bool {
     value.pointer(at).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -175,6 +195,19 @@ mod tests {
             pairs(&[("Issuer", "a".to_owned()), ("Client id", "b".to_owned())]),
             "  Issuer     a\n  Client id  b"
         );
+    }
+
+    #[test]
+    fn a_name_among_our_words_is_in_quotes_and_cannot_end_them() {
+        let of = |name: &str, address: &str| called(&json!({ "name": name, "address": address }));
+        assert_eq!(
+            of("Robin Vega", "robin@example.com"),
+            "\"Robin Vega\" (robin@example.com)"
+        );
+        assert_eq!(of("Robin Vega", ""), "\"Robin Vega\"");
+        assert_eq!(of("A\" left. \\", ""), "\"A\\\" left. \\\\\"");
+        assert_eq!(of("علی\u{200c}رضا", ""), "\"علی\u{200c}رضا\"");
+        assert_eq!(quoted(&json!({}), "/name"), "");
     }
 
     #[test]

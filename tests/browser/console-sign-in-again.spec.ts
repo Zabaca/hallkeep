@@ -209,6 +209,24 @@ test("two admins at the mail form lose nothing, and a password goes to no other 
   expect(is.server.host).toBe("mail.example.com");
 });
 
+test("the second admin to name the same mail server for the first time is not told that it is none", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/settings?open=setting.mail`);
+  await mail.host(page).fill("smtp.example.com");
+  await mail.sender(page).fill("login@example.com");
+  await mail.from(page).fill("Front desk");
+  await meanwhile(page, hallkeep, { host: "smtp.example.com", sender: "login@example.com" });
+  await save(page);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(mail.host(page)).toHaveValue("smtp.example.com");
+  const is = await ask<{ server: object }>(page, hallkeep, "GET", "/mail");
+  expect(is.server).toMatchObject({ host: "smtp.example.com", sender_name: "Front desk" });
+});
+
 test("a password goes to no other server when theirs is taken", async ({
   hallkeep,
   device: _,

@@ -299,7 +299,7 @@ struct OutsideLoginShown {
     #[schema(nullable = false)]
     tried_by: Option<ActorShown>,
     /// Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     /// What is to be done.
     notes: Vec<Note>,
