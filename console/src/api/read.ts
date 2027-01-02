@@ -25,6 +25,13 @@ const FRESH = 5_000;
 /** How much is kept that nobody looks at. */
 const KEPT = 60;
 
+let isHeld = async (): Promise<boolean> => false;
+
+/** Asked before what was read is taken off the page for a refusal: true keeps it there. */
+export const keptWhile = (ask: () => Promise<boolean>): void => {
+  isHeld = ask;
+};
+
 /** Who is told that something came, or did not. */
 const watchers = new Set<() => void>();
 const tellWatchers = () => {
@@ -95,11 +102,13 @@ class Reading<T> {
     } catch (thrown) {
       if (turn !== this.turn) return;
       const problem = toProblem(thrown);
-      this.at = 0;
       // What was read stays while the server is away or the session is over. When the thing itself
       // is gone or no longer theirs to see, it goes.
-      const stays = !/_not_found$|^not_permitted$/.test(problem.code);
-      if (this.load.state === "ready" && stays) this.set(this.load, true);
+      const isGone = /_not_found$|^not_permitted$/.test(problem.code);
+      const stays = this.load.state === "ready" && (!isGone || (await isHeld()));
+      if (turn !== this.turn) return;
+      this.at = 0;
+      if (stays) this.set(this.load, true);
       else this.set({ state: "failed", problem, retry: this.retry });
     }
   };

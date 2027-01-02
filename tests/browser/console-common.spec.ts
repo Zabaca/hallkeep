@@ -53,9 +53,9 @@ for (const [setting, shown, waitsFor] of [
   });
 }
 
-/** Invites Noor Haddad as an admin, with Robin's session. */
-const invite = (page: Page, hallkeep: Hallkeep) =>
-  ask(page, hallkeep, "POST", "/invitations", { address: "noor@example.com", role: "admin" });
+/** Invites Noor Haddad, with Robin's session. */
+const invite = (page: Page, hallkeep: Hallkeep, role = "admin") =>
+  ask(page, hallkeep, "POST", "/invitations", { address: "noor@example.com", role });
 
 /** Noor joins in another tab of the same browser, and is who is signed in there from then on. */
 async function joins(context: BrowserContext, hallkeep: Hallkeep, page: Page) {
@@ -64,14 +64,15 @@ async function joins(context: BrowserContext, hallkeep: Hallkeep, page: Page) {
   await tab.goto(await hallkeep.mailbox.invitation("noor@example.com"));
   await tab.getByLabel("Your name").fill("Noor Haddad");
   await tab.getByLabel("Your name").press("Enter");
-  await expect(tab).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+  // An admin lands in the console, and a member among their apps.
+  await expect(tab).toHaveURL(/\/(console\/northwind-dental|apps)$/);
   await tab.close();
   await page.bringToFront();
 }
 
 /** Somebody else signs in from another tab: Robin signs out there, and Noor joins. */
-async function somebodyElse(context: BrowserContext, hallkeep: Hallkeep, page: Page) {
-  await invite(page, hallkeep);
+async function somebodyElse(context: BrowserContext, hallkeep: Hallkeep, page: Page, role?: string) {
+  await invite(page, hallkeep, role);
   const tab = await context.newPage();
   await tab.goto(`${hallkeep.address}/apps`);
   await tab.getByRole("button", { name: "Sign out" }).click();
@@ -105,7 +106,7 @@ test("nothing is sent once somebody else is signed in, and what was typed waits 
 
   await add.click();
   await expect(dialog(page)).toContainText("Noor Haddad is signed in now");
-  await expect(dialog(page)).toContainText("Sign in again as Robin Vega to go on with it.");
+  await expect(dialog(page)).toContainText("Signing in again as Robin Vega loads this page anew");
   expect(changes).toEqual([]);
   expect(await groupsCalled(hallkeep, "Night shift")).toBe(0);
   await page.setViewportSize({ width: 360, height: 780 });
@@ -130,6 +131,65 @@ test("nothing is sent once somebody else is signed in, and what was typed waits 
   await expect.poll(() => groupsCalled(hallkeep, "Night shift")).toBe(1);
 });
 
+test("where the other one has more to show before they are named, nothing goes without a word", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { name, add } = await typedByRobin(hallkeep, page);
+  await somebodyElse(context, hallkeep, page);
+  // Noor came in with a passkey: by a password only, they have still to show one, and are not named.
+  await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["password"]}'`;
+  await add.click();
+  await expect(dialog(page)).toContainText("Northwind Dental asks for another sign-in");
+  await expect(dialog(page)).toContainText("thrown away if somebody else signs in");
+  await expect(name).toHaveValue("Night shift");
+  expect(await groupsCalled(hallkeep, "Night shift")).toBe(0);
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(name).toHaveValue("Night shift");
+
+  // They have shown it: now they are named, and what Robin typed is still there to be heard about.
+  await hallkeep.database`UPDATE organizations SET rules = '{}'`;
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
+  }).toPass();
+  await expect(name).toHaveValue("Night shift");
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toContain("Night shift");
+});
+
+test("what is shown once stays in sight when the reads are refused to who signed in", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any`);
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("Yes", { exact: true }).check();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  const heading = page.getByRole("heading", { name: "Copy the client secret now" });
+  await expect(heading).toBeVisible();
+  const secret = await beside(page).locator(".secret-value code").first().innerText();
+  // A member: every read of the console is refused to them.
+  const refused = page.waitForResponse((answer) => answer.status() === 403);
+  await somebodyElse(context, hallkeep, page, "member");
+  // What was read is read again on coming back only once it is a few seconds old.
+  await page.waitForTimeout(5100);
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await refused;
+  await expect(dialog(page)).toContainText("copy what you pasted or ticked, and anything that is shown only once");
+  await page.waitForTimeout(500);
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(beside(page).locator(".secret-value code").first()).toHaveText(secret);
+});
+
 test("who goes on as somebody else gets nothing of what was typed, and is told so first", async ({
   hallkeep,
   context,
@@ -143,7 +203,7 @@ test("who goes on as somebody else gets nothing of what was typed, and is told s
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(dialog(page)).toBeVisible({ timeout: 300 });
   }).toPass();
-  await expect(dialog(page)).toContainText("It is thrown away if you go on as Noor Haddad.");
+  await expect(dialog(page)).toContainText("All of it is thrown away if you go on as Noor Haddad.");
   await expect(name).toHaveValue("Night shift");
   await dialog(page).getByRole("button", { name: "Go on as Noor Haddad" }).click();
   await expect(page.getByRole("button", { name: "Noor Haddad" })).toBeVisible();

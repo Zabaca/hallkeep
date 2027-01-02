@@ -26,9 +26,12 @@ export const SessionOver = () => {
   const { busy, problem, run } = useAction();
   const asked = useRef<HTMLElement>(null);
   const isOther = other !== undefined && other !== seen;
-  const name =
-    (other?.find((one) => one.id === id) ?? other?.find((one) => one.caller_name !== null))
-      ?.caller_name ?? words.other.someone;
+  const here = other?.find((one) => one.id === id);
+  const named = here?.caller_name ?? other?.find((one) => one.caller_name !== null)?.caller_name;
+  /** Where it asks for another sign-in first, nothing says whether it is them or another. */
+  const unsaid = isOther && named === undefined && here?.role === null ? here : undefined;
+  const isAnother = isOther && unsaid === undefined;
+  const name = named ?? words.other.someone;
   const close = () => {
     aside.current = performance.now();
     setOver(false);
@@ -48,19 +51,30 @@ export const SessionOver = () => {
     >
       <Modal className="modal">
         <Dialog ref={asked} role="alertdialog" className="dialog">
-          <Heading slot="title">{isOther ? words.other.title(name) : words.title}</Heading>
-          {isOther ? (
+          <Heading slot="title">
+            {isAnother
+              ? words.other.title(name)
+              : unsaid === undefined
+                ? words.title
+                : words.unsaid.title(unsaid.title)}
+          </Heading>
+          {isAnother ? (
             <>
               <p>{words.other.detail(name)}</p>
               <p>{words.other.kept(caller.name, name)}</p>
             </>
-          ) : (
+          ) : unsaid === undefined ? (
             <p>{words.detail(caller.name)}</p>
+          ) : (
+            <>
+              <p>{words.unsaid.detail}</p>
+              <p>{words.unsaid.kept}</p>
+            </>
           )}
           {problem !== undefined && <ProblemView problem={problem} />}
           {/* It comes up under a press, so none of these takes the second click of a double click. */}
           <div className="buttons">
-            {isOther ? (
+            {isAnother ? (
               <>
                 <MeantButton seen={asked} tone="go" onClick={goSignIn}>
                   {words.other.again(caller.name)}

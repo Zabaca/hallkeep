@@ -5,6 +5,12 @@ export const words = {
     detail: "They signed in in this browser. Nothing was changed.",
     fix: "Sign in again as who you were, or load the page again.",
   },
+  notSentUnsaid: {
+    code: "somebody_else",
+    title: "Not sent: another sign-in is asked for",
+    detail: "Until then it is not said who is signed in here. Nothing was changed.",
+    fix: "Sign in, or load the page again.",
+  },
   notAsked: {
     code: "not_sent",
     title: "Hallkeep did not answer",
