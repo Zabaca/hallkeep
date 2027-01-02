@@ -670,6 +670,91 @@ async fn an_app_with_a_harmless_name_is_shown_for_what_it_is() {
     }
 }
 
+/// An offer names whom it is to where that is known here, and says what to do where it is not. Taking one in is one thing,
+/// though both organizations have it in their log.
+#[tokio::test]
+async fn an_offer_says_whom_it_is_to_and_is_told_once() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (here, there) = (place.a.organization, place.b.organization);
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let mut theirs = place.signed_in(place.b.admin.person).await;
+    let to = || json!({ "to": there.to_string() });
+    let asked = place.post("/apps/wiki/offers", to(), &agent).await;
+    let page = without_marks(&admin.get(&asked.page()).await.body);
+    for told in [
+        &format!("with the id {there}"),
+        "compare this id with the one that they gave you",
+    ] {
+        assert!(page.contains(told), "{told}: {page}");
+    }
+    // It said yes to another app before, so what it is called is known here.
+    let desk = json!({ "name": "desk", "title": "Desk", "oidc": { "redirect_addresses": ["https://desk.example.com/in"] } });
+    let made = place.post("/apps", desk, &agent).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    place
+        .server
+        .database
+        .run(format!(
+            "SET session_replication_role = replica;
+            DELETE FROM approvals;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title,
+                served_name, served_title)
+            SELECT '{here}', id, '{there}', 'A', 'lakeside', 'Lakeside' FROM apps
+            WHERE organization_id = '{here}' AND name = 'desk'"
+        ))
+        .await;
+    let asked = place.post("/apps/wiki/offers", to(), &agent).await;
+    let page = without_marks(&admin.get(&asked.page()).await.body);
+    assert!(
+        page.contains("to the organization &#34;Lakeside&#34;")
+            && !page.contains("compare this id"),
+        "{page}"
+    );
+
+    let offer = json!({ "to": here.to_string() });
+    let path = "/api/v1/organizations/org-b/apps/wiki/offers";
+    let offered: Value = serde_json::from_str(&theirs.post(path, &offer).await.body).unwrap();
+    let accept = format!("/offers/{}/accept", offered["id"].as_str().unwrap());
+    let asked = place.post(&accept, json!({}), &agent).await;
+    let page = admin.get(&asked.page()).await;
+    assert!(
+        page.body.contains("from another organization") && !page.body.contains("more thing"),
+        "{}",
+        page.body
+    );
+    let yes = admin.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(yes.status, 303, "{}", yes.body);
+    let in_logs = "SELECT string_agg(organization_id::text || actor, ' ' ORDER BY actor)
+        FROM audit_log WHERE kind = 'app_offer_answered'";
+    assert_eq!(
+        place.server.database.value(in_logs).await,
+        format!("{here}agent {there}system")
+    );
+}
+
+/// Whoever says yes to an invitation reads the name that the agent gave, and the yes is to that one.
+#[tokio::test]
+async fn an_invitation_is_asked_about_with_the_name_in_it() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let mut seen = Vec::new();
+    for name in ["Ana Duarte", "Ben Ito"] {
+        let invite = json!({ "address": "new@example.com", "role": "admin", "name": name });
+        let asked = place.post("/invitations", invite, &agent).await;
+        let page = admin.get(&asked.page()).await;
+        let told = without_marks(&page.body);
+        assert!(
+            told.contains(&format!("The agent calls them &#34;{name}&#34;.")),
+            "{told}"
+        );
+        let (_, hash) = page.body.split_once("name=\"seen\" value=\"").unwrap();
+        seen.push(hash.split_once('"').unwrap().0.to_owned());
+    }
+    assert_ne!(seen[0], seen[1]);
+}
+
 /// With an address of its own for somebody, and a recovery after that, an agent would get in as them. A
 /// name is changed at once, and told when something is asked for them.
 #[tokio::test]
@@ -1005,6 +1090,19 @@ async fn a_no_can_say_why_and_whoever_asked_hears_it() {
         (&heard["state"], &heard["reason"]),
         (&json!("refused"), &json!("Not before <b>May</b>"))
     );
+    // Whoever says no after that is given back what they wrote, which is kept nowhere.
+    let late = admin
+        .submit(&path, no("Ask+%3Cb%3Eme%3C%2Fb%3E+first"))
+        .await;
+    assert_eq!(late.status, 200);
+    for told in [
+        "Your no was not taken, and what you wrote was not kept.",
+        "You wrote: Ask &#60;b&#62;me",
+        "Not before &#60;b&#62;May",
+    ] {
+        assert!(late.body.contains(told), "{told}: {}", late.body);
+    }
+    assert_eq!(place.get(&one, &agent).await["reason"], heard["reason"]);
     let shown = admin.get(&path).await;
     assert!(
         shown.body.contains("Not before &#60;b&#62;May"),
@@ -2402,7 +2500,7 @@ async fn what_somebody_did_meanwhile_is_done_and_waits_no_longer() {
         "invite new@example.com as an admin",
         elsewhere,
         elsewhere,
-        "change the app Wiki so that nobody can sign in to it until something is changed there too",
+        "end the front check of the app Wiki",
         elsewhere,
         "change how letters are sent",
         "change how letters are sent",
@@ -3428,9 +3526,9 @@ async fn whom_it_is_about_is_told_by_their_address() {
     let page = admin.get(&asked.page()).await;
     let who = "make &#34;Kim Park&#34; (&#34;kim.park@example.com&#34;) an admin";
     let (_, title) = page.body.split_once("<h1").unwrap();
-    // The address is held together on each side of its @ by what is drawn around it.
+    // The address is held together, and may be broken before its @, by what is drawn around it.
     let mut title = title.split_once("</h1>").unwrap().0.to_owned();
-    for drawn in [r#"<span class="unbroken">"#, "</span>", "<wbr>"] {
+    for drawn in [r#"<span class="in-one">"#, "</span>", "<wbr>"] {
         title = title.replace(drawn, "");
     }
     assert!(title.contains(who), "{title}");
@@ -4347,6 +4445,29 @@ async fn a_yes_to_a_known_key_says_at_which_other_logins_it_still_is() {
         assert_eq!(done["key_still_at"], still);
         assert_eq!(done["notes"][0]["code"], "key_at_others");
     }
+
+    // Whoever is asked to take another one away there for that reason reads before the yes which one is the marked one.
+    let another = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+            SELECT organization_id, id, 'good', sha256('good'::bytea), now() + interval '1 year'
+            FROM outside_logins WHERE id = '{0}';
+        INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+            SELECT gen_random_uuid(), organization_id, '{1}', id, issuer, 'robin', now(), true
+            FROM outside_logins WHERE id = '{0}'",
+        ids[1],
+        place.a.member.person.as_uuid()
+    );
+    place.server.database.run(another).await;
+    let change =
+        json!({ "saml": { "certificates": [which], "taken_because": "key_may_be_known" } });
+    let at = format!("/outside-logins/{}", ids[1]);
+    let wrong = place.ask(Method::PATCH, &at, Some(change), &agent).await;
+    let asked = without_marks(&admin.get(&wrong.page()).await.body);
+    let marked = format!(
+        "others may have the key to {which}, and this login goes on believing it. What goes by this is another one, so say no if that one was meant."
+    );
+    assert!(asked.contains(&marked), "{asked}");
 
     // Once it is gone there too, nothing is left to say.
     let gone = format!(

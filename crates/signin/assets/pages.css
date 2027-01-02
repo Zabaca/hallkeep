@@ -331,8 +331,8 @@ code {
   margin-top: 0;
 }
 
-/* Kept whole, and broken inside only where no line could hold it. */
-.unbroken {
+/* Kept whole, and broken inside only where no line could hold it: an address before its @ first. */
+.in-one {
   display: inline-block;
   max-width: 100%;
   overflow-wrap: anywhere;

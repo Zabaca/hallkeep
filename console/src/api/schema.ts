@@ -3902,6 +3902,11 @@ export interface components {
             /** @description Whether people with an address at that domain can join without being invited. */
             joins?: boolean;
             /**
+             * @description Of a login by SAML that was turned on: the fingerprints of the certificates that the last try showed nothing of,
+             *     and that stayed by the word of whoever turned it on. Absent when there were none.
+             */
+            kept?: string[];
+            /**
              * Format: uuid
              * @description The id of the key.
              */
@@ -3911,6 +3916,11 @@ export interface components {
              * @description How many keys of agents.
              */
             keys?: number;
+            /**
+             * @description Of what an agent asked for: the kind of the entry that it writes once it is done. Absent where `what` says enough.
+             * @example sign_up_turned_on
+             */
+            kind_asked?: string;
             /**
              * Format: date-time
              * @description The newest thing that the backup knew of, when the database was restored from one. What came after the backup
@@ -3930,6 +3940,8 @@ export interface components {
              * @description The yes to what comes from another login server.
              */
             move?: string;
+            /** @description Of the same: true when its server told people apart by their email address, and whoever turned it on took that. */
+            names_are_addresses?: boolean;
             /**
              * Format: date-time
              * @description The date on which they were to leave, when Hallkeep ended their membership by it.
@@ -6614,6 +6626,8 @@ export interface components {
              * @example https://login.northwind.example
              */
             issuer?: string;
+            /** @description Of `saml` alone: those of them of which somebody had said that others may have the key. Absent when there are none. */
+            key_may_be_known?: string[];
             /**
              * @description `google`, `github`, `open_id` or `saml`.
              * @example open_id

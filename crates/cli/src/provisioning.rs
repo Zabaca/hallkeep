@@ -1150,7 +1150,13 @@ async fn would_mean(server: &Server, app: &str, people: &[String]) -> Result<Pro
             wanted.push(found);
         }
     }
-    let each: Vec<_> = wanted.iter().map(|one| one_waiting(one)).collect();
+    let mut each: Vec<_> = wanted.iter().map(|one| one_waiting(one)).collect();
+    if wanted
+        .iter()
+        .any(|one| one.pointer("/step").is_none_or(Value::is_null))
+    {
+        each.push(NOT_TO_A_KEY.to_owned());
+    }
     let below = each.join("\n\n");
     let taken = |one: &&Value| meaning(one).is_some() && flag(one, "/may_answer");
     let records: Vec<_> = wanted.iter().map(|one| (*one).clone()).collect();

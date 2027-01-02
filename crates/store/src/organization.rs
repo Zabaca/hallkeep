@@ -395,7 +395,7 @@ impl Organizations for Store {
                 }
             }
             tx.create_offer(id, &app, to).await?;
-            let to = known_by_id(to);
+            let to = tx.known_as(to).await?;
             tx.record(by.actor(), &Event::AppOffered { app, to })
                 .await?;
             let offer = tx.own_offer(id).await?;
@@ -1755,6 +1755,35 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Another organization by the name that this one reads at its apps: of a customer that it made, and of one that said
+    /// yes to an offer before. Of any other no more than the id, which whoever offers something has from them.
+    async fn known_as(&mut self, to: OrganizationId) -> Result<Mention<OrganizationId>> {
+        let row = sqlx::query(
+            "SELECT name, title FROM (
+                SELECT name::text, title::text, now() AS since FROM organizations WHERE id = $1 AND id = $2
+                UNION ALL
+                SELECT served_name::text, served_title::text, created_at FROM app_organizations
+                WHERE organization_id = $1 AND served_organization_id = $2 AND served_title IS NOT NULL
+            ) known ORDER BY since DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(to.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else {
+            return Ok(known_by_id(to));
+        };
+        let name: Option<String> = row.try_get("name")?;
+        Ok(match name.zip(if_name_in(&row, "title")?) {
+            Some((name, title)) => Mention {
+                id: to,
+                name,
+                title,
+            },
+            None => known_by_id(to),
+        })
+    }
+
     /// What this organization is called by the owner of an app that is open to it: as it was when it
     /// said yes.
     async fn known_to_owner(&mut self, app: AppId) -> Result<Mention<OrganizationId>> {
@@ -1825,10 +1854,10 @@ impl Tx<InOrganization> {
             },
             Err(error) => return Err(error),
         };
-        there
-            .record(Actor::System, &event(app, known_there, None))
-            .await?;
         let mut back = there.in_organization(by.organization()).await?;
+        // For whoever is asked it is one thing, which stands in the log of both.
+        back.record_there(&[(offered.owner, event(app, known_there, None))])
+            .await?;
         back.word = word;
         Ok(back)
     }

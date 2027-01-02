@@ -667,6 +667,24 @@ impl Event {
             if roles.iter().any(|role| *role >= Role::Admin))
     }
 
+    /// The name of its kind, of those that are asked about for one reason and are not one thing.
+    fn kind_to_tell(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::OrganizationMade { .. } => "organization_made",
+            Self::SignUpTurnedOn { .. } => "sign_up_turned_on",
+            Self::SignUpChanged { .. } => "sign_up_changed",
+            Self::CustomerMakingTurnedOn { .. } => "customer_making_turned_on",
+            Self::DomainJoinsChanged { .. } => "domain_joins_changed",
+            Self::AppOffered { .. } => "app_offered",
+            Self::FrontCheckEnded { .. } => "front_check_ended",
+            Self::OutsideLoginOpened { .. } => "outside_login_opened",
+            Self::OutsideLoginClosed { .. } => "outside_login_closed",
+            Self::OutsideLoginTurnedOff { .. } => "outside_login_turned_off",
+            Self::OutsideLoginRemoved { .. } => "outside_login_removed",
+            _ => return None,
+        })
+    }
+
     /// The same as the log has it: what is told of an outside login to whoever says yes is for nobody who reads the
     /// log.
     pub fn as_logged(&self) -> Cow<'_, Self> {
@@ -680,10 +698,14 @@ impl Event {
             Self::OutsideLoginTurnedOn {
                 login,
                 set_up,
+                kept,
+                names_are_addresses,
                 before: Some(_),
             } => Cow::Owned(Self::OutsideLoginTurnedOn {
                 login: login.clone(),
                 set_up: set_up.clone(),
+                kept: kept.clone(),
+                names_are_addresses: *names_are_addresses,
                 before: None,
             }),
             _ => Cow::Borrowed(self),
@@ -1430,6 +1452,7 @@ impl Asked {
             count: (self.risks.first() == Some(&Risk::TakesFromMany)).then_some(self.lose),
             more: Some(more).filter(|more| *more > 0),
             app: event.and_then(Event::about_app).cloned(),
+            kind_asked: event.and_then(Event::kind_to_tell).map(str::to_owned),
             ..Gravest::default()
         };
         match event {
@@ -1470,6 +1493,7 @@ impl Asked {
             }
             Some(
                 Event::OutsideLoginTurnedOff { login, .. }
+                | Event::OutsideLoginRemoved { login, .. }
                 | Event::OutsideLoginTurnedOn { login, .. },
             ) => {
                 about.outside_login = Some(login.clone());
@@ -2271,6 +2295,7 @@ mod tests {
             had_by: None,
         };
         let at_google = || crate::OutsideLoginNoted {
+            key_may_be_known: Vec::new(),
             kind: "google".to_owned(),
             issuer: None,
             client_id: None,
@@ -2457,6 +2482,8 @@ mod tests {
             ),
             (
                 Event::OutsideLoginTurnedOn {
+                    kept: Vec::new(),
+                    names_are_addresses: false,
                     login: google(),
                     set_up: at_google(),
                     before: None,
@@ -3185,6 +3212,7 @@ mod tests {
         };
         let id = login.id.as_uuid();
         let set_up = crate::OutsideLoginNoted {
+            key_may_be_known: Vec::new(),
             kind: "google".to_owned(),
             issuer: None,
             client_id: None,

@@ -137,7 +137,7 @@ for (const { width, scheme } of WAYS) {
     await robin.see("the-rules-now-and-then");
     await robin.press(page.getByText("Say why, if you say no"));
     const why = "Not before the front desk has passkeys.";
-    await robin.type(page.getByRole("textbox", { name: /^The agent reads this/ }), why);
+    await robin.type(page.getByRole("textbox", { name: /^Every owner, admin, helper and auditor here can read this/ }), why);
     await robin.see("a-no-with-its-reason");
     await robin.press(page.getByRole("button", { name: "No, change nothing" }));
     await expect(page.getByText(`Nothing was changed. In their words: ${why}`)).toBeVisible();
