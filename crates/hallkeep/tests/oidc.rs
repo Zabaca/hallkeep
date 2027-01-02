@@ -621,6 +621,37 @@ async fn a_button_for_an_outside_login_says_whose_it_is() {
     }
 }
 
+/// Where an organization takes the login that the app's maker has for its customers, and nothing of the person's own
+/// would do, the page that turns them away offers that login.
+#[tokio::test]
+async fn whoever_has_nothing_that_would_do_is_offered_the_login_of_the_apps_maker() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let own = "SELECT id FROM organizations";
+    let own: hallkeep_core::OrganizationId = server.database.value(own).await.parse().unwrap();
+    second_organization(&server, &app).await;
+    server.database.outside_login(own).await;
+    server
+        .database
+        .run(format!(
+            r#"INSERT INTO customer_logins (organization_id, app_id, login_id, kind)
+                SELECT organization_id, '{}', id, kind FROM outside_logins;
+            SET session_replication_role = replica;
+            UPDATE app_organizations SET made_for_app = true WHERE served_organization_id <> '{own}';
+            SET session_replication_role = origin;
+            UPDATE memberships SET ended_at = now() WHERE organization_id = '{own}';
+            UPDATE organizations SET rules = '{{"methods": ["outside_login_of_app"], "second_step": false}}'
+                WHERE name = 'southwind'"#,
+            app.id
+        ))
+        .await;
+    let to = browser.get(&app.asking(&[])).await.onward();
+    assert!(to.starts_with("/no-access?"), "{to}");
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("Go on with Google"), "{}", page.body);
+}
+
 /// An app that outlasts signing out, and that was opened by an account at another server, is given nothing more once
 /// that account is taken off. Whoever took it off stays signed in to Hallkeep.
 #[tokio::test]
