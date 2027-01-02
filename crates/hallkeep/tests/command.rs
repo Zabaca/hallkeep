@@ -3045,6 +3045,7 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
     assert_eq!(fingerprints().len(), 2);
     let taken = owner.types_words(&[again.as_slice(), &why].concat()).good();
     assert!(taken.contains(&format!("Taken away: {new}")), "{taken}");
+    assert!(!taken.contains("with that key"), "{taken}");
     assert_eq!(fingerprints(), std::slice::from_ref(&old));
     owner
         .types_words(&["outside-login", "add-certificate", &id, &next])
@@ -3096,7 +3097,12 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
         "{taken}"
     );
     assert!(!taken.contains('{'), "{taken}");
-    assert!(taken.contains("is still at \"Dentists\", so"), "{taken}");
+    assert!(
+        taken.contains("is still at \"Dentists\", where nobody"),
+        "{taken}"
+    );
+    let there = format!("remove-certificate {other} FINGERPRINT --because key-may-be-known");
+    assert!(taken.contains(&there), "{taken}");
     // There it stays when the metadata that names it is read, and that is said. It goes only when somebody takes it.
     let its = std::fs::read_to_string(&both).unwrap();
     let its = its.replace("northwind.example/metadata", "dentists.example/metadata");
