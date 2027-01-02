@@ -284,7 +284,12 @@ impl<S: Storage, P: Pages> App<S, P> {
                 set_cookie(&mut response, &all.forget_typed())?;
                 Ok(response)
             }
-            None => self.go_back(&issuer, &asked).await,
+            // Their session was over before, and what they typed can still be there.
+            None => {
+                let mut response = self.go_back(&issuer, &asked).await?;
+                set_cookie(&mut response, &Cookies::of(&issuer).forget_typed())?;
+                Ok(response)
+            }
         }
     }
 

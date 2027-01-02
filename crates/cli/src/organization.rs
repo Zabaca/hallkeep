@@ -88,7 +88,7 @@ pub enum RulesCommand {
     /// Show them.
     Show,
     /// Change what is given, and leave the rest as it is. They count at once, also for those who are
-    /// signed in.
+    /// signed in. Agents and their keys go on, however whoever made them had signed in.
     Change {
         /// A way to sign in that counts: passkey, password, email_code, outside_login or
         /// outside_login_of_app. Repeat it for more. These take the place of all that are there

@@ -38,7 +38,9 @@ export const Buttons = ({
           title={words.one.removeTitle(login.title)}
           lost={[
             login.kind === "saml" ? saml.removeLost : words.one.removeLost,
-            ...(counts?.people.connected ? [words.one.removePeople(counts.people.connected)] : []),
+            ...(counts?.people.connected
+              ? [words.one.removePeople(counts.people.connected), words.one.removeConnected]
+              : []),
             ...(counts?.people.no_way ? [words.off.noWay(counts.people.no_way)] : []),
             ...(counts?.people.connected ? notCounted(counts.people) : []),
             ...(counts?.agents_in_all ? [words.one.removeAgents(counts.agents_in_all)] : []),
