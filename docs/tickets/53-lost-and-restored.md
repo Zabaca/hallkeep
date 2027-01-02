@@ -65,7 +65,7 @@ The lead adds a line here for each thing that somebody notices while an older co
 
 - A second run ends all that came since, once Hallkeep was used again. The guide said that it changes nothing.
 - The public halves of the signing keys stay, as with every key that goes, so that an app's old ID token still says whom to sign out. They check nothing else.
-- Functions of Hallkeep that write with its owner's rights are closed to every other role at each start, in databases from before too. A role that can only read could run them.
+- Functions of Hallkeep that write with its owner's rights are closed to every other role at each start, in databases from before too.
 - A full disk is answered at once, with one line in the log. It was tried again for ten seconds.
 - Keys are looked up at one moment, and that moment is now after the wait for this command and not before it.
 - Whoever holds the audit log is named. The command waited ten seconds for them and then said that the database is away.
