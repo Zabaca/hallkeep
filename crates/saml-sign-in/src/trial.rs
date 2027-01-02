@@ -362,9 +362,10 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         let long_ago = OffsetDateTime::UNIX_EPOCH;
         let decided = Arc::new(decided);
         let is_too_much = decided.can_be_too_much(connection) && {
+            let place = self.signing.place(app.owner, person)?;
             let (decided, app, request) = (decided.clone(), app.clone(), request.clone());
             let tried = move || decided.is_too_much(&app, &request, &signer, long_ago);
-            let tried = self.signing.place(person)?.sign(tried).await?;
+            let tried = place.sign(tried).await?;
             tried.map_err(Failed::new)?
         };
         let stop = is_too_much.then_some(SamlStop::ToldTooMuch).or(would.stop);

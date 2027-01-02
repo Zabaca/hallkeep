@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
+use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_api::table;
@@ -1306,6 +1307,7 @@ async fn use_up(store: &Store, from: CameFrom) {
         Try::PasskeyAnswered,
         Try::Link,
         Try::SignInBegun,
+        Try::AskedQuietly,
         Try::NoAccessPage,
         Try::UnknownKey,
         Try::AppSecret,
@@ -1714,7 +1716,9 @@ fn what_is_signed_by_saml_is_signed_aside_and_last() {
             INSERT INTO membership_roles (organization_id, membership_id, role_id)
                 SELECT organization_id, md5('member 1')::uuid, id FROM roles
                 WHERE organization_id = '{organization}' AND key = 'owner' AND app_id IS NULL;
-            UPDATE saml_connections SET attributes = '{{groups}}', sources = '{{groups}}'
+            UPDATE saml_connections
+                SET attributes = (SELECT array_agg('groups' || n) FROM generate_series(1, 20) n),
+                    sources = array_fill('groups'::text, ARRAY[20])
                 WHERE app_id = '{app}';
             WITH made AS (INSERT INTO groups (id, organization_id, name, title)
                 SELECT gen_random_uuid(), '{organization}', 'many-' || n, 'Many ' || n
@@ -1730,35 +1734,163 @@ fn what_is_signed_by_saml_is_signed_aside_and_last() {
     });
 }
 
+/// The signed document that a page brings to the app, at the app's own address, or else the page's status and title.
+async fn brought(answer: Response) -> Result<String, (u16, String)> {
+    let status = answer.status().as_u16();
+    let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+    let said = String::from_utf8(said.to_vec()).unwrap();
+    let Some((form, field)) = said.split_once("name=\"SAMLResponse\" value=\"") else {
+        return Err((status, title_of(&said).to_owned()));
+    };
+    assert_eq!(status, 200);
+    assert!(form.contains(&format!("action=\"{WIKI_AT}\"")), "{form}");
+    let field = field.split('"').next().unwrap().replace("&#43;", "+");
+    Ok(String::from_utf8(STANDARD.decode(field).unwrap()).unwrap())
+}
+
+/// It is signed, and says that nobody is signed in and nothing else.
+fn says_that_nobody_is_there(document: &str) {
+    let words = document.split("SAML:2.0:status:").skip(1);
+    let words: Vec<_> = words.filter_map(|one| one.split('"').next()).collect();
+    assert_eq!(words, ["Responder", "NoPassive"], "{document}");
+    assert!(document.contains("SignatureValue"), "{document}");
+    for of_somebody in ["Assertion", "NameID", "StatusMessage", "StatusDetail"] {
+        assert!(!document.contains(of_somebody), "{document}");
+    }
+}
+
 /// Refusal: an app's quiet question about nobody is counted before it is signed, and one about somebody who is signed in
-/// is not held back by what strangers asked from there.
+/// is not held back by what strangers asked from there. It is counted apart, so an app that asks so before each sign-in
+/// uses up nobody's way in. Over the limit there are only so many answers, and they say what those before did.
 #[tokio::test]
 async fn a_quiet_question_about_nobody_is_counted() {
+    let later = (429, "Try again in a moment".to_owned());
     let all = Everything::start().await;
+    let they = &all.they;
     let person = signed_in(&all, 1).await.remove(0);
     let ask = |cookie: Option<&str>| {
-        let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
+        let mut request = they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
         if let Some(cookie) = cookie {
             let cookie = cookie.parse().unwrap();
             request.headers_mut().insert("cookie", cookie);
         }
         all.routes.call(request)
     };
-    assert_eq!(ask(None).await.unwrap().status().as_u16(), 200);
-    use_up(&all.fixture.store, all.they.from).await;
+    says_that_nobody_is_there(&brought(ask(None).await.unwrap()).await.unwrap());
     // One more is let through for each moment that passed since.
-    let mut told = Vec::new();
-    while told.last() != Some(&429) {
-        assert!(told.len() < 1000, "it is not counted");
+    let (mut answered, mut refused) = (1, 0);
+    while refused < 20 {
+        assert!(answered < 5000, "it is not counted");
         let mut some = JoinSet::new();
         for _ in 0..20 {
             some.spawn(ask(None));
         }
-        let some = some.join_all().await;
-        told.extend(some.into_iter().map(|one| one.unwrap().status().as_u16()));
-        told.sort_unstable();
+        for one in some.join_all().await {
+            match brought(one.unwrap()).await {
+                Ok(document) => {
+                    says_that_nobody_is_there(&document);
+                    answered += 1;
+                }
+                Err(page) => {
+                    assert_eq!(page, later);
+                    refused += 1;
+                }
+            }
+        }
     }
+    assert!(answered >= 1000, "{answered}");
     assert_eq!(ask(Some(&person)).await.unwrap().status().as_u16(), 200);
+    // A new browser there still gets on, whichever way the app sends it.
+    let by_post = |more: &str| {
+        let request = STANDARD.encode(saml_request(WIKI, WIKI_AT, more));
+        let request: String = form_urlencoded::byte_serialize(request.as_bytes()).collect();
+        let form = [("content-type", "application/x-www-form-urlencoded")];
+        let to = format!("{}/sign-in", they.saml);
+        they.asks("POST", &to, &form, format!("SAMLRequest={request}"))
+    };
+    let by_oidc = format!(
+        "/oauth/authorize?client_id={}&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fwiki.example.com%2Fcallback&state=s&code_challenge={}&code_challenge_method=S256",
+        they.app,
+        "a".repeat(43)
+    );
+    for loud in [
+        they.sent_by_saml(WIKI, WIKI_AT, ""),
+        by_post(""),
+        they.opens(&by_oidc),
+    ] {
+        let to = loud.uri().path().to_owned();
+        let status = all.routes.call(loud).await.unwrap().status().as_u16();
+        assert_eq!(status, 303, "{to}");
+    }
+
+    // One that comes as a form is kept as a sign-in is, and so counted as one. Over that limit it is told the same.
+    use_up(&all.fixture.store, they.from).await;
+    for _ in 0..100 {
+        let answer = all
+            .routes
+            .call(by_post("IsPassive=\"true\""))
+            .await
+            .unwrap();
+        // One more is let through now and then, and sent on.
+        if answer.status() != 303 {
+            match brought(answer).await {
+                Ok(document) => return says_that_nobody_is_there(&document),
+                Err(page) => assert_eq!(page, later),
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no app is told that there was no room");
+}
+
+/// Refusal: an app that asks quietly about somebody for whom there is no place is not told that they are signed in, nor
+/// whether they may open it.
+#[test]
+fn a_quiet_question_without_a_place_tells_nothing_of_the_person() {
+    let many = (503, "Many people are signing in at this moment".to_owned());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let all = Everything::start().await;
+        let person = signed_in(&all, 1).await.remove(0);
+        let routes = all.patient_by_saml();
+        let mut told = 0;
+        // On a busy machine the app can be out of patience before there is a turn.
+        for _ in 0..20 {
+            let (go_on, wait) = std::sync::mpsc::channel::<()>();
+            let busy = tokio::task::spawn_blocking(move || wait.recv());
+            let mut asked = JoinSet::new();
+            // Ten more than one person has places for.
+            for _ in 0..60 {
+                let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
+                let cookie = person.parse().unwrap();
+                request.headers_mut().insert("cookie", cookie);
+                asked.spawn(routes.call(request));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            go_on.send(()).unwrap();
+            busy.await.unwrap().unwrap();
+            let mut let_in = 0;
+            for one in asked.join_all().await {
+                match brought(one.unwrap()).await {
+                    Ok(document) if document.contains("status:Success") => let_in += 1,
+                    Ok(document) => {
+                        says_that_nobody_is_there(&document);
+                        told += 1;
+                    }
+                    Err(page) => assert_eq!(page, many),
+                }
+            }
+            assert!(let_in >= 50, "{let_in}");
+            if told > 0 {
+                return;
+            }
+        }
+        panic!("no app is told that there was no place");
+    });
 }
 
 /// Refusal: whoever finds no place to be signed for is not told that the database is away, nothing was saved for them,

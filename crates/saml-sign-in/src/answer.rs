@@ -16,9 +16,15 @@ use crate::app::app;
 use crate::kept::KeptRequest;
 use crate::ways::classes;
 
-/// So many groups and roles fit into every answer. With more, it is found out before the app counts as
-/// opened whether they do.
-const SURELY_FIT: usize = 200;
+/// What the attributes of an answer can take and it still surely fits, in bytes. An answer has 1 MiB, of which all else
+/// that stands in it takes far less than is left. With more, it is found out before the app counts as opened whether
+/// it fits.
+const SURELY_FIT: usize = 768 * 1024;
+/// The most that one byte of a text takes where it is written: a quotation mark.
+const OF_A_BYTE: usize = 6;
+/// The most that stands around a value, and around an attribute with one value that is no group and no role.
+const AROUND_A_VALUE: usize = 256;
+const AROUND_AN_ATTRIBUTE: usize = 4 * 1024;
 
 /// How the standard calls a name that is new at each sign-in.
 const TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
@@ -114,11 +120,24 @@ impl Decided {
         attributes.collect()
     }
 
+    /// By the letters of all that is told, in each attribute that tells it. Few groups can be too much as well, where an
+    /// app is told them under many names.
     pub fn can_be_too_much(&self, connection: &SamlConnection) -> bool {
-        let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
-        let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
-        groups.max(self.tells.roles.len()) > SURELY_FIT
-            && connection.attributes.iter().any(|one| is_told(one.from))
+        let takes = |values: &BTreeSet<String>| -> usize {
+            let each = values.iter();
+            each.map(|one| one.len() * OF_A_BYTE + AROUND_A_VALUE).sum()
+        };
+        let groups = self.tells.groups.as_ref().map_or(0, takes);
+        let roles = takes(&self.tells.roles);
+        let all = connection.attributes.iter().map(|one| {
+            let values = match one.from {
+                SamlSource::Groups => groups,
+                SamlSource::Roles => roles,
+                _ => 0,
+            };
+            one.name.len() * OF_A_BYTE + AROUND_AN_ATTRIBUTE + values
+        });
+        all.sum::<usize>() > SURELY_FIT
     }
 
     /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be.
@@ -336,5 +355,86 @@ mod tests {
             let measured = in_groups(many).is_too_much(&app, &request, &signer, NOW);
             assert_eq!(measured.unwrap(), is_too_much, "{many}");
         }
+    }
+
+    /// What is not measured fits, whatever it is made of: the most that is taken for sure is made here, with the letter
+    /// that takes the most room or the shortest values, in one attribute or in all there can be. What is over that is
+    /// measured, also of few groups.
+    #[test]
+    fn whatever_is_not_measured_fits() {
+        let key = NewKey::make("ours", NOW).unwrap();
+        let signer = Signer::open(
+            "https://login.example.com/saml",
+            key.private_key.expose(),
+            &key.certificate,
+        )
+        .unwrap();
+        let longest = "\"".repeat(LONGEST_NAME);
+        let profile = Profile {
+            subject: Some(longest.clone()),
+            name: longest.clone(),
+            given_name: Some(longest.clone()),
+            family_name: Some(longest.clone()),
+            address: Some(longest.clone()),
+            name_there: None,
+        };
+        let ids = Ids {
+            answer: [0; 20],
+            assertion: [1; 20],
+        };
+        for (attributes, letter, length) in [
+            (1, "\"", 200),
+            (1, "a", 6),
+            (1, "\u{1f511}", 50),
+            (50, "\"", 200),
+            (50, "a", 6),
+        ] {
+            let mut app = app_told_groups();
+            app.connection.signed = SamlSigned::Both;
+            app.connection.attributes = (0..attributes)
+                .map(|at| SamlAttribute {
+                    name: format!("{at:\"<LONGEST_NAME$}"),
+                    from: SamlSource::Groups,
+                })
+                .collect();
+            let told = |many: usize| {
+                let mut decided = in_groups(0);
+                let group = |at: usize| format!("{at:0>6}{}", letter.repeat(length - 6));
+                decided.tells.groups = Some((0..many).map(group).collect());
+                decided
+            };
+            let is_measured = |many: &usize| told(*many).can_be_too_much(&app.connection);
+            let first = (0..10_000).find(is_measured).unwrap();
+            let what = format!("{first} groups of {length} under {attributes} names");
+            let request = KeptRequest::begun_here(&app, NOW);
+            let most = told(first - 1);
+            let made = most.answer(&app, &request, (&longest, &profile), ids, &signer, NOW);
+            assert!(made.is_ok(), "{what}: {:?}", made.err());
+            let is_too_much = most.is_too_much(&app, &request, &signer, NOW);
+            assert!(!is_too_much.unwrap(), "{what}");
+        }
+
+        // So few under so many names were never measured, and were too much only after the app counted as opened.
+        let mut app = app_told_groups();
+        app.connection.attributes = (0..50)
+            .map(|at| SamlAttribute {
+                name: at.to_string(),
+                from: SamlSource::Groups,
+            })
+            .collect();
+        let request = KeptRequest::begun_here(&app, NOW);
+        for (many, is_too_much) in [(200, true), (1, false)] {
+            let measured = in_groups(many).is_too_much(&app, &request, &signer, NOW);
+            assert_eq!(measured.unwrap(), is_too_much);
+        }
+        // Who is told of none is not measured, however many there are.
+        app.connection.attributes[0].from = SamlSource::Name;
+        app.connection.attributes.truncate(1);
+        assert!(!in_groups(10_000).can_be_too_much(&app.connection));
+        // Roles count as groups do.
+        app.connection.attributes[0].from = SamlSource::Roles;
+        let mut roles = in_groups(10_000);
+        roles.tells.roles = roles.tells.groups.take().unwrap();
+        assert!(roles.can_be_too_much(&app.connection));
     }
 }

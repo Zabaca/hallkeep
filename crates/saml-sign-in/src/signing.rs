@@ -1,25 +1,36 @@
 //! Where answers are signed: apart from the web threads, and only a few at once (ticket 32). A signature takes long
 //! enough that a crowd of them on a web thread would keep everybody waiting who has anything else on it.
 //!
-//! Whoever is signed in goes before all who are not, so that no stranger's question takes their turn.
+//! Whoever is signed in goes before all who are not, so that no stranger's question takes their turn. Among either,
+//! each organization whose apps are asked for has one turn and then goes behind the others, and in it each who asks.
+//! So nobody's many hold up somebody else's one. Whoever asks stands in one organization at a time, whatever they ask
+//! for meanwhile, so nobody has more turns for having more organizations.
 
 use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::PersonId;
+use hallkeep_core::{CameFrom, OrganizationId, PersonId};
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 /// How long an answer waits for its turn. A request may take twice as long.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How many who are signed in have a place at once. A slow machine signs for all of them within [`PATIENCE`].
 const PLACES: usize = 500;
-/// How many of them one person has: more than anybody opens at once, and few enough to hold up nobody else.
+/// How many others have one.
+const STRANGERS: usize = 400;
+/// So many more, of either, for organizations that have few when one has all the rest.
+const KEPT: usize = 50;
+/// How many one person has: more than anybody opens at once. With less room it is less, down to one
+/// ([`Line::has_room`]).
 const OF_ONE: usize = 50;
-/// How many others wait at once.
-const STRANGERS: usize = 500;
+/// How many quiet questions are answered at once in the app's own words where there was no room for them, and how soon
+/// there is another one. It is work for whoever asked too much, so there is little of it.
+const EXCUSES: u32 = 50;
+const AN_EXCUSE_EACH: Duration = Duration::from_millis(100);
 
 /// Too many are before them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,55 +49,198 @@ pub struct Signing(Arc<Inner>);
 
 struct Inner {
     at_once: usize,
-    line: Mutex<Line>,
+    lines: Mutex<Lines>,
 }
 
 #[derive(Default)]
-struct Line {
+struct Lines {
     working: usize,
-    /// How many places each has who is signed in, from before they stand in the line until they are done.
-    places: HashMap<PersonId, usize>,
-    signed_in: VecDeque<oneshot::Sender<Turn>>,
-    strangers: VecDeque<oneshot::Sender<Turn>>,
+    /// Tells those who wait apart.
+    last: u64,
+    signed_in: Line,
+    strangers: Line,
+    /// When all excuses are there again.
+    excused: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Asker {
+    Person(PersonId),
+    /// A whole site of IPv6 is one, or whoever has it would have 65,536 turns.
+    Site(Option<IpAddr>),
+}
+
+impl Asker {
+    fn from(from: Option<CameFrom>) -> Self {
+        Self::Site(from.map(|CameFrom(address)| match address.to_canonical() {
+            IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 80 << 80).into()),
+            address => address,
+        }))
+    }
+}
+
+/// Who asks, and whose app it is for.
+#[derive(Clone, Copy)]
+struct Who {
+    organization: OrganizationId,
+    asker: Asker,
+}
+
+/// Of those who are signed in, or of all others.
+#[derive(Default)]
+struct Line {
+    /// How many places there are taken, from before they stand in the line until they are done.
+    places: usize,
+    of_organization: HashMap<OrganizationId, usize>,
+    of_asker: HashMap<Asker, usize>,
+    /// Who waits, in the order of their turns.
+    waiting: VecDeque<(OrganizationId, VecDeque<(Asker, VecDeque<Waiting>)>)>,
+}
+
+struct Waiting {
+    number: u64,
+    give: oneshot::Sender<Turn>,
 }
 
 /// One of the few that sign now. The next one's turn comes when this is dropped.
 struct Turn(Option<Arc<Inner>>);
 
-/// The place of somebody who is signed in. Whoever has one gets their turn, so it is taken before their sign-in is
-/// saved: after that the same request cannot be sent again.
+/// Whoever has one gets their turn, so that of somebody who is signed in is taken before their sign-in is saved: after
+/// that the same request cannot be sent again.
 pub struct Place {
     inner: Arc<Inner>,
-    person: PersonId,
+    who: Who,
+}
+
+/// Leaves the line when whoever waits stops waiting.
+struct Waits<'a> {
+    inner: &'a Inner,
+    who: Who,
+    number: u64,
+}
+
+impl Line {
+    fn has_room(&self, who: Who) -> bool {
+        let usual = match who.asker {
+            Asker::Person(_) => PLACES,
+            Asker::Site(_) => STRANGERS,
+        };
+        let left = (usual + KEPT).saturating_sub(self.places);
+        let of_organization = self.of_organization.get(&who.organization);
+        let of_organization = of_organization.copied().unwrap_or_default();
+        let of_asker = self.of_asker.get(&who.asker).copied().unwrap_or_default();
+        // Nobody has more than a part of what the others leave, so ten who never stop asking leave room for the next.
+        if matches!(who.asker, Asker::Person(_)) && of_asker * (PLACES / OF_ONE) >= left {
+            return false;
+        }
+        left > KEPT || of_organization.max(of_asker) * 2 < left
+    }
+
+    fn take(&mut self, who: Who) -> Result<(), Many> {
+        if !self.has_room(who) {
+            return Err(Many);
+        }
+        self.places += 1;
+        *self.of_organization.entry(who.organization).or_default() += 1;
+        *self.of_asker.entry(who.asker).or_default() += 1;
+        Ok(())
+    }
+
+    fn give_back(&mut self, who: Who) {
+        self.places = self.places.saturating_sub(1);
+        one_less(&mut self.of_organization, who.organization);
+        one_less(&mut self.of_asker, who.asker);
+    }
+
+    fn join(&mut self, who: Who, new: Waiting) {
+        let all = self.waiting.iter_mut();
+        let mut askers = all.flat_map(|(_, askers)| askers);
+        if let Some((_, theirs)) = askers.find(|(one, _)| *one == who.asker) {
+            theirs.push_back(new);
+            return;
+        }
+        let new = (who.asker, VecDeque::from([new]));
+        let mut all = self.waiting.iter_mut();
+        match all.find(|(one, _)| *one == who.organization) {
+            Some((_, askers)) => askers.push_back(new),
+            None => self
+                .waiting
+                .push_back((who.organization, VecDeque::from([new]))),
+        }
+    }
+
+    /// Whose turn it is now, who is not in the line any more then.
+    fn next(&mut self) -> Option<Waiting> {
+        let (organization, mut askers) = self.waiting.pop_front()?;
+        let (asker, mut theirs) = askers.pop_front()?;
+        let next = theirs.pop_front();
+        if !theirs.is_empty() {
+            askers.push_back((asker, theirs));
+        }
+        if !askers.is_empty() {
+            self.waiting.push_back((organization, askers));
+        }
+        next
+    }
+
+    fn leave(&mut self, asker: Asker, number: u64) {
+        for (_, askers) in &mut self.waiting {
+            for (_, theirs) in askers.iter_mut().filter(|(one, _)| *one == asker) {
+                theirs.retain(|one| one.number != number);
+            }
+            askers.retain(|(_, theirs)| !theirs.is_empty());
+        }
+        self.waiting.retain(|(_, askers)| !askers.is_empty());
+    }
+}
+
+fn one_less<K: std::hash::Hash + Eq>(places: &mut HashMap<K, usize>, of: K) {
+    if let Some(left) = places.get_mut(&of) {
+        *left = left.saturating_sub(1);
+        if *left == 0 {
+            places.remove(&of);
+        }
+    }
+}
+
+impl Lines {
+    fn of(&mut self, asker: Asker) -> &mut Line {
+        match asker {
+            Asker::Person(_) => &mut self.signed_in,
+            Asker::Site(_) => &mut self.strangers,
+        }
+    }
 }
 
 impl Inner {
-    fn lock(&self) -> MutexGuard<'_, Line> {
-        self.line.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Lines> {
+        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// None when it does not come in time, or too many are before them.
-    async fn turn(self: &Arc<Self>, is_signed_in: bool) -> Option<Turn> {
-        let wait = {
-            let line = &mut *self.lock();
-            if line.working < self.at_once {
-                line.working += 1;
+    /// None when it does not come in time.
+    async fn turn(self: &Arc<Self>, who: Who) -> Option<Turn> {
+        let (wait, _waits) = {
+            let lines = &mut *self.lock();
+            // Whoever waits is given a turn as soon as there is one, so nobody is passed by here.
+            if lines.working < self.at_once {
+                lines.working += 1;
                 return Some(Turn(Some(self.clone())));
             }
+            lines.last += 1;
+            let number = lines.last;
             let (give, wait) = oneshot::channel();
-            if is_signed_in {
-                line.signed_in.push_back(give);
-            } else {
-                // Whoever left is not before anybody.
-                line.strangers.retain(|one| !one.is_closed());
-                if line.strangers.len() >= STRANGERS {
-                    return None;
-                }
-                line.strangers.push_back(give);
-            }
-            wait
+            lines.of(who.asker).join(who, Waiting { number, give });
+            let inner = &**self;
+            (wait, Waits { inner, who, number })
         };
         timeout(PATIENCE, wait).await.ok()?.ok()
+    }
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        let mut lines = self.inner.lock();
+        lines.of(self.who.asker).leave(self.who.asker, self.number);
     }
 }
 
@@ -96,15 +250,15 @@ impl Drop for Turn {
             return;
         };
         loop {
-            let mut line = inner.lock();
-            let next = line.signed_in.pop_front();
-            let Some(next) = next.or_else(|| line.strangers.pop_front()) else {
-                line.working = line.working.saturating_sub(1);
+            let mut lines = inner.lock();
+            let next = lines.signed_in.next();
+            let Some(next) = next.or_else(|| lines.strangers.next()) else {
+                lines.working = lines.working.saturating_sub(1);
                 return;
             };
-            drop(line);
+            drop(lines);
             // Whoever stopped waiting is passed over, and their turn is not lost.
-            let Err(mut unwanted) = next.send(Turn(Some(inner.clone()))) else {
+            let Err(mut unwanted) = next.give.send(Turn(Some(inner.clone()))) else {
                 return;
             };
             unwanted.0 = None;
@@ -114,15 +268,8 @@ impl Drop for Turn {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let places = &mut self.inner.lock().places;
-        let left = places
-            .get(&self.person)
-            .map_or(0, |of_one| of_one.saturating_sub(1));
-        if left == 0 {
-            places.remove(&self.person);
-        } else {
-            places.insert(self.person, left);
-        }
+        let mut lines = self.inner.lock();
+        lines.of(self.who.asker).give_back(self.who);
     }
 }
 
@@ -135,33 +282,46 @@ impl Signing {
     fn with(at_once: usize) -> Self {
         Self(Arc::new(Inner {
             at_once,
-            line: Mutex::default(),
+            lines: Mutex::default(),
         }))
     }
 
-    /// For somebody who is signed in.
-    pub fn place(&self, person: PersonId) -> Result<Place, Many> {
-        let mut line = self.0.lock();
-        if line.places.values().sum::<usize>() >= PLACES {
-            return Err(Many);
-        }
-        let of_one = line.places.entry(person).or_default();
-        if *of_one >= OF_ONE {
-            return Err(Many);
-        }
-        *of_one += 1;
-        drop(line);
+    /// For somebody who is signed in. `owner` is whose the app is.
+    pub fn place(&self, owner: OrganizationId, person: PersonId) -> Result<Place, Many> {
+        self.place_of(owner, Asker::Person(person))
+    }
+
+    fn place_of(&self, organization: OrganizationId, asker: Asker) -> Result<Place, Many> {
+        let who = Who {
+            organization,
+            asker,
+        };
+        self.0.lock().of(asker).take(who)?;
         let inner = self.0.clone();
-        Ok(Place { inner, person })
+        Ok(Place { inner, who })
     }
 
     /// For anybody else, once it was counted that they ask.
     pub async fn for_a_stranger<T: Send + 'static>(
         &self,
+        owner: OrganizationId,
+        from: Option<CameFrom>,
         sign: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, NotSigned> {
-        let turn = self.0.turn(false).await.ok_or(NotSigned::Many)?;
-        work(turn, sign).await
+        let place = self.place_of(owner, Asker::from(from));
+        place.map_err(|Many| NotSigned::Many)?.sign(sign).await
+    }
+
+    /// Whether there is one more answer for an app that asked quietly and for which there was no room. It takes it.
+    pub fn may_excuse(&self) -> bool {
+        let lines = &mut *self.0.lock();
+        let now = Instant::now();
+        let from = lines.excused.map_or(now, |then| then.max(now));
+        if from - now > AN_EXCUSE_EACH * (EXCUSES - 1) {
+            return false;
+        }
+        lines.excused = Some(from + AN_EXCUSE_EACH);
+        true
     }
 }
 
@@ -170,7 +330,7 @@ impl Place {
         self,
         sign: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, NotSigned> {
-        let turn = self.inner.turn(true).await.ok_or(NotSigned::Many)?;
+        let turn = self.inner.turn(self.who).await.ok_or(NotSigned::Many)?;
         work((turn, self), sign).await
     }
 }
@@ -196,79 +356,232 @@ mod tests {
 
     type Order = Arc<Mutex<Vec<String>>>;
 
+    fn person() -> Asker {
+        Asker::Person(PersonId::new())
+    }
+
+    fn at(address: &str) -> Asker {
+        Asker::from(Some(CameFrom(address.parse().unwrap())))
+    }
+
+    fn who(organization: OrganizationId, asker: Asker) -> Who {
+        Who {
+            organization,
+            asker,
+        }
+    }
+
     /// Signs its name when its turn has come.
-    async fn waits(signing: &Signing, order: &Order, name: String, known: bool) -> JoinHandle<()> {
-        let (signing, order) = (signing.clone(), order.clone());
+    async fn waits(signing: &Signing, order: &Order, name: &str, who: Who) -> JoinHandle<()> {
+        let (signing, order, name) = (signing.clone(), order.clone(), name.to_owned());
         let waiting = tokio::spawn(async move {
-            let sign = move || order.lock().unwrap().push(name);
-            let signed = if known {
-                signing.place(PersonId::new()).unwrap().sign(sign).await
-            } else {
-                signing.for_a_stranger(sign).await
-            };
+            let place = signing.place_of(who.organization, who.asker).unwrap();
+            let signed = place.sign(move || order.lock().unwrap().push(name)).await;
             signed.unwrap();
         });
         yield_now().await;
         waiting
     }
 
-    /// Refusal: no stranger takes the turn of somebody who is signed in, however many came before.
-    #[tokio::test]
-    async fn whoever_is_signed_in_goes_before_all_strangers() {
+    /// Everything is as if nobody had ever asked.
+    fn is_empty(signing: &Signing) -> bool {
+        let lines = signing.0.lock();
+        let is_empty = |line: &Line| {
+            line.places == 0
+                && line.of_organization.is_empty()
+                && line.of_asker.is_empty()
+                && line.waiting.is_empty()
+        };
+        lines.working == 0 && is_empty(&lines.signed_in) && is_empty(&lines.strangers)
+    }
+
+    /// The names in the order in which they were signed, when these waited behind one that signed.
+    async fn in_turn(all: Vec<(&str, Who)>) -> Vec<String> {
         let (signing, order) = (Signing::with(1), Order::default());
-        let first = signing.0.turn(false).await.unwrap();
-        let mut all = Vec::new();
-        for n in 0..50 {
-            all.push(waits(&signing, &order, format!("stranger {n}"), false).await);
-        }
-        for n in 0..3 {
-            all.push(waits(&signing, &order, format!("known {n}"), true).await);
+        let first = signing.0.turn(all[0].1).await.unwrap();
+        let mut waiting = Vec::new();
+        for (name, who) in all {
+            waiting.push(waits(&signing, &order, name, who).await);
         }
         assert!(order.lock().unwrap().is_empty(), "one at a time");
         drop(first);
-        for one in all {
+        for one in waiting {
             one.await.unwrap();
         }
+        assert!(is_empty(&signing));
         let order = order.lock().unwrap();
-        assert_eq!(order[..4], ["known 0", "known 1", "known 2", "stranger 0"]);
+        order.clone()
+    }
+
+    /// Refusal: no stranger takes the turn of somebody who is signed in, however many came before.
+    #[tokio::test]
+    async fn whoever_is_signed_in_goes_before_all_strangers() {
+        let owner = OrganizationId::new();
+        let mut all = vec![("stranger", who(owner, Asker::from(None))); 50];
+        all.extend((0..3).map(|_| ("known", who(owner, person()))));
+        let order = in_turn(all).await;
+        assert_eq!(order[..4], ["known", "known", "known", "stranger"]);
         assert_eq!(order.len(), 53);
-        let line = signing.0.lock();
-        assert!(line.working == 0 && line.places.is_empty());
+    }
+
+    /// Refusal: an organization, or somebody in it, that asks for much takes nobody else's turn, whether those who ask
+    /// are signed in or not.
+    #[tokio::test]
+    async fn one_that_asks_for_much_leaves_the_others_their_turn() {
+        let askers: [fn(usize) -> Asker; 2] = [|_| person(), |n| at(&format!("192.0.2.{n}"))];
+        for asker in askers {
+            let (loud, quiet) = (OrganizationId::new(), OrganizationId::new());
+            let mut all = Vec::new();
+            for who in (0..10).map(|n| who(loud, asker(n))) {
+                all.extend(vec![("loud", who); 20]);
+            }
+            all.push(("of the same", who(loud, asker(10))));
+            all.extend(vec![("quiet", who(quiet, asker(11))); 2]);
+            let order = in_turn(all).await;
+            let turn = |name| order.iter().position(|one| one == name).unwrap();
+            assert_eq!(turn("quiet"), 1, "the other organization is next");
+            assert_eq!(order[3], "quiet", "and then it goes behind");
+            // Once after each of the ten, and the two of the other organization.
+            assert_eq!(turn("of the same"), 12);
+            assert_eq!(order.len(), 203);
+        }
+    }
+
+    /// Refusal: nobody has more turns for having more organizations, or more networks of one site.
+    #[tokio::test]
+    async fn nobody_has_a_turn_for_each_organization_of_their_own() {
+        let me = person();
+        for many in [
+            [me; 30],
+            std::array::from_fn(|n| at(&format!("2001:db8:1:{n}::1"))),
+        ] {
+            let mut all: Vec<_> = many
+                .into_iter()
+                .map(|one| ("mine", who(OrganizationId::new(), one)))
+                .collect();
+            let other = match many[0] {
+                Asker::Person(_) => person(),
+                Asker::Site(_) => at("2001:db8:2::1"),
+            };
+            all.push(("other", who(OrganizationId::new(), other)));
+            assert_eq!(in_turn(all).await[1], "other");
+        }
     }
 
     /// Refusal: a line that is full of strangers ends for them, and not for whoever is signed in.
     #[tokio::test(start_paused = true)]
     async fn each_line_has_an_end_of_its_own() {
         let (signing, order) = (Signing::with(1), Order::default());
-        let first = signing.0.turn(false).await.unwrap();
+        let owner = OrganizationId::new();
+        let nobody = who(owner, Asker::from(None));
+        let first = signing.0.turn(nobody).await.unwrap();
         let mut strangers = Vec::new();
-        for n in 0..STRANGERS {
-            strangers.push(waits(&signing, &order, n.to_string(), false).await);
+        for _ in 0..STRANGERS {
+            strangers.push(waits(&signing, &order, "stranger", nobody).await);
         }
-        let one_more = signing.for_a_stranger(|| ()).await;
+        let one_more = signing.for_a_stranger(owner, None, || ()).await;
         assert!(matches!(one_more, Err(NotSigned::Many)));
-        // One who left makes room.
+        // One who left makes room, and is not in the line any more.
         strangers.pop().unwrap().abort();
         yield_now().await;
-        strangers.push(waits(&signing, &order, "late".to_owned(), false).await);
+        let line = signing.0.lock().strangers.waiting[0].1[0].1.len();
+        assert_eq!(line, STRANGERS - 1);
+        strangers.push(waits(&signing, &order, "late", nobody).await);
 
-        let mut places: Vec<_> = (0..PLACES)
-            .map(|_| signing.place(PersonId::new()).unwrap())
-            .collect();
-        assert_eq!(signing.place(PersonId::new()).err(), Some(Many));
-        places.pop();
-        let known = waits(&signing, &order, "known".to_owned(), true).await;
-        drop((first, places));
+        let known = waits(&signing, &order, "known", who(owner, person())).await;
+        drop(first);
         known.await.unwrap();
         assert_eq!(order.lock().unwrap()[0], "known");
         for one in strangers {
             one.await.unwrap();
         }
-        // Nobody waits for ever.
-        let _held = signing.0.turn(true).await.unwrap();
-        let late = signing.place(PersonId::new()).unwrap().sign(|| ()).await;
-        assert!(matches!(late, Err(NotSigned::Many)));
-        assert!(signing.0.lock().places.is_empty());
+        // Nobody waits for ever, and nothing is left of whoever gave up.
+        let held = signing.0.turn(nobody).await.unwrap();
+        let late = signing.place(owner, PersonId::new()).unwrap();
+        assert!(matches!(late.sign(|| ()).await, Err(NotSigned::Many)));
+        drop(held);
+        assert!(is_empty(&signing));
+    }
+
+    /// Refusal: an organization has every place that is for all, and those that are kept are for others, of whom none
+    /// has all. There is an end to them all.
+    #[test]
+    fn one_organization_does_not_have_every_place() {
+        let all: [(usize, fn(usize) -> Asker); 2] = [
+            (PLACES, |_| person()),
+            (STRANGERS, |n| at(&format!("10.0.{}.{}", n / 250, n % 250))),
+        ];
+        for (usual, asker) in all {
+            let signing = Signing::with(1);
+            let (loud, mut number) = (OrganizationId::new(), 0);
+            let mut take = |organization| {
+                number += 1;
+                signing.place_of(organization, asker(number))
+            };
+            // An office whose people all come at once has room for each.
+            let mut places: Vec<_> = (0..usual).map(|_| take(loud).unwrap()).collect();
+            assert!(take(loud).is_err());
+            for rest in [17, 11] {
+                let other = OrganizationId::new();
+                places.extend((0..rest).map(|_| take(other).unwrap()));
+                assert!(take(other).is_err(), "{rest}");
+            }
+            for _ in 28..KEPT {
+                places.push(take(OrganizationId::new()).unwrap());
+            }
+            assert!(take(OrganizationId::new()).is_err());
+            assert_eq!(places.len(), usual + KEPT);
+            drop(places);
+            assert!(is_empty(&signing));
+        }
+    }
+
+    /// Whoever has some of the places that are kept does not get the rest through organizations of their own.
+    #[test]
+    fn nobody_has_all_places_that_are_kept_for_others() {
+        let (signing, loud) = (Signing::with(1), OrganizationId::new());
+        let site = |n: usize| at(&format!("10.0.{}.{}", n / 250, n % 250));
+        let mut places: Vec<_> = (0..STRANGERS)
+            .map(|n| signing.place_of(loud, site(n)).unwrap())
+            .collect();
+        let mut own = 0;
+        while let Ok(place) = signing.place_of(OrganizationId::new(), at("192.0.2.1")) {
+            places.push(place);
+            own += 1;
+            assert!(own < KEPT);
+        }
+        assert_eq!(own, 17);
+        assert!(
+            signing
+                .place_of(OrganizationId::new(), at("192.0.2.2"))
+                .is_ok()
+        );
+    }
+
+    /// Refusal: one who is signed in and never stops asking leaves the places of all others, and so do many of them.
+    #[test]
+    fn one_person_does_not_have_every_place() {
+        let (signing, owner) = (Signing::with(1), OrganizationId::new());
+        let me = PersonId::new();
+        let mut own: Vec<_> = (0..OF_ONE)
+            .map(|_| signing.place(owner, me).unwrap())
+            .collect();
+        assert_eq!(signing.place(owner, me).err(), Some(Many));
+        assert!(signing.place(OrganizationId::new(), me).is_err());
+        assert!(signing.place(owner, PersonId::new()).is_ok());
+        own.pop();
+        assert!(signing.place(owner, me).is_ok());
+
+        // Each takes what they get, and there is room for the next in the very same organization.
+        for _ in 0..20 {
+            let one = PersonId::new();
+            let before = own.len();
+            while let Ok(place) = signing.place(owner, one) {
+                own.push(place);
+                assert!(own.len() < PLACES);
+            }
+            assert!(own.len() > before);
+        }
     }
 
     /// Refusal: a signature keeps nobody waiting who has something else on the same web thread. There is one here, and
@@ -277,41 +590,41 @@ mod tests {
     async fn the_web_thread_goes_on_while_something_is_signed() {
         let signing = Signing::with(1);
         let (tell, told) = std::sync::mpsc::channel();
-        let signed = signing.place(PersonId::new()).unwrap();
+        let place = signing.place(OrganizationId::new(), PersonId::new());
+        let signed = place.unwrap();
         let signed = signed.sign(move || told.recv_timeout(Duration::from_secs(20)));
         let (signed, ()) = tokio::join!(signed, async { tell.send(()).unwrap() });
         assert_eq!(signed.unwrap(), Ok(()));
     }
 
-    /// Refusal: one who is signed in and never stops asking leaves the places of all others.
-    #[tokio::test]
-    async fn one_person_does_not_have_every_place() {
-        let (signing, me) = (Signing::with(1), PersonId::new());
-        let mut own: Vec<_> = (0..OF_ONE).map(|_| signing.place(me).unwrap()).collect();
-        assert_eq!(signing.place(me).err(), Some(Many));
-        assert!(signing.place(PersonId::new()).is_ok());
-        own.pop();
-        assert!(signing.place(me).is_ok());
-    }
-
     #[tokio::test]
     async fn work_that_breaks_and_whoever_left_cost_nobody_their_turn() {
         let (signing, order) = (Signing::with(1), Order::default());
-        let broken = signing
-            .place(PersonId::new())
-            .unwrap()
-            .sign(|| panic!("on purpose"));
-        let broken: Result<(), _> = broken.await;
+        let owner = OrganizationId::new();
+        let broken = signing.place(owner, PersonId::new()).unwrap();
+        let broken: Result<(), _> = broken.sign(|| panic!("on purpose")).await;
         assert!(matches!(broken, Err(NotSigned::Broken(_))));
-        let first = signing.0.turn(true).await.unwrap();
-        let gone = waits(&signing, &order, "gone".to_owned(), true).await;
-        let stays = waits(&signing, &order, "stays".to_owned(), false).await;
+        let first = signing.0.turn(who(owner, person())).await.unwrap();
+        let gone = waits(&signing, &order, "gone", who(owner, person())).await;
+        let nobody = who(owner, Asker::from(None));
+        let stays = waits(&signing, &order, "stays", nobody).await;
         gone.abort();
         assert!(gone.await.is_err());
         drop(first);
         stays.await.unwrap();
         assert_eq!(*order.lock().unwrap(), ["stays"]);
-        let line = signing.0.lock();
-        assert!(line.working == 0 && line.places.is_empty());
+        assert!(is_empty(&signing));
+    }
+
+    /// Refusal: what is answered although there was no room has an end, however often it is asked.
+    #[tokio::test(start_paused = true)]
+    async fn there_are_only_so_many_excuses() {
+        let signing = Signing::with(1);
+        let many = || (0..1000).filter(|_| signing.may_excuse()).count();
+        assert_eq!(many(), 50);
+        tokio::time::advance(Duration::from_millis(300)).await;
+        assert_eq!(many(), 3);
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        assert_eq!(many(), 50);
     }
 }
