@@ -45,6 +45,15 @@ impl OutsideLogins for Store {
         .await
     }
 
+    async fn known_keys(&self, by: &Acting, keys: Vec<[u8; 32]>) -> Result<Vec<[u8; 32]>> {
+        let keys = &keys;
+        self.read(by, |mut tx| async move {
+            let known = tx.known_keys(keys).await?;
+            Ok((tx, known))
+        })
+        .await
+    }
+
     async fn add_outside_login(
         &self,
         by: &Acting,
@@ -629,22 +638,23 @@ impl Tx<InOrganization> {
             .saml()
             .map_or(&[][..], |server| &server.certificates);
         let new = all.iter().filter(|one| one.added_at.is_none());
-        let new: Vec<_> = new.map(|one| one.key.to_vec()).collect();
-        if new.is_empty() {
-            return Ok(());
-        }
-        let is_known: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM outside_known_keys
-                WHERE organization_id = $1 AND key_hash::bytea = ANY ($2))",
-        )
-        .bind(self.organization())
-        .bind(new)
-        .fetch_one(self.connection())
-        .await?;
-        if is_known {
+        let new: Vec<_> = new.map(|one| one.key).collect();
+        if !new.is_empty() && !self.known_keys(&new).await?.is_empty() {
             return Err(OutsideLoginFailure::KeyComesBack.into());
         }
         Ok(())
+    }
+
+    async fn known_keys(&mut self, keys: &[[u8; 32]]) -> Result<Vec<[u8; 32]>> {
+        let known = sqlx::query_scalar(
+            "SELECT key_hash::bytea FROM outside_known_keys
+                WHERE organization_id = $1 AND key_hash::bytea = ANY ($2)",
+        )
+        .bind(self.organization())
+        .bind(keys.iter().map(|one| one.to_vec()).collect::<Vec<_>>())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(known)
     }
 
     /// Writes down the keys of those that went, each once.

@@ -463,7 +463,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                 no_address_attribute.then(|| ("address_attribute".to_owned(), Value::Null)),
             );
             saml.extend(no_name_attribute.then(|| ("name_attribute".to_owned(), Value::Null)));
-            let (mut read, mut gone) = (version.if_version, Vec::new());
+            let (mut read, mut gone, mut left_out) = (version.if_version, Vec::new(), Vec::new());
             if metadata_file.is_some() || metadata_address.is_some() {
                 let file = metadata_file.as_deref();
                 let at = metadata_address.as_deref();
@@ -489,10 +489,24 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                     "sign_in_address".to_owned(),
                     json!(raw(&said, "/sign_in_address")),
                 );
-                let each: Vec<_> = items(&said, "/certificates")
+                // One that is not taken again does not keep the others out. One that is here still stays.
+                let has = |one: &&Value| {
+                    let all = items(&now, "/saml/certificates").iter();
+                    all.map(|there| raw(there, "/fingerprint"))
+                        .any(|there| there == raw(one, "/fingerprint"))
+                };
+                let (out, each): (Vec<_>, Vec<_>) = items(&said, "/certificates")
                     .iter()
-                    .map(|one| raw(one, "/pem"))
-                    .collect();
+                    .partition(|one| flag(one, "/key_may_be_known") && !has(one));
+                left_out.extend(out.iter().map(|one| raw(one, "/fingerprint").to_owned()));
+                if each.is_empty() {
+                    return Err(Problem::usage(
+                        "value_wrong",
+                        "Somebody said here that others may have the key of each certificate in that metadata, so none of them is taken again. Nothing was sent.",
+                        "Have that server make a new key, and read its metadata again.",
+                    ));
+                }
+                let each: Vec<_> = each.iter().map(|one| raw(one, "/pem")).collect();
                 saml.insert("certificates".to_owned(), json!(each));
                 gone = not_in(&now, &said);
                 if !gone.is_empty() && because.is_none() {
@@ -530,7 +544,10 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             let set = server.ask(ask.if_version(read)).await?;
             return Ok(Said::new(set, |login| {
                 let went = gone.iter().map(|one| format!("\n\nTaken away: {one}"));
-                shown(login) + &went.collect::<String>()
+                let out = left_out.iter().map(|one| {
+                    format!("\n\nLeft out: {one}. Somebody said here that others may have its key. Take it out of that server too.")
+                });
+                shown(login) + &went.chain(out).collect::<String>()
             }));
         }
         OutsideCommand::TurnOn {
@@ -651,6 +668,9 @@ fn metadata(said: &Value) -> String {
             ("Fingerprint", text(one, "/fingerprint")),
         ]);
         shown.push_str(&format!("\n\nIt signs with\n{about}"));
+        if flag(one, "/key_may_be_known") {
+            shown.push_str("\nSomebody said here that others may have its key, so it is not taken again. Have that server use another one.");
+        }
     }
     let host = text(said, "/sign_in_host");
     shown.push_str(&format!(

@@ -545,6 +545,31 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await fill.fill(metadata(pair("a").cert));
   await page.getByRole("button", { name: "Read it" }).click();
   await expect(panel).toContainText(`It calls itself ${THEM}.`);
+  // Its server still names one whose key others may have. The one beside it is taken without that.
+  const known = pair("sso.northwind.example").cert;
+  const login = await page.request.patch(`${at}/${id}`, {
+    headers,
+    data: { saml: { certificates: [known] } },
+  });
+  expect(login.ok(), await login.text()).toBe(true);
+  const gone = await page.request.patch(`${at}/${id}`, {
+    headers,
+    data: { saml: { certificates: [], taken_because: "key_may_be_known" } },
+  });
+  expect(gone.ok(), await gone.text()).toBe(true);
+  await page.reload();
+  await fill.fill(metadata(known));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText("No other certificate is in there.");
+  await expect(page.getByRole("button", { name: "Save it" }).first()).not.toBeVisible();
+  const one = metadata(pair("a").cert);
+  const key = /<md:KeyDescriptor.*<\/md:KeyDescriptor>/;
+  await fill.fill(one.replace(key, (good) => `${key.exec(metadata(known))?.[0]}${good}`));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText("Left out: ");
+  await expect(panel).toContainText("It signs with one certificate, good until");
+  await shown(page, "saml-left-out");
+
   const another = "https://other.example/metadata";
   const first = await page.request.patch(`${at}/${id}`, {
     headers,

@@ -43,6 +43,9 @@ export const Theirs = ({
   const all = useRead("/outside-logins", {});
   const logins = all.load.state === "ready" ? all.load.value.logins : [];
   const same = sameServer(login, logins, login.issuer ?? found?.said.issuer ?? issuer);
+  // One whose key others may have is not taken again, and does not keep the others out.
+  const certificates = found?.said.certificates.filter((one) => !one.key_may_be_known) ?? [];
+  const out = found?.said.certificates.filter((one) => one.key_may_be_known) ?? [];
   const save = async (change: Change) => {
     // The form goes with what was missing, so the focus goes to the top of what then stands here.
     const thing = box.current?.closest<HTMLElement>(".leaf-thing");
@@ -133,11 +136,15 @@ export const Theirs = ({
                 {words.at(found.said.sign_in_address)}
               </p>
               <p>{words.look(found.said.sign_in_host)}</p>
-              <p>{words.signs(found.said.certificates.map((one) => lastDay(one.ends_at)))}</p>
+              {certificates.length > 0 && (
+                <p>{words.signs(certificates.map((one) => lastDay(one.ends_at)))}</p>
+              )}
+              {out.length > 0 && <p>{words.leftOut(out.map((one) => one.fingerprint))}</p>}
+              {certificates.length === 0 && <p>{words.noneLeft}</p>}
             </>
           )}
         </div>
-        {found !== undefined && (
+        {found !== undefined && certificates.length > 0 && (
           <ActionButton
             tone="main"
             label={words.save}
@@ -147,7 +154,7 @@ export const Theirs = ({
                 theirs(login, {
                   issuer: found.said.issuer,
                   signIn: found.said.sign_in_address,
-                  certificates: found.said.certificates.map((one) => one.pem),
+                  certificates: certificates.map((one) => one.pem),
                 }),
               )
             }

@@ -2234,6 +2234,10 @@ fn to_one_in_use(
             "Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
         ),
         (
+            hallkeep_core::takes_a_known_key(changes),
+            "No login here ever takes a certificate with that key again, and nobody can undo that.",
+        ),
+        (
             does.is_some() && set_up.none_signed,
             "None of the certificates that stay has ever signed anything here, so it may be that nobody comes in by it from then on.",
         ),
@@ -3378,6 +3382,10 @@ mod tests {
             assert_eq!(
                 whole.contains("None of the certificates"),
                 *how == none_signed
+            );
+            assert_eq!(
+                whole.contains("ever takes a certificate with that key again"),
+                changes == &known[..]
             );
         }
         let empty = Event::OutsideLoginAdded {

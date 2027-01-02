@@ -1056,6 +1056,13 @@ pub trait OutsideLogins: Storage {
         by: &Acting,
     ) -> impl Future<Output = Result<Vec<OutsideLoginSettings>, Self::Error>> + Send;
 
+    /// Which of these keys somebody here said that others may have: no login takes a certificate with one anew.
+    fn known_keys(
+        &self,
+        by: &Acting,
+        keys: Vec<[u8; 32]>,
+    ) -> impl Future<Output = Result<Vec<[u8; 32]>, Self::Error>> + Send;
+
     /// Makes one that is turned off.
     fn add_outside_login(
         &self,

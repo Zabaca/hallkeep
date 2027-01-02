@@ -3056,6 +3056,61 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
     let left = fingerprints();
     assert!(left.len() == 1 && left[0] != old, "{left:?}");
 
+    // One whose key others may have is not taken again, and its server still names it: the one beside it is taken.
+    let leaked = certificate();
+    let in_xml: String = leaked.lines().filter(|one| !one.starts_with('-')).collect();
+    let of_first = format!(
+        "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data><ds:X509Certificate>{bare}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+    );
+    let of_leaked = of_first.replace(&bare, &in_xml);
+    let whole = std::fs::read_to_string(&metadata).unwrap();
+    let both = file(
+        "both.xml",
+        &whole.replace(&of_first, &format!("{of_leaked}{of_first}")),
+    );
+    let alone = file("alone.xml", &whole.replace(&of_first, &of_leaked));
+    let leaked = file("leaked.pem", &leaked);
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &leaked])
+        .good();
+    let leaked = fingerprints()
+        .into_iter()
+        .find(|one| *one != left[0])
+        .unwrap();
+    let take = format!("outside-login remove-certificate {id} {leaked} --because key-may-be-known");
+    owner.types(&take).good();
+    let read = owner
+        .types_words(&["outside-login", "read", "--file", &both])
+        .good();
+    assert_eq!(
+        read.matches("so it is not taken again").count(),
+        1,
+        "{read}"
+    );
+    let set = [
+        "outside-login",
+        "set",
+        &id,
+        "--because",
+        "replaced",
+        "--metadata-file",
+    ];
+    let refused = owner.types_words(&[set.as_slice(), &[&alone]].concat());
+    refused.bad(2, "value_wrong");
+    assert_eq!(fingerprints(), left);
+    let set = owner
+        .types_words(&[set.as_slice(), &[&both]].concat())
+        .good();
+    assert!(set.contains(&format!("Left out: {leaked}.")), "{set}");
+    assert_eq!(fingerprints(), std::slice::from_ref(&old));
+    // As it was before, for what follows.
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
+    let take = format!("outside-login remove-certificate {id} {old} --because replaced");
+    owner.types(&take).good();
+    assert_eq!(fingerprints(), left);
+
     // Whoever turns it on reads first who set what, and says what they answer for.
     owner
         .types_words(&["outside-login", "add-certificate", &id, &first])

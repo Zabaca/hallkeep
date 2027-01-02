@@ -248,6 +248,25 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     let gone = api.patch(&at, known, &admin).await.good();
     assert_eq!(gone["saml"]["certificates"], json!([]));
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
+
+    // The server goes on naming it, and then it is marked, so that it can be left out.
+    assert_eq!(read["certificates"][0]["key_may_be_known"], false);
+    let again = json!({ "text": THEIR_METADATA });
+    let again = api.post(&format!("{LOGINS}/metadata"), again, &admin).await;
+    assert_eq!(again.good()["certificates"][0]["key_may_be_known"], true);
+    let back = json!({ "saml": { "certificates": [read["certificates"][0]["pem"]] } });
+    let refused = api.patch(&at, back, &admin).await;
+    assert_eq!(
+        faults(&refused)[0].0,
+        "saml.certificates",
+        "{}",
+        refused.text
+    );
+    assert!(
+        refused.text.contains("make another key"),
+        "{}",
+        refused.text
+    );
 }
 
 /// Refusal R69: whoever turns it on is told what it believes and who put that there, and is refused with the same when

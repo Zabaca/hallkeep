@@ -46,6 +46,10 @@ export const words = {
       dates.length === 1
         ? `It signs with one certificate, good until ${dates[0]}.`
         : `It signs with ${dates.length} certificates, good until ${dates.join(" and ")}.`,
+    leftOut: (fingerprints: readonly string[]) =>
+      `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have the key of ${fingerprints.length === 1 ? "it" : "each"}, so it is not taken again. Have your server stop using it.`,
+    noneLeft:
+      "No other certificate is in there. Have your server make a new key, and read it again.",
     another: (issuer: string) =>
       `This is another server: it calls itself ${issuer}. Add another login for it.`,
     save: "Save it",

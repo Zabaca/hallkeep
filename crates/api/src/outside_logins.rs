@@ -481,7 +481,19 @@ struct TheirMetadataShown {
     #[schema(example = "sso.northwind.example")]
     sign_in_host: String,
     /// Those that it says it signs with.
-    certificates: Vec<CertificateShown>,
+    certificates: Vec<InMetadataShown>,
+}
+
+/// A certificate in the metadata of another login server.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OutsideLoginMetadataCertificate)]
+struct InMetadataShown {
+    #[serde(flatten)]
+    certificate: CertificateShown,
+    /// Somebody said here that others may have its key. No login of the organization takes it again, so leave it out of
+    /// what you send: with it, the others are refused too.
+    #[schema(example = false)]
+    key_may_be_known: bool,
 }
 
 /// What to do beside turning it off.
@@ -1431,10 +1443,16 @@ async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         );
         return Err(is_wrong(why).into());
     }
-    let each = said.certificates.iter();
-    let certificates: Result<Vec<_>, _> = each
-        .map(|one| call.saml.certificate_text(&one.der).map(Into::into))
-        .collect();
+    let keys = said.certificates.iter().map(|one| one.key).collect();
+    let known = call.storage.known_keys(&call.by, keys).await;
+    let known = known.map_err(failed)?;
+    let each = said.certificates.iter().map(|one| {
+        Ok(InMetadataShown {
+            certificate: call.saml.certificate_text(&one.der)?.into(),
+            key_may_be_known: known.contains(&one.key),
+        })
+    });
+    let certificates: Result<Vec<_>, String> = each.collect();
     Ok(Answer::of(&TheirMetadataShown {
         issuer,
         sign_in_host: host_in(&sign_in_address).to_owned(),
@@ -1716,7 +1734,7 @@ impl From<OutsideLoginFailure> for Problem {
                 "saml.certificates",
                 Code::ValueWrong,
                 "A new certificate in the list has a key that somebody else may have. Somebody said so here when a certificate with it was taken away.",
-                "Have the other server make another key, and give the certificate of that one. Its metadata can name the old one for a while: give the new certificate by itself then.",
+                "Have the other server make another key, and give the certificate of that one. Its metadata can name the old one for a while: \"POST /api/v1/organizations/{organization}/outside-logins/metadata\" marks that one with \"key_may_be_known\", so send the others without it.",
             )
             .into(),
             OutsideLoginFailure::LastCertificate => Fault::new(
