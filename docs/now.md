@@ -30,7 +30,7 @@
 | Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14 | branch `later-14-letters`; two readers |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
 | Next, as builders are free: 15, 16; 2 once PR 279 is decided | nobody | |
-| Piece 7 (138, 139, 293, 479, 701 at f8e2696b, and two rows of `later.md`: "app turned off" of PR 214, earlier addresses; 57, 66, 616, 665 were gone, says the builder) | hk-piece-7: done | PR 289 at 8333d5897: hk-r289-a says yes, hk-r289-b still reads; R33 and its test are changed |
+| Piece 7 (138, 139, 293, 479, 701 at f8e2696b, and two rows of `later.md`: "app turned off" of PR 214, earlier addresses; 57, 66, 616, 665 were gone, says the builder) | hk-piece-7: done | PR 289 at 8333d5897, cleared by both; merge when green; R33 and its test are changed |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
