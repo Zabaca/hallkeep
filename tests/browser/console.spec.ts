@@ -289,7 +289,10 @@ test.describe("two people change one app", () => {
     await expect(page.locator(".log li").first()).toBeVisible();
     await field(page).fill("Handbook");
     await page.route("**/api/v1/**", (route) =>
-      route.request().method() === "GET" ? route.abort() : route.fallback(),
+      // Who is signed in is still answered: without that nothing would be sent.
+      route.request().method() === "GET" && !route.request().url().endsWith("/api/v1/me")
+        ? route.abort()
+        : route.fallback(),
     );
     await save(page).click();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -513,10 +516,13 @@ test("someone else who signed in meanwhile gets pages of their own", async ({
     await route.fulfill({ response: answer, json: me });
   });
   // As when they come back to the tab.
+  const said = page.getByRole("alertdialog");
   await expect(async () => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.getByRole("button", { name: "Ana Duarte" })).toBeVisible({ timeout: 300 });
+    await expect(said).toBeVisible({ timeout: 300 });
   }).toPass();
+  await said.getByRole("button", { name: "Go on as Ana Duarte" }).click();
+  await expect(page.getByRole("button", { name: "Ana Duarte" })).toBeVisible();
   await expect(page.getByLabel("What people call it")).toHaveValue("");
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("Night shift");
 });
