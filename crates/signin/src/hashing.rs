@@ -611,19 +611,19 @@ mod tests {
         let password = Arc::new(Password::typed("eight red kites here".to_owned()));
         let from_elsewhere =
             "$2b$04$abcdefghijklmnopqrstuuFsSgr9ZbM9vXKgCdCqsTe4Q3AjbnfCW".to_owned();
-        let mut took = Vec::new();
-        for hash in [None, Some(password.hash().unwrap()), Some(from_elsewhere)] {
-            let mut fastest = Duration::MAX;
-            for _ in 0..5 {
+        let hashes = [None, Some(password.hash().unwrap()), Some(from_elsewhere)];
+        // The three in turns, so that all meet the same machine.
+        let mut took = [Duration::MAX; 3];
+        for _ in 0..16 {
+            for (fastest, hash) in took.iter_mut().zip(&hashes) {
                 let began = Instant::now();
                 let looked = hashing.look(at(1), &password, hash.clone()).await;
-                fastest = fastest.min(began.elapsed());
+                *fastest = began.elapsed().min(*fastest);
                 let (checked, elsewhere) = looked.unwrap();
                 let is_ours = hash.as_deref().is_some_and(|hash| !is_from_elsewhere(hash));
                 assert_eq!(checked == Checked::Right, is_ours);
                 assert_eq!(elsewhere, hash.clone().filter(|_| !is_ours));
             }
-            took.push(fastest);
         }
         let (least, most) = (took.iter().min().unwrap(), took.iter().max().unwrap());
         assert!(*most < *least * 3, "{took:?}");
