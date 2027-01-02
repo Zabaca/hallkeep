@@ -312,8 +312,6 @@ impl Tx<InOrganization> {
         Ok(there.eq(shown))
     }
 
-    /// Whether somebody has said of an account since the preview was worked out that it is not theirs for whom one of these
-    /// lines is, or has taken that back. Whoever holds the connection finds the last word on it.
     /// The first people by name of whom somebody had said that an account in their line is not theirs.
     async fn first_denied(
         &mut self,
@@ -344,6 +342,8 @@ impl Tx<InOrganization> {
         rows.iter().map(named).collect()
     }
 
+    /// Whether somebody has said of an account since the preview was worked out that it is not theirs for whom one of these
+    /// lines is, or has taken that back. Whoever holds the connection finds the last word on it.
     async fn is_denied_since(
         &mut self,
         app: AppId,
