@@ -41,8 +41,8 @@ const all: Groups = [
     "Apps that people already have",
     [
       "Sending people who open one to a website that it did not send them to before",
-      "Changing who somebody is there, or telling a SAML app more, or other things, of people",
-      "For an app that more than ten people have, or that another organization uses: a change that stops sign-ins until the app is changed too, such as a new secret",
+      "Changing who somebody is there, or setting a SAML app to be told more, or other things, of people",
+      "For an app that more than ten people have, or that another organization uses: another secret or proxy key, ending its front check, new addresses in place of all the old ones, or another SAML ID or way of signing",
       "Signing with another SAML key for an app that anybody was given",
     ],
   ],
