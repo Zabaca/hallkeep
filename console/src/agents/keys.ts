@@ -1,6 +1,7 @@
 import type { Api, Body } from "../api/client.ts";
 import type { components } from "../api/schema.ts";
 import { ProblemError } from "../lib/problem.ts";
+import type { ForMaker } from "../save/unseen.ts";
 import { words } from "./Key.words.ts";
 
 export type KeyMade = components["schemas"]["KeyMade"];
@@ -14,9 +15,15 @@ export interface Made {
   old?: "ended" | "kept" | undefined;
 }
 
-export const makeKey = async (api: Api, asked: KeyToAdd, once: string): Promise<Made> => {
+export const makeKey = async (
+  api: Api,
+  forMaker: ForMaker,
+  asked: KeyToAdd,
+  once: string,
+): Promise<Made> => {
   const { value } = await api.post("/keys", {}, asked, { once });
-  return { key: value, asked };
+  const key = forMaker(value, "secret", { agent: value.agent.id, key: value.id });
+  return { key, asked };
 };
 
 /**
@@ -43,10 +50,10 @@ export const endAll = async (api: Api, keys: readonly string[]): Promise<"ended"
  * so the lost one is ended, and first: at no moment do two work. Its id stands in what goes with the
  * making, so that pressing again after a lost answer makes no third.
  */
-export const anotherKey = async (api: Api, lost: Made): Promise<Made> => {
+export const anotherKey = async (api: Api, forMaker: ForMaker, lost: Made): Promise<Made> => {
   await api.remove("/keys/{key}", { key: lost.key.id });
   try {
-    return await makeKey(api, lost.asked, `another-${lost.key.id}`);
+    return await makeKey(api, forMaker, lost.asked, `another-${lost.key.id}`);
   } catch (thrown) {
     // The API says that nothing was changed, which is true of the making alone.
     if (thrown instanceof ProblemError && thrown.problem.code === "sign_in_again") {

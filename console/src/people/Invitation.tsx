@@ -11,6 +11,7 @@ import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
+import { useForMaker } from "../save/unseen.ts";
 import { words } from "./Invitation.words.ts";
 import { moment, until } from "./moment.ts";
 import { inReach } from "./roles.ts";
@@ -38,6 +39,7 @@ export default function Invitation({ id }: { id: string }) {
 const Inside = ({ it }: { it: Shown }) => {
   const api = useApi();
   const organization = useOrganization();
+  const forMaker = useForMaker();
   const { show, close } = useOpen();
   const [made, setMade] = useState<Made>();
   const [kept, setKept] = useState(false);
@@ -60,8 +62,12 @@ const Inside = ({ it }: { it: Shown }) => {
   const again = async (send: boolean) => {
     const params = { invitation: it.id };
     const answer = await api.post("/invitations/{invitation}/send-again", params, { send });
-    setKept(false);
-    setMade(answer.value);
+    const made = forMaker(answer.value, "link", { invitation: answer.value.id });
+    // With nobody there to hand it on, the page stays as it was. Who asked is told once they are back.
+    if (!made.unseen) {
+      setKept(false);
+      setMade(made);
+    }
     readAgain();
   };
 
