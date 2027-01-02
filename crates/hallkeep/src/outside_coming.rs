@@ -4,13 +4,15 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     Acting, CameFrom, Failure, Invitations, Mention, NewInvitation, NewLink, NobodyCame,
     OrganizationId, Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginFailure,
     OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, RequestId, Role, SessionId,
     Sessions, SignedInBy, Visitor, Waiting,
 };
-use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
+use hallkeep_keys::{RandomToken, Sealed, TokenHash, TokenKind, outside_begun_place};
 use hallkeep_store::testing::begun;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -349,6 +351,62 @@ async fn nobody_takes_the_place_of_whoever_is_signed_in_without_a_question() {
     let page = all.asks(&shared, location(&changed), None).await;
     assert!(page.body.contains("Connect this"), "{}", page.body);
     assert!(!ended(a.shared.session).await);
+}
+
+/// Refusal R60: of many answers at once one counts, none does once the question has waited too long, and an account that
+/// nobody is known by takes nobody's place.
+#[tokio::test]
+async fn a_question_is_answered_once_and_in_time() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "members").await);
+    let admin = all.signed_in(a.admin.session).await;
+    let asked = async |subject: &str| {
+        let came = comes(&all, &admin, subject, ADDRESS).await;
+        unknown(&all, &admin, &came).await
+    };
+    let is_over = |page: &Page| {
+        assert_eq!(page.status, 404, "{}", page.body);
+        assert!(page.body.contains("This sign-in is over"), "{}", page.body);
+    };
+
+    let (at, page) = asked("nobodys").await;
+    let session = a.admin.session.as_uuid();
+    let form = format!("form={}&session={session}", field(&page.body, "form"));
+    for answer in ["instead", "stay"] {
+        let to = format!("{at}/{answer}");
+        is_over(&all.asks(&admin, &to, Some(form.clone())).await);
+    }
+
+    // As if it had been asked a while ago.
+    let (at, page) = asked("members").await;
+    let id: Uuid = at.rsplit('/').next().unwrap().parse().unwrap();
+    let place = outside_begun_place(all.login.id, id);
+    let sealed = format!("SELECT encode(sealed, 'base64') FROM outside_begun WHERE id = '{id}'");
+    let sealed = all.fixture.database.value(sealed).await.replace('\n', "");
+    let opened = Sealed::from_bytes(STANDARD.decode(sealed).unwrap());
+    let opened = all.ring.open(&place, &opened).unwrap();
+    let mut came: Value = serde_json::from_slice(opened.expose()).unwrap();
+    came["instead"]["until"] = json!("2026-01-01T00:00:00Z");
+    let sealed = all.ring.seal(&place, came.to_string().as_bytes()).unwrap();
+    let sealed = STANDARD.encode(sealed.as_bytes());
+    let old =
+        format!("UPDATE outside_begun SET sealed = decode('{sealed}', 'base64') WHERE id = '{id}'");
+    all.fixture.database.run(old).await;
+    is_over(&all.asks(&admin, &at, None).await);
+    for answer in ["instead", "stay"] {
+        is_over(&press(&all, &admin, &at, &page.body, answer).await);
+    }
+
+    let (at, page) = asked("members").await;
+    let form = format!("form={}&session={session}", field(&page.body, "form"));
+    let (all, admin, at) = (&all, &admin, &format!("{at}/instead"));
+    let press = || all.asks(admin, at, Some(form.clone()));
+    let told = tokio::join!(press(), press(), press(), press(), press(), press());
+    let told = [told.0, told.1, told.2, told.3, told.4, told.5];
+    let is_in = told.iter().filter(|page| session_of(page).is_some());
+    assert_eq!(is_in.count(), 1);
 }
 
 /// Refusal R60: on the way to an app that asks for a new sign-in, both answers lead on to it. What the other server said

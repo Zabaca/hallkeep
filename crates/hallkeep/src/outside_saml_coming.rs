@@ -818,11 +818,14 @@ fn an_answer_that_had_no_turn_has_a_way_on() {
 
         let (lets_go, held) = std::sync::mpsc::channel::<()>();
         tokio::task::spawn_blocking(move || held.recv());
-        let has_the_turn = {
+        // Two come at once, and the one that is told something had no turn. So the other has it.
+        let mut both = JoinSet::new();
+        for _ in 0..2 {
             let (saml, answer) = (saml.clone(), form(&saml.says(&asked).signed(&saml.key)));
-            tokio::spawn(async move { saml.posts(answer).await })
-        };
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            both.spawn(async move { sent_to(&saml.posts(answer).await) });
+        }
+        let without = both.join_next().await.unwrap().unwrap();
+        assert!(without.contains("/no?why="), "{without}");
         let unasked = form("PHNhbWxwOlJlc3BvbnNlLz4=");
         let (back, back_tried, posted, posted_tried, of_none) = tokio::join!(
             all.asks(&first, &kept, None),
@@ -832,7 +835,8 @@ fn an_answer_that_had_no_turn_has_a_way_on() {
             saml.posts(unasked),
         );
         lets_go.send(()).unwrap();
-        assert!(sent_to(&has_the_turn.await.unwrap()).starts_with("/outside/answer/"));
+        let with = both.join_next().await.unwrap().unwrap();
+        assert!(with.starts_with("/outside/answer/"), "{with}");
 
         let (posted, posted_tried) = (sent_to(&posted), sent_to(&posted_tried));
         let told = all.asks(&second, &posted, None).await;
