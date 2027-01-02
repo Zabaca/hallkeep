@@ -320,9 +320,19 @@ impl<S: SignIns + Waiting + Sessions + AccessStorage + Tries> Visits<'_, S> {
 
     /// Counts a sign-in that begins, with all others from there.
     pub async fn may_begin(&self, by: &By<'_>) -> Result<(), Stop> {
+        self.may(Try::SignInBegun, by).await
+    }
+
+    /// Counts a question of an app that wants no page shown, about nobody who is signed in. Nothing is kept for it,
+    /// and it takes nothing from those who begin to sign in there.
+    pub async fn may_ask_quietly(&self, by: &By<'_>) -> Result<(), Stop> {
+        self.may(Try::AskedQuietly, by).await
+    }
+
+    async fn may(&self, what: Try, by: &By<'_>) -> Result<(), Stop> {
         let session = Cookies::of(by.issuer).read(cookies(by.headers), TokenKind::Session);
         let attempt = Attempt {
-            what: Try::SignInBegun,
+            what,
             about: None,
             from: by.from,
             at: by.at,

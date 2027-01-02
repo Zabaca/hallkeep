@@ -16,9 +16,17 @@ use crate::app::app;
 use crate::kept::KeptRequest;
 use crate::ways::classes;
 
-/// So many groups and roles fit into every answer. With more, it is found out before the app counts as
-/// opened whether they do.
-const SURELY_FIT: usize = 200;
+/// What groups and roles can take in an answer that surely fits, in bytes. An answer has 1 MiB, and all else in it takes
+/// less than is left, also with as many attributes as there can be and the longest names. With more, it is found out
+/// before the app counts as opened whether it fits.
+const SURELY_FIT: usize = 768 * 1024;
+/// Whoever has no more groups and roles than this was never measured before, and got in wherever the answer fitted. So
+/// they are turned away only where it cannot, whatever they are called.
+const ONCE_NOT_MEASURED: usize = 200;
+/// The most that one byte of a text takes where it is written: a quotation mark.
+const OF_A_BYTE: usize = 6;
+/// The most that stands around a value.
+const AROUND_A_VALUE: usize = 256;
 
 /// How the standard calls a name that is new at each sign-in.
 const TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
@@ -114,14 +122,25 @@ impl Decided {
         attributes.collect()
     }
 
+    /// By the letters of all that is told, in each attribute that tells it. Few groups can be too much as well, where an
+    /// app is told them under many names.
     pub fn can_be_too_much(&self, connection: &SamlConnection) -> bool {
-        let groups = self.tells.groups.as_ref().map_or(0, |all| all.len());
-        let is_told = |from| matches!(from, SamlSource::Groups | SamlSource::Roles);
-        groups.max(self.tells.roles.len()) > SURELY_FIT
-            && connection.attributes.iter().any(|one| is_told(one.from))
+        let takes = |values: &BTreeSet<String>| -> usize {
+            let each = values.iter();
+            each.map(|one| one.len() * OF_A_BYTE + AROUND_A_VALUE).sum()
+        };
+        let groups = self.tells.groups.as_ref().map_or(0, takes);
+        let roles = takes(&self.tells.roles);
+        let all = connection.attributes.iter().map(|one| match one.from {
+            SamlSource::Groups => groups,
+            SamlSource::Roles => roles,
+            _ => 0,
+        });
+        all.sum::<usize>() > SURELY_FIT
     }
 
-    /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be.
+    /// Whether the app would take it all. The person is anybody here, whose name is as long as any can be, or as short for
+    /// whoever is in few groups.
     pub fn is_too_much(
         &self,
         saved: &SamlApp,
@@ -132,21 +151,27 @@ impl Decided {
         if !self.can_be_too_much(&saved.connection) {
             return Ok(false);
         }
-        // The letter that takes the most room where it is written.
-        let longest = "\"".repeat(hallkeep_saml::LONGEST_NAME);
+        let groups = self.tells.groups.as_ref().map_or(0, BTreeSet::len);
+        let are_few = groups.max(self.tells.roles.len()) <= ONCE_NOT_MEASURED;
+        let called = match are_few {
+            true => "a".to_owned(),
+            // The letter that takes the most room where it is written.
+            false => "\"".repeat(hallkeep_saml::LONGEST_NAME),
+        };
+        let known = (!are_few).then(|| called.clone());
         let anybody = Profile {
-            subject: Some(longest.clone()),
-            name: longest.clone(),
-            given_name: Some(longest.clone()),
-            family_name: Some(longest.clone()),
-            address: Some(longest.clone()),
+            subject: known.clone(),
+            name: called.clone(),
+            given_name: known.clone(),
+            family_name: known.clone(),
+            address: known,
             name_there: None,
         };
         let ids = Ids {
             answer: [0; 20],
             assertion: [1; 20],
         };
-        match self.answer(saved, request, (&longest, &anybody), ids, signer, now) {
+        match self.answer(saved, request, (&called, &anybody), ids, signer, now) {
             Err(Refusal::TooMuchToSay) => Ok(true),
             tried => tried.map(|_| false),
         }
@@ -336,5 +361,154 @@ mod tests {
             let measured = in_groups(many).is_too_much(&app, &request, &signer, NOW);
             assert_eq!(measured.unwrap(), is_too_much, "{many}");
         }
+    }
+
+    /// The most groups of which an answer can be made. Of `over` there is none.
+    fn most_that_fit(mut over: usize, fits: impl Fn(usize) -> bool) -> usize {
+        let mut most = 1;
+        while over - most > 1 {
+            let between = most.midpoint(over);
+            match fits(between) {
+                true => most = between,
+                false => over = between,
+            }
+        }
+        most
+    }
+
+    /// What is not measured fits, whatever it is made of: the most that is taken for sure is made here, with the letter
+    /// that takes the most room or the shortest values, in one attribute or in all there can be. What is over that is
+    /// measured, also of few groups.
+    #[test]
+    fn whatever_is_not_measured_fits() {
+        let key = NewKey::make("ours", NOW).unwrap();
+        let signer = Signer::open(
+            "https://login.example.com/saml",
+            key.private_key.expose(),
+            &key.certificate,
+        )
+        .unwrap();
+        let longest = "\"".repeat(LONGEST_NAME);
+        let profile = Profile {
+            subject: Some(longest.clone()),
+            name: longest.clone(),
+            given_name: Some(longest.clone()),
+            family_name: Some(longest.clone()),
+            address: Some(longest.clone()),
+            name_there: None,
+        };
+        let ids = Ids {
+            answer: [0; 20],
+            assertion: [1; 20],
+        };
+        // The rest of the 50 attributes have a name of theirs, each as long as one can be.
+        for (of_groups, letter, length, not_measured) in [
+            (1, "\"", 200, 500),
+            (1, "a", 6, 2500),
+            (1, "\u{1f511}", 50, 500),
+            (50, "\"", 200, 10),
+            (50, "a", 6, 50),
+        ] {
+            let mut app = app_told_groups();
+            app.connection.signed = SamlSigned::Both;
+            app.connection.attributes = (0..50)
+                .map(|at| SamlAttribute {
+                    name: format!("{at:\"<LONGEST_NAME$}"),
+                    from: match at < of_groups {
+                        true => SamlSource::Groups,
+                        false => SamlSource::Name,
+                    },
+                })
+                .collect();
+            let told = |many: usize| {
+                let mut decided = in_groups(0);
+                let group = |at: usize| format!("{at:0>6}{}", letter.repeat(length - 6));
+                decided.tells.groups = Some((0..many).map(group).collect());
+                decided
+            };
+            let is_measured = |many: &usize| told(*many).can_be_too_much(&app.connection);
+            let first = (0..10_000).find(is_measured).unwrap();
+            let what = format!("{first} groups of {length} under {of_groups} names");
+            assert!(first > not_measured, "{what}");
+            let request = KeptRequest::begun_here(&app, NOW);
+            let most = told(first - 1);
+            let made = most.answer(&app, &request, (&longest, &profile), ids, &signer, NOW);
+            assert!(made.is_ok(), "{what}: {:?}", made.err());
+            let is_too_much = most.is_too_much(&app, &request, &signer, NOW);
+            assert!(!is_too_much.unwrap(), "{what}");
+        }
+
+        // So few under so many names were never measured, and were too much only after the app counted as opened.
+        let mut app = app_told_groups();
+        app.connection.attributes = (0..50)
+            .map(|at| SamlAttribute {
+                name: at.to_string(),
+                from: SamlSource::Groups,
+            })
+            .collect();
+        let request = KeptRequest::begun_here(&app, NOW);
+        for (many, is_too_much) in [(200, true), (1, false)] {
+            let measured = in_groups(many).is_too_much(&app, &request, &signer, NOW);
+            assert_eq!(measured.unwrap(), is_too_much);
+        }
+        // Whoever is in few groups and got in before still does, although with a longer name it would be too much.
+        app.connection.attributes = (0..50)
+            .map(|at| SamlAttribute {
+                name: at.to_string(),
+                from: match at < 46 {
+                    true => SamlSource::Groups,
+                    false => SamlSource::Name,
+                },
+            })
+            .collect();
+        let of = |letter: &str| {
+            let name = letter.repeat(LONGEST_NAME);
+            let profile = Profile {
+                subject: None,
+                name: name.clone(),
+                given_name: None,
+                family_name: None,
+                address: None,
+                name_there: None,
+            };
+            most_that_fit(ONCE_NOT_MEASURED, |many| {
+                let made = in_groups(many);
+                let made = made.answer(&app, &request, (&name, &profile), ids, &signer, NOW);
+                made.is_ok()
+            })
+        };
+        let (most, with_the_longest) = (of("a"), of("\""));
+        assert!(with_the_longest < most, "there is a band between the two");
+        let measured = in_groups(most).is_too_much(&app, &request, &signer, NOW);
+        assert!(!measured.unwrap(), "{most}");
+        // Whoever is in many is measured with all that an app can be told of somebody, each as long as it can be.
+        for one in &mut app.connection.attributes[1..] {
+            one.from = SamlSource::GivenName;
+        }
+        let nobody = Profile {
+            subject: None,
+            name: "a".to_owned(),
+            given_name: None,
+            family_name: None,
+            address: None,
+            name_there: None,
+        };
+        let most = most_that_fit(10_000, |many| {
+            let made = in_groups(many);
+            let made = made.answer(&app, &request, (&longest, &nobody), ids, &signer, NOW);
+            made.is_ok()
+        });
+        assert!(most > ONCE_NOT_MEASURED);
+        let many = in_groups(most);
+        assert!(many.is_too_much(&app, &request, &signer, NOW).unwrap());
+        // Who is told of none is not measured, however many there are.
+        app.connection.attributes[0].from = SamlSource::Name;
+        app.connection.attributes.truncate(1);
+        assert!(!in_groups(10_000).can_be_too_much(&app.connection));
+        // Roles count as groups do.
+        app.connection.attributes[0].from = SamlSource::Roles;
+        let mut roles = in_groups(10_000);
+        roles.tells.roles = roles.tells.groups.take().unwrap();
+        assert!(roles.can_be_too_much(&app.connection));
     }
 }
