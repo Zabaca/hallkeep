@@ -6,7 +6,7 @@
 
 **How stage 6 goes**
 1. **The first wave of attackers (areas 1, 2, 3 and 6) is over,** and `later.md` is sorted. **Now:** the mends, pieces of the sorted list, and 51a.
-2. **Then** the attackers of 4, 5 and 7, as the first end (about six `target` folders at once), with 52 and 53.
+2. The attackers of 4, 5 and 7 are **on hold at the owner's word** (2 January). 52 and 53 go on, then 54 and 55.
 3. What attackers find and blocks is mended at once by builders who did not write the part, and the same attacker looks again. What they find stands in `../hallkeep-wt/attack/`, **never here before its mend is on `main`**. What of `later.md` is worth it goes by area, in pieces under 1,500 lines, after the blocking ones of that area.
 4. 54 when the finds are mended, 55 after it, then 60.
 

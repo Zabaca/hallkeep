@@ -80,7 +80,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 45 | A customer's own SAML login, with its decision | 44, 32 | merged 6c4c265 |
 | 46 | TypeScript library and example app | 41 | merged aee2d02 |
 | | **6. Hardening** (the owner, 2027-01-01: "lets proceed with 6") | | |
-| 50 | Attackers, one for each area | 46 | building |
+| 50 | Attackers, one for each area | 46 | on hold: areas 1, 2, 3 and 6 had their pass; 4, 5 and 7 wait for the owner's word |
 | 51 | Fuzzing, all mutants, every conformance plan, weekly | 46 | building |
 | 52 | Memory and speed beside authentik | 46 | building |
 | 53 | Database lost and restored; upgrades | 46 | building |
