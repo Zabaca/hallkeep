@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at 53564284c: its last round is done, with hk-r297-b; held if it still blocks. A small one follows it (letter `after-297.md`) |
-| Piece 21 | hk-piece-21: done | PR 300 at 2235ed85f: hk-r300-b says yes, with two points for one round (letter `later-21-round.md`), sent when hk-r300-a has reported |
+| Piece 21 | hk-piece-21 | PR 300: hk-r300-b says yes, hk-r300-a no; one fix round with hk-piece-21 (letter `later-21-round.md`), then hk-r300-a and hk-r300-b |
 | Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25: done | PR 302 at 084395ae9: read by the lead, cleared; goes in when its checks are green (Docker Hub was away once). |
 | Piece 23 | hk-piece-9 | branch `later-23-accounts`; two readers for 728 |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
