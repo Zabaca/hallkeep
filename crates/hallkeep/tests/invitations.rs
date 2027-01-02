@@ -3195,6 +3195,42 @@ async fn the_letter_of_an_invitation_looks_as_its_page_does() {
         "{theirs}"
     );
     assert!(!theirs.contains("#1a7f64"), "{theirs}");
+
+    // Through the organization's own mail server it looks the same. A long title is cut in the subject.
+    let named = |title: &str| {
+        let change =
+            format!("UPDATE organizations SET title = '{title}' WHERE name = 'northwind-dental'");
+        server.database.run(change)
+    };
+    let own = TestServer::start(Security::None, Answers::default()).await;
+    let its =
+        json!({ "host": "127.0.0.1", "port": 2525, "security": "none", "sender": "a@example.com" });
+    let set = owner.patch(&format!("{HERE}/mail"), &its).await;
+    assert_eq!(set.status, 200, "{}", set.body);
+    // The test's one listens where no setting may lead.
+    let there = format!("UPDATE mail_settings SET port = {}", own.port);
+    server.database.run(there).await;
+    named(&"N".repeat(70)).await;
+    let pia = json!({ "address": "pia@example.com" });
+    assert_eq!(owner.post(&invitations, &pia).await.status, 201);
+    link_in_letter(&own, 1).await;
+    let through = own.letters().pop().unwrap().text;
+    assert!(through.contains("background:#1a7f64;color:#"), "{through}");
+    // A long subject goes over several lines.
+    let unfolded = through.replace("\r\n ", " ");
+    let cut = format!(
+        "Subject: Join {}... at login.example.com\r\n",
+        "N".repeat(60)
+    );
+    assert!(unfolded.contains(&cut), "{through}");
+
+    // A title that a mail program makes a link of is nowhere in it, at the top either.
+    named("Pay at evil.example.com").await;
+    let tom = json!({ "address": "tom@example.com" });
+    assert_eq!(owner.post(&invitations, &tom).await.status, 201);
+    link_in_letter(&own, 2).await;
+    let linked = own.letters().pop().unwrap().text;
+    assert!(!linked.contains("evil"), "{linked}");
 }
 
 /// Ticket 42 and refusal R26: an agent makes no customer without a person's yes, and the yes makes the one that
@@ -3679,9 +3715,20 @@ async fn one_address_is_written_to_five_times_a_day_about_an_apps_customers() {
         (status, answer.json::<Value>().await.unwrap())
     };
 
-    // The fifth is the app's key's.
+    // The fifth is the app's key's, and says so: the customer knows nothing of it.
     let (status, body) = invite(&other, SAM).await;
     assert!(status < 300, "{body}");
+    let says = "The app Wiki invites you to join Other. Other is a customer of Northwind Dental's app Wiki.";
+    let mut letters = Vec::new();
+    for _ in 0..1000 {
+        letters = mail.letters();
+        if letters.iter().any(|one| one.text.contains(says)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let by_app = letters.iter().filter(|one| one.text.contains(says));
+    assert_eq!(by_app.count(), 1, "no letter says: {says}");
     let (status, body) = invite(&other, SAM).await;
     assert!(status < 300, "one that waits sends nothing more: {body}");
 

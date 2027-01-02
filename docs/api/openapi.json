@@ -3048,6 +3048,15 @@
         ],
         "type": "object"
       },
+      "ByThem": {
+        "enum": [
+          "by_them",
+          "by_somebody_else",
+          "not_known"
+        ],
+        "example": "by_them",
+        "type": "string"
+      },
       "CallerKind": {
         "enum": [
           "agent",
@@ -3882,7 +3891,7 @@
             ]
           },
           "logins": {
-            "description": "The logins by SAML that are on and rest on something that they put there, themselves or through an agent.\nWhoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the\nother server whether each is that server's, and take away what is not.",
+            "description": "The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is\na certificate or the address where people sign in: ask whoever runs the other server whether each is that\nserver's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is\nconnected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not\namong them: nobody here runs those servers.",
             "items": {
               "$ref": "#/components/schemas/LoginLeft"
             },
@@ -5065,6 +5074,17 @@
               }
             ]
           },
+          "by_app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Short",
+                "description": "The app whose key invited, where the organization is a customer of it. Null when somebody here did, and when\nthe app is not open here any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -5099,7 +5119,7 @@
           },
           "made_by": {
             "$ref": "#/components/schemas/Actor",
-            "description": "Who invited, as they are called now."
+            "description": "Who invited, as they are called now. `system` when the key of an app did, which `by_app` names."
           },
           "name": {
             "description": "What to call them until they say it themselves.",
@@ -5146,6 +5166,7 @@
           "over_at",
           "letter",
           "made_by",
+          "by_app",
           "created_at",
           "expires_at"
         ],
@@ -5798,6 +5819,17 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "server": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ServerLeft",
+                    "description": "The other server of a login by OpenID Connect. Null for one by SAML."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sign_in_address": {
                 "description": "Where people sign in there, when they chose that. Null when somebody else did.",
                 "example": "https://sso.northwind.example/in",
@@ -5815,12 +5847,13 @@
               "id",
               "title",
               "sign_in_address",
-              "certificates"
+              "certificates",
+              "server"
             ],
             "type": "object"
           }
         ],
-        "description": "A login that is on and rests on something that they put there."
+        "description": "A login that is on and rests on something that they put there, or may do so."
       },
       "Look": {
         "description": "What the sign-in pages show of an organization, or of one of its apps.",
@@ -10638,6 +10671,30 @@
         },
         "required": [
           "saml"
+        ],
+        "type": "object"
+      },
+      "ServerLeft": {
+        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out\nwhose it is. If it is theirs, or nobody can say, turn the login off with\n`POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not\nkeep them out. If it is the organization's own, have another client secret made there and give it to the login:\nwhoever set the login up or chose its client may know the one it has.",
+        "properties": {
+          "client_set": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who chose the client ID."
+          },
+          "issuer": {
+            "description": "The address by which it names itself.",
+            "example": "https://login.northwind.example",
+            "type": "string"
+          },
+          "set_up": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who set the login up, and with that chose the server."
+          }
+        },
+        "required": [
+          "issuer",
+          "set_up",
+          "client_set"
         ],
         "type": "object"
       },
@@ -23065,6 +23122,11 @@
                           ],
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "server": {
+                            "client_set": "by_them",
+                            "issuer": "https://login.northwind.example",
+                            "set_up": "by_them"
+                          },
                           "sign_in_address": "https://sso.northwind.example/in",
                           "ticked": {
                             "at": "2027-01-11T09:00:00Z",
@@ -25256,6 +25318,11 @@
                         "name": "staff",
                         "title": "Staff"
                       },
+                      "by_app": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "staff",
+                        "title": "Staff"
+                      },
                       "created_at": "2027-01-10T09:30:00Z",
                       "expires_at": "2027-01-17T09:30:00Z",
                       "groups": [
@@ -25352,6 +25419,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25412,6 +25484,11 @@
                 "example": {
                   "address": "robin@example.com",
                   "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "by_app": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "staff",
                     "title": "Staff"
@@ -25568,6 +25645,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25710,6 +25792,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25793,6 +25880,11 @@
                 "example": {
                   "address": "robin@example.com",
                   "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "by_app": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "staff",
                     "title": "Staff"
@@ -31471,6 +31563,11 @@
                       ],
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
                       "sign_in_address": "https://sso.northwind.example/in",
                       "ticked": {
                         "at": "2027-01-11T09:00:00Z",
@@ -32168,6 +32265,11 @@
                       ],
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
                       "sign_in_address": "https://sso.northwind.example/in",
                       "ticked": {
                         "at": "2027-01-11T09:00:00Z",

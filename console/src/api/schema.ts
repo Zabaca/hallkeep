@@ -4048,6 +4048,11 @@ export interface components {
              */
             next: string | null;
         };
+        /**
+         * @example by_them
+         * @enum {string}
+         */
+        ByThem: "by_them" | "by_somebody_else" | "not_known";
         /** @enum {string} */
         CallerKind: "agent" | "person";
         /**
@@ -4367,9 +4372,11 @@ export interface components {
              */
             log_since: string | null;
             /**
-             * @description The logins by SAML that are on and rest on something that they put there, themselves or through an agent.
-             *     Whoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the
-             *     other server whether each is that server's, and take away what is not.
+             * @description The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is
+             *     a certificate or the address where people sign in: ask whoever runs the other server whether each is that
+             *     server's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is
+             *     connected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not
+             *     among them: nobody here runs those servers.
              */
             logins: components["schemas"]["LoginLeft"][];
             person: components["schemas"]["PersonLeft"];
@@ -4956,6 +4963,7 @@ export interface components {
             /** @example robin@example.com */
             address: string;
             app: components["schemas"]["Short"] | null;
+            by_app: components["schemas"]["Short"] | null;
             /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
@@ -4973,7 +4981,7 @@ export interface components {
              */
             id: string;
             letter: components["schemas"]["Letter"] | null;
-            /** @description Who invited, as they are called now. */
+            /** @description Who invited, as they are called now. `system` when the key of an app did, which `by_app` names. */
             made_by: components["schemas"]["Actor"];
             /**
              * @description What to call them until they say it themselves.
@@ -5330,7 +5338,7 @@ export interface components {
              */
             send?: boolean;
         };
-        /** @description A login that is on and rests on something that they put there. */
+        /** @description A login that is on and rests on something that they put there, or may do so. */
         LoginLeft: components["schemas"]["TickableShown"] & {
             /**
              * @description The fingerprints of the certificates that they added and that are still there.
@@ -5344,6 +5352,7 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            server: components["schemas"]["ServerLeft"] | null;
             /**
              * @description Where people sign in there, when they chose that. Null when somebody else did.
              * @example https://sso.northwind.example/in
@@ -8008,6 +8017,24 @@ export interface components {
         /** @description The same as for the change itself. */
         SamlToCheck: {
             saml: components["schemas"]["SamlToChange"];
+        };
+        /**
+         * @description The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out
+         *     whose it is. If it is theirs, or nobody can say, turn the login off with
+         *     `POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not
+         *     keep them out. If it is the organization's own, have another client secret made there and give it to the login:
+         *     whoever set the login up or chose its client may know the one it has.
+         */
+        ServerLeft: {
+            /** @description Who chose the client ID. */
+            client_set: components["schemas"]["ByThem"];
+            /**
+             * @description The address by which it names itself.
+             * @example https://login.northwind.example
+             */
+            issuer: string;
+            /** @description Who set the login up, and with that chose the server. */
+            set_up: components["schemas"]["ByThem"];
         };
         /** @description One setting of the app. */
         SettingInApp: {
@@ -17927,6 +17954,11 @@ export interface operations {
                      *               ],
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "server": {
+                     *                 "client_set": "by_them",
+                     *                 "issuer": "https://login.northwind.example",
+                     *                 "set_up": "by_them"
+                     *               },
                      *               "sign_in_address": "https://sso.northwind.example/in",
                      *               "ticked": {
                      *                 "at": "2027-01-11T09:00:00Z",
@@ -19802,6 +19834,11 @@ export interface operations {
                      *             "name": "staff",
                      *             "title": "Staff"
                      *           },
+                     *           "by_app": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "staff",
+                     *             "title": "Staff"
+                     *           },
                      *           "created_at": "2027-01-10T09:30:00Z",
                      *           "expires_at": "2027-01-17T09:30:00Z",
                      *           "groups": [
@@ -19889,6 +19926,11 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "by_app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -19937,6 +19979,11 @@ export interface operations {
                      * @example {
                      *       "address": "robin@example.com",
                      *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "by_app": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "staff",
                      *         "title": "Staff"
@@ -20079,6 +20126,11 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "by_app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -20136,6 +20188,11 @@ export interface operations {
                      * @example {
                      *       "address": "robin@example.com",
                      *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "by_app": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "staff",
                      *         "title": "Staff"
@@ -20271,6 +20328,11 @@ export interface operations {
                      * @example {
                      *       "address": "robin@example.com",
                      *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "by_app": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "staff",
                      *         "title": "Staff"
@@ -25356,6 +25418,11 @@ export interface operations {
                      *           ],
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "server": {
+                     *             "client_set": "by_them",
+                     *             "issuer": "https://login.northwind.example",
+                     *             "set_up": "by_them"
+                     *           },
                      *           "sign_in_address": "https://sso.northwind.example/in",
                      *           "ticked": {
                      *             "at": "2027-01-11T09:00:00Z",
@@ -25876,6 +25943,11 @@ export interface operations {
                      *           ],
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "server": {
+                     *             "client_set": "by_them",
+                     *             "issuer": "https://login.northwind.example",
+                     *             "set_up": "by_them"
+                     *           },
                      *           "sign_in_address": "https://sso.northwind.example/in",
                      *           "ticked": {
                      *             "at": "2027-01-11T09:00:00Z",

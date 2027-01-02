@@ -325,11 +325,19 @@ const COUNTS: &[&str] = &[
     "sign_in",
 ];
 
-/// What of a login does not, with the reason at `outside_login_harmless` in 0079.
+/// What of a login does not, with the reason at `outside_login_harmless` in 0094.
 const HARMLESS: &[&str] = &[
     "address_in",
     "by_saml",
+    "client_set_at",
+    "client_set_by_agent",
+    "client_set_by_membership",
+    "client_set_on_word_of",
     "name_in",
+    "set_up_at",
+    "set_up_by_agent",
+    "set_up_by_membership",
+    "set_up_on_word_of",
     "sign_in_set_at",
     "sign_in_set_by_agent",
     "sign_in_set_by_membership",
