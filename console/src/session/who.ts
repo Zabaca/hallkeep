@@ -1,8 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { beforeChange, type MyOrganization, whoAmI } from "../api/client.ts";
 import { ProblemError } from "../lib/problem.ts";
-import { words } from "./SessionOver.words.ts";
 import { isSomebodyElse } from "./somebody-else.ts";
+import { words } from "./who.words.ts";
 
 /*
  * Who the pages on screen are for. Somebody else can sign in from another tab, and from then on the browser sends

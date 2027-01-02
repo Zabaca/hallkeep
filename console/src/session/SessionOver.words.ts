@@ -15,16 +15,4 @@ export const words = {
     go: (name: string) => `Go on as ${name}`,
     someone: "Somebody else",
   },
-  notSent: {
-    code: "somebody_else",
-    title: "Not sent: somebody else is signed in now",
-    detail: "They signed in in this browser. Nothing was changed.",
-    fix: "Sign in again as who you were, or load the page again.",
-  },
-  notAsked: {
-    code: "not_sent",
-    title: "Hallkeep did not answer",
-    detail: "It may be away, or your connection is. Nothing was sent.",
-    fix: "Check your connection and try again.",
-  },
 } as const;

@@ -7,9 +7,10 @@ import {
   Modal,
   ModalOverlay,
 } from "react-aria-components";
+import { readAgain } from "../api/read.ts";
 import { mayBeDone, type Problem, ProblemError, toProblem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
-import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
+import { type Act, buttonClass, type Tone } from "./Button.tsx";
 import { words } from "./Confirm.words.ts";
 import { MeantButton } from "./MeantButton.tsx";
 import { ProblemView } from "./ProblemView.tsx";
@@ -70,6 +71,8 @@ export const Confirm = ({
   const { busy, problem, run, clear } = useAction();
   const asked = useRef<HTMLElement>(null);
   const unsure = useRef(false);
+  /** It was refused because there is no such thing: what is on the page is older than that. */
+  const isStale = useRef(false);
   const isAway = useRef(false);
   const gone = useRef<() => void>(undefined);
   const tell = () => onGone?.(unsure.current);
@@ -82,6 +85,9 @@ export const Confirm = ({
     };
   }, []);
   const turn = (next: boolean) => {
+    // Once they have read why: the old line goes with it, and this dialog too if it stood in it.
+    if (isStale.current) readAgain();
+    isStale.current = false;
     clear();
     setRefused(false);
     setKnown(false);
@@ -94,6 +100,7 @@ export const Confirm = ({
     } catch (thrown) {
       if (thrown instanceof ProblemError && thrown.problem.code === unless?.code) setRefused(true);
       unsure.current ||= mayBeDone(toProblem(thrown));
+      isStale.current ||= /_not_found$/.test(toProblem(thrown).code);
       // It went while the yes was on its way, so the problem has no other place.
       if (isAway.current) tell();
       throw thrown;
@@ -152,9 +159,16 @@ export const Confirm = ({
               >
                 {yes.label}
               </MeantButton>
-              <Button tone="main" autoFocus aria-disabled={busy} onClick={() => turn(false)}>
+              {/* Nor does the way out take the second click of the double click that opened this. */}
+              <MeantButton
+                seen={asked}
+                tone="main"
+                autoFocus
+                aria-disabled={busy}
+                onClick={() => turn(false)}
+              >
                 {no}
-              </Button>
+              </MeantButton>
             </div>
           </Dialog>
         </Modal>

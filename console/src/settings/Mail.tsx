@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer, Body } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useList, useRead } from "../api/read.ts";
@@ -12,6 +12,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { ProblemError } from "../lib/problem.ts";
+import { say } from "../lib/say.ts";
 import { More } from "../log/Happened.tsx";
 import { moment } from "../people/moment.ts";
 import { keptDraft } from "../save/kept.ts";
@@ -280,6 +281,8 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
       : settings.server?.login == null
         ? text.passwordNew
         : text.passwordKept;
+  // It can change under somebody who types, who does not hear a help text change.
+  useEffect(() => void (help === text.passwordMoved && say(help)), [help]);
 
   return (
     <>

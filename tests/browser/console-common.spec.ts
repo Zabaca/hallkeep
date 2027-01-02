@@ -1,0 +1,293 @@
+// The parts that every page is made of: what is shown once, who is signed in, what is said aloud, where the focus
+// goes, and what a press lands on.
+
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { ask, beside, held, northwind, pressedAsSoonAs } from "./console.ts";
+import { Device } from "./device.ts";
+import { expect, type Hallkeep, test } from "./hallkeep.ts";
+
+const spoken = (page: Page) => page.getByRole("log");
+const dialog = (page: Page) => page.getByRole("alertdialog");
+
+/** How much of it is to be seen: `toBeVisible` passes at an opacity of 0. */
+const opacity = (of: Locator) =>
+  of.evaluate((at) => {
+    let seen = 1;
+    for (let one: Element | null = at; one !== null; one = one.parentElement) {
+      seen *= Number(getComputedStyle(one).opacity);
+    }
+    return seen;
+  });
+
+/** What is read of an app before "Who can use it" is all there, or of its front check. Its answer never comes. */
+const HUNG = {
+  "who has access": /\/organizations\/[^/]+\/access\?/,
+  "the roles": /\/organizations\/[^/]+\/apps\/[^/]+\/roles/,
+  "the front check": /\/organizations\/[^/]+\/apps\/[^/]+\/front-check$/,
+};
+
+for (const [setting, shown, waitsFor] of [
+  ["Yes", "Copy the client secret now", "who has access"],
+  ["Yes", "Copy the client secret now", "the roles"],
+  ["No, it has none", "Copy the proxy key now", "who has access"],
+  ["No, it has none", "Copy the proxy key now", "the front check"],
+] as const) {
+  test(`${shown}: to be seen while ${waitsFor} is still read`, async ({ hallkeep, device: _, page }) => {
+    const { home } = await northwind(hallkeep, page);
+    await page.route(HUNG[waitsFor], (route) => (route.request().method() === "GET" ? undefined : route.fallback()));
+    await page.goto(`${home}/apps?open=new-app.any`);
+    await page.getByLabel("What is it called?").fill("Rota");
+    await page.getByLabel("Its address").fill("rota.example.com");
+    await page.getByLabel(setting, { exact: true }).check();
+    // Nobody may open it, so who may stands first, with the rest below it.
+    await page.getByRole("group", { name: /Who can use it/ }).getByRole("checkbox").first().uncheck();
+    await page.getByRole("button", { name: "Add the app" }).click();
+    const heading = page.getByRole("heading", { name: shown });
+    await expect(beside(page).locator(".skeleton").first()).toBeAttached();
+    await expect(heading).toBeAttached();
+    await expect.poll(() => opacity(heading)).toBe(1);
+    await expect(spoken(page)).toContainText(shown);
+    await page.getByRole("button", { name: "I have saved it" }).click();
+    await expect(spoken(page)).toContainText(/The (client secret|proxy key) is set, and will not be shown again\./);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+}
+
+/** Invites Noor Haddad as an admin, with Robin's session. */
+const invite = (page: Page, hallkeep: Hallkeep) =>
+  ask(page, hallkeep, "POST", "/invitations", { address: "noor@example.com", role: "admin" });
+
+/** Noor joins in another tab of the same browser, and is who is signed in there from then on. */
+async function joins(context: BrowserContext, hallkeep: Hallkeep, page: Page) {
+  const tab = await context.newPage();
+  await Device.in(context, tab);
+  await tab.goto(await hallkeep.mailbox.invitation("noor@example.com"));
+  await tab.getByLabel("Your name").fill("Noor Haddad");
+  await tab.getByLabel("Your name").press("Enter");
+  await expect(tab).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+  await tab.close();
+  await page.bringToFront();
+}
+
+/** Somebody else signs in from another tab: Robin signs out there, and Noor joins. */
+async function somebodyElse(context: BrowserContext, hallkeep: Hallkeep, page: Page) {
+  await invite(page, hallkeep);
+  const tab = await context.newPage();
+  await tab.goto(`${hallkeep.address}/apps`);
+  await tab.getByRole("button", { name: "Sign out" }).click();
+  await tab.close();
+  await joins(context, hallkeep, page);
+}
+
+const groupsCalled = async (hallkeep: Hallkeep, title: string) =>
+  (await hallkeep.database`SELECT 1 FROM groups WHERE title = ${title}`).length;
+
+/** A form for a new group, filled in by Robin. */
+async function typedByRobin(hallkeep: Hallkeep, page: Page) {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  const name = page.getByLabel("What people call it");
+  await name.fill("Night shift");
+  const add = page.getByRole("button", { name: /^Add the group/ });
+  return { home, name, add };
+}
+
+test("nothing is sent once somebody else is signed in, and what was typed waits for who typed it", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home, name, add } = await typedByRobin(hallkeep, page);
+  await somebodyElse(context, hallkeep, page);
+  const changes: string[] = [];
+  page.on("request", (one) => one.method() !== "GET" && changes.push(one.url()));
+
+  await add.click();
+  await expect(dialog(page)).toContainText("Noor Haddad is signed in now");
+  await expect(dialog(page)).toContainText("Sign in again as Robin Vega to go on with it.");
+  expect(changes).toEqual([]);
+  expect(await groupsCalled(hallkeep, "Night shift")).toBe(0);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await held(page, "common-somebody-else", "360-dark");
+
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(name).toHaveValue("Night shift");
+  await expect(beside(page).getByRole("alert")).toContainText("Not sent: somebody else is signed in now");
+  // Coming back to the tab does not ask again. Pressing does.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await add.click();
+  await expect(dialog(page)).toContainText("Noor Haddad is signed in now");
+  expect(changes).toEqual([]);
+
+  await dialog(page).getByRole("button", { name: "Sign in again as Robin Vega" }).click();
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(page).toHaveURL(`${home}/groups?open=new-group`);
+  await expect(name).toHaveValue("Night shift");
+  await add.click();
+  await expect.poll(() => groupsCalled(hallkeep, "Night shift")).toBe(1);
+});
+
+test("who goes on as somebody else gets nothing of what was typed, and is told so first", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { name } = await typedByRobin(hallkeep, page);
+  await somebodyElse(context, hallkeep, page);
+  // As when they come back to the tab: nothing has to be pressed for it to show.
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await expect(dialog(page)).toContainText("It is thrown away if you go on to the other pages.");
+  await expect(name).toHaveValue("Night shift");
+  await dialog(page).getByRole("button", { name: "Go on as Noor Haddad" }).click();
+  await expect(page.getByRole("button", { name: "Noor Haddad" })).toBeVisible();
+  await expect(name).toHaveValue("");
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("Night shift");
+});
+
+test("signing in again, after somebody else has, keeps the page and says who is there", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { name, add } = await typedByRobin(hallkeep, page);
+  await invite(page, hallkeep);
+  await context.clearCookies();
+  await add.click();
+  await expect(dialog(page)).toContainText("You are no longer signed in");
+  await expect(dialog(page)).toContainText("If somebody else signs in, it is thrown away.");
+  await joins(context, hallkeep, page);
+  await dialog(page).getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(dialog(page)).toContainText("Noor Haddad is signed in now");
+  await expect(name).toHaveValue("Night shift");
+});
+
+test("that the mail server was changed meanwhile is said to whoever types on", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const server = { host: "smtp.example.com", sender: "login@example.com", login: "hallkeep", password: "one two three" };
+  await ask(page, hallkeep, "PATCH", "/mail", server);
+  await page.goto(`${home}/settings?open=setting.mail`);
+  const password = page.getByLabel("Password of that login");
+  await password.click();
+  await page.keyboard.type("four");
+  const version = (await page.request.get(`${hallkeep.address}/api/v1/organizations/northwind-dental/mail`)).headers()
+    .etag;
+  const changed = await page.request.patch(`${hallkeep.address}/api/v1/organizations/northwind-dental/mail`, {
+    headers: { origin: hallkeep.address, "if-match": version ?? "" },
+    data: { host: "mail.example.com", password: "five six seven" },
+  });
+  expect(changed.ok(), await changed.text()).toBe(true);
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(spoken(page)).toContainText("The mail server was changed meanwhile.", { timeout: 300 });
+  }).toPass();
+  await expect(password).toBeFocused();
+});
+
+test("on a phone, what the keyboard goes to is not behind the line at the bottom", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`, { waitUntil: "networkidle" });
+  await expect(page.getByRole("button", { name: "Copy as…" })).toBeVisible();
+  const behind: string[] = [];
+  for (let presses = 0; presses < 40; presses++) {
+    await page.keyboard.press("Tab");
+    const one = await page.evaluate(() => {
+      const at = document.activeElement;
+      const line = document.querySelector(".bar-find");
+      if (at === null || line === null || line.contains(at) || at === document.body) return null;
+      return at.getBoundingClientRect().bottom > line.getBoundingClientRect().top ? at.textContent : null;
+    });
+    if (one !== null) behind.push(one);
+  }
+  expect(behind).toEqual([]);
+});
+
+/** Removes what the button names, and gives the dialog's yes. */
+async function remove(page: Page, trigger: string, yes: string) {
+  await page.getByRole("button", { name: trigger, exact: true }).click();
+  await dialog(page).getByRole("button", { name: yes, exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+
+const focused = (page: Page) => page.locator(":focus");
+
+test("after a group or an app is removed, the focus is on the page and not on nothing", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("bookkeeping")}`);
+  await remove(page, "Remove this group", "Yes, remove Bookkeeping");
+  await expect(page).toHaveURL(`${home}/groups`);
+  await expect(focused(page)).toHaveAttribute("id", "main");
+
+  await page.goto(`${home}/apps?open=app.${apps.get("nextcloud")}`);
+  await beside(page).locator("details.advanced > summary").last().click();
+  await page.getByRole("button", { name: /^Remove Nextcloud/ }).click();
+  await dialog(page).getByRole("button", { name: /^Yes, remove/ }).click();
+  await expect(page).toHaveURL(`${home}/apps`);
+  await expect(page.getByRole("list", { name: "Apps", exact: true })).not.toContainText("Nextcloud");
+  await expect(focused(page)).toHaveAttribute("id", "main");
+});
+
+test("after an agent is ended, the focus is on what was said of it", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await ask(page, hallkeep, "POST", "/keys", { agent: "deploy-agent", role: "admin" });
+  await page.goto(`${home}/agents`);
+  await page.getByText("deploy-agent").first().click();
+  await page.getByRole("button", { name: "End deploy-agent" }).click();
+  await dialog(page).getByRole("button", { name: "End it" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "End deploy-agent" })).toHaveCount(0);
+  await expect(beside(page)).toBeFocused();
+});
+
+test("a line for what is there no more goes once that was read", async ({ hallkeep, device: _, page }) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("nextcloud")}`);
+  await beside(page).locator("details.advanced > summary").last().click();
+  await page.getByRole("button", { name: /^Remove Nextcloud/ }).click();
+  // Removed in another tab, while the question stands.
+  const path = `${hallkeep.address}/api/v1/organizations/northwind-dental/apps/${apps.get("nextcloud")}`;
+  const is = await page.request.get(path);
+  const gone = await page.request.delete(path, {
+    headers: { origin: hallkeep.address, "if-match": is.headers().etag ?? "" },
+  });
+  expect(gone.ok(), await gone.text()).toBe(true);
+  await dialog(page).getByRole("button", { name: /^Yes, remove/ }).click();
+  await expect(dialog(page).getByRole("alert")).toBeVisible();
+  await dialog(page).getByRole("button", { name: "Keep Nextcloud" }).click();
+  await expect(page.getByRole("list", { name: "Apps", exact: true })).not.toContainText("Nextcloud");
+});
+
+test("the second click of a double click presses no button of the dialog that it opened", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
+  await page.getByRole("button", { name: "Remove this group" }).click();
+  await pressedAsSoonAs(page, "What will be lost", "Keep Front desk");
+  await expect(dialog(page)).toBeVisible();
+  await dialog(page).getByRole("button", { name: "Keep Front desk" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+});

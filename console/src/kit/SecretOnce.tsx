@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { moveFocus } from "../lib/focus.ts";
 import { hold } from "../lib/holding.ts";
-import { Button } from "./Button.tsx";
+import { say } from "../lib/say.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { MeantButton } from "./MeantButton.tsx";
 import { words } from "./SecretOnce.words.ts";
@@ -42,6 +42,8 @@ export const SecretOnce = ({
   const [going, setGoing] = useState<{ go: () => void }>();
   const release = useRef(() => {});
   const id = useId();
+  // That it is here is news, which the focus does not always bring to it.
+  useEffect(() => say(words.title(label)), [label]);
 
   useEffect(() => {
     if (kept) {
@@ -88,6 +90,7 @@ export const SecretOnce = ({
           tone="main"
           onClick={() => {
             release.current();
+            say(words.kept(label));
             setKeptValue(value);
             onKept?.();
           }}
@@ -116,9 +119,9 @@ export const SecretOnce = ({
               >
                 {words.leaving.go}
               </MeantButton>
-              <Button tone="main" autoFocus onClick={() => setGoing(undefined)}>
+              <MeantButton seen={asked} tone="main" autoFocus onClick={() => setGoing(undefined)}>
                 {words.leaving.stay(label)}
-              </Button>
+              </MeantButton>
             </div>
           </Dialog>
         </Modal>
