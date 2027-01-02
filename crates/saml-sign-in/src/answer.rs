@@ -363,6 +363,19 @@ mod tests {
         }
     }
 
+    /// The most groups of which an answer can be made. Of `over` there is none.
+    fn most_that_fit(mut over: usize, fits: impl Fn(usize) -> bool) -> usize {
+        let mut most = 1;
+        while over - most > 1 {
+            let between = most.midpoint(over);
+            match fits(between) {
+                true => most = between,
+                false => over = between,
+            }
+        }
+        most
+    }
+
     /// What is not measured fits, whatever it is made of: the most that is taken for sure is made here, with the letter
     /// that takes the most room or the shortest values, in one attribute or in all there can be. What is over that is
     /// measured, also of few groups.
@@ -458,25 +471,36 @@ mod tests {
                 address: None,
                 name_there: None,
             };
-            let fits = |many: usize| {
+            most_that_fit(ONCE_NOT_MEASURED, |many| {
                 let made = in_groups(many);
                 let made = made.answer(&app, &request, (&name, &profile), ids, &signer, NOW);
                 made.is_ok()
-            };
-            let (mut most, mut over) = (1, ONCE_NOT_MEASURED);
-            while over - most > 1 {
-                let between = most.midpoint(over);
-                match fits(between) {
-                    true => most = between,
-                    false => over = between,
-                }
-            }
-            most
+            })
         };
         let (most, with_the_longest) = (of("a"), of("\""));
         assert!(with_the_longest < most, "there is a band between the two");
         let measured = in_groups(most).is_too_much(&app, &request, &signer, NOW);
         assert!(!measured.unwrap(), "{most}");
+        // Whoever is in many is measured with all that an app can be told of somebody, each as long as it can be.
+        for one in &mut app.connection.attributes[1..] {
+            one.from = SamlSource::GivenName;
+        }
+        let nobody = Profile {
+            subject: None,
+            name: "a".to_owned(),
+            given_name: None,
+            family_name: None,
+            address: None,
+            name_there: None,
+        };
+        let most = most_that_fit(10_000, |many| {
+            let made = in_groups(many);
+            let made = made.answer(&app, &request, ("a", &nobody), ids, &signer, NOW);
+            made.is_ok()
+        });
+        assert!(most > ONCE_NOT_MEASURED);
+        let many = in_groups(most);
+        assert!(many.is_too_much(&app, &request, &signer, NOW).unwrap());
         // Who is told of none is not measured, however many there are.
         app.connection.attributes[0].from = SamlSource::Name;
         app.connection.attributes.truncate(1);
