@@ -48,8 +48,8 @@ pub enum LookCommand {
         /// stands on it, buttons too, is drawn so that it can be read
         #[arg(long)]
         colour: Option<String>,
-        /// One line of your own words, shown under your organization's name. Nothing in it can be a link
-        /// or a number to call
+        /// One line of your own words, shown under your organization's name. What looks like a
+        /// link, an email address or a number to call is refused
         #[arg(long)]
         line: Option<String>,
         /// Where somebody who cannot get in asks for help, beginning with https://

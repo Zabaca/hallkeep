@@ -194,11 +194,11 @@ What an organization, and each of its apps, shows of itself on the pages of the 
 _Avoid_: Theme, branding, white label
 
 **Line of text** (of a look):
-What an organization says in its own words on the sign-in pages, quoted under its name so that nobody takes it for Hallkeep's: one line of at most 120 characters, with nothing in it that could be read as a link, an email address or a number to call. It can say anything else, so an agent's waits for a person.
+What an organization says in its own words on the sign-in pages, quoted under its name so that nobody takes it for Hallkeep's: one line of at most 120 characters. What looks like a link, an email address or a number to call is refused. It can say anything else, so an agent's waits for a person.
 _Avoid_: Message, Welcome text, Banner, Tagline
 
 **Picture** (of a look):
-What an organization or an app shows of itself on its sign-in page, and one more for a dark screen. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken. An app's two stand over its organization's together: an app with a picture of its own never shows the organization's on a dark screen. Whoever knows the organization and the picture's name can fetch it, as the page does before anybody is signed in, for as long as a look names it. A configuration file holds none, and applying one leaves them.
+What an organization or an app shows of itself on its sign-in page, and one more for a dark screen. What was sent is read and its dots are drawn anew as PNG, so nothing but what can be seen is kept: no text, no place a photo was taken, no code. SVG is not taken. A photo, which would be too much to keep as PNG, is made smaller. An app's two stand over its organization's together: an app with a picture of its own never shows the organization's on a dark screen. Whoever knows the organization and the picture's name can fetch it, as the page does before anybody is signed in, for as long as a look names it. A configuration file holds none, and applying one leaves them.
 _Avoid_: Logo (a picture need not be one), Image, Upload
 
 **Address** (of a person):

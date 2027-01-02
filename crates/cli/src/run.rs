@@ -16,6 +16,7 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{called, clean, flag, items, joined, pairs, quoted, table, text, time};
+use crate::templates::in_the_app as in_the_app_of;
 use crate::{
     approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
     organization, outside, people, provisioning, saml, sign_up,
@@ -317,7 +318,13 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             Ok(Said::new(templates, templates_shown))
         }
         AppCommand::Templates { name: Some(name) } => {
-            let template = server.ask(Ask::get(&["templates", named(name)?])).await?;
+            let mut template = server.ask(Ask::get(&["templates", named(name)?])).await?;
+            if text(&template, "/connects_with") == "oidc"
+                && let Some(told) = in_the_app_of(&text(&template, "/name"))
+                && let Some(template) = template.as_object_mut()
+            {
+                template.insert("in_the_app".to_owned(), told);
+            }
             Ok(Said::new(template, template_shown))
         }
         AppCommand::List => {
@@ -912,6 +919,9 @@ fn template_shown(template: &Value) -> String {
             notes(template)
         ),
     };
+    if text(template, "/connects_with") == "oidc" {
+        said.push_str(&in_braces(template));
+    }
     if !asks.is_empty() {
         said.push_str(&format!("\n\nIt asks for:\n{}", asks.join("\n")));
     }
@@ -919,6 +929,19 @@ fn template_shown(template: &Value) -> String {
         "{said}\n\nAdd it with \"{add}\", or in a file for \"hallkeep apply\": under [apps.NAME], {}.",
         in_a_file(template)
     )
+}
+
+/// Where somebody finds what stands in braces among the settings of an app with OpenID Connect.
+fn in_braces(template: &Value) -> String {
+    let settings = items(template, "/in_the_app/settings");
+    if settings.is_empty() {
+        return String::new();
+    }
+    let mut said = "\n\nIn the place of each name in braces goes what \"hallkeep app show APP\" says once the app is here, and for what it asks for, what you give.".to_owned();
+    if settings.iter().any(|one| flag(one, "/secret")) {
+        said.push_str(" The client secret is shown only when \"hallkeep app add\" makes the app. An app from a file has the one that the file refers to. Where it refers to none, \"hallkeep app new-secret APP\" makes one and shows it, and the one before stops working.");
+    }
+    said
 }
 
 /// The lines of a configuration file that name a template and what it has to be given.

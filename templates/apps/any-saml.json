@@ -48,12 +48,17 @@
     {
       "text": "Ask for the app's metadata file first. It holds its entity ID, its ACS URL and the name formats that it takes.",
       "from": ["metadata"]
+    },
+    {
+      "text": "The app is told an address and a name beside who somebody is. Leave it at least one of them: some apps take no answer without any, such as those with python3-saml, unless its setting wantAttributeStatement is false.",
+      "from": ["python3-saml"]
     }
   ],
   "unknown": [],
   "sources": [
     { "id": "metadata", "url": "https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf", "read": "2026-12-27" },
-    { "id": "stage", "url": "https://github.com/Zabaca/hallkeep/blob/main/docs/tickets/32-saml.md", "read": "2026-12-27" }
+    { "id": "stage", "url": "https://github.com/Zabaca/hallkeep/blob/main/docs/tickets/32-saml.md", "read": "2026-12-27" },
+    { "id": "python3-saml", "url": "https://github.com/SAML-Toolkits/python3-saml/blob/master/README.md", "read": "2027-01-01" }
   ],
   "checked": { "kind": "read", "date": "2026-12-27", "version": null }
 }

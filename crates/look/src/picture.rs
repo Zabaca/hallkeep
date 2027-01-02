@@ -6,6 +6,8 @@
 //! The kind is told from how a file begins, never from its name or from what the sender says it is. SVG is
 //! not read at all: it is a page that can carry code.
 //!
+//! What would be too much to keep once it is drawn anew, as a photo is, is made smaller: it is shown small.
+//!
 //! The limits hold before anything is unpacked: the bytes first, then the sides as the file states them,
 //! and only then is room made for the dots. A decoder that would take the file at its word at a second
 //! place (WebP does, see [`webp_frames`]) is checked there first. One picture is read at a time, so what
@@ -14,6 +16,7 @@
 use std::io::Cursor;
 use std::sync::{Mutex, PoisonError};
 
+pub use screen::Screen;
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 /// The most bytes that are taken.
@@ -30,6 +33,15 @@ pub const MOST_SIDE: u32 = 1024;
 /// The most bytes that a picture drawn anew may be: it is loaded by everybody who opens a sign-in page.
 pub const MOST_KEPT: usize = 200 * 1024;
 
+/// The most room that a page gives a picture, in pixels (`.look-picture` in `pages.css`).
+const SHOWN_WIDTH: u32 = 240;
+const SHOWN_HEIGHT: u32 = 72;
+
+/// How many times as large as it is shown a picture is made that would be too much to keep: twice, for the
+/// screens that have two dots for a pixel. Only noise takes too much even so, and once always fits.
+const MADE_SMALLER: [u32; 2] = [2, 1];
+const _: () = assert!((SHOWN_WIDTH * SHOWN_HEIGHT * 4) as usize * 2 < MOST_KEPT);
+
 /// What the PNG decoder may hold besides the dots.
 const PNG_ROOM: usize = 4 * 1024 * 1024;
 
@@ -42,6 +54,8 @@ pub struct Picture {
     width: u32,
     height: u32,
     png: Vec<u8>,
+    seen_on_light: bool,
+    seen_on_dark: bool,
 }
 
 impl Picture {
@@ -59,6 +73,15 @@ impl Picture {
     #[must_use]
     pub fn png(&self) -> &[u8] {
         &self.png
+    }
+
+    /// Whether it can be told from the page that it stands on. A black logo cannot, on a dark screen.
+    #[must_use]
+    pub fn is_seen_on(&self, screen: Screen) -> bool {
+        match screen {
+            Screen::Light => self.seen_on_light,
+            Screen::Dark => self.seen_on_dark,
+        }
     }
 }
 
@@ -88,10 +111,6 @@ pub enum Refused {
     TooWide,
     #[error("The picture could not be read to its end. Save it again and send that.")]
     Broken,
-    #[error(
-        "Drawn anew, the picture is more than 200 KB. Send one with fewer colours, or a smaller one."
-    )]
-    TooDetailed,
 }
 
 impl Refused {
@@ -104,7 +123,6 @@ impl Refused {
             Self::Animated => "picture_moves",
             Self::TooWide => "picture_too_wide",
             Self::Broken => "picture_broken",
-            Self::TooDetailed => "picture_too_detailed",
         }
     }
 }
@@ -291,7 +309,28 @@ fn forget_the_unseen(channels: png::ColorType, bytes: &mut [u8]) {
     }
 }
 
+/// Draws the dots, smaller where they take more than is kept.
 fn write(mut dots: Dots) -> Result<Picture, Refused> {
+    let mut png = drawn(&mut dots)?;
+    for times in MADE_SMALLER {
+        if png.len() <= MOST_KEPT {
+            break;
+        }
+        // Never held beside the next.
+        drop(png);
+        dots = smaller::smaller(dots, SHOWN_WIDTH * times, SHOWN_HEIGHT * times);
+        png = drawn(&mut dots)?;
+    }
+    Ok(Picture {
+        seen_on_light: screen::is_seen(&dots, Screen::Light),
+        seen_on_dark: screen::is_seen(&dots, Screen::Dark),
+        width: dots.width,
+        height: dots.height,
+        png,
+    })
+}
+
+fn drawn(dots: &mut Dots) -> Result<Vec<u8>, Refused> {
     forget_the_unseen(dots.channels, &mut dots.bytes);
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, dots.width, dots.height);
@@ -303,16 +342,11 @@ fn write(mut dots: Dots) -> Result<Picture, Refused> {
         .write_image_data(&dots.bytes)
         .map_err(|_| Refused::Broken)?;
     writer.finish().map_err(|_| Refused::Broken)?;
-    if png.len() > MOST_KEPT {
-        return Err(Refused::TooDetailed);
-    }
-    Ok(Picture {
-        width: dots.width,
-        height: dots.height,
-        png,
-    })
+    Ok(png)
 }
 
+mod screen;
+mod smaller;
 #[cfg(test)]
 mod tests;
 mod turn;

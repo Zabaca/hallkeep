@@ -58,6 +58,48 @@ fn every_file_is_here_and_is_read() {
     }
 }
 
+/// As for other names, which one was probably meant is said, and nothing is taken for it.
+#[test]
+fn a_name_that_no_template_has_suggests_the_nearest() {
+    for (called, meant) in [
+        ("slak", Some("slack")),
+        ("Nextclowd", Some("nextcloud")),
+        ("home-asistant", Some("home-assistant")),
+        ("nothing-of-ours", None),
+        ("", None),
+    ] {
+        assert!(find(called).is_none(), "{called}");
+        let said = meant_by(called, "See the list.");
+        let expected =
+            meant.map_or_else(String::new, |is| format!("You probably meant \"{is}\". "));
+        assert_eq!(said, format!("{expected}See the list."));
+    }
+    let file = crate::read("[apps.chat]\ntemplate = \"slak\"\n", "a.toml", None);
+    let wrong = file.err().unwrap();
+    assert_eq!(wrong.count, 1);
+    assert_eq!(
+        wrong.first[0].fix,
+        "You probably meant \"slack\". \"hallkeep app templates\" lists them."
+    );
+}
+
+/// Before an app is here, what it gets of Hallkeep stands in braces, its secret too, and nothing is left out.
+#[test]
+fn what_to_put_where_is_told_before_an_app_is_here() {
+    let told = template("grafana").told_of_any().unwrap();
+    let values: Vec<_> = told.settings.iter().map(|one| one.value.clone()).collect();
+    assert!(values.iter().all(Option::is_some), "{values:?}");
+    for name in ["{client_id}", "{client_secret}"] {
+        assert!(
+            values.contains(&Some(name.to_owned())),
+            "{name}: {values:?}"
+        );
+    }
+    for name in ["slack", "1password"] {
+        assert!(template(name).told_of_any().is_none(), "{name}");
+    }
+}
+
 /// What a template says is data, and every one that is offered makes an app out of its own examples,
 /// with every setting filled in.
 #[test]

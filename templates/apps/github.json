@@ -18,7 +18,7 @@
       "hallkeep": "ready",
       "first": [
         "Download the organization's recovery codes while you set it up: they get an owner in when Hallkeep is down.",
-        "GitHub is told each person's permanent id in Hallkeep as their name, which never changes. Somebody whom it knows by another id from an earlier login server is given that one with \"hallkeep saml give-id\" before they sign in."
+        "GitHub is told each person's permanent id in Hallkeep as their name. It never changes, which GitHub's page asks for. That page also calls it important that people can read the name, and this one is only letters, digits and hyphens. Somebody whom it knows by another id from an earlier login server is given that one with \"hallkeep saml give-id\" before they sign in."
       ],
       "add": {
         "id": "https://github.com/orgs/{organization}",
@@ -85,7 +85,7 @@
     {
       "id": "saml-reference",
       "url": "https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/saml-configuration-reference",
-      "read": "2026-12-27"
+      "read": "2027-01-01"
     },
     {
       "id": "recovery",
