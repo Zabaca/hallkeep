@@ -1463,6 +1463,39 @@ pub(crate) mod tests {
         assert_eq!(store.is_origin_of_an_app(origin).await, Ok(false));
     }
 
+    /// Refusal R40 rests on this: what an ID token says is written down, by what it says and no more.
+    #[tokio::test]
+    async fn the_addresses_that_an_id_token_says_are_written_down() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        // The profile has an address once they have said it there and shown that it is theirs.
+        let said = format!(
+            "DELETE FROM told_addresses; DELETE FROM person_emails WHERE person_id = '{0}';
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), person_id, address, now() FROM memberships WHERE id = '{1}';
+            UPDATE memberships SET address_said = true WHERE id = '{1}'",
+            a.member.person.as_uuid(),
+            a.member.membership
+        );
+        fixture.database.run(said).await;
+        let told = async |hash: u8, claim: &str| {
+            let mut code = new_code(hash, None);
+            code.claims.id_token = vec![claim.to_owned()];
+            let granted = granted(store, a.app, &a.member).await;
+            store.issue_code(granted, &code, now()).await.unwrap();
+            let taken = store.take_code(a.app, a.organization, [hash; 32], now());
+            let taken = taken.await.unwrap();
+            let CodeTaken::Taken(code) = taken else {
+                panic!("{taken:?}");
+            };
+            assert!(code.sign_in.profile.address.is_some());
+            let all = "SELECT count(*) FROM told_addresses";
+            fixture.database.value(all).await
+        };
+        assert_eq!(told(1, "groups").await, "0");
+        assert_eq!(told(2, "email").await, "1");
+    }
+
     #[tokio::test]
     async fn a_code_holds_what_was_asked_and_is_told_to_its_own_app() {
         let fixture = Fixture::create().await;
