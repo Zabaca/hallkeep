@@ -13,7 +13,7 @@ use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
 use crate::run::{ALL, Done, Said, named, notes};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, items, pairs, text, time};
+use crate::shown::{flag, items, pairs, quoted, text, time};
 
 /// Bytes of a token that are read. The server takes no more.
 const LONGEST_TOKEN: u64 = 4096;
@@ -964,7 +964,7 @@ fn no_yes_to_deletions(last: &Value, app: &str) -> Option<Problem> {
 fn names(value: &Value, at: &str) -> String {
     let all: Vec<_> = items(value, at)
         .iter()
-        .map(|one| text(one, "/name"))
+        .map(|one| quoted(one, "/name"))
         .collect();
     all.join(" and ")
 }
@@ -972,7 +972,7 @@ fn names(value: &Value, at: &str) -> String {
 /// Somebody, by their name and the address that is shown of them.
 fn somebody(line: &Value) -> String {
     let address = text(line, "/address");
-    let name = text(line, "/person/name");
+    let name = quoted(line, "/person/name");
     // Whoever has no address that is shown is named by the id, which `answer` takes.
     if address.is_empty() {
         format!("{name} ({})", text(line, "/person/id"))
@@ -1023,7 +1023,7 @@ async fn waiting(server: &Server, app: &str) -> Result<Value, Problem> {
 
 /// What a yes to somebody's account means, and nothing where nobody can say it here.
 fn meaning(one: &Value) -> Option<String> {
-    let had_by = text(one, "/had_by/name");
+    let had_by = quoted(one, "/had_by/name");
     Some(match text(one, "/answer").as_str() {
         "theirs" => "The account is theirs, with all addresses that are in it, and is kept as it should be from now on.".to_owned(),
         "take_over" if had_by.is_empty() => "The account becomes theirs, though it has an id from another system.".to_owned(),
@@ -1057,7 +1057,7 @@ fn one_waiting(one: &Value) -> String {
     }
     more.extend(with_whom(one));
     if !one.pointer("/lost").is_none_or(Value::is_null) {
-        let by = text(one, "/lost/by");
+        let by = quoted(one, "/lost/by");
         let by = if by.is_empty() {
             String::new()
         } else {
