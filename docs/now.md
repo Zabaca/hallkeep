@@ -26,7 +26,6 @@
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
 | A small one after PR 305 | hk-piece-20: done | PR 313 at 396f79e4c: hk-r305-b says yes to all but its last commit; hk-r305-a still reads |
 | A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`, on PR 313; both readers again |
-| Piece 26 | hk-piece-10: done | PR 309 at 02e95eceb: cleared; goes in when its checks are green |
 | 53a: backup, restore and what comes after one | hk-53a | branch `53a-restored`; two readers |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 3a5ab41d4, with hk-r303-a and hk-r306-b |
 | 53b, second half: changing keys under load | hk-piece-17 | on PR 314's branch; one reader |
