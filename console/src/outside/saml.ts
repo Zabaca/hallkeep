@@ -1,4 +1,4 @@
-import type { Body } from "../api/client.ts";
+import type { Answer, Body } from "../api/client.ts";
 import { inASentence, theDate } from "../apps/when.ts";
 import { words as time } from "../lib/time.words.ts";
 import { words } from "./Outside.words.ts";
@@ -50,6 +50,30 @@ export const theirs = (
     certificates: said.certificates.map((one) => one.trim()),
   },
 });
+
+type InMetadata = Answer<"post", "/outside-logins/metadata">["certificates"][number];
+
+/**
+ * What becomes of the certificates when metadata is saved. None goes: that is asked about at the certificate itself,
+ * with the reason. One whose key others may have is not taken anew, and stays where the login has it.
+ */
+export const fromMetadata = (login: Login, read: readonly InMetadata[]) => {
+  const has = login.saml?.certificates.map((one) => one.fingerprint) ?? [];
+  const isHere = (one: InMetadata) => has.includes(one.fingerprint);
+  const fresh = read.filter((one) => !isHere(one) && !one.key_may_be_known);
+  const names = (all: readonly InMetadata[]) => all.map((one) => one.fingerprint);
+  return {
+    /** What the login then has of those in there. */
+    taken: read.filter((one) => isHere(one) || !one.key_may_be_known),
+    leftOut: names(read.filter((one) => !isHere(one) && one.key_may_be_known)),
+    /** Here, though others may have the key. */
+    stillThere: names(read.filter((one) => isHere(one) && one.key_may_be_known)),
+    /** Here, and not in there. */
+    notNamed: has.filter((one) => !names(read).includes(one)),
+    /** What is sent: what stays by its fingerprint, and the new ones whole. */
+    all: [...has, ...fresh.map((one) => one.pem)],
+  };
+};
 
 /** What whoever turns it on has said, of the login as they read it. */
 export interface Said {
