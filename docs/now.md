@@ -21,7 +21,7 @@
 | 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at b300a13b4: mended, with hk-r281 again; one short run by hand, 53254829442 |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284: the reader said no; one fix round with hk-piece-6, then hk-r284 looks again |
+| Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284 at ab1a22959: mended, with hk-r284 again |
 | Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286 at 80f088c03, with hk-r286 |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
 | Piece 11 | hk-piece-11 | branch `later-11-words-of-the-command`; piece 9 after it; piece 2 once PR 279 is decided |
