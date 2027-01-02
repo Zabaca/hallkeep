@@ -41,7 +41,8 @@ has_bun() {
 part_source() {
   step cargo fmt --all --check
   step cargo clippy --quiet --locked --all-targets --workspace -- -D warnings
-  step cargo test --quiet --locked --workspace --test forms --test dependencies
+  # `printed` reads the console's source too, which no change of the console runs it for.
+  step cargo test --quiet --locked --workspace --test forms --test dependencies --test printed
   step cargo test --quiet --locked --workspace --bin hallkeep -- every_address_there_is_is_among_them
   step cargo test --quiet --locked --workspace --doc
   step scripts/test-touched

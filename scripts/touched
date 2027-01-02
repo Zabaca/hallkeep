@@ -73,11 +73,6 @@ place_crate() {
     need everything
     return
   fi
-  # Tests here and there read the source of other crates, which the workspace knows nothing of.
-  while read -r one; do
-    [ -z "$one" ] || need crate "$(package_of "$(cut -d/ -f2 <<<"$one")")"
-  done < <(git grep -lF -- "\"../$folder/src\"" 'crates/*.rs' || true)
-
   case "$file" in
     crates/hallkeep/tests/*/*)
       # The programs that this is a part of. All of them use `support`.
@@ -105,7 +100,46 @@ place_crate() {
     crates/outside/*) need judge outside ;;
     # Behind the proxies that people have.
     crates/front-check/*) need judge containers ;;
+    # Its judge runs the crate's own tests against a real authentik.
+    crates/authentik/*) need judge authentik ;;
   esac
+  case "$file" in
+    # No test is in the image that the conformance suite judges.
+    crates/*/tests/* | crates/*/tests.rs | crates/*/cases/*) ;;
+    crates/oidc/* | crates/keys/* | crates/signin/* | crates/visits/* | crates/core/src/oidc.rs | crates/hallkeep/src/server.rs)
+      need judge conformance
+      ;;
+  esac
+}
+
+# What the crate of <reader> says of a file that it reads: its own tests, or the program of the reader.
+need_reader() {
+  case "$1" in
+    "$program_tests"/*) (file="$1" && place_crate) ;;
+    *) need crate "$(package_of "$(cut -d/ -f2 <<<"$1")")" ;;
+  esac
+}
+
+# A file of one crate that another takes in or reads, which the workspace knows nothing of:
+# `#[path = "../../scim/tests/common/mod.rs"]`, or `"../api/src"` for all the source that is there.
+place_across() {
+  local reader path="${file#crates/}" own
+  own="$(cut -d/ -f2 <<<"$file")"
+  while [[ "$path" == */* ]]; do
+    while read -r reader; do
+      [ -z "$reader" ] || need_reader "$reader"
+    done < <(git grep -lF -e "../$path\"" -e "../$path/mod.rs\"" -- 'crates/*.rs' ":(exclude)crates/$own/*" || true)
+    path="$(dirname "$path")"
+  done
+}
+
+# What the console takes in or reads in a test: then it is as if the reader had changed as well. Two steps
+# up at least, which is how it gets out of its own folder.
+place_shown() {
+  local reader
+  while read -r reader; do
+    [ -z "$reader" ] || (file="$reader" && place)
+  done < <(git grep -lE -e "\.\./\.\./${file//./\\.}[\"?]" -- console/src || true)
 }
 
 # What a crate has in it or reads in a test, found by how it names it: `"../../../docs/roles.md"`, or the
@@ -118,12 +152,7 @@ place_readers() {
       read_by_a_crate=yes
       case "$file" in
         # Of a document only the test that reads it can say anything.
-        *.md)
-          case "$reader" in
-            "$program_tests"/*) (file="$reader" && place_crate) ;;
-            *) need crate "$(package_of "$(cut -d/ -f2 <<<"$reader")")" ;;
-          esac
-          ;;
+        *.md) need_reader "$reader" ;;
         *) (file="$reader" && place_crate) ;;
       esac
     done < <(git grep -lF -- "../$path\"" 'crates/*.rs' || true)
@@ -159,8 +188,10 @@ all_pages() {
 
 place() {
   local one read_by_a_crate=
+  place_shown
   if [[ "$file" == crates/* ]]; then
     place_crate
+    place_across
     return
   fi
   place_readers
@@ -171,7 +202,12 @@ place() {
       need everything
       need judge dependencies
       ;;
-    Dockerfile | .dockerignore | compose.yaml | scripts/test-containers)
+    Dockerfile | compose.yaml)
+      need everything
+      need judge containers
+      need judge conformance
+      ;;
+    .dockerignore | scripts/test-containers)
       need everything
       need judge containers
       ;;
@@ -224,6 +260,13 @@ place() {
     # By hand, with apps that others wrote: scripts/try-app.
     tests/browser/apps/*) need source ;;
     tests/browser/*.spec.ts) if [ -e "$file" ]; then need page "${file#tests/browser/}"; else all_pages; fi ;;
+    # The conformance suite signs in with its passkey.
+    tests/browser/device.ts)
+      all_pages
+      need library
+      need judge journeys
+      need judge conformance
+      ;;
     # What all of them stand on.
     tests/browser/*)
       all_pages
