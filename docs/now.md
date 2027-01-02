@@ -39,7 +39,7 @@
 
 **Beside it**
 1. Nothing on `main`: its sweep is green in all there is (52880210151 at ce7a275, 31 December, 25 of 25), after PR 278 mended two browser tests that pressed too late.
-2. The nights of mutants judge since 30 December, and are far too slow for what has come together (some 230 of 11,023 in the first two; ticket [51](tickets/51-long-runs.md) says what to do). Each is red until all is judged, which tells nothing: only a survivor in its summary does, and it gets a test or a row, in stage 6.
+2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
 **Waits on the owner**
