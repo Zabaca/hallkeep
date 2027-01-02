@@ -97,8 +97,12 @@ impl Tx<InOrganization> {
 pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let was = format!(
         "INSERT INTO audit_log (id, organization_id, kind, actor)
-        VALUES (gen_random_uuid(), '{}', 'database_restored', 'operator')",
-        walk.side.organization
+            VALUES (gen_random_uuid(), '{}', 'database_restored', 'operator');
+        SET session_replication_role = replica;
+        UPDATE membership_roles SET role_id = '{}' WHERE membership_id = '{}'",
+        walk.side.organization,
+        walk.side.roles.owner.as_uuid(),
+        walk.side.admin.membership
     );
     walk.prepare(was).await;
     let done = walk.store.looked_through(walk.by).await;
