@@ -219,7 +219,9 @@ export class Hallkeep {
     return `${this.log}\nPostgres at ${at}:\n${JSON.stringify(doing, null, 2)}\n`;
   }
 
+  /** A test can stop it before the end, which stops it too. */
   async stop() {
+    if (this.stopping) return;
     this.stopping = true;
     stopped.add(this.address);
     const child = this.process;
@@ -322,10 +324,14 @@ interface Fixtures {
 
 /** Writes down what `page` complains of. */
 export function listen(page: Page, complaints: string[]) {
-  // Stopping the program cuts what is on its way to a page that is still open, such as a font, and Firefox
-  // complains of that. The test is over by then. While the program runs, whatever it cuts is a complaint.
+  // Stopping the program cuts what is on its way to a page that is still open, and Firefox complains of a
+  // font that it was fetching, with one status or another. Nothing else is let past then: what the last step
+  // of a test makes a page do can come as late as that.
   const complain = (said: string) => {
-    if (!stopped.has(new URL(page.url()).origin)) complaints.push(said);
+    const cut =
+      stopped.has(new URL(page.url()).origin) &&
+      said.includes("downloadable font: download failed");
+    if (!cut) complaints.push(said);
   };
   page.on("pageerror", (error) => {
     // WebKit tells the page of this, which other browsers keep to themselves: sizes that changed are
