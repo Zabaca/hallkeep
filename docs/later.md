@@ -816,3 +816,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The box for an app's SAML metadata refuses `intranet/metadata` and `intranet:8080/m`, a link without a scheme and without a dot, and says how to mend it; a bare key in quotes or after `private_key:` is not sent but stays in the box | Think about it when somebody meets it | PR 284 |
 | Offers that take longer than 3 s to come stand above Home's links and the list of apps and push them down | Room kept, or below | PR 284 |
 | On an app's page, while "Advanced" still waits, "type the address" of an app that got stuck seems to do nothing (read, not run) | See it, then the same wait | PR 284 |
+| The nights of mutants: to ask all other tests about what the nearby ones miss is reckoned at 449 machine hours, 43 nights, for all tiers. **To be decided once the first 15 nights are over** | For tier 1 alone, which is what decides who gets in | PR 281 |
+| The nights of mutants: 17 mutants of `sessions` were built for a second turn that had no tests to ask | Pass over a turn without tests | PR 281 |
