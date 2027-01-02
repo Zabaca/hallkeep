@@ -3876,6 +3876,13 @@
               "null"
             ]
           },
+          "logins": {
+            "description": "The logins by SAML that are on and rest on something that they put there, themselves or through an agent.\nWhoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the\nother server whether each is that server's, and take away what is not.",
+            "items": {
+              "$ref": "#/components/schemas/LoginLeft"
+            },
+            "type": "array"
+          },
           "person": {
             "$ref": "#/components/schemas/PersonLeft"
           },
@@ -3928,6 +3935,7 @@
           "due",
           "stops_your_key",
           "invitations",
+          "logins",
           "files",
           "files_unknown",
           "log_since",
@@ -3986,6 +3994,7 @@
           "keys",
           "requests",
           "invitations",
+          "logins",
           "files",
           "customers",
           "accounts"
@@ -5761,6 +5770,52 @@
           }
         },
         "type": "object"
+      },
+      "LoginLeft": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TickableShown"
+          },
+          {
+            "properties": {
+              "certificates": {
+                "description": "The fingerprints of the certificates that they added and that are still there.",
+                "example": [
+                  "3F:0A:5C"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                "format": "uuid",
+                "type": "string"
+              },
+              "sign_in_address": {
+                "description": "Where people sign in there, when they chose that. Null when somebody else did.",
+                "example": "https://sso.northwind.example/in",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "example": "Northwind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "sign_in_address",
+              "certificates"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A login that is on and rests on something that they put there."
       },
       "Look": {
         "description": "What the sign-in pages show of an organization, or of one of its apps.",
@@ -11403,8 +11458,13 @@
             "type": "string"
           },
           "kind": {
-            "description": "`app`, `key`, `invitation` or `file`.",
+            "description": "`app`, `key`, `invitation`, `login` or `file`.",
             "example": "app",
+            "type": "string"
+          },
+          "login": {
+            "description": "The login that rested on something that they put there.",
+            "format": "uuid",
             "type": "string"
           }
         },
@@ -22993,6 +23053,25 @@
                         }
                       ],
                       "log_since": "2026-01-10T00:00:00Z",
+                      "logins": [
+                        {
+                          "certificates": [
+                            "3F:0A:5C"
+                          ],
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "sign_in_address": "https://sso.northwind.example/in",
+                          "ticked": {
+                            "at": "2027-01-11T09:00:00Z",
+                            "by": {
+                              "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                              "kind": "agent",
+                              "name": "deploy-agent"
+                            }
+                          },
+                          "title": "Northwind"
+                        }
+                      ],
                       "person": {
                         "address": "robin@example.com",
                         "back_since": null,
@@ -31380,6 +31459,25 @@
                     }
                   ],
                   "log_since": "2026-01-10T00:00:00Z",
+                  "logins": [
+                    {
+                      "certificates": [
+                        "3F:0A:5C"
+                      ],
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "sign_in_address": "https://sso.northwind.example/in",
+                      "ticked": {
+                        "at": "2027-01-11T09:00:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        }
+                      },
+                      "title": "Northwind"
+                    }
+                  ],
                   "person": {
                     "address": "robin@example.com",
                     "back_since": null,
@@ -31898,7 +31996,7 @@
     },
     "/api/v1/organizations/{organization}/people/{person}/departure": {
       "get": {
-        "description": "It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again. Needs the permission `read_audit_log`.",
+        "description": "It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, which logins rest on what they put there, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again. Needs the permission `read_audit_log`.",
         "operationId": "get_departure",
         "parameters": [
           {
@@ -32058,6 +32156,25 @@
                     }
                   ],
                   "log_since": "2026-01-10T00:00:00Z",
+                  "logins": [
+                    {
+                      "certificates": [
+                        "3F:0A:5C"
+                      ],
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "sign_in_address": "https://sso.northwind.example/in",
+                      "ticked": {
+                        "at": "2027-01-11T09:00:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        }
+                      },
+                      "title": "Northwind"
+                    }
+                  ],
                   "person": {
                     "address": "robin@example.com",
                     "back_since": null,

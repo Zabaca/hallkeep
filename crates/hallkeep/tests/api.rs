@@ -5324,7 +5324,23 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             .good();
     };
     apply(&file).await;
+    // A login that is on takes a certificate that they added.
+    let theirs = format!(
+        "DELETE FROM outside_certificates;
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+            SELECT organization_id, id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', '{}'
+            FROM outside_logins WHERE by_saml AND organization_id = '{}';
+        UPDATE outside_logins SET disabled_at = NULL WHERE by_saml",
+        a.member.membership, a.organization
+    );
+    api.fixture.database.run(theirs).await;
     let would = api.get(&before, &agent).await.good();
+    let login = &would["logins"][0];
+    assert_eq!(
+        (&login["title"], &login["sign_in_address"], &login["line"]),
+        (&json!("Northwind"), &Value::Null, &Value::Null)
+    );
+    assert_eq!(login["certificates"].as_array().unwrap().len(), 1);
     assert_eq!(
         (&would["at"], &would["by"], &would["kept_until"]),
         (&Value::Null, &Value::Null, &Value::Null)
@@ -5446,6 +5462,21 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     let report = api.get(&after, &auditor).await.good();
     assert_eq!(report["apps"][0]["ticked"], ticked["ticked"]);
     assert_eq!(report["apps"][0]["account"], "by_hand");
+    // So is the login that they put a certificate into, which the log names by its id.
+    let login = report["logins"][0]["line"].as_str().unwrap().to_owned();
+    assert!(login.starts_with("login:"), "{login}");
+    let asked = Asked {
+        path: ticks.clone(),
+        body: Some(json!({ "line": login })),
+        version: None,
+    };
+    let done = api.ask(&Method::PUT, &asked, &agent).await.good();
+    assert_eq!(done["line"], login);
+    let log = api.get(&format!("{HERE}/audit-log"), &agent).await.good();
+    let entry = &log["items"][0];
+    assert_eq!(entry["details"]["line"]["kind"], "login", "{entry}");
+    let back = api.delete(&format!("{ticks}?line={login}"), &agent).await;
+    assert_eq!(back.good()["ticked"], Value::Null);
     let back = api.delete(&format!("{ticks}?line={line}"), &agent).await;
     assert_eq!(back.good(), json!({ "line": line, "ticked": null }));
     assert_eq!(api.get(&after, &auditor).await.good(), later);

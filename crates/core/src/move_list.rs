@@ -304,7 +304,7 @@ impl WhyStays {
                 "Ask them to sign in here and to say so, which takes a letter. If they typed it here themselves and you know that it is theirs, \"hallkeep vouch ADDRESS --yes\" does as well, at Hallkeep's own machine. Where an admin wrote it, only they can say so. Then look again."
             }
             Self::LeftHere => {
-                "If they are to come back, or if somebody else has it now, invite them here. An app may take them for somebody new."
+                "If they are to come back, or if somebody else has it now, invite them here. An app may take them for somebody new, and one that knows people by their address for whoever had it before."
             }
             Self::CameAndLeft => {
                 "Nothing, if they are gone. Otherwise invite them here. An app may take them for somebody new."

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    Acting, ApprovalFailure, Approvals, Asked, OutsideKind, OutsideLoginChange,
+    Acting, ApprovalFailure, Approvals, Asked, Departures, OutsideKind, OutsideLoginChange,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLogins, Permission, Risk,
     Role, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, Yes,
 };
@@ -370,6 +370,55 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
     tried.does(&admin, &ONE_MORE).await.unwrap();
     tried.does(&admin, &What::Address).await.unwrap();
     assert_eq!(words().await, " ");
+}
+
+/// Refusal R74: what an agent puts there once somebody else has said yes is as much of whoever made its key, who may
+/// have the other half of the certificate. So the report names the login for both of them.
+#[tokio::test]
+async fn what_an_agent_put_there_with_a_yes_is_named_when_the_maker_of_its_key_leaves() {
+    let mut left_out = Vec::new();
+    for what in [ONE_MORE, What::Address] {
+        let tried = Tried::create().await;
+        let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+        tried.make_owner(a, &a.member).await;
+        tried.make_owner(a, &a.shared).await;
+        let admin = inside(store, a, &a.admin).await;
+        let owner = inside(store, a, &a.member).await;
+        let (with_key, _) = key_by(store, &admin, "watcher", [5; 32]).await;
+        tried.set(Is::On).await;
+        let named = async |who: &Member| {
+            let report = store.before_leaving(&owner, who.membership, now()).await;
+            let logins = report.unwrap().logins.into_iter();
+            logins.map(|one| one.login.id).collect::<Vec<_>>()
+        };
+        assert_eq!(named(&a.admin).await, [], "{what:?}");
+
+        let asked = waits(tried.does(&with_key, &what).await);
+        let approval = store.ask(&with_key, &to_ask(asked.clone()), now()).await;
+        let yes = store.with_yes(Yes {
+            approval: approval.unwrap().id,
+            by: owner.clone(),
+            seen: asked.seen,
+        });
+        let (change, read) = (tried.asks_for(&what).await, tried.is().await.version);
+        let done = yes.change_outside_login(&with_key, tried.login, Some(read), &change);
+        done.await.unwrap();
+        // Somebody who makes a key for the same agent afterwards put nothing there.
+        let later = format!(
+            "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_membership)
+            SELECT gen_random_uuid(), organization_id, agent_id, sha256('later'::bytea), expires_at, '{}'
+            FROM keys WHERE made_by_membership = '{}'",
+            a.shared.membership, a.admin.membership
+        );
+        tried.fixture.database.run(later).await;
+
+        assert_eq!(named(&a.member).await, [tried.login], "{what:?}");
+        assert_eq!(named(&a.shared).await, [], "{what:?}");
+        if named(&a.admin).await != [tried.login] {
+            left_out.push(what);
+        }
+    }
+    assert_eq!(left_out, []);
 }
 
 /// The login is on, and the owner has been here for long and comes in by outside logins alone.
