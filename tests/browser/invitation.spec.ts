@@ -262,3 +262,55 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+/** What somebody chose can be as long as a title may be, and have no space in it. */
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`long titles leave the way in on the page at 320 px in ${colorScheme}`, async ({
+    hallkeep,
+    device: _,
+    page,
+    browser,
+  }) => {
+    await setUp(hallkeep, page);
+    const app = await anApp(hallkeep);
+    await hallkeep.agentsWaitForNobody();
+    const link = linkIn(
+      hallkeep.run("person", "invite", "sam@example.com", "--group", "staff", "--hand-me-the-link"),
+    );
+    const long = "Northwinddentalofthewesternvalley".repeat(3).slice(0, 80);
+    await hallkeep.database`INSERT INTO outside_logins (id, organization_id, kind, title, disabled_at)
+      SELECT id, id, 'google', ${`${long}A`}, NULL FROM organizations`;
+    await hallkeep.database`UPDATE organizations SET title = ${`${long}B`},
+      rules = '{"methods": ["passkey", "outside_login"], "second_step": false}'`;
+    await hallkeep.database`UPDATE apps SET title = ${`${long}C`}`;
+    const sams = await somebody(browser);
+    await sams.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await sams.setViewportSize({ width: 320, height: 700 });
+    await sams.goto(link);
+    await expect(sams.getByText(`You can open ${long}C once you join.`)).toBeVisible();
+    const fits = async (where: string) => {
+      const { violations } = await new AxeBuilder({ page: sams }).analyze();
+      expect(violations, where).toEqual([]);
+      const wide = await sams.evaluate(() => document.documentElement.scrollWidth);
+      expect(wide, where).toBe(320);
+      if (process.env.LOOK)
+        await sams.screenshot({ path: `shots/long-${where}-${colorScheme}.png`, fullPage: true });
+    };
+    const join = sams.getByRole("link", { name: `Join with ${long}A` });
+    const box = async () => {
+      const at = await join.boundingBox();
+      const inside = await join.locator("span").boundingBox();
+      if (at === null || inside === null) throw new Error("the button is not drawn");
+      expect(at.x + at.width).toBeLessThanOrEqual(320);
+      expect(inside.x + inside.width).toBeLessThanOrEqual(at.x + at.width);
+    };
+    await fits("beside-a-passkey");
+    await box();
+    await hallkeep.database`UPDATE organizations
+      SET rules = '{"methods": ["outside_login"], "second_step": false}'`;
+    await sams.reload();
+    await fits("alone");
+    await box();
+    app.stop();
+  });
+}

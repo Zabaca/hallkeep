@@ -796,10 +796,15 @@ impl Event {
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
             Self::InvitationMade {
-                groups, app: opens, ..
+                groups,
+                app: opens,
+                app_role,
+                ..
             } => {
                 names.extend(groups.iter().map(group));
                 names.extend(opens.iter().map(app));
+                let role = opens.as_ref().zip(app_role.as_ref());
+                names.extend(role.map(|(app, role)| role_of(app, role)));
             }
             Self::OutsideLoginTurnedOn {
                 before: Some(before),
@@ -1947,6 +1952,7 @@ mod tests {
             role,
             groups: Vec::new(),
             app: None,
+            app_role: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -2157,6 +2163,7 @@ mod tests {
                 role,
                 groups,
                 app: None,
+                app_role: None,
                 by_hand: true,
                 handed: true,
                 by_app: None,
@@ -2963,6 +2970,7 @@ mod tests {
                 role: Role::Member,
                 groups: Vec::new(),
                 app: None,
+                app_role: None,
                 by_hand: false,
                 handed: false,
                 by_app: None,

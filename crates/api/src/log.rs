@@ -346,6 +346,9 @@ pub struct Details {
     address: Option<String>,
     #[schema(nullable = false)]
     groups: Option<Vec<Short>>,
+    /// The role in the app that an invitation brings.
+    #[schema(nullable = false, example = "editor")]
+    app_role: Option<String>,
     // 14
     /// The organization that answered an offer, and what it said.
     #[schema(nullable = false)]
@@ -1791,12 +1794,16 @@ pub fn did(event: &Event) -> String {
             address,
             role,
             app,
+            app_role,
             by_app,
             ..
         } => {
             let role = role.as_str();
+            let in_it = app_role.as_ref().map_or_else(String::new, |role| {
+                format!(" with the role {role}")
+            });
             let opens = app.as_ref().map_or_else(String::new, |app| {
-                format!(", to open {} once they join", app.title)
+                format!(", to open {}{in_it} once they join", app.title)
             });
             format!(
                 "invited {address} with the role {role}{opens}{}",
