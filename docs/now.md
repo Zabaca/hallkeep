@@ -21,7 +21,7 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Tests that are red by chance | hk-piece-25: done | PR 311 at 35f6658e6 after its round, with hk-r297-b after PR 319 |
+| Tests that are red by chance | hk-piece-25: done | PR 311 at 35f6658e6: cleared; goes in when its checks are green. Closes two rows of `later.md`: the signing rounds' "three breaks", and the `to` part of the R60 question |
 | 53a: backup, restore and what comes after one | hk-53a | PR 316 at 7949714bb: cleared; goes in when its checks are green. A red one among `restored`, `ending`, `forgetting`, `oidc` is looked at, not run again: hk-r305-a saw one once, its name lost; PR 318 (Home says what is left), branch `53a-home`, four commits not pushed yet: waits for PRs 316, 314 and 315, joins them once, then hk-r303-a (the function that both commands share) and hk-r316-b (Home) |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 1162bee90: cleared by both. Goes in after PR 316, when its checks are green |
 | 53b, second half: changing keys under load | hk-piece-17: done | PR 315 at 08b898075: cleared; goes in after PR 314 |
