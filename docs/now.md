@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 789, 777, 295 | hk-mend-1 | PR 280: one reader said yes, one no; one fix round with hk-mend-1, then hk-r280-b looks again |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 3 of the list for later | hk-piece-3 | branch `later-3-first-start` |
+| Piece 3 (rows 213, 249, 272, 273, 525, 567, 780 of `later.md` at f8e2696b, and the help of 558; its refusal is left) | hk-piece-3: done | PR 283 at a62f3a042, cleared by the lead; merge when green |
 | Piece 6, with what PR 282 left in `later.md` | hk-piece-6 | branch `later-6-app-page` |
 | Piece 5 | hk-piece-5 | branch `later-5-sign-in-pages`; two readers |
 
