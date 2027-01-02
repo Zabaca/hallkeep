@@ -15,6 +15,9 @@ const program = fileURLToPath(new URL("../../target/debug/hallkeep", import.meta
 const server = process.env.HALLKEEP_TEST_DATABASE_URL;
 if (!server) throw new Error("HALLKEEP_TEST_DATABASE_URL is not set. Run scripts/test-browser.");
 
+/** The addresses whose program a test has stopped. */
+const stopped = new Set<string>();
+
 export class Hallkeep {
   private process: ChildProcess | undefined;
   private printed = "";
@@ -45,6 +48,8 @@ export class Hallkeep {
     url.pathname = `/${name}`;
     const front = await Front.open();
     const address = `http://localhost:${front.port}`;
+    // The port of an earlier one may be this one's now.
+    stopped.delete(address);
     const mailbox = await Mailbox.open();
     const env = {
       ...process.env,
@@ -216,6 +221,7 @@ export class Hallkeep {
 
   async stop() {
     this.stopping = true;
+    stopped.add(this.address);
     const child = this.process;
     if (child && child.exitCode === null) {
       child.kill();
@@ -316,10 +322,15 @@ interface Fixtures {
 
 /** Writes down what `page` complains of. */
 export function listen(page: Page, complaints: string[]) {
+  // Stopping the program cuts what is on its way to a page that is still open, such as a font, and Firefox
+  // complains of that. The test is over by then. While the program runs, whatever it cuts is a complaint.
+  const complain = (said: string) => {
+    if (!stopped.has(new URL(page.url()).origin)) complaints.push(said);
+  };
   page.on("pageerror", (error) => {
     // WebKit tells the page of this, which other browsers keep to themselves: sizes that changed are
     // told of a frame later, and nothing is lost by it.
-    if (!error.message.startsWith("ResizeObserver loop completed")) complaints.push(error.message);
+    if (!error.message.startsWith("ResizeObserver loop completed")) complain(error.message);
   });
   page.on("console", (message) => {
     const said = message.text();
@@ -344,7 +355,7 @@ export function listen(page: Page, complaints: string[]) {
       said ===
         "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.";
     const fault = !refusal && !tabPicture && !left && !picture && !traced;
-    if (message.type() === "error" && fault) complaints.push(said);
+    if (message.type() === "error" && fault) complain(said);
   });
 }
 
