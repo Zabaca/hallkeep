@@ -18,7 +18,7 @@
 | 50, area 2: OpenID Connect (done; not driven: what an app insists on by `claims`, `packages/js`, `examples/app`) | hk-attack-2: resting | `attack/2-*.md` |
 | 50, area 3: walls, API, keys, agents, MCP (one pass; its claims not checked yet) | hk-attack-3: resting | `attack/3-*.md` |
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
-| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at 0ee5d13eb: mended, with hk-r281 again; one short run by hand, 53254187577 |
+| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at b300a13b4: mended, with hk-r281 again; one short run by hand, 53254829442 |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284: the reader said no; one fix round with hk-piece-6, then hk-r284 looks again |
