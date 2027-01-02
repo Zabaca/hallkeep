@@ -1297,10 +1297,10 @@ fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
         return item.then("This yes copies nothing for it, so it makes nobody somebody else there. Tell whoever runs the move if these are two apps.");
     }
     let item = item.then("It is the same app if people find the same things in it at both addresses: it moved, or somebody added it here by hand for this move. Then there is nothing to do about it.");
-    let harm = "could be taken for somebody else there and see that person's things, or find none of their own. Whoever opened it from here before stays who they are.";
+    let harm = "could be taken for somebody else there and see that person's things, or find none of their own.";
     let item = if one.kept == 0 {
         item.then(format!(
-            "If they are two apps, do not say yes. The one here would be told of up to {} by what the other app knows them by. Whoever opens it {harm}",
+            "If they are two apps, do not say yes. The one here would be told of up to {} by what the other app knows them by. Whoever opens it {harm} Whoever opened it from here before stays who they are.",
             people(one.get_ids)
         ))
         .then("In that case have whoever runs the move give the one here another short name, and have the list read again.")
@@ -1313,7 +1313,7 @@ fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
             ),
         };
         item.then(format!(
-            "If they are two apps, do not say yes, and tell whoever runs the move at once. An earlier yes copied for the one here what the other app knows {} by. Whoever of them opens it {harm}{more}",
+            "If they are two apps, do not say yes, and tell whoever runs the move at once. An earlier yes copied for the one here what the other app knows {} by. Whoever of them opens it {harm} Whoever opened it from here before that yes stays who they are.{more}",
             people(one.kept)
         ))
         .then("In that case nobody may open the one here until it was added anew under another short name. Whoever runs the move finds below how.")
