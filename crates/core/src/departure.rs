@@ -327,8 +327,9 @@ pub struct InvitationLeft {
     pub address: String,
 }
 
-/// A login by SAML that is on, and whom it believes by something that they put there, or an agent on their word.
-/// **Whoever has the key to one of its certificates comes in as anybody who is known by it,** and may have left.
+/// A login that is on, and whom it lets in rests on something that they put there, or an agent of theirs or on their
+/// word. By SAML **whoever has the key to one of its certificates comes in as anybody who is known by it,** and may have
+/// left. By OpenID Connect that is whoever runs the other server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoginLeft {
     pub login: Named<OutsideLoginId>,
@@ -336,6 +337,28 @@ pub struct LoginLeft {
     pub sign_in_address: Option<String>,
     /// The fingerprints of the certificates that they added.
     pub certificates: Vec<String>,
+    /// Of one by OpenID Connect.
+    pub server: Option<ServerLeft>,
+}
+
+/// The other server of a login by OpenID Connect, and what of it was theirs. At least one is not [`ByThem::No`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerLeft {
+    /// The address by which it names itself.
+    pub issuer: String,
+    /// Whether they set the login up, and with that chose the server.
+    pub set_up: ByThem,
+    /// Whether they chose the client that Hallkeep is there. Whoever did mostly knows its secret.
+    pub client: ByThem,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ByThem {
+    Yes,
+    No,
+    /// It is from before Hallkeep kept who it was, and the log does not say it any more.
+    NotKnown,
 }
 
 /// A part of the report.

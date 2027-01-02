@@ -98,6 +98,20 @@ export const words = {
           : " Whoever has the key to a certificate there can come in as anybody who is connected.";
       return `${login} is on, and rests on ${shared.list(what)} that they put there.${key} Ask whoever runs the other server whether that is still right, and take out what is not.`;
     },
+    /** One by OpenID Connect, by what of it was theirs: "by_them", "by_somebody_else" or "not_known". */
+    server: (login: string, server: string, setUp: string, client: string) => {
+      const who =
+        setUp === "by_them"
+          ? "They set it up."
+          : setUp === "by_somebody_else"
+            ? client === "by_them"
+              ? "They chose its client."
+              : "Hallkeep does not know who chose its client."
+            : client === "by_them"
+              ? "They chose its client, and Hallkeep does not know who set it up."
+              : "Hallkeep does not know who set it up.";
+      return `${login} is on, and leads to ${server}. ${who} Whoever runs that server decides who comes in by it: look whose it is. They may know its client secret too, so make another one there and give it to the login.`;
+    },
     seeLogin: "Open the login",
     see: "Open the invitation",
     next: (address: string) =>

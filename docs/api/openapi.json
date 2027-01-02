@@ -3043,6 +3043,15 @@
         ],
         "type": "object"
       },
+      "ByThem": {
+        "enum": [
+          "by_them",
+          "by_somebody_else",
+          "not_known"
+        ],
+        "example": "by_them",
+        "type": "string"
+      },
       "CallerKind": {
         "enum": [
           "agent",
@@ -3877,7 +3886,7 @@
             ]
           },
           "logins": {
-            "description": "The logins by SAML that are on and rest on something that they put there, themselves or through an agent.\nWhoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the\nother server whether each is that server's, and take away what is not.",
+            "description": "The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is\na certificate or the address where people sign in: ask whoever runs the other server whether each is that\nserver's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is\nconnected. By OpenID Connect it is the server or the client: see `server`.",
             "items": {
               "$ref": "#/components/schemas/LoginLeft"
             },
@@ -5793,6 +5802,17 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "server": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ServerLeft",
+                    "description": "The other server of a login by OpenID Connect. Null for one by SAML."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sign_in_address": {
                 "description": "Where people sign in there, when they chose that. Null when somebody else did.",
                 "example": "https://sso.northwind.example/in",
@@ -5810,12 +5830,13 @@
               "id",
               "title",
               "sign_in_address",
-              "certificates"
+              "certificates",
+              "server"
             ],
             "type": "object"
           }
         ],
-        "description": "A login that is on and rests on something that they put there."
+        "description": "A login that is on and rests on something that they put there, or may do so."
       },
       "Look": {
         "description": "What the sign-in pages show of an organization, or of one of its apps.",
@@ -10633,6 +10654,30 @@
         },
         "required": [
           "saml"
+        ],
+        "type": "object"
+      },
+      "ServerLeft": {
+        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so look whose it\nis. Whoever set the login up or chose its client may know the client secret: give the login another one.",
+        "properties": {
+          "client_set": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who chose the client ID."
+          },
+          "issuer": {
+            "description": "The address by which it names itself.",
+            "example": "https://login.northwind.example",
+            "type": "string"
+          },
+          "set_up": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who set the login up, and with that chose the server."
+          }
+        },
+        "required": [
+          "issuer",
+          "set_up",
+          "client_set"
         ],
         "type": "object"
       },
@@ -23060,6 +23105,11 @@
                           ],
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "server": {
+                            "client_set": "by_them",
+                            "issuer": "https://login.northwind.example",
+                            "set_up": "by_them"
+                          },
                           "sign_in_address": "https://sso.northwind.example/in",
                           "ticked": {
                             "at": "2027-01-11T09:00:00Z",
@@ -31466,6 +31516,11 @@
                       ],
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
                       "sign_in_address": "https://sso.northwind.example/in",
                       "ticked": {
                         "at": "2027-01-11T09:00:00Z",
@@ -32163,6 +32218,11 @@
                       ],
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
                       "sign_in_address": "https://sso.northwind.example/in",
                       "ticked": {
                         "at": "2027-01-11T09:00:00Z",

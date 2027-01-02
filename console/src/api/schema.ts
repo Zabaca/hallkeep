@@ -4043,6 +4043,11 @@ export interface components {
              */
             next: string | null;
         };
+        /**
+         * @example by_them
+         * @enum {string}
+         */
+        ByThem: "by_them" | "by_somebody_else" | "not_known";
         /** @enum {string} */
         CallerKind: "agent" | "person";
         /**
@@ -4362,9 +4367,10 @@ export interface components {
              */
             log_since: string | null;
             /**
-             * @description The logins by SAML that are on and rest on something that they put there, themselves or through an agent.
-             *     Whoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the
-             *     other server whether each is that server's, and take away what is not.
+             * @description The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is
+             *     a certificate or the address where people sign in: ask whoever runs the other server whether each is that
+             *     server's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is
+             *     connected. By OpenID Connect it is the server or the client: see `server`.
              */
             logins: components["schemas"]["LoginLeft"][];
             person: components["schemas"]["PersonLeft"];
@@ -5325,7 +5331,7 @@ export interface components {
              */
             send?: boolean;
         };
-        /** @description A login that is on and rests on something that they put there. */
+        /** @description A login that is on and rests on something that they put there, or may do so. */
         LoginLeft: components["schemas"]["TickableShown"] & {
             /**
              * @description The fingerprints of the certificates that they added and that are still there.
@@ -5339,6 +5345,7 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            server: components["schemas"]["ServerLeft"] | null;
             /**
              * @description Where people sign in there, when they chose that. Null when somebody else did.
              * @example https://sso.northwind.example/in
@@ -8000,6 +8007,21 @@ export interface components {
         /** @description The same as for the change itself. */
         SamlToCheck: {
             saml: components["schemas"]["SamlToChange"];
+        };
+        /**
+         * @description The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so look whose it
+         *     is. Whoever set the login up or chose its client may know the client secret: give the login another one.
+         */
+        ServerLeft: {
+            /** @description Who chose the client ID. */
+            client_set: components["schemas"]["ByThem"];
+            /**
+             * @description The address by which it names itself.
+             * @example https://login.northwind.example
+             */
+            issuer: string;
+            /** @description Who set the login up, and with that chose the server. */
+            set_up: components["schemas"]["ByThem"];
         };
         /** @description One setting of the app. */
         SettingInApp: {
@@ -17919,6 +17941,11 @@ export interface operations {
                      *               ],
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "server": {
+                     *                 "client_set": "by_them",
+                     *                 "issuer": "https://login.northwind.example",
+                     *                 "set_up": "by_them"
+                     *               },
                      *               "sign_in_address": "https://sso.northwind.example/in",
                      *               "ticked": {
                      *                 "at": "2027-01-11T09:00:00Z",
@@ -25348,6 +25375,11 @@ export interface operations {
                      *           ],
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "server": {
+                     *             "client_set": "by_them",
+                     *             "issuer": "https://login.northwind.example",
+                     *             "set_up": "by_them"
+                     *           },
                      *           "sign_in_address": "https://sso.northwind.example/in",
                      *           "ticked": {
                      *             "at": "2027-01-11T09:00:00Z",
@@ -25868,6 +25900,11 @@ export interface operations {
                      *           ],
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "server": {
+                     *             "client_set": "by_them",
+                     *             "issuer": "https://login.northwind.example",
+                     *             "set_up": "by_them"
+                     *           },
                      *           "sign_in_address": "https://sso.northwind.example/in",
                      *           "ticked": {
                      *             "at": "2027-01-11T09:00:00Z",

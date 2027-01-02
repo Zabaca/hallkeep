@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, Failure,
-    FileNames, GroupId, InvitationId, InvitationLeft, Left, LoginLeft, Maker, MembershipId,
-    Mention, NameKept, Named, OrganizationFailure, OutsideLoginId, Part, Permission, PersonId,
-    RefusedOne, ReportLine, Reported, RequestLeft, RoleChange, SignInsLeft, Thing, Through, Tick,
-    TickedLine, Ticking, highest,
+    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, ByThem, Departure, Departures, Event,
+    Failure, FileNames, GroupId, InvitationId, InvitationLeft, Left, LoginLeft, Maker,
+    MembershipId, Mention, NameKept, Named, OrganizationFailure, OutsideLoginId, Part, Permission,
+    PersonId, RefusedOne, ReportLine, Reported, RequestLeft, RoleChange, ServerLeft, SignInsLeft,
+    Thing, Through, Tick, TickedLine, Ticking, highest,
 };
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Executor, Row};
@@ -1216,6 +1216,10 @@ struct LoginRow {
     sign_in: Option<String>,
     /// As [`hallkeep_core::shown_fingerprint`] says each.
     certificates: Vec<String>,
+    /// Of one by OpenID Connect alone.
+    issuer: Option<String>,
+    set_up: ByThem,
+    client: ByThem,
 }
 
 impl LoginRow {
@@ -1227,6 +1231,11 @@ impl LoginRow {
             },
             sign_in_address: self.sign_in,
             certificates: self.certificates,
+            server: self.issuer.map(|issuer| ServerLeft {
+                issuer,
+                set_up: self.set_up,
+                client: self.client,
+            }),
         }
     }
 }
@@ -1257,7 +1266,10 @@ const NAMED_IN: &str = "SELECT file, NULL::timestamptz AS planned_at FROM named_
 
 /// The logins that are on and believe somebody by what a member put there by `until`, or an agent of theirs or on their
 /// word (`$1` the organization, `$2` the member). One that is off lets nobody in, and whoever turns it on is told who
-/// left.
+/// left. At Google and GitHub nobody here runs the server.
+///
+/// Of one by OpenID Connect from before 0094 it can be unknown who chose its server or its client. Then it is named for
+/// everybody who leaves, and says so.
 ///
 /// Beside what an agent did stands who said yes, and not with which key it came. So it counts for everybody who had
 /// made a key for that agent by then: one too many is looked at, and none is left out.
@@ -1272,6 +1284,15 @@ fn logins_sql(until: &str) -> String {
         agents("l.sign_in_set_by_agent", "l.sign_in_set_at"),
         agents("c.added_by_agent", "c.added_at"),
     );
+    let by_them = |what: &str| {
+        format!(
+            "CASE WHEN l.{what}_at IS NULL AND l.created_at <= {until} THEN 'not_known'
+                WHEN l.{what}_at <= {until} AND (coalesce(l.{what}_by_membership, l.{what}_on_word_of) = $2
+                    OR {agents}) THEN 'yes' ELSE 'no' END",
+            agents = agents(&format!("l.{what}_by_agent"), &format!("l.{what}_at"))
+        )
+    };
+    let (set_up, client) = (by_them("set_up"), by_them("client_set"));
     format!(
         "SELECT coalesce(jsonb_agg(one ORDER BY lower(one.title), one.id), '[]') FROM (
             SELECT l.id, l.title::text AS title,
@@ -1282,10 +1303,12 @@ fn logins_sql(until: &str) -> String {
                     WHERE c.organization_id = l.organization_id AND c.login_id = l.id
                         AND (coalesce(c.added_by_membership, c.added_on_word_of) = $2 OR {adds})
                         AND c.added_at <= {until}
-                    ORDER BY c.added_at, c.fingerprint) AS certificates
+                    ORDER BY c.added_at, c.fingerprint) AS certificates,
+                CASE l.kind WHEN 'open_id' THEN l.issuer END AS issuer, {set_up} AS set_up, {client} AS client
             FROM outside_logins l
-            WHERE l.organization_id = $1 AND l.by_saml AND l.disabled_at IS NULL) one
-        WHERE one.sign_in IS NOT NULL OR cardinality(one.certificates) > 0"
+            WHERE l.organization_id = $1 AND l.kind IN ('saml', 'open_id') AND l.disabled_at IS NULL) one
+        WHERE one.sign_in IS NOT NULL OR cardinality(one.certificates) > 0
+            OR one.issuer IS NOT NULL AND (one.set_up <> 'no' OR one.client <> 'no')"
     )
 }
 
@@ -1444,8 +1467,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        ApprovalFailure, Doing, Given, Jobs, KeyId, Management, Met, NotAllowed, Organizations,
-        Ref, Role, Work,
+        ApprovalFailure, Doing, Given, Jobs, KeyId, Management, Met, NewOutsideLogin, NotAllowed,
+        Organizations, OutsideKind, OutsideLoginChange, OutsideLogins, Ref, Role, Work,
     };
 
     use std::sync::Arc;
@@ -1456,7 +1479,7 @@ mod tests {
 
     use super::*;
     use crate::error::Error;
-    use crate::manage::tests::{agent, inside};
+    use crate::manage::tests::{agent, inside, key_by};
     use crate::testing::{Fixture, Side, open};
 
     fn now() -> OffsetDateTime {
@@ -3081,6 +3104,137 @@ mod tests {
             .await;
         let ended = fixture.store.end_membership(&by, me, now()).await.unwrap();
         assert_eq!(ended.logins, []);
+    }
+
+    /// Refusal R74. Whoever runs the other server of a login by OpenID Connect decides who comes in by it. So the report
+    /// names one for whoever set it up or chose its client, and for everybody where nobody knows who that was.
+    #[tokio::test]
+    async fn a_login_whose_server_somebody_chose_is_named_when_they_leave() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, org) = (operator(a), a.organization);
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{org}', '{}', '{}')",
+            a.member.membership, a.roles.admin
+        );
+        fixture.database.run(owner).await;
+        let admin = inside(store, a, &a.admin).await;
+        let owner = inside(store, a, &a.member).await;
+        let (with_key, _) = key_by(store, &admin, "watcher", [5; 32]).await;
+        let new = |title: &str, kind: OutsideKind, client: Option<&str>| NewOutsideLogin {
+            id: OutsideLoginId::new(),
+            kind,
+            set: OutsideLoginChange {
+                title: Some(title.to_owned()),
+                client_id: client.map(str::to_owned),
+                ..OutsideLoginChange::default()
+            },
+        };
+        let open_id = || OutsideKind::OpenId {
+            issuer: "https://login.example.com".to_owned(),
+        };
+        let google = new("Work", OutsideKind::Google, Some("hallkeep"));
+        store
+            .add_outside_login(&admin, &google, None, now())
+            .await
+            .unwrap();
+        // The admin chose the server, and another admin the client. Another title and secret are nobody's choice of either.
+        let one = new("One", open_id(), None);
+        store
+            .add_outside_login(&admin, &one, None, now())
+            .await
+            .unwrap();
+        let client = new("One", open_id(), Some("hallkeep")).set;
+        store
+            .change_outside_login(&owner, one.id, None, &client)
+            .await
+            .unwrap();
+        let title = new("First", open_id(), None).set;
+        store
+            .change_outside_login(&admin, one.id, None, &title)
+            .await
+            .unwrap();
+        // The admin's agent did both. Today that waits for nobody, as long as the login is off: with a yes the word is
+        // that of whoever said it.
+        let two = new("Two", open_id(), Some("hallkeep"));
+        store
+            .add_outside_login(&with_key, &two, None, now())
+            .await
+            .unwrap();
+        let said_yes = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET client_set_on_word_of = '{}' WHERE id = '{}'",
+            a.member.membership, two.id
+        );
+        fixture.database.run(said_yes).await;
+
+        let of = |report: &Departure| {
+            let each = report.logins.iter().map(|one| {
+                let server = one.server.as_ref().unwrap();
+                assert_eq!(server.issuer, "https://login.example.com");
+                (one.login.name.clone(), server.set_up, server.client)
+            });
+            each.collect::<Vec<_>>()
+        };
+        let would =
+            async |who: MembershipId| of(&store.before_leaving(&by, who, now()).await.unwrap());
+        let said = |all: &[(&str, ByThem, ByThem)]| {
+            let all = all
+                .iter()
+                .map(|(title, set_up, client)| ((*title).to_owned(), *set_up, *client));
+            all.collect::<Vec<_>>()
+        };
+        let (admins, owners, others) =
+            (a.admin.membership, a.member.membership, a.shared.membership);
+        // One that is off lets nobody in.
+        assert_eq!(would(admins).await, []);
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml")
+            .await;
+        let of_admin = said(&[
+            ("First", ByThem::Yes, ByThem::No),
+            ("Two", ByThem::Yes, ByThem::Yes),
+        ]);
+        assert_eq!(would(admins).await, of_admin);
+        let of_owner = said(&[
+            ("First", ByThem::No, ByThem::Yes),
+            ("Two", ByThem::No, ByThem::Yes),
+        ]);
+        assert_eq!(would(owners).await, of_owner);
+        assert_eq!(would(others).await, []);
+
+        let ended = store.end_membership(&by, admins, now()).await.unwrap();
+        assert_eq!(of(&ended), of_admin);
+        assert_eq!(of(&later(store, &by, admins).await), of_admin);
+        let line = ReportLine::Login(one.id);
+        let ticked = store.tick(&by, admins, &line, true).await.unwrap();
+        assert!(matches!(ticked, Ticking::Is(Some(_))), "{ticked:?}");
+
+        // From before it was kept, and the log is shortened: it is said of everybody.
+        let forget = |what: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE outside_logins SET {what}_at = NULL, {what}_by_membership = NULL, {what}_by_agent = NULL,
+                    {what}_on_word_of = NULL WHERE id = '{}'",
+                one.id
+            )
+        };
+        fixture.database.run(forget("set_up")).await;
+        let unknown = said(&[("First", ByThem::NotKnown, ByThem::No)]);
+        assert_eq!(would(others).await, unknown);
+        fixture.database.run(forget("client_set")).await;
+        let unknown = said(&[("First", ByThem::NotKnown, ByThem::NotKnown)]);
+        assert_eq!(would(others).await, unknown);
+        // But not of whoever had left before the login was there.
+        let since = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET created_at = clock_timestamp() WHERE id = '{}'",
+            one.id
+        );
+        fixture.database.run(since).await;
+        let two = said(&[("Two", ByThem::Yes, ByThem::Yes)]);
+        assert_eq!(of(&later(store, &by, admins).await), two);
     }
 
     /// Refusal R74. Many addresses lead to one mailbox, and whoever left reads them all.

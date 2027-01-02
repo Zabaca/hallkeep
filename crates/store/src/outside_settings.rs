@@ -446,10 +446,12 @@ impl Tx<InOrganization> {
         }
         let mut login = OutsideLoginSettings::new(new.id, new.kind.clone(), now);
         login.apply(&new.set)?;
+        let ((member, agent), word) = (who(by.actor()), self.on_word_of(by.actor()).await?);
         sqlx::query(
             "INSERT INTO outside_logins
-                (id, organization_id, disabled_at, created_at, kind, issuer, title)
-            VALUES ($1, $2, $3, $3, $4, $5, $6)",
+                (id, organization_id, disabled_at, created_at, kind, issuer, title,
+                set_up_by_membership, set_up_by_agent, set_up_on_word_of)
+            VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(login.id.as_uuid())
         .bind(self.organization())
@@ -457,6 +459,9 @@ impl Tx<InOrganization> {
         .bind(login.kind.as_str())
         .bind(login.kind.issuer())
         .bind(&login.title)
+        .bind(member)
+        .bind(agent)
+        .bind(word)
         .execute(self.connection())
         .await
         .map_err(same_server)?;
@@ -889,6 +894,11 @@ impl Tx<InOrganization> {
                 sign_in_set_by_agent = CASE WHEN sign_in IS DISTINCT FROM $9 THEN $13 ELSE sign_in_set_by_agent END,
                 sign_in_set_on_word_of =
                     CASE WHEN sign_in IS DISTINCT FROM $9 THEN $14 ELSE sign_in_set_on_word_of END,
+                client_set_by_membership =
+                    CASE WHEN client_id IS DISTINCT FROM $4 THEN $12 ELSE client_set_by_membership END,
+                client_set_by_agent = CASE WHEN client_id IS DISTINCT FROM $4 THEN $13 ELSE client_set_by_agent END,
+                client_set_on_word_of =
+                    CASE WHEN client_id IS DISTINCT FROM $4 THEN $14 ELSE client_set_on_word_of END,
                 version = version + 1
             WHERE organization_id = $1 AND id = $2",
         )

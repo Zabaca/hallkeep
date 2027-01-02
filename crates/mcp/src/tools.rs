@@ -1939,12 +1939,7 @@ fn by_hand(report: &Value) -> Value {
                 "asked_by": theirs(text(one, "/agent/name")),
             }),
             "/invitations" => theirs(text(one, "/address")),
-            "/logins" => json!({
-                "login": theirs(text(one, "/title")),
-                "what": "It is on, and rests on what they put there. Whoever has the key to a certificate there can come in as anybody who is connected. Ask whoever runs the other server whether each is that server's, and have a certificate that is not taken away.",
-                "sign_in_address_they_chose": Some(text(one, "/sign_in_address")).filter(|at| !at.is_empty()).map(theirs),
-                "certificates_they_added": shown(one, "/certificates", |print| theirs(text(print, ""))),
-            }),
+            "/logins" => login_left(one),
             "/files" => json!({
                 "file": theirs(text(one, "/file")),
                 "is_refused_until_then": one.get("in_effect") == Some(&Value::Bool(true)),
@@ -1960,6 +1955,32 @@ fn by_hand(report: &Value) -> Value {
         put(&mut left, "could_not_be_read_so_there_may_be_more", unread);
     }
     left
+}
+
+/// A login of the report, with what is to be looked at there.
+fn login_left(one: &Value) -> Value {
+    let login = theirs(text(one, "/title"));
+    let issuer = text(one, "/server/issuer");
+    if !issuer.is_empty() {
+        return json!({
+            "login": login,
+            "what": "It is on, and whoever runs the other server decides who comes in by it. Look whose server it is. Whoever set it up may know its client secret: have another one made there and given to the login.",
+            "server": theirs(issuer),
+            "it_was_set_up": own(text(one, "/server/set_up")),
+            "its_client_was_chosen": own(text(one, "/server/client_set")),
+        });
+    }
+    let key = if items(one, "/certificates").next().is_some() {
+        " Whoever has the key to a certificate there can come in as anybody who is connected, so have one that is not that server's taken away."
+    } else {
+        ""
+    };
+    json!({
+        "login": login,
+        "what": format!("It is on, and rests on what they put there. Ask whoever runs the other server whether each is that server's.{key}"),
+        "sign_in_address_they_chose": Some(text(one, "/sign_in_address")).filter(|at| !at.is_empty()).map(theirs),
+        "certificates_they_added": shown(one, "/certificates", |print| theirs(text(print, ""))),
+    })
 }
 
 fn one_of_these() -> NotDone {
