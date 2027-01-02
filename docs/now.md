@@ -23,7 +23,7 @@
 | Mending 789, 777, 295 | hk-mend-1 | PR 280: one reader said yes, one no; one fix round with hk-mend-1, then hk-r280-b looks again |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 3 of the list for later | hk-piece-3 | branch `later-3-first-start` |
-| Piece 4 (rows 332, 388, 390, 391, 392, 417 of `later.md` at f8e2696b) | hk-piece-4 | PR 282, with hk-r282; piece 6 after it, same folder |
+| Piece 6, with what PR 282 left in `later.md` | hk-piece-6 | branch `later-6-app-page` |
 | Piece 5 | hk-piece-5 | branch `later-5-sign-in-pages`; two readers |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
