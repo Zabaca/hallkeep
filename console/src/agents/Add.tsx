@@ -17,6 +17,7 @@ import { words } from "./Key.words.ts";
 import { anotherKey, type KeyToAdd, type Made, makeKey } from "./keys.ts";
 import { Narrow, USUAL_DAYS } from "./Narrow.tsx";
 import { Until } from "./Until.tsx";
+import { Waits } from "./Waits.tsx";
 
 type May = "auditor" | "admin" | "owner";
 
@@ -100,7 +101,6 @@ const Form = () => {
         adding.undo();
         close();
       }}
-      advanced={<Narrow apps={adding.field("apps")} changes={may.value !== "auditor"} />}
     >
       <Field
         {...name}
@@ -116,11 +116,13 @@ const Form = () => {
         onChange={may.onChange}
         note={note()}
       />
+      {may.value !== "auditor" && settings.load.state === "ready" && <Waits off={!waits} />}
       <Until
         days={adding.field("days")}
         apps={adding.field("apps").value}
         changes={may.value !== "auditor"}
       />
+      <Narrow apps={adding.field("apps")} changes={may.value !== "auditor"} />
     </SavingForm>
   );
 };

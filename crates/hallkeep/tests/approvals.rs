@@ -886,10 +886,12 @@ async fn a_link_that_waits_for_a_yes_says_so_and_nothing_else() {
         waits.body.contains("This invitation is not ready yet")
             && waits
                 .body
-                .contains("Somebody has to say yes to it first; try the same link later."),
+                .contains("Somebody has to say yes to it first. Ask whoever sent it to you, and try the same link later."),
         "{}",
         waits.body
     );
+    // Nobody who waits for this has apps here, and a button there would lead to a sign-in.
+    assert!(!waits.body.contains("href=\"/apps\""), "{}", waits.body);
     for told in ["robin@example.com", "Org A", "ops-admin"] {
         assert!(!waits.body.contains(told), "{told}: {}", waits.body);
     }

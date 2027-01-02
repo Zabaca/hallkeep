@@ -8,7 +8,7 @@ use crate::place::Place;
 use crate::problem::Problem;
 use crate::run::{ALL, Done, Said, named, person_id};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, items, table, text, time};
+use crate::shown::{flag, items, quoted, table, text, time};
 
 #[derive(Subcommand)]
 pub enum Asking {
@@ -101,7 +101,7 @@ pub async fn run(server: &Server, command: &Asking) -> Done {
             Ok(Said::new(server.ask(ask).await?, |access| {
                 let group = text(access, "/group/title");
                 let who = if group.is_empty() {
-                    text(access, "/person/name")
+                    quoted(access, "/person/name")
                 } else {
                     format!("Everyone in {group}")
                 };
@@ -172,7 +172,7 @@ async fn decline_all(
 /// By name and address, since two can have the same name.
 fn who(request: &Value) -> String {
     let (name, address) = (
-        text(request, "/person/name"),
+        quoted(request, "/person/name"),
         text(request, "/person/address"),
     );
     format!("{name} ({address})")
