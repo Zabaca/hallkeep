@@ -52,6 +52,7 @@
 
 **To keep in mind**
 - A failed browser test leaves its recording (`gh run download <run> -n failures-<n>`). Look at the evidence first: of five that were red once in one day, four had a cause, and one was a real fault in Safari.
+- Red once, with hk-piece-25: `journeys/asking.spec.ts:155` in Firefox at 360 px (PR 301, which touches nothing of it): a tick in the form for a new key was lost as the list of apps came in.
 - Red once, cause not known: `onward.spec.ts:209` in Firefox (the browser went away while Playwright closed the context; 130 runs were green), and `console.spec.ts:74`, which hung for 30 s.
 - A test that takes turns until none is left has an end of its own (`all_turns`, `until`, `within_a_minute` in `store/src/testing.rs`), and `scripts/guarded` ends one that takes too much memory: on 26 December one took 180 GB and the machine with it.
 - The claim `organization` costs one warning in the OpenID suite, kept on purpose, since many apps read only the ID token.
