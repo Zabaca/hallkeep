@@ -81,6 +81,13 @@ export const onUnsure = (tell: () => void): void => {
   unsure = tell;
 };
 
+let mayChange = async (): Promise<void> => {};
+
+/** Asked before anything is changed. What it throws is what is wrong, and nothing is sent. */
+export const beforeChange = (ask: () => Promise<void>): void => {
+  mayChange = ask;
+};
+
 const LONGEST = 30_000;
 const TRIES = 4;
 
@@ -136,6 +143,7 @@ export const request = async <T>(
   body?: unknown,
   extra: Extra = {},
 ): Promise<Got<T>> => {
+  if (method !== "get") await mayChange();
   for (let tried = 1; ; tried += 1) {
     const asked = performance.now();
     const { answer, text } = await send(method.toUpperCase(), path, body, extra);
