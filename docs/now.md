@@ -21,7 +21,6 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | a session of its own, at the owner's word (2 January) | PR 279, held until then: reviewed from scratch there, `main` joined, two readers of its own; the lead merges. If that session is stopped too it stays held |
-| 53a, second half: Home after a restore | hk-53a: done | PR 318 at 7bb5097a5 after its round, `main` joined; cleared by both; goes in when its checks are green. With it the lead puts one sentence on PgBouncer into both guides, and a row on `migrate` by the wrong login |
 | 53c: upgrades, the old version beside the new one | hk-53c (new) | branch `53c-upgrades`; `scripts/rehearse-upgrade`, a judge for each migration, `docs/updating.md`; one reader |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
