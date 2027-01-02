@@ -494,7 +494,8 @@ mod tests {
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, open, until};
+    use sqlx::Executor;
 
     /// To the microsecond, which is what the database keeps.
     fn now() -> OffsetDateTime {
@@ -901,6 +902,47 @@ mod tests {
         let added = both.join_all().await.into_iter().filter(|added| *added);
         assert_eq!(added.count(), 1);
         assert_eq!(store.domains(&admin).await.unwrap().len(), MOST_DOMAINS);
+    }
+
+    /// How many wait for what another holds in this database.
+    async fn waiting(fixture: &Fixture) -> String {
+        let waiting = "SELECT count(*)::text FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        fixture.database.value(waiting.to_owned()).await
+    }
+
+    /// A look that the count refuses puts back when it was looked at last, unless somebody has looked since.
+    #[tokio::test]
+    async fn a_look_that_is_held_back_takes_back_no_later_one() {
+        let fixture = fixture().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let lakeside = domain("lakeside.example");
+        store
+            .add_domain(&admin, &lakeside, "one", now())
+            .await
+            .unwrap();
+        while store
+            .may_look_at_a_domain(a.organization, now())
+            .await
+            .unwrap()
+            == MayTry::Now
+        {}
+        // Another copy, which has not read yet that there were too many, and waits to read it.
+        let other = open(&fixture.database.url()).await;
+        let mut holder = fixture.database.superuser().await;
+        let holds = "BEGIN; LOCK TABLE tries IN EXCLUSIVE MODE";
+        holder.execute(holds).await.unwrap();
+        let (by, name, start) = (admin.clone(), lakeside.clone(), now());
+        let looks = tokio::spawn(async move { other.begin_look(&by, &name, start).await });
+        let is_waiting = async || waiting(&fixture).await == "1";
+        until("the count is waited for", is_waiting).await;
+        let since = "UPDATE domains SET looked_at = looked_at + interval '5 seconds'";
+        fixture.database.run(since).await;
+        holder.execute("COMMIT").await.unwrap();
+        says(looks.await.unwrap(), DomainFailure::LookedOften);
+        let kept = store.domains(&admin).await.unwrap();
+        assert_eq!(kept[0].looked_at, Some(start + time::Duration::seconds(5)));
     }
 
     #[tokio::test]

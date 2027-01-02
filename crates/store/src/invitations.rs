@@ -2886,6 +2886,34 @@ pub(crate) mod tests {
         assert_eq!(changed.await, Err(missing));
     }
 
+    /// A file changes first and last names by a way of its own. A plan with such a change is refused to who may not
+    /// make it before it comes here, and here it is refused again.
+    #[tokio::test]
+    async fn a_file_changes_no_owners_names_for_who_is_not_one() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let admin = inside(store, a, &a.admin).await;
+        let operator = Acting::operator(a.organization);
+        let give = store.give_role(&operator, a.shared.membership, Role::Owner);
+        give.await.unwrap();
+        let change = &MemberChange {
+            given_name: Some(Some("Robin".to_owned())),
+            ..MemberChange::default()
+        };
+        let renames = async |by: &Acting, who| {
+            let work = |mut tx: Tx<InOrganization>, own: Judged| async move {
+                tx.change_name_parts(&own, by, who, change).await?;
+                Ok((tx, ()))
+            };
+            store.change(by, Permission::ManagePeople, work).await
+        };
+        let above = Error::NotAllowed(NotAllowed::AboveOwnRole);
+        assert_eq!(renames(&admin, a.shared.membership).await, Err(above));
+        // Another's they may change, and whoever runs the machine changes an owner's.
+        assert_eq!(renames(&admin, a.member.membership).await, Ok(()));
+        assert_eq!(renames(&operator, a.shared.membership).await, Ok(()));
+    }
+
     /// Refusal R12: an address is verified by what came to it, and by nothing that an admin could do.
     #[tokio::test]
     async fn only_a_link_that_the_installation_mailed_verifies_an_address() {
