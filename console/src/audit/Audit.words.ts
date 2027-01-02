@@ -37,6 +37,8 @@ export const words = {
   find: "Find in the log",
   findHelp: "A name, an app, or a word such as “role” or “refused”.",
   found: "What can be looked for",
+  /** Typing alone looks for nothing, and the log is not shown while it could read as what was found. */
+  choose: "Press what you mean, and the log shows only that.",
   /** Never that there is nothing: a line is not searched word for word. */
   nobody: "No name and no kind of entry has that word. The lines themselves are not searched.",
   aboutToo: (app: string) => `, about ${app}`,

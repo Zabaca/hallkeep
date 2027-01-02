@@ -33,6 +33,7 @@ export const words = {
     if (added === 0) return "None added";
     return proven === 0 ? `${added} added, none proven` : `${added} added, ${proven} proven`;
   },
+  domainsUnknown: "Could not be read just now",
   lastingNow: (longest: string, idle: string) =>
     `For ${longest} at most, or until ${idle} without use`,
   mailNow: {

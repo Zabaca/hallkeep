@@ -2399,6 +2399,11 @@
           "app": {
             "$ref": "#/components/schemas/Short"
           },
+          "app_role": {
+            "description": "The role in the app that an invitation brings.",
+            "example": "editor",
+            "type": "string"
+          },
           "approval": {
             "description": "The id of the approval, and what was answered.",
             "format": "uuid",

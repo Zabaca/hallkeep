@@ -106,11 +106,6 @@ const Form = ({ agent }: { agent: Agent }) => {
         adding.undo();
         show(thingId("agent", agent.id));
       }}
-      advanced={
-        <div ref={below}>
-          <Narrow apps={apps} changes={changes} open={asked || touched} />
-        </div>
-      }
     >
       <From of={from} change={change} />
       {reads ? (
@@ -131,6 +126,9 @@ const Form = ({ agent }: { agent: Agent }) => {
         />
       )}
       <Until days={days} apps={apps.value} changes={changes} />
+      <div ref={below}>
+        <Narrow apps={apps} changes={changes} open={asked || touched} />
+      </div>
       {old.length > 0 && (
         <div className="stack-tight">
           <label className="check">

@@ -3710,6 +3710,11 @@ export interface components {
             answers_to?: string[];
             app?: components["schemas"]["Short"];
             /**
+             * @description The role in the app that an invitation brings.
+             * @example editor
+             */
+            app_role?: string;
+            /**
              * Format: uuid
              * @description The id of the approval, and what was answered.
              */
