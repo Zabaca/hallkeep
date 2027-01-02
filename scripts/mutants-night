@@ -1,22 +1,100 @@
 #!/usr/bin/env bash
 # What .github/workflows/mutants.yml does each night around scripts/mutants. Everything is in target/night.
 #
-#   scripts/mutants-night plan <most>    what is to judge, and over how many machines, at most so many
+#   scripts/mutants-night plan <most>    what is to judge, in which order, how many hours that takes, and over how
+#                                        many machines, at most so many. It changes nothing, and runs here too
 #   scripts/mutants-night share <i> <n>  judges the i-th of n parts of it, for $MINUTES from now
-#   scripts/mutants-night end            puts the parts together, and fails if there was something it could not judge
+#   scripts/mutants-night end            puts the parts together. It fails for a survivor that nobody has told yet,
+#                                        and when nothing could be judged
 #
-# target/night/state is what one night leaves to the next. `base` is the commit up to which every change
-# was judged, and it moves only once nothing is left. `judged` has a line for each verdict since then:
-# the word, which version of the file it was given on, and the name of the mutant. A verdict counts for
-# as long as its file stays the same, so a night that is cut off is not done over again.
+# target/night/state is what one night leaves to the next:
+#
+#   base    the commit up to which all that was chosen is judged. It moves only once nothing is left
+#   judged  a line for each verdict since then: the word, which version of the file it was given on, and the
+#           name of the mutant. It counts for as long as its file stays the same, so nothing is done twice
+#   told    the survivors that some night has told, without their lines, which move
+#   times   what each crate's mutants took, for the forecast
+#   passed  how many of the sample's files were left out before `base`
+#
+# First the tests nearby are asked about every mutant in turn (scripts/mutants --near), and what those do not notice
+# is told at once, as `near`. Only then all other tests are asked about these, which takes half an hour for each.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
 
 night=target/night
 state="$night/state"
+later=docs/later.md
 # Until here every pull request had its mutants judged.
 beginning=b218835eb13e87fe320de7679c1e61d0bb7da627
+# Minutes of each machine's for the end: the tests that noticed something are asked about the code as it is.
+reserve=20
+
+# Which mutants come first, and why. The order of the lines is that of the night. A line is the tier, the crate, its
+# files without `.rs` (one that is a folder stands for what is in it, and * for the rest of the crate), and the reason.
+# Tiers 1 to 3 are judged whole. Of tier 4 one in ten is, always the same ones, and the summary counts the others.
+# Which files have mutants at all: .cargo/mutants.toml.
+tiers() {
+  cat <<'LIST'
+1 store access grants sessions signin agent_sign_ins : who gets in, and for how long
+1 store scope setup : the walls between organizations
+1 store codes means oidc tokens saml saml_keys keys front_check : what somebody shows, and what they get for it
+1 store tries turns waiting strangers together : limits on what anybody can try
+2 core access session means signin oidc rules roles tries saml saml_keys agent_sign_in front_check : the decision itself
+2 core outside_login outside_logins outside_people outside_saml organization invitations customers domains sign_ups address id : whom it lets in from elsewhere
+2 signin * : the way in
+2 oidc * : the apps' way in
+2 keys * : signatures, secrets and cookies
+2 saml * : what others signed
+2 saml-sign-in * : the apps' way in by SAML
+2 front-check * : apps that know of no sign-in
+2 outside * : another server's word for who somebody is
+2 visits * : which sign-in a browser comes back to
+2 sign-up * : who may come without an invitation
+2 console signing_in : where somebody is sent after signing in
+2 hallkeep * : key rings, and when Hallkeep can be used
+3 api access caller route limits keys rules organization groups : who may do what by the API
+3 store roles approvals organization people : the same, as it is kept
+3 core approvals : what waits for a person's word
+3 api approvals : the same by the API
+3 store outside_people outside_new outside_switch outside_settings only_outside outside_accounts customer_logins domains invitations customers sign_ups : who comes in from elsewhere, as it is kept
+3 * * : whatever has no place here, so that a new file is judged whole
+4 signin pages home moves assets picture site : pages and their words
+4 api approvals/words approvals/pictured : words
+4 core plans move_list move_held moving title audit explain explain_saml jobs departure provisioning not_come json mail look looks_like marks printed touches manage : lists, plans and words
+4 store moving plans previews provisioning settling answers departures deletions ending explain audit jobs leave_dates looks not_come touches called asking at_customer manage forgetting home mail error lib testing : what is done once somebody is in
+4 scim * : accounts in other programs
+4 authentik * : the importer
+4 cli * : the importer
+4 console * : the console's server part
+LIST
+}
+
+# placed <names>: the tier, the place in the list and the name of each, in the order of the night. Tier 0 is what the
+# sample leaves out.
+placed() {
+  tiers | awk '
+    BEGIN { for (i = 1; i < 256; i++) code[sprintf("%c", i)] = i }
+    !second {
+      for (i = 3; i <= NF && $i != ":"; i++) { tier[$2, $i] = $1; line[$2, $i] = NR }
+      next
+    }
+    {
+      split($0, path, "/"); crate = path[2]
+      file = $0; sub(/^crates\/[^\/]*\/src\//, "", file); sub(/\.rs:.*/, "", file)
+      # The longest that fits.
+      while (!((crate, file) in tier)) if (!sub(/\/[^\/]*$/, "", file)) { file = "*"; break }
+      if (!((crate, file) in tier)) crate = "*"
+      t = tier[crate, file]
+      if (t == 4) {
+        # Without the line, which moves when something above it changes.
+        name = $0; sub(/:[0-9]+:/, ":", name); sum = 7
+        for (i = 1; i <= length(name); i++) sum = (sum * 31 + code[substr(name, i, 1)]) % 1000003
+        if (sum % 10) t = 0
+      }
+      printf "%d\t%03d\t%s\n", t, line[crate, file], $0
+    }' - second=1 "$1" | sort -t "$(printf '\t')" -k1,1 -k2,2 -s
+}
 
 # with_file <names>: the version of each one's file and the name, sorted.
 with_file() {
@@ -25,10 +103,45 @@ with_file() {
     { file = $0; sub(/:.*/, "", file); print version[file], $0 }' - second=1 "$1" | sort
 }
 
+# tell: what it is given goes to the log, and in CI to the run's own page. The output is for other jobs.
+tell() {
+  tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" >&2
+}
+
+# forecast <machines>: hours for each tier, from what the nights measured. Where that is less than five mutants of a
+# crate, it is that of all crates, and before the first night a guess.
+forecast() {
+  awk -v machines="$1" -v minutes="${MINUTES:-180}" -v reserve="$reserve" '
+    FILENAME ~ /times$/ { n[$1, $2] += $3; s[$1, $2] += $4; n["all", $2] += $3; s["all", $2] += $4; next }
+    FILENAME ~ /placed$/ { split($0, one, "\t"); tier[one[3]] = one[1]; next }
+    {
+      split($0, path, "/"); crate = path[2]; t = tier[$0]; count[t, FILENAME ~ /far$/ ? "far" : "near"]++
+      from = n[crate, "near"] >= 5 ? crate : "all"
+      near = n[from, "near"] ? s[from, "near"] / n[from, "near"] : 75
+      left = n[from, "near"] ? n[from, "left"] / n[from, "near"] : 0.05
+      far = n["all", "far"] ? s["all", "far"] / n["all", "far"] : 2100
+      if (FILENAME ~ /far$/) rest[t] += far
+      else { first[t] += near; if (t < 4) rest[t] += left * far }
+    }
+    END {
+      print "\n### What is left, and how long it takes\n"
+      print "| Tier | To judge by the tests nearby | Hours of machines | Then by all others, hours |\n|---|---|---|---|"
+      for (t = 1; t <= 4; t++) {
+        printf "| %d | %d | %.0f | %.0f |\n", t, count[t, "near"], first[t] / 3600, rest[t] / 3600
+        all += first[t]; then += rest[t]
+      }
+      printf "| all | | %.0f | %.0f |\n", all / 3600, then / 3600
+      night = (machines ? machines : 1) * (minutes - reserve) / 60
+      printf "\nOn %d machines for %d minutes each that is %.0f nights, and then %.0f. ", machines, minutes, all / 3600 / night + 0.5, then / 3600 / night + 0.5
+      if (n["all", "near"]) printf "It is worked out from %d mutants that were timed, %d of them by all tests.\n", n["all", "near"], n["all", "far"]
+      else print "Nothing was timed yet, so this is a guess from the nights of 30 December and 1 January."
+    }' "$state/times" "$night/placed" "$night/todo" "$night/far"
+}
+
 plan() {
   mkdir -p "$state"
   [ -s "$state/base" ] || git rev-parse "$beginning" >"$state/base"
-  touch "$state/judged"
+  touch "$state/judged" "$state/told" "$state/times" "$state/passed"
   local base
   base="$(cat "$state/base")"
   git merge-base --is-ancestor "$base" HEAD || {
@@ -41,38 +154,71 @@ plan() {
   # A line of `judged` begins with the word.
   awk '!second { all[$0]; next } { line = $0; sub(/^[^ ]+ /, "", line) } line in all' \
     "$night/all" second=1 "$state/judged" >"$night/still"
-  cut -d' ' -f3- "$night/still" | sort | comm -23 "$night/names" - >"$night/todo"
+  placed "$night/names" >"$night/placed"
+  # `todo` has no verdict yet. What is in `far` was not noticed by the tests nearby, and the others are not asked yet.
+  awk -F '\t' -v todo="$night/todo" -v far="$night/far" '
+    BEGIN { printf "" >todo; printf "" >far }
+    !second { word = $0; sub(/ .*/, "", word); sub(/^[^ ]+ [^ ]+ /, ""); is[$0] = word; next }
+    $1 == 0 { next }
+    !($3 in is) { print $3 >todo }
+    is[$3] == "near" && $1 < 4 { print $3 >far }' "$night/still" second=1 "$night/placed"
   git rev-parse HEAD >"$night/head"
 
-  # Each machine first builds everything and tries all tests, so it should have something to do then.
+  # Each machine first builds everything, so it should have something to do then.
   local todo machines
-  todo="$(wc -l <"$night/todo")"
+  todo="$(cat "$night/todo" "$night/far" | wc -l)"
   machines=$(((todo + 9) / 10))
   [ "$machines" -le "$1" ] || machines="$1"
-  echo "Since $base there are $(wc -l <"$night/names" | tr -d ' ') mutants, and $((todo)) are to judge, on $machines machines." >&2
+  {
+    echo "Since ${base:0:8} there are $(wc -l <"$night/names" | tr -d ' ') mutants. $(wc -l <"$night/still" | tr -d ' ') are judged, $((todo)) are to judge on $machines machines, and $(grep -c '^0' "$night/placed" || true) are left out by the sample."
+    forecast "$1"
+  } | tell
   if [ "$machines" -eq 0 ]; then echo "machines=[]"; else echo "machines=[$(seq -s, 0 $((machines - 1)) | sed 's/,$//')]"; fi
 }
 
-share() {
-  local code=0
-  # In turn, since survivors are neighbours.
-  awk -v i="$1" -v n="$2" 'NR % n == i' "$night/todo" >"$night/mine"
-  # From now, and to no time of the clock: GitHub starts a night hours late, and each machine when one is free.
+# judge <names> <--near or --far> <seconds> <i>: adds to what machine i found.
+judge() {
+  local code=0 file
   # KILL, because of a tool that is asked to stop one would have to know that it gives no verdict then.
-  timeout --signal=KILL "$((MINUTES * 60))" \
-    scripts/mutants "$(cat "$state/base")" --names "$night/mine" --in-place || code=$?
+  timeout --signal=KILL "$3" scripts/mutants "$(cat "$state/base")" --names "$1" "$2" --in-place || code=$?
   # A survivor is no fault of this machine, `end` tells of it. 124 and 137 are the end of its time.
   case "$code" in
     0 | 2 | 3) ;;
-    124 | 137) echo "The $MINUTES minutes are over, so this is cut off." >&2 ;;
-    *) exit "$code" ;;
+    124 | 137)
+      echo "The time is over, so this is cut off." >&2
+      # The line that was broken at that moment still is.
+      git checkout --quiet HEAD -- crates
+      ;;
+    *) failed="$code" ;;
   esac
-  scripts/mutants --verdicts >"$night/verdicts.$1"
+  scripts/mutants --verdicts >>"$night/verdicts.$4" || failed="$?"
   # Only for how long it took: a file that was cut off in the middle is no harm.
-  for file in target/mutants.first/*/mutants.out/outcomes.json target/mutants.first/*/documentation/mutants.out/outcomes.json; do
-    [ ! -e "$file" ] || jq -r '.outcomes[] | select(.scenario | type == "object")
-      | [(.scenario.Mutant.file | split("/")[1]), ([.phase_results[].duration] | add)] | @tsv' "$file" || true
-  done >"$night/seconds.$1"
+  for file in target/mutants.first/*/*/mutants.out/outcomes.json; do
+    [ ! -e "$file" ] || jq -r --arg turn "$(basename "$(dirname "$(dirname "$file")")")" '.outcomes[]
+      | select(.scenario | type == "object")
+      | [(.scenario.Mutant.file | split("/")[1]), $turn, ([.phase_results[].duration] | add)] | @tsv' "$file" || true
+  done >>"$night/seconds.$4"
+}
+
+share() {
+  local over left failed=0
+  git diff --quiet HEAD -- crates || {
+    echo "scripts/mutants-night: something in crates is not committed, and this would throw it away." >&2
+    exit 1
+  }
+  # From now, and to no time of the clock: GitHub starts a night hours late, and each machine when one is free.
+  over=$((SECONDS + (MINUTES - reserve) * 60))
+  rm -f "$night/verdicts.$1" "$night/seconds.$1"
+  # In turn, since survivors are neighbours, and so that each machine has some of the first tier.
+  awk -v i="$1" -v n="$2" 'NR % n == i' "$night/todo" >"$night/mine"
+  awk -v i="$1" -v n="$2" 'NR % n == i' "$night/far" >"$night/mine.far"
+  [ ! -s "$night/mine" ] || judge "$night/mine" --near "$((over - SECONDS))" "$1"
+  left=$((over - SECONDS))
+  # One of these alone can take most of an hour.
+  if [ "$failed" -eq 0 ] && [ -s "$night/mine.far" ] && [ "$left" -gt 3600 ]; then
+    judge "$night/mine.far" --far "$left" "$1"
+  fi
+  return "$failed"
 }
 
 # told <heading> <file>: the names in it, if there are any.
@@ -81,28 +227,64 @@ told() {
   printf '\n### %s: %s\n\n```text\n%s\n```\n' "$1" "$(wc -l <"$2" | tr -d ' ')" "$(cat "$2")"
 }
 
+# keys: a survivor's name without its line.
+keys() { sed -E 's/^([^:]+):[0-9]+:/\1:/' | sort -u; }
+
+# in_later <names>: those that a row of docs/later.md names, by the crate and, after the file, the line, as in
+# "in `crates/one`: at the end (`list.rs` 12, 40), ...". Only its first column is read: others have dates.
+in_later() {
+  awk -F '|' '
+    !second {
+      if (!match($2, /crates\/[a-z-]+/)) next
+      crate = substr($2, RSTART, RLENGTH); file = ""
+      count = split($2, word, /[^A-Za-z0-9_.\/-]+/)
+      for (i = 1; i <= count; i++) {
+        if (word[i] ~ /\.rs$/) { file = word[i]; sub(/.*\//, "", file) }
+        else if (file && word[i] ~ /^[0-9]+$/) known[crate, file, word[i]]
+      }
+      next
+    }
+    { split($0, part, ":"); count = split(part[1], path, "/") }
+    (path[1] "/" path[2], path[count], part[2]) in known' "$later" second=1 "$1"
+}
+
 end() {
   local base head
   base="$(cat "$state/base")"
   head="$(cat "$night/head")"
+  touch "$state/told" "$state/times" "$state/passed"
   { cat "$night"/verdicts.* 2>/dev/null || true; } | sort >"$night/found"
   cut -d' ' -f2- "$night/found" >"$night/found.names"
   with_file "$night/found.names" | awk '
     !second { name = $0; sub(/^[^ ]+ /, "", name); version[name] = $1; next }
     { word = $1; sub(/^[^ ]+ /, ""); print word, version[$0], $0 }' - second=1 "$night/found" >"$night/new"
 
-  sort "$night/found.names" | comm -23 "$night/todo" - >"$night/left"
-  # Known is what an earlier night has told, also when the file has changed elsewhere since.
-  sed -nE 's/^(missed|timeout) [^ ]+ //p' "$state/judged" | sort >"$night/known"
-  sed -nE 's/^missed //p' "$night/found" | comm -23 - "$night/known" >"$night/survivors"
-  sed -nE 's/^timeout //p' "$night/found" | comm -23 - "$night/known" >"$night/endless"
-  sed -nE 's/^(missed|timeout) [^ ]+ //p' "$night/still" "$night/new" | sort -u |
-    comm -12 - "$night/known" >"$night/known.still"
+  # A later verdict counts in place of `near`.
+  awk '!second { found[$0]; next } { name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } !(name in found)' \
+    "$night/found.names" second=1 "$night/still" | cat - "$night/new" >"$night/judged"
+
+  # Known is what an earlier night has told, also when its file has changed since, and what docs/later.md names.
+  sed -nE 's/^(missed|timeout|near) //p' "$night/found" >"$night/standing"
+  sed -nE 's/^(missed|timeout|near) [^ ]+ //p' "$state/judged" | keys | sort -u - "$state/told" >"$night/known"
+  in_later "$night/standing" | keys | sort -u - "$night/known" >"$night/known.all"
+  for word in missed timeout near; do
+    sed -n "s/^$word //p" "$night/found" | while read -r name; do
+      grep -qxF -- "$(keys <<<"$name")" "$night/known.all" || echo "$name"
+    done >"$night/new.$word"
+    sed -nE "s/^$word [^ ]+ //p" "$night/judged" | sort | comm -23 - <(sort "$night/new.$word") >"$night/known.$word"
+  done
+  # These were told, and a test elsewhere notices them after all.
+  sed -n 's/^caught //p' "$night/found" | sort | comm -12 - <(sort "$night/far") >"$night/after.all"
+
+  cat "$night/todo" "$night/far" | sort | comm -23 - <(sort "$night/found.names") >"$night/left"
+  # What the tests nearby did not notice tonight goes to all others in another one.
+  awk -F '\t' '!second { near[$0]; next } $3 in near && $1 < 4 { print $3 }' \
+    <(sed -n 's/^near //p' "$night/found") second=1 "$night/placed" >>"$night/left"
 
   # A list of what is left would read as if it had survived.
-  if [ -s "$night/todo" ] && [ ! -s "$night/found" ]; then
+  if [ ! -s "$night/found" ] && { [ -s "$night/todo" ] || [ -s "$night/far" ]; }; then
     {
-      echo "## Nothing could be judged: $(wc -l <"$night/todo" | tr -d ' ') mutants from ${base:0:8} to ${head:0:8} wait for the next night"
+      echo "## Nothing could be judged: $(wc -l <"$night/left" | tr -d ' ') mutants from ${base:0:8} to ${head:0:8} wait for the next night"
       printf '\nNone of them has survived or was caught. Why not is in the log of each machine of this run.\n'
     } | tee "$night/told"
     # What earlier nights judged still counts.
@@ -111,36 +293,63 @@ end() {
   fi
 
   {
-    echo "## Mutants from ${base:0:8} to ${head:0:8}"
-    echo
     if [ -s "$night/left" ]; then
-      echo "Not all of them are judged. The next night goes on with the rest."
+      echo "## Not finished: mutants from ${base:0:8} to ${head:0:8}"
+      printf '\nThe next night goes on with the rest. None of what is left has survived or was caught.\n'
     else
-      echo "All are judged. The next night begins at ${head:0:8}."
+      echo "## Finished: mutants from ${base:0:8} to ${head:0:8}"
+      printf '\nAll that were chosen are judged. The next night begins at %s.\n' "${head:0:8}"
     fi
-    told "Survivors that are new" "$night/survivors"
-    told "New, and judged by no test, because they ran into the time limit" "$night/endless"
-    told "Survivors that an earlier night has told" "$night/known.still"
-    told "Not judged yet" "$night/left"
+    told "New: no test notices them" "$night/new.missed"
+    told "New: no test nearby notices them (its own crate's and those named after it), and the others are not asked yet" "$night/new.near"
+    told "New: a test never ended or the time ran out, so none has judged them" "$night/new.timeout"
+    told "Told before as not noticed nearby, and a test elsewhere does" "$night/after.all"
+    told "Known: no test notices them" "$night/known.missed"
+    told "Known: no test nearby notices them" "$night/known.near"
+    told "Known: a test never ended" "$night/known.timeout"
+    printf '\n| Tier | Mutants | Judged | Left for the next nights | Left out by the sample, judged by nobody |\n|---|---|---|---|---|\n'
+    awk -F '\t' '
+      FILENAME ~ /judged$/ { sub(/^[^ ]+ [^ ]+ /, ""); judged[$0]; next }
+      FILENAME ~ /left$/ { left[$0]; next }
+      { # Tier 0 is that part of the last tier.
+        t = $1 ? $1 : 4; all[t]++
+        if ($3 in left) l[t]++
+        else if ($3 in judged) j[t]++
+        else o[t]++ }
+      END { for (t = 1; t <= 4; t++) printf "| %d | %d | %d | %d | %d |\n", t, all[t], j[t], l[t], o[t] }' \
+      "$night/judged" "$night/left" "$night/placed"
+    awk '{ sum += $1 } END { if (sum) printf "\nBefore %s the sample had left out %d more.\n", base, sum }' base="${base:0:8}" "$state/passed"
     if [ -s "$night/found" ]; then
-      printf '\n| Crate | Judged | Caught | Do not compile | Survive or never end | Minutes |\n|---|---|---|---|---|---|\n'
+      printf '\n| Crate | Judged tonight | Caught | Do not compile | Not noticed, or never end | Minutes |\n|---|---|---|---|---|---|\n'
       { cat "$night"/seconds.* 2>/dev/null || true; } | awk '
-        !second { seconds[$1] += $2; next }
+        !second { seconds[$1] += $3; next }
         { split($2, path, "/"); crate = path[2]; all[crate]++; n[crate, $1]++ }
         END { for (crate in all) printf "| %s | %d | %d | %d | %d | %.0f |\n", crate, all[crate], n[crate, "caught"],
-          n[crate, "unviable"], n[crate, "missed"] + n[crate, "timeout"], seconds[crate] / 60 }' - second=1 "$night/found" | sort
+          n[crate, "unviable"], n[crate, "missed"] + n[crate, "timeout"] + n[crate, "near"], seconds[crate] / 60 }' - second=1 "$night/found" | sort
     fi
-    printf '\nA survivor needs a test that notices it, or a line in `.cargo/mutants.toml` that says why not.\n'
+    printf '\nWhat no test notices needs one, a row in `docs/later.md`, or a line in `.cargo/mutants.toml` that says why not.\n'
   } | tee "$night/told"
 
+  # What the tests nearby took for each mutant, how many they left, and what all others took for each of those.
+  {
+    { cat "$night"/seconds.* 2>/dev/null || true; } | awk '
+      $2 == "own" { n[$1, "near"]++ }
+      $2 == "doc" { n[$1, "far"]++ }
+      { kind = $2 == "own" || $2 == "beside" ? "near" : "far"; s[$1, kind] += $3; crates[$1] }
+      END { for (crate in crates) { print crate, "near", n[crate, "near"] + 0, s[crate, "near"] + 0
+        if (n[crate, "far"]) print crate, "far", n[crate, "far"], s[crate, "far"] } }'
+    sed -n 's/^near crates\/\([^/]*\)\/.*/\1/p' "$night/found" | sort | uniq -c | awk '{ print $2, "left", $1, 0 }'
+  } | sort >>"$state/times"
+  keys <"$night/standing" | sort -u - "$night/known" -o "$state/told"
   if [ -s "$night/left" ]; then
-    cat "$night/still" "$night/new" >"$state/judged"
+    cat "$night/judged" >"$state/judged"
   else
     echo "$head" >"$state/base"
+    grep -c '^0' "$night/placed" >>"$state/passed" || true
     : >"$state/judged"
   fi
-  # A survivor is told and no more. What is left for the next night is no fault either.
-  [ ! -s "$night/endless" ] || return 1
+  # Red is for what somebody has to look at. That there is more to do is no fault.
+  [ ! -s "$night/new.missed" ] && [ ! -s "$night/new.near" ] && [ ! -s "$night/new.timeout" ]
 }
 
 case "${1:-}" in
@@ -148,7 +357,7 @@ case "${1:-}" in
   share) share "$2" "$3" ;;
   end) end ;;
   *)
-    sed -n '2,6s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,8s/^# \{0,1\}//p' "$0" >&2
     exit 1
     ;;
 esac
