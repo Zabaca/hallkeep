@@ -22,7 +22,8 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 23 | hk-piece-9: done; a small one follows on branch `after-303` | PR 303 at 193853065: cleared by both; goes in when its checks are green |
-| Tests that are red by chance | hk-piece-25 | branch `tests-by-chance`; one reader; then the list of the mutants' night |
+| Tests that are red by chance | hk-piece-25: done | PR 310 (branch `later-27-guards`), with hk-r297-b |
+| The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
 | Piece 22 | hk-piece-20: done; five small things follow on branch `after-305` | PR 305 at 188eade8f after its last round: hk-r305-b says yes; hk-r305-a takes a last short look |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
 | Piece 18 | hk-piece-17 | PR 306: hk-r306-a says yes, hk-r306-b no; the second and last round (letter `later-18-second.md`), then hk-r306-b |
