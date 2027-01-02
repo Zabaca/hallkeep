@@ -404,6 +404,8 @@ impl AsksPeople for Store {
                 ", ",
                 named_in!("waits, '$.**.member'"),
                 " AS others,
+                    jsonb_path_exists(k.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
+                        jsonb_path_query_array(k.not_theirs, '$[*].id'))) AS is_denied,
                     CASE WHEN NOT $3 THEN k.waits::text END AS waits ",
                 whose!(),
                 "                     AND NOT k.waits ? 'agreed'
@@ -453,6 +455,7 @@ impl AsksPeople for Store {
                     answer: question.answer,
                     comes_after: row.try_get("comes_after")?,
                     is_alone: question.is_alone,
+                    is_denied: row.try_get("is_denied")?,
                     needs: Role::ALL.into_iter().find(can).unwrap_or(Role::Owner),
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),

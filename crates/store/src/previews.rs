@@ -6,13 +6,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, Previews,
+    AGREED_FOR, Kind, Line, Look, NewPreview, NotTheirs, OwnConnection, Part, Preview, Previews,
     ProvisioningFailure, SHOWN_FOR, ShownLine, Side, State, StillUsed, ToRead, UnderWay,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, Job, MembershipId, Named, NotAllowed, OrganizationId, Permission,
     PreviewId, Ref,
 };
+use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -42,6 +43,35 @@ macro_rules! denied_since {
             " AND n.membership_id = s.membership_id), '[]') <> coalesce(s.step -> 'not_theirs', '[]')"
         )
     };
+}
+
+/// Whether somebody had said of an account in the line `s` that it is not theirs. A line is marked by it, and they are
+/// counted by it.
+macro_rules! is_denied {
+    () => {
+        "jsonb_path_exists(s.step, '$.step.**.id ? (@ == $.not_theirs[*].id)')"
+    };
+}
+
+/// The same of a line that is not kept yet.
+fn is_denied(line: &Line) -> Result<bool> {
+    fn has(step: &Value, all: &[NotTheirs]) -> bool {
+        match step {
+            Value::Object(step) => step.iter().any(|(key, value)| {
+                let is_one = key == "id" && all.iter().any(|one| *value == one.id.as_str());
+                is_one || has(value, all)
+            }),
+            Value::Array(steps) => steps.iter().any(|step| has(step, all)),
+            _ => false,
+        }
+    }
+    let Some(step) = line.step.as_deref().filter(|_| !line.not_theirs.is_empty()) else {
+        return Ok(false);
+    };
+    let step = serde_json::from_str(step).map_err(|_| Error::Refused {
+        state: "step".to_owned(),
+    })?;
+    Ok(has(&step, &line.not_theirs))
 }
 
 impl Tx<InOrganization> {
@@ -222,9 +252,13 @@ impl Tx<InOrganization> {
     }
 
     async fn keep_lines(&mut self, id: PreviewId, new: &NewPreview) -> Result<()> {
-        // Whoever waits for somebody comes first, and each kind is together.
-        let mut lines: Vec<_> = new.lines.iter().collect();
-        lines.sort_by_key(|line| line.kind);
+        // Whoever waits for somebody comes first, and each kind is together. Of each, what was said to be not theirs comes
+        // first: whoever says yes to many reads the first names.
+        let lines = new.lines.iter();
+        let lines = lines.map(|line| Ok((line.kind, !is_denied(line)?, line)));
+        let mut lines = lines.collect::<Result<Vec<_>>>()?;
+        lines.sort_by_key(|(kind, is_last, _)| (*kind, *is_last));
+        let lines: Vec<_> = lines.into_iter().map(|(.., line)| line).collect();
         for (at, some) in lines.chunks(ROWS_AT_ONCE).enumerate() {
             let first = i64::try_from(at * ROWS_AT_ONCE).map_err(|_| Error::Busy)?;
             sqlx::query(
@@ -372,10 +406,26 @@ macro_rules! deletions_agreed_at {
     };
 }
 
+/// Of how many of each kind in the preview `v` somebody had said that an account in it is not theirs. Hardly any line has
+/// one of which that was said, and only those are looked into.
+macro_rules! denied_in {
+    () => {
+        concat!(
+            "(SELECT coalesce(jsonb_object_agg(kind, many), '{}') FROM (
+                SELECT s.step ->> 'kind' AS kind, count(*) AS many FROM provisioning_steps s
+                WHERE s.organization_id = v.organization_id AND s.preview_id = v.id
+                    AND s.step -> 'not_theirs' <> '[]' AND ",
+            is_denied!(),
+            " GROUP BY 1) each) AS denied"
+        )
+    };
+}
+
 fn preview(row: &PgRow) -> Result<Preview> {
     let by: Option<Uuid> = row.try_get("agreed_by")?;
     let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
     let Json(counts): Json<BTreeMap<Kind, u32>> = row.try_get("counts")?;
+    let Json(denied): Json<BTreeMap<Kind, u32>> = row.try_get("denied")?;
     let unread: i32 = row.try_get("unread")?;
     let left_out: i32 = row.try_get("left_out")?;
     Ok(Preview {
@@ -383,6 +433,7 @@ fn preview(row: &PgRow) -> Result<Preview> {
         asked_by: row.try_get("asked_by")?,
         made_at: row.try_get("made_at")?,
         counts,
+        denied,
         unread: number(unread.into()),
         left_out: number(left_out.into()),
         agreed: by.zip(at),
@@ -421,7 +472,7 @@ impl Previews for Store {
             let app = tx.own_app(app).await?.id;
             let last = sqlx::query(
                 concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                    agreed_by, agreed_at, ", denied_in!(), ", ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND expires_at > now()
                 ORDER BY made_at DESC, id DESC LIMIT 1"),
@@ -465,7 +516,9 @@ impl Previews for Store {
                 named_in!("s.step, '$.**.member'"),
                 " AS others,
                     s.step ->> 'used' AS used,
-                    jsonb_path_exists(s.step, '$.step.**.id ? (@ == $.not_theirs[*].id)') AS is_denied,
+                    ",
+                is_denied!(),
+                " AS is_denied,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
@@ -534,7 +587,7 @@ impl Previews for Store {
             let old = || Error::from(ProvisioningFailure::PreviewOld);
             let shown = sqlx::query(
                 concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                    agreed_by, agreed_at, ", denied_in!(), ", ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND id = $3 AND made_at > $4
                     AND NOT EXISTS (SELECT FROM provisioning_steps s WHERE s.organization_id = $1

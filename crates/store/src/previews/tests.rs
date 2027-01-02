@@ -4,7 +4,7 @@ use hallkeep_core::provisioning::{
 use hallkeep_core::{
     AppChange, ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use time::Duration;
 
 use super::*;
@@ -239,6 +239,71 @@ async fn a_preview_from_before_covers_no_account_that_is_not_theirs() {
     assert_eq!(denied, [admin.membership]);
     setup.agree(id, Part::Usual).await.unwrap();
     setup.agree(id, Part::Deletions).await.unwrap();
+}
+
+/// Whoever says yes to deleting reads the first names and how many more there are. So those of which somebody had said
+/// that the account is not theirs come first of their kind, and are counted by the same that marks each line.
+#[tokio::test]
+async fn what_was_said_to_be_not_theirs_is_first_of_its_kind_and_counted() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let of = (a.organization, a.app);
+    let there = store.who_is_to_read(of.0, of.1).await.unwrap();
+    assert_eq!(there.len(), 3);
+    let denied = |id: &str| {
+        let id = id.to_owned();
+        let pointed = std::collections::BTreeSet::new();
+        vec![NotTheirs { id, pointed }]
+    };
+    // Of the first it was said of another account. The last has it deep in what is asked about them.
+    let account = |id: &str| json!({ "id": id, "external_id": "8", "user_name": "8" });
+    let steps = [
+        (json!({ "close": { "account": account("7") } }), denied("8")),
+        (json!({ "close": { "account": account("7") } }), Vec::new()),
+        (
+            json!({ "unclear": { "somebody_elses": { "account": account("7") } } }),
+            denied("7"),
+        ),
+    ];
+    let with = store.connection_of(of.0, of.1).await.unwrap().unwrap();
+    let kept = async |kinds: [Kind; 3]| {
+        let lines = there.iter().zip(&steps).zip(kinds);
+        let line =
+            |((one, (step, not_theirs)), kind): ((&ToRead, &(Value, Vec<NotTheirs>)), Kind)| Line {
+                member: Some((one.known.member, one.side)),
+                kind,
+                step: Some(step.to_string()),
+                used: StillUsed::No,
+                not_theirs: not_theirs.clone(),
+            };
+        let new = NewPreview {
+            print: [7; 32],
+            asked_by: Some(a.admin.membership.as_uuid()),
+            unread: 0,
+            left_out: Vec::new(),
+            lines: lines.map(line).collect(),
+        };
+        assert_eq!(store.keep_preview(of, &with, &new).await, Ok(true));
+        let last = store.last_look(&setup.by, &setup.app).await.unwrap().last;
+        let last = last.unwrap();
+        let lines = store.preview_lines(&setup.by, &setup.app, last.id, None, 0, 10);
+        let lines = lines.await.unwrap();
+        let lines = lines.iter().map(|line| {
+            let member = line.member.as_ref().unwrap().id;
+            let at = there.iter().position(|one| one.known.member == member);
+            (line.kind, at.unwrap(), line.is_denied)
+        });
+        (lines.collect::<Vec<_>>(), last.denied)
+    };
+    let (lines, counted) = kept([Kind::Delete; 3]).await;
+    let all = [(2, true), (0, false), (1, false)];
+    assert_eq!(lines, all.map(|(at, is)| (Kind::Delete, at, is)));
+    assert_eq!(counted, BTreeMap::from([(Kind::Delete, 1)]));
+    // The kinds stay in their order.
+    let (lines, counted) = kept([Kind::Asks, Kind::Delete, Kind::Match]).await;
+    let kinds: Vec<_> = lines.iter().map(|(kind, ..)| *kind).collect();
+    assert_eq!(kinds, [Kind::Asks, Kind::Delete, Kind::Match]);
+    assert_eq!(counted, BTreeMap::from([(Kind::Match, 1)]));
 }
 
 /// Refusal R40. Whoever has to be looked at waits on, and so does whoever would lose their account for good.

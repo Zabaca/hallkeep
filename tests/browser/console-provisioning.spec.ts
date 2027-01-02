@@ -135,7 +135,11 @@ test("whoever loses an account by the yes is ticked first", async ({ hallkeep, d
     asked_for: true,
     counts: {
       ...{ asks: 6, delete: 2, delete_at_once: 12, make: 2900, match: 97, change: 0, turn_off: 1 },
-      ...{ fits: 0, not_told: 2, stays: 0, of_others: 0, of_nobody: 12 },
+      ...{ fits: 0, address_taken: 0, not_told: 2, stays: 0, of_others: 0, of_nobody: 12 },
+    },
+    said_not_theirs: {
+      ...{ asks: 0, delete: 0, delete_at_once: 0, make: 0, match: 31, change: 0, turn_off: 0 },
+      ...{ fits: 0, address_taken: 0, not_told: 0, stays: 0, of_others: 0, of_nobody: 0 },
     },
     unread: 0,
     left_out: 0,
@@ -862,7 +866,16 @@ test("deletions above the limit of a day wait, and take one yes together", async
   await here.getByRole("button", { name: "See what differs now" }).click();
   await expect(here).toContainText("2 accounts would be deleted for good", { timeout: 20_000 });
   expect(app.accounts.length).toBe(2);
-  // As if somebody had said of one that it is not theirs. The yes to all says so by its name.
+  // As if somebody had said of one that it is not theirs, and of two more among thirty that no name is read of. The yes to
+  // all says so by its name, and how many there are besides.
+  await page.route(`**${path}/preview`, async (route) => {
+    const answer = await route.fetch();
+    const { last, ...rest } = await answer.json();
+    const has = (counts: object, n: number) => ({ ...counts, delete: n });
+    const said_not_theirs = has(last.said_not_theirs, 3);
+    const many = { ...last, counts: has(last.counts, 32), said_not_theirs };
+    await route.fulfill({ response: answer, json: { ...rest, last: many } });
+  });
   await page.route("**/lines?**", async (route) => {
     const answer = await route.fetch();
     const { items, ...rest } = await answer.json();
@@ -870,9 +883,14 @@ test("deletions above the limit of a day wait, and take one yes together", async
     await route.fulfill({ response: answer, json: { items: [{ ...first, said_not_theirs: true }, ...more], ...rest } });
   });
   await page.reload();
-  await here.getByRole("button", { name: "Delete 2 accounts for good" }).click();
+  await expect(here).toContainText("32 accounts would be deleted for good. Of 3 somebody had said that they are not theirs");
+  await here.getByRole("button", { name: "Delete 32 accounts for good" }).click();
   const named = page.getByRole("alertdialog").getByRole("listitem");
   await expect(named.filter({ hasText: "Somebody had said that this account is not theirs" })).toHaveCount(1);
+  await expect(named.filter({ hasText: "30 more, who stand in the list behind this" })).toHaveCount(1);
+  await expect(named.filter({ hasText: "Of 2 of those that are not named here" })).toHaveCount(1);
+  await shot(page.getByRole("alertdialog"), "deletes-not-theirs");
+  await page.unroute(`**${path}/preview`);
   await page.getByRole("alertdialog").getByRole("button", { name: "Yes, delete for good" }).click();
   const agreed = /Somebody said yes today at .* to deleting 2 accounts for good\./;
   await expect(here).toContainText(agreed);

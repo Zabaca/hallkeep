@@ -587,6 +587,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "said_not_theirs": {
+            "$ref": "#/components/schemas/PreviewCounts",
+            "description": "Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes\nto them takes that back. Among the lines of a kind they come first."
+          },
           "unread": {
             "description": "Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may\nhave one already.",
             "example": 0,
@@ -601,6 +605,7 @@
           "good_until",
           "asked_for",
           "counts",
+          "said_not_theirs",
           "unread",
           "left_out",
           "agreed_at",
@@ -11699,6 +11704,11 @@
             "example": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
             "type": "string"
           },
+          "said_not_theirs": {
+            "description": "Whether somebody had said before that an account in it is not this person's. A yes takes that back.",
+            "example": false,
+            "type": "boolean"
+          },
           "since": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -11723,6 +11733,7 @@
           "answer",
           "alone",
           "may_answer",
+          "said_not_theirs",
           "may_say_not_theirs",
           "needs_role",
           "had_by",
@@ -19448,6 +19459,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -19520,6 +19546,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -19840,6 +19881,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -20011,6 +20067,7 @@
                         "name": "Robin Vega"
                       },
                       "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+                      "said_not_theirs": false,
                       "since": "2027-01-10T09:30:00Z",
                       "step": {
                         "account": {

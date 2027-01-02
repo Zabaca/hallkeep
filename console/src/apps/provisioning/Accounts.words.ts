@@ -131,6 +131,8 @@ export const words = {
   closed: "turned off",
   strange: (address: string) => `${address} is not known as theirs.`,
   saidNotTheirs: (name: string) => `Somebody had said that this is not ${name}'s account.`,
+  denied: (n: number) =>
+    `Of ${count.format(n)} somebody had said that ${verb(n, "it is", "they are")} not theirs`,
   takesBack: "A yes to it takes that back.",
   others: (names: string) => `It has to do with ${names} too.`,
   fields: {

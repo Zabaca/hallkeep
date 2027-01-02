@@ -3,6 +3,8 @@
 //! What an app says of an account is text that nobody here wrote. It is shown to whoever manages apps and to no agent, which
 //! gets the numbers and who of here it is about. The store leaves it out.
 
+use std::collections::BTreeMap;
+
 use axum::http::Method;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -518,6 +520,9 @@ pub struct PreviewShown {
     asked_for: bool,
     /// How many there are of each kind.
     counts: PreviewCounts,
+    /// Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes
+    /// to them takes that back. Among the lines of a kind they come first.
+    said_not_theirs: PreviewCounts,
     /// Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
     /// have one already.
     #[schema(example = 0)]
@@ -675,6 +680,9 @@ pub struct WaitingShown {
     /// sent without that is refused. An agent's waits for a person all the same.
     #[schema(example = true)]
     may_answer: bool,
+    /// Whether somebody had said before that an account in it is not this person's. A yes takes that back.
+    #[schema(example = false)]
+    said_not_theirs: bool,
     /// Whether the caller can say that the account is not this person's. That is possible wherever the question is about one
     /// account, also where it takes no yes.
     #[schema(example = true)]
@@ -1290,29 +1298,36 @@ impl From<Look> for LookShown {
     }
 }
 
+impl From<&BTreeMap<Kind, u32>> for PreviewCounts {
+    fn from(counts: &BTreeMap<Kind, u32>) -> Self {
+        let many = |kind| counts.get(&kind).copied().unwrap_or(0);
+        Self {
+            asks: many(Kind::Asks),
+            delete: many(Kind::Delete),
+            delete_at_once: many(Kind::DeleteAtOnce),
+            make: many(Kind::Make),
+            r#match: many(Kind::Match),
+            change: many(Kind::Change),
+            turn_off: many(Kind::TurnOff),
+            fits: many(Kind::Fits),
+            address_taken: many(Kind::AddressTaken),
+            not_told: many(Kind::NotTold),
+            stays: many(Kind::Stays),
+            of_others: many(Kind::OfOthers),
+            of_nobody: many(Kind::OfNobody),
+        }
+    }
+}
+
 impl From<Preview> for PreviewShown {
     fn from(one: Preview) -> Self {
-        let many = |kind| one.counts.get(&kind).copied().unwrap_or(0);
         Self {
             id: one.id.as_uuid(),
             made_at: one.made_at,
             good_until: one.made_at + SHOWN_FOR,
             asked_for: one.asked_by.is_some(),
-            counts: PreviewCounts {
-                asks: many(Kind::Asks),
-                delete: many(Kind::Delete),
-                delete_at_once: many(Kind::DeleteAtOnce),
-                make: many(Kind::Make),
-                r#match: many(Kind::Match),
-                change: many(Kind::Change),
-                turn_off: many(Kind::TurnOff),
-                fits: many(Kind::Fits),
-                address_taken: many(Kind::AddressTaken),
-                not_told: many(Kind::NotTold),
-                stays: many(Kind::Stays),
-                of_others: many(Kind::OfOthers),
-                of_nobody: many(Kind::OfNobody),
-            },
+            counts: PreviewCounts::from(&one.counts),
+            said_not_theirs: PreviewCounts::from(&one.denied),
             unread: one.unread,
             left_out: one.left_out,
             agreed_at: one.agreed.map(|(_, at)| at),
@@ -1462,6 +1477,7 @@ impl WaitingShown {
             person: person(one.member),
             address: one.address,
             may_answer: answer.is_some() && by.reaches(one.needs),
+            said_not_theirs: one.is_denied,
             may_say_not_theirs: one.names_one && by.reaches(one.needs),
             needs_role: one.needs.into(),
             since: one.since,

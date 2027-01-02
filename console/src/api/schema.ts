@@ -2794,6 +2794,11 @@ export interface components {
              */
             made_at: string;
             /**
+             * @description Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes
+             *     to them takes that back. Among the lines of a kind they come first.
+             */
+            said_not_theirs: components["schemas"]["PreviewCounts"];
+            /**
              * Format: int32
              * @description Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
              *     have one already.
@@ -8565,6 +8570,11 @@ export interface components {
              * @example n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg
              */
             read: string;
+            /**
+             * @description Whether somebody had said before that an account in it is not this person's. A yes takes that back.
+             * @example false
+             */
+            said_not_theirs: boolean;
             /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
@@ -15155,6 +15165,21 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
                      *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "said_not_theirs": {
+                     *           "address_taken": 0,
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
                      *         "unread": 0
                      *       },
                      *       "under_way": {
@@ -15214,6 +15239,21 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
                      *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "said_not_theirs": {
+                     *           "address_taken": 0,
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
                      *         "unread": 0
                      *       },
                      *       "under_way": {
@@ -15456,6 +15496,21 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
                      *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "said_not_theirs": {
+                     *           "address_taken": 0,
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
                      *         "unread": 0
                      *       },
                      *       "under_way": {
@@ -15602,6 +15657,7 @@ export interface operations {
                      *             "name": "Robin Vega"
                      *           },
                      *           "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+                     *           "said_not_theirs": false,
                      *           "since": "2027-01-10T09:30:00Z",
                      *           "step": {
                      *             "account": {

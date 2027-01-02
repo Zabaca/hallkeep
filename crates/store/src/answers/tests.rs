@@ -707,15 +707,20 @@ async fn that_an_account_is_not_theirs_is_said_of_the_question_that_was_read() {
     let log = "SELECT string_agg(DISTINCT details ->> 'answer', ',') FROM audit_log WHERE kind = 'account_answered'";
     assert_eq!(value(log).await, "not_theirs");
 
-    // Something new points to them, and somebody says yes to it.
+    // Of another account nobody had said it.
+    let other = json!({ "matched": { "account": { "id": "9", "external_id": "7", "user_name": "7" }, "by": "address" } });
+    assert!(!asks(&fixture, a, other).await.is_denied);
+    // Something new points to them, and somebody says yes to it. That it was said before is read first.
     let matched = json!({ "matched": { "account": account, "by": "address", "strange": [] } });
     let asked = asks(&fixture, a, matched).await;
+    assert!(asked.is_denied);
     let agreed = store
         .agree_to_accounts(&admin, &app, &[(robin, asked.read)], now())
         .await;
     assert_eq!(agreed, Ok(()));
     let left = "not_theirs #>> '{0,id}' || jsonb_array_length(not_theirs)";
     assert_eq!(of_robin(left).await, "51");
+    assert!(!asks(&fixture, a, close.clone()).await.is_denied);
 
     // Of an owner only an owner says it.
     gives(&fixture, a, robin, a.roles.owner).await;

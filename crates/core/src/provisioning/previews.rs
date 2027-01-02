@@ -154,6 +154,9 @@ pub struct Preview {
     pub made_at: OffsetDateTime,
     /// How many there are of each kind, where there are any.
     pub counts: BTreeMap<Kind, u32>,
+    /// Of how many of each kind somebody had said that an account in it is not theirs ([`ShownLine::is_denied`]), where
+    /// there are any.
+    pub denied: BTreeMap<Kind, u32>,
     /// Accounts that the app counts and does not show.
     pub unread: u32,
     /// How many accounts that are known its list leaves out. It may leave out others too.
