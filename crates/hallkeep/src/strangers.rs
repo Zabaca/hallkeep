@@ -765,6 +765,17 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         }]),
     ),
     (
+        "signin \"/outside/account/{id}/instead\"",
+        Ok(&[|they| {
+            let path = format!("/outside/account/{}/instead", Uuid::now_v7());
+            they.fills_in(&path, &format!("session={}", Uuid::now_v7()))
+        }]),
+    ),
+    (
+        "signin \"/outside/account/{id}/stay\"",
+        Ok(&[|they| they.fills_in(&format!("/outside/account/{}/stay", Uuid::now_v7()), "")]),
+    ),
+    (
         "signin \"/outside/account/{id}/new\"",
         Ok(&[
             |they| they.opens(&format!("/outside/account/{}/new", Uuid::now_v7())),

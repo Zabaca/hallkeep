@@ -129,8 +129,17 @@ async fn what_github_does_not_say_is_told_apart() {
         // Somebody who did not let us see them.
         (
             Ok((404, r#"{"message": "Not Found"}"#.to_owned())),
-            Fault::Unreadable,
+            Fault::AddressesRefused,
         ),
+        // A GitHub App that was not given the permission.
+        (
+            Ok((
+                403,
+                r#"{"message": "Resource not accessible by integration"}"#.to_owned(),
+            )),
+            Fault::AddressesRefused,
+        ),
+        (Ok((418, "{}".to_owned())), Fault::Unreadable),
         (Ok((200, "{}".to_owned())), Fault::Unreadable),
     ] {
         let mut fake = github(&person());

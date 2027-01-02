@@ -92,6 +92,8 @@ export const words = {
     removeLost: "Its settings and its secret. One that is made again has another return address.",
     removePeople: (count: number) =>
       count === 1 ? "1 person loses this way in." : `${count} people lose this way in.`,
+    removeConnected:
+      "Whoever had connected their account by another login at the same server before connects it there again.",
     removeAgents: (count: number) =>
       count === 1
         ? "1 agent that it let in goes on, and can no longer be found by it."

@@ -190,7 +190,7 @@ impl Saml {
     }
 
     /// Goes there from the page of the login, and gives the id of the request that the browser was sent off with.
-    async fn goes(&self, browser: &Browser) -> String {
+    pub async fn goes(&self, browser: &Browser) -> String {
         let page = self.all.asks(browser, &self.page(), None).await;
         assert_eq!(page.status, 200, "{}", page.body);
         let pressed = Some(button(&page));
@@ -368,7 +368,7 @@ pub async fn add(
     made.await.unwrap().into_inner()
 }
 
-fn sent_to(page: &Page) -> String {
+pub fn sent_to(page: &Page) -> String {
     assert_eq!(page.status, 303, "{}", page.body);
     let to = page.headers["location"].to_str().unwrap();
     to.strip_prefix(ISSUER).unwrap().to_owned()
@@ -808,12 +808,8 @@ async fn of_many_answers_at_once_one_is_kept() {
         at_once.spawn(async move { saml.posts(answer).await });
     }
     let told = at_once.join_all().await;
-    assert!(told.iter().all(|page| [303, 503].contains(&page.status)));
-    let to: Vec<_> = told
-        .iter()
-        .filter(|page| page.status == 303)
-        .map(sent_to)
-        .collect();
+    let to = told.iter().map(sent_to).filter(|to| !to.contains("/no"));
+    let to: Vec<_> = to.collect();
     let mut taken = 0;
     for to in to {
         taken += usize::from(saml.all.asks(&admin, &to, None).await.status == 200);

@@ -2,8 +2,8 @@
 //! each are here and nowhere else.
 
 use hallkeep_core::{
-    Change, NEED_APPROVAL, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
-    TakenBecause, host_in,
+    Change, NEED_APPROVAL, PASSWORD_FOR, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN,
+    SIGN_UP_WAITS, TakenBecause, host_in,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -109,6 +109,13 @@ fn one(change: &Change) -> (String, Option<String>) {
                 time(to, 60)
             );
             return (now, Some(time(from, 60)));
+        }
+        "password" if let Some(server) = to.strip_prefix(PASSWORD_FOR) => {
+            let now = format!(
+                "The password is given for the mail server {}.",
+                quoted(server)
+            );
+            return (now, None);
         }
         "audit_kept_days" => {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
@@ -557,6 +564,15 @@ mod tests {
                 "{says}"
             );
         }
+    }
+
+    /// Whoever is asked for a yes to another password alone reads where it goes, and nobody reads what it is.
+    #[test]
+    fn a_mail_password_is_said_with_the_server_that_it_is_for() {
+        assert_eq!(
+            said("password", "", "given for smtp.example.com:465"),
+            "The password is given for the mail server \"smtp.example.com:465\"."
+        );
     }
 
     #[test]
