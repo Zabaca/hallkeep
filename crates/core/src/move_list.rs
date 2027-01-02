@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::touches::Stands;
-use crate::{Has, Method, Rules};
+use crate::{AppId, Has, Method, Rules};
 
 /// All of it, as it is kept for a day. People are named by their ids there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,7 +276,7 @@ impl WhyStays {
                 "They sign in there with a name that has a letter in it which nobody sees."
             }
             Self::SameLogin => {
-                "Somebody else signs in there with a name that reads the same, or came here with one."
+                "Somebody else signs in there with a name that reads the same, or came here with one, also if they left since."
             }
             Self::AddressNotSaid => {
                 "A member here has this address, and it is not shown that it is theirs."
@@ -297,8 +297,9 @@ impl WhyStays {
             Self::Locked => "Unlock it there, if they are still with you.",
             Self::Disabled => "Nothing, if they left. Otherwise turn them on there.",
             Self::NoAddress => "Give them a working address there.",
-            Self::UnseenLetters | Self::SameLogin => {
-                "Give them another name to sign in with there."
+            Self::UnseenLetters => "Give them another name to sign in with there.",
+            Self::SameLogin => {
+                "Give them another name to sign in with there. To end the other one here does not free theirs."
             }
             Self::AddressNotSaid => {
                 "Ask them to sign in here and to say so, which takes a letter. If they typed it here themselves and you know that it is theirs, \"hallkeep vouch ADDRESS --yes\" does as well, at Hallkeep's own machine. Where an admin wrote it, only they can say so. Then look again."
@@ -385,6 +386,132 @@ pub struct AppComes {
     /// The same, for as long as it is open to another one: nobody knows when that ends.
     #[serde(default)]
     pub open_to_others: bool,
+    /// For so many of them no id is kept before that.
+    #[serde(default)]
+    pub lack_ids: usize,
+    /// What is here under its short name, when nothing shows that it is the same app.
+    #[serde(default)]
+    pub perhaps_another: Option<PerhapsAnother>,
+    /// What is here under its short name, when it is surely the same app and has another title.
+    #[serde(default)]
+    pub called_here: Option<CalledHere>,
+}
+
+/// An app that is here already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppBeside {
+    pub id: AppId,
+    pub title: String,
+    pub by: SignsInBy,
+}
+
+/// The title of an app here, and the address by which it is the one there. One with SAML has none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalledHere {
+    pub title: String,
+    pub at: Option<String>,
+}
+
+/// An app that was here before, beside the one there that has its short name. They share no address to which they
+/// send people back, which is so of two apps, and also of one that moved to another address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PerhapsAnother {
+    /// Of the one here.
+    pub id: AppId,
+    /// What the one here is called.
+    pub title: String,
+    pub here: SignsInBy,
+    pub there: SignsInBy,
+    /// So many would get an id at the one here by this yes, but for whoever opened it from here already.
+    pub get_ids: usize,
+    /// Of so many one is kept there by now.
+    pub kept: usize,
+}
+
+impl PerhapsAnother {
+    /// Whether it makes a difference to anybody. Then an owner is asked, and a yes to the page is an answer.
+    pub fn is_asked(&self) -> bool {
+        self.get_ids + self.kept > 0
+    }
+}
+
+/// How an app has people signed in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignsInBy {
+    /// By OpenID Connect, with these redirect addresses.
+    Oidc(Vec<String>),
+    /// Behind a proxy, at this host.
+    FrontCheck(String),
+    Saml,
+}
+
+impl SignsInBy {
+    /// For somebody who knows the app by its address, to stand after what it is called.
+    pub fn says(&self) -> String {
+        const NAMED: usize = 3;
+        match self {
+            Self::Oidc(all) if all.is_empty() => {
+                "has no whole address to which it sends people back".to_owned()
+            }
+            Self::Oidc(all) => {
+                let some = all.iter().take(NAMED).map(String::as_str);
+                let some = some.collect::<Vec<_>>().join(", ");
+                let more = match all.len().saturating_sub(NAMED) {
+                    0 => String::new(),
+                    more => format!(" and {more} more"),
+                };
+                format!("sends people back to {some}{more}")
+            }
+            Self::FrontCheck(host) => {
+                format!("is at {host}, behind a proxy that asks who somebody is")
+            }
+            Self::Saml => "signs people in by SAML".to_owned(),
+        }
+    }
+
+    /// By what the one here is surely the one there: an address that both have. With SAML each is connected by hand
+    /// and nothing is copied for it, so nothing is asked of it either, and there is no address.
+    pub fn same_as(&self, there: &Self) -> Option<Option<&str>> {
+        match (self, there) {
+            (Self::Oidc(here), Self::Oidc(there)) => {
+                let mut shared = here.iter().filter(|one| there.contains(one));
+                let shared = shared.find(|one| !is_on_ones_own_machine(one))?;
+                Some(Some(shared))
+            }
+            (Self::FrontCheck(here), Self::FrontCheck(there)) => {
+                here.eq_ignore_ascii_case(there).then_some(Some(here))
+            }
+            (Self::Saml, Self::Saml) => Some(None),
+            _ => None,
+        }
+    }
+
+    /// The same text for the same, in whatever order the addresses come.
+    fn in_one_line(&self) -> String {
+        match self {
+            Self::Oidc(all) => {
+                let all: BTreeSet<_> = all.iter().map(String::as_str).collect();
+                format!("oidc {}", Vec::from_iter(all).join(" "))
+            }
+            Self::FrontCheck(host) => format!("front_check {host}"),
+            Self::Saml => "saml".to_owned(),
+        }
+    }
+}
+
+/// Programs on people's own machines have the same few addresses there, so one of these tells no two apart.
+fn is_on_ones_own_machine(address: &str) -> bool {
+    let url = url::Url::parse(address).ok();
+    url.is_some_and(|url| match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => ip.to_canonical().is_loopback() || ip.is_unspecified(),
+        None => false,
+    })
 }
 
 /// An id by which an app here is to know somebody, when authentik does not tell the app the same today. Whoever is
@@ -652,11 +779,85 @@ impl MoveList {
             };
             let have = kept.iter().filter(|one| one.app == *name);
             let have: BTreeSet<_> = have.filter_map(|one| one.id_there.as_deref()).collect();
-            let comes = self.ids_of(app).into_keys().any(|who| !have.contains(who));
+            let ids = self.ids_of(app).into_keys();
+            let lack = ids.filter(|who| !have.contains(who)).count();
+            let comes = lack > 0;
             if let Some(app) = self.apps.get_mut(at) {
                 app.no_ids_until = until.filter(|_| comes);
                 app.open_to_others = comes && until.is_none();
+                app.lack_ids = lack;
             }
+        }
+    }
+
+    /// Marks each app whose short name is that of one here which may be another. `here` is by the short names here and
+    /// `there` by those there. It comes after [`Self::set_ids_here`]. Whether an owner has read of one is not looked at:
+    /// see [`Self::ask_no_more`].
+    pub fn set_perhaps_another(
+        &mut self,
+        here: &BTreeMap<String, AppBeside>,
+        there: &BTreeMap<String, SignsInBy>,
+        kept: &[KeptId],
+    ) {
+        for at in 0..self.apps.len() {
+            let Some(app) = self.apps.get(at) else { break };
+            let found = app.name.as_ref().and_then(|name| here.get_key_value(name));
+            let found = found.zip(there.get(&app.app));
+            let (mut perhaps, mut called) = (None, None);
+            if let Some(((name, here), there)) = found {
+                if let Some(at) = here.by.same_as(there) {
+                    called = (here.title.trim() != app.title.trim()).then(|| CalledHere {
+                        title: here.title.clone(),
+                        at: at.map(str::to_owned),
+                    });
+                } else {
+                    let have = kept.iter().filter(|one| one.app == *name);
+                    let have: BTreeSet<_> =
+                        have.filter_map(|one| one.id_there.as_deref()).collect();
+                    let ids = self.ids_of(app);
+                    let new = ids.keys().filter(|who| !have.contains(*who)).count();
+                    let others = app.kept_otherwise.iter().filter(|one| one.put_right);
+                    perhaps = Some(PerhapsAnother {
+                        id: here.id,
+                        title: here.title.clone(),
+                        // No id is kept for an app with SAML.
+                        get_ids: match here.by {
+                            SignsInBy::Saml => 0,
+                            _ => new + others.count(),
+                        },
+                        here: here.by.clone(),
+                        there: there.clone(),
+                        kept: have.len(),
+                    });
+                }
+            }
+            if let Some(app) = self.apps.get_mut(at) {
+                (app.perhaps_another, app.called_here) = (perhaps, called);
+            }
+        }
+    }
+
+    /// Each app here of which this asks whether it is the one there, with all that the question rests on. Once an owner
+    /// has said yes to the page they have answered it, for as long as the text is the same.
+    pub fn asks_whether_one(&self) -> impl Iterator<Item = (AppId, String)> {
+        self.apps.iter().filter_map(|app| {
+            let one = app.perhaps_another.as_ref().filter(|one| one.is_asked())?;
+            let (here, there) = (one.here.in_one_line(), one.there.in_one_line());
+            Some((one.id, [&self.from, &app.app, &*here, &*there].join("\n")))
+        })
+    }
+
+    /// Leaves out what an owner has answered, for their page. `said` is what [`Self::asks_whether_one`] gave of a page
+    /// that they said yes to.
+    pub fn ask_no_more(&mut self, said: &BTreeMap<AppId, String>) {
+        let asks = self.asks_whether_one();
+        let over: BTreeSet<_> = asks
+            .filter(|(id, asked)| said.get(id) == Some(asked))
+            .map(|(id, _)| id)
+            .collect();
+        for app in &mut self.apps {
+            app.perhaps_another
+                .take_if(|one| one.is_asked() && over.contains(&one.id));
         }
     }
 
@@ -760,7 +961,7 @@ impl MoveList {
 
     /// Which page an owner reads of this list. It is one more whenever the page names somebody or something that it
     /// did not before a yes: a yes to the one before brings nobody then.
-    pub const PAGE: u16 = 4;
+    pub const PAGE: u16 = 5;
 
     /// Those that are told what people sign in as there, or of which that is not settled yet.
     pub fn told_logins(&self) -> impl Iterator<Item = &AppComes> {
