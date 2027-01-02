@@ -210,7 +210,7 @@ const All = ({ read, app, front }: Parts) => {
       {front === undefined ? (
         <Connect read={read} app={app} step={step} users={users} />
       ) : (
-        <FrontCheck read={front} title={app.title} users={users} />
+        <FrontCheck read={front} app={app.id} title={app.title} users={users} />
       )}
       {/* Where the top of the page waits for a try, it is not watched here as well. */}
       {["works", "changed", "doubtful", "unknown"].includes(stage.is) && tried}

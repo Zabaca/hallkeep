@@ -83,3 +83,8 @@
   display: grid;
   gap: var(--space-3);
 }
+
+/* The way out of a dialog that has only just come: the pointer goes through it, and the keyboard does not. */
+.button[data-early] {
+  pointer-events: none;
+}
