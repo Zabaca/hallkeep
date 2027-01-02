@@ -10,7 +10,7 @@ use hallkeep_core::{
     Acting, AppId, Look, LookChange, LookNow, NewPicture, Permission, PictureOf, Preview, Ref,
     Thing,
 };
-use hallkeep_look::picture::{self, Picture, Refused};
+use hallkeep_look::picture::{self, Picture, Refused, Screen};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -21,13 +21,13 @@ use crate::fields::{Read, text, wrong};
 use crate::plans::{Desks, apart};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes};
-use crate::shown::Short;
+use crate::shown::{Note, Short};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[];
 
-const PICTURE: &str = "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it.";
+const PICTURE: &str = "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it.";
 
 /// The bytes of a JSON body with the largest file that is taken, in base64.
 const LONGEST_PICTURE: usize = 700 * 1024;
@@ -320,6 +320,8 @@ pub struct LookShown {
     /// What the pages show. For an app this is what is set for it, and the organization's where
     /// nothing is.
     shown: LookParts,
+    /// What to know of a picture that was just set.
+    notes: Vec<Note>,
     /// The app's, or the organization's. Send it as `If-Match` with a change that rests on what you
     /// read.
     #[schema(example = 2)]
@@ -328,11 +330,16 @@ pub struct LookShown {
 
 impl LookShown {
     fn answer(now: LookNow) -> Answer {
+        Self::with(now, Vec::new())
+    }
+
+    fn with(now: LookNow, notes: Vec<Note>) -> Answer {
         let version = now.version;
         let shown = Self {
             app: now.app.map(|app| Short::of(app, AppId::as_uuid)),
             set: now.set.into(),
             shown: now.shown.into(),
+            notes,
             version,
         };
         Answer::of(&shown).at_version(version)
@@ -465,7 +472,7 @@ async fn remove_light<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         picture: Some(None),
         ..LookChange::default()
     };
-    made(call, change).await
+    Ok(LookShown::answer(made(call, change).await?))
 }
 
 async fn remove_dark<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -473,7 +480,7 @@ async fn remove_dark<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         picture_dark: Some(None),
         ..LookChange::default()
     };
-    made(call, change).await
+    Ok(LookShown::answer(made(call, change).await?))
 }
 
 /// Draws anew what was sent, which alone is kept. Read one at a time for each organization before it
@@ -500,7 +507,9 @@ async fn keep<S: Storage>(mut call: Call<S>, dark: bool) -> Result<Answer, Probl
             ..LookChange::default()
         },
     };
-    made(call, change).await
+    let now = made(call, change).await?;
+    let notes = hard_to_see(&drawn, dark, &now);
+    Ok(LookShown::with(now, notes))
 }
 
 /// The same from the base64 of a request that was kept.
@@ -527,22 +536,48 @@ async fn draw(desks: &Desks, by: &Acting, sent: Vec<u8>) -> Result<Picture, Prob
 pub(crate) fn to_do(refused: Refused) -> &'static str {
     match refused {
         Refused::TooManyBytes | Refused::TooWide => {
-            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side; of a photo, one of some 300 by 400."
+            "Send a still PNG, JPEG or WebP picture of at most 512 KB and 1024 pixels a side. A photo from a phone has to be saved smaller first."
         }
-        Refused::TooDetailed => "Of a photo, send one of some 300 by 400.",
         Refused::TooManyWebpBytes => "Save it as PNG and send that.",
         Refused::OtherKind | Refused::Animated => "Send a still PNG, JPEG or WebP picture.",
         Refused::Broken => "Save it again and send that.",
     }
 }
 
-async fn made<S: Storage>(call: Call<S>, change: LookChange) -> Result<Answer, Problem> {
+/// Where the picture that was just set is shown and cannot be seen. One for light screens is shown on dark
+/// ones too, as long as there is none for those.
+fn hard_to_see(picture: &Picture, dark: bool, now: &LookNow) -> Vec<Note> {
+    let mut notes = Vec::new();
+    if !dark && !picture.is_seen_on(Screen::Light) {
+        notes.push(Note::new(
+            "picture_unseen_on_light",
+            "This picture can hardly be seen on a light screen: nearly all of it has the shade of the page there.",
+            "Set a darker one. One that is made for dark screens is set as the picture for dark screens.",
+        ));
+    }
+    if (dark || now.set.picture_dark.is_none()) && !picture.is_seen_on(Screen::Dark) {
+        let fix = match dark {
+            true => "Set a lighter one.",
+            false => {
+                "Set a lighter one as the picture for dark screens. This one then stays for light screens."
+            }
+        };
+        notes.push(Note::new(
+            "picture_unseen_on_dark",
+            "This picture can hardly be seen on a dark screen: nearly all of it has the shade of the page there.",
+            fix,
+        ));
+    }
+    notes
+}
+
+async fn made<S: Storage>(call: Call<S>, change: LookChange) -> Result<LookNow, Problem> {
     let app = wanted(&call)?;
     let changed = call
         .storage
         .change_look(&call.by, app.as_ref(), call.version, &change)
         .await;
-    Ok(LookShown::answer(changed.map_err(failed)?))
+    changed.map_err(failed)
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

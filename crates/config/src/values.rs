@@ -125,6 +125,9 @@ pub fn name(sent: &str) -> Read<String> {
     Ok(sent.to_owned())
 }
 
+const PILED: &str = "One letter in this has more marks over or under it than any writing has, and they would be drawn over the lines beside it.";
+const UNPILED: &str = "Take some of its marks away. The accents, vowels and tones that a name is written with all stay.";
+
 /// What people read, as it is kept: `hallkeep_core::title` says what is left out of it.
 pub fn title(sent: &str) -> Read<String> {
     hallkeep_core::title(sent).or_else(|why| match why {
@@ -140,6 +143,7 @@ pub fn title(sent: &str) -> Read<String> {
             "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
             "Give one line of plain text. Letters that are read from right to left need no such mark.",
         ),
+        NoTitle::Piled => wrong(PILED, UNPILED),
     })
 }
 
@@ -225,6 +229,7 @@ pub fn look_line(sent: &str) -> Read<String> {
             "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
             PLAIN,
         ),
+        NoTitle::Piled => wrong(PILED, UNPILED),
     })?;
     if could_be_a_link(&line) {
         return wrong(
@@ -510,6 +515,9 @@ mod tests {
         for bad in ["", "  ", "a\nb", "a\0", "\u{202e}ikiw", &"ä".repeat(201)] {
             assert!(title(bad).is_err(), "{bad:?}");
         }
+        let piled = title(&format!("a{}", "\u{301}".repeat(4))).unwrap_err();
+        assert!(piled.detail.contains("more marks"), "{piled:?}");
+        assert!(piled.fix.contains("Take some"), "{piled:?}");
         assert_eq!(title(" Pay\u{200b}roll\u{200e}").as_deref(), Ok("Payroll"));
         assert_eq!(outside_id("e-1042").as_deref(), Ok("e-1042"));
         for other in ["e-1042\u{200b}", " e-1042", "e-\u{202e}1042", ""] {

@@ -106,7 +106,7 @@ fn which(address: Option<&str>, owners: &[Owner]) -> String {
     )
 }
 
-const NO_TITLE: &str = "The title has to be 1 to 200 characters on one line, without a mark that turns the direction of writing or a character that not every device can show, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]";
+const NO_TITLE: &str = "The title has to be 1 to 200 characters on one line, without a mark that turns the direction of writing, a character that not every device can show or a letter with more marks over or under it than any writing has, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]";
 
 /// Makes another organization, with a link that makes whoever has it its first owner. Whether anybody
 /// signs in with the address already is not known here, so it is not said.

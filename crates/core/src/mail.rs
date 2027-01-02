@@ -4,6 +4,8 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
+use icu_properties::CodePointSetData;
+use icu_properties::props::Dash;
 use serde::{Deserialize, Serialize};
 use time::macros::format_description;
 use time::{OffsetDateTime, UtcOffset};
@@ -76,14 +78,14 @@ pub fn day(at: OffsetDateTime) -> String {
 }
 
 /// Whether a mail program could make a link of something in it, which it does with whatever looks like an
-/// address: `https://...`, `robin@example.com` and also `example.com` alone. A telephone makes one of a
-/// number that it could call.
+/// address: `https://...`, `mailto:robin`, `robin@example.com` and also `example.com` or `10.0.0.1` alone. A
+/// telephone makes one of a number that it could call.
 ///
 /// A name goes into a letter only when none can be made of it: a letter of Hallkeep's is believed, and
 /// whoever chose the name can be somebody else than whoever gets it.
 pub fn could_be_a_link(text: &str) -> bool {
     // Some programs take the others for a dot.
-    let mut parts = text.split(['.', '\u{2024}', '\u{3002}', '\u{ff0e}', '\u{ff61}']);
+    let mut parts = text.split(DOTS);
     let mut before = parts.next().unwrap_or_default();
     let has_name = parts.any(|part| {
         let joined = before.ends_with(|last: char| !last.is_whitespace());
@@ -96,10 +98,94 @@ pub fn could_be_a_link(text: &str) -> bool {
                 .count()
                 == 2
     });
-    let numbers = text.split(|one: char| !one.is_numeric() && !" -().+/".contains(one));
-    let mut long = numbers.map(|part| part.chars().filter(|one| one.is_numeric()).count());
-    let has_number = long.any(|digits| digits >= 7);
-    has_name || has_number || text.contains("://") || text.contains('@')
+    let opens = OPENS.iter().any(|scheme| follows_scheme(text, scheme));
+    has_name || has_number(text) || opens || text.contains("://") || text.contains('@')
+}
+
+/// What is taken for the dot in a name or a number.
+const DOTS: [char; 5] = ['.', '\u{2024}', '\u{3002}', '\u{ff0e}', '\u{ff61}'];
+
+/// What begins an address without `//` that opens a program: a letter, a call, a message.
+const OPENS: [&str; 9] = [
+    "mailto", "tel", "sms", "callto", "sip", "sips", "facetime", "skype", "xmpp",
+];
+
+/// Whether `scheme:` stands in it as a word of its own with something right after it.
+fn follows_scheme(text: &str, scheme: &str) -> bool {
+    let mut parts = text.split(':');
+    let mut before = parts.next().unwrap_or_default();
+    parts.any(|part| {
+        let word = before.rsplit(|one: char| !one.is_alphanumeric()).next();
+        before = part;
+        word.is_some_and(|word| word.eq_ignore_ascii_case(scheme))
+            && part.starts_with(|first: char| !first.is_whitespace())
+    })
+}
+
+/// Whether there is a number in it that a telephone could call, however it is set apart, or the number of a
+/// machine, which a browser opens as it does a name.
+fn has_number(text: &str) -> bool {
+    let dash = CodePointSetData::new::<Dash>();
+    let is_number = |run: &str| {
+        let digits = run.chars().filter(|one| one.is_numeric()).count();
+        (digits >= 7 && !is_from_to(run)) || has_machine(run)
+    };
+    let mut run = String::new();
+    let mut letters = text.chars().peekable();
+    while let Some(one) = letters.next() {
+        let goes_on = match one {
+            // With a space after it, it ends a number, as in any sentence.
+            ',' | '\u{ff0c}' => {
+                let next = letters.peek().is_some_and(|next| next.is_numeric());
+                next && run.ends_with(char::is_numeric)
+            }
+            '(' | ')' | '+' | '/' | '\u{ff08}' | '\u{ff09}' | '\u{ff0b}' | '\u{ff0f}' => true,
+            _ => {
+                one.is_numeric() || one.is_whitespace() || DOTS.contains(&one) || dash.contains(one)
+            }
+        };
+        if goes_on {
+            run.push(one);
+        } else if is_number(&std::mem::take(&mut run)) {
+            return true;
+        }
+    }
+    is_number(&run)
+}
+
+/// Opening hours, as in 9.30-17.30, or a year and the next. No telephone calls those.
+fn is_from_to(run: &str) -> bool {
+    let dash = CodePointSetData::new::<Dash>();
+    let run = run.trim_matches(|one: char| !one.is_numeric());
+    let Some((from, to)) = run.split_once(|one| dash.contains(one)) else {
+        return false;
+    };
+    let (from, to) = (from.trim(), to.trim());
+    let number = |text: &str| {
+        let is_plain = text.bytes().all(|one| one.is_ascii_digit());
+        is_plain.then(|| text.parse::<u16>().ok()).flatten()
+    };
+    let is_hour = |text: &str| {
+        text.split_once('.').is_some_and(|(hour, minute)| {
+            let is_short = hour.len() <= 2 && minute.len() == 2;
+            let fits = |one: Option<u16>, most| one.is_some_and(|one| one <= most);
+            is_short && fits(number(hour), 24) && fits(number(minute), 59)
+        })
+    };
+    let year = |text: &str| number(text).filter(|year| (1900..2100).contains(year));
+    let is_next = year(from)
+        .zip(year(to))
+        .is_some_and(|(from, to)| from + 1 == to);
+    (is_hour(from) && is_hour(to)) || is_next
+}
+
+/// Four numbers of at most 255 with a dot between them.
+fn has_machine(run: &str) -> bool {
+    run.split(|one: char| !one.is_ascii_digit() && !DOTS.contains(&one))
+        .any(|one| {
+            let parts: Vec<_> = one.trim_matches(DOTS).split(DOTS).collect();
+            parts.len() == 4 && parts.iter().all(|part| part.parse::<u8>().is_ok())
+        })
 }
 
 /// How a letter begins. An admin can have chosen what they are called.
@@ -377,6 +463,28 @@ mod tests {
             "robin@localhost",
             "Call 1 800 555 0100",
             "evil\u{3002}example",
+            // A number with something else between its digits than a telephone has.
+            "1\u{2013}800\u{2013}555\u{2013}0100",
+            "1\u{2011}800\u{2011}555\u{2011}0100",
+            "1\u{2212}800\u{2212}555\u{2212}0100",
+            "800 \u{2014} 555 \u{2014} 0100",
+            "1,800,555,0100",
+            "800\u{ff0c}555\u{ff0c}0100",
+            "800\u{a0}555\u{2009}0100",
+            "\u{ff0b}1\u{ff08}800\u{ff09}5550100",
+            "800\u{3002}555\u{3002}0100",
+            "Call 9.30-17.305",
+            "Call 25.00-17.30",
+            "2026-2028",
+            "2026-2027-1",
+            "10.0.0.1/login",
+            "http 10.0.0.1:8080",
+            "At 192.168.1.20.",
+            "10\u{3002}0\u{3002}0\u{3002}1",
+            "mailto:desk",
+            "Write to MAILTO:desk",
+            "(tel:12)",
+            "a:b sms:12",
         ] {
             assert!(could_be_a_link(link), "{link}");
             assert_eq!(greeting(link), "Hello,");
@@ -387,6 +495,18 @@ mod tests {
             "J.R. Vega",
             "No. 5",
             "Open 9.30 to 17.00",
+            "Open 9.30\u{2013}17.30, Sat 10.00 - 14.00.",
+            "Class of 2026\u{2013}2027",
+            "In 2026, 2027, 2028 and 2029",
+            "Floor 3, room 12, desk 4, 2nd door",
+            "Lot 1,250 \u{2013} 3",
+            "Version 1.2.3",
+            "1.2.3.4.5",
+            "1.2.3.400",
+            "Hotel: front desk",
+            "Motel:12",
+            "Tel: ask the desk",
+            "Skype",
             "\u{6771}\u{4eac}",
             "...",
             "",

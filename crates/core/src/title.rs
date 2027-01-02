@@ -4,6 +4,7 @@
 //! | In what is sent | What becomes of it |
 //! |---|---|
 //! | A line break that is not at an end, another control character, a mark that turns the direction of writing, a character that no two devices have to show the same (U+FFF9 to U+FFFB, private use) | It is refused. Whoever sends one means something else than a name. |
+//! | More marks on one letter than any writing has: more than three that stand over or under each other, or more than six of any kind | It is refused. They are drawn over the lines above and below. |
 //! | A joiner that does something where it stands | It stays: Persian, Sinhala, Hindi and Malayalam are not written right without, and neither are many emoji. |
 //! | Anything else that cannot be seen: a joiner that does nothing there, a mark of direction, a space without width | It is left out. A phone or a copied text brings it along, and nobody could find it to take it out. |
 //! | A space of another width, or several of them | One plain space. |
@@ -12,7 +13,7 @@
 //! this was so goes through the same rule when it is read, and is never refused.
 
 use icu_properties::props::{
-    CanonicalCombiningClass, EmojiModifier, ExtendedPictographic, JoiningType,
+    CanonicalCombiningClass, EmojiModifier, ExtendedPictographic, GeneralCategory, JoiningType,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 
@@ -36,6 +37,8 @@ pub enum NoTitle {
     /// It has a line break, a mark that turns the direction of writing, with which it can look like another,
     /// or a character that is no letter anywhere.
     Hidden,
+    /// It has a letter with so many marks over or under it that they are drawn over the lines beside it.
+    Piled,
 }
 
 /// A name that somebody gives, as it is kept.
@@ -74,6 +77,8 @@ pub fn one_line(sent: &str, most: usize) -> Result<String, NoTitle> {
         .any(|one| breaks(one) || turns(one) || is_no_letter(one))
     {
         Err(NoTitle::Hidden)
+    } else if is_piled(&kept) {
+        Err(NoTitle::Piled)
     } else if kept.chars().count() > most {
         Err(NoTitle::TooLong)
     } else {
@@ -169,6 +174,45 @@ fn turns(letter: char) -> bool {
 /// maker of letters puts what they like. One device shows nothing there, or a box, and another a sign.
 fn is_no_letter(letter: char) -> bool {
     matches!(letter, '\u{fff9}'..='\u{fffb}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')
+}
+
+/// Marks that are drawn further from their letter the more of them there are. Vietnamese has two of them,
+/// Greek as it was written three, and Thai and Lao two.
+const MOST_PILED: usize = 3;
+
+/// Marks of any kind on one letter. Burmese has up to five, and a Hebrew letter with its points and the sign
+/// that it is sung by as many.
+const MOST_MARKS: usize = 6;
+
+/// Whether one letter has more marks than any writing puts there. What takes room of its own in the line is
+/// a letter here, and a joiner is nothing.
+fn is_piled(text: &str) -> bool {
+    let kind = CodePointMapData::<GeneralCategory>::new();
+    let class = CodePointMapData::<CanonicalCombiningClass>::new();
+    let (mut marks, mut piled) = (0, 0);
+    for one in text.chars() {
+        let encloses = match kind.get(one) {
+            GeneralCategory::NonspacingMark => false,
+            GeneralCategory::EnclosingMark => true,
+            _ if matches!(one, APART | TOGETHER | AS_EMOJI) => continue,
+            _ => {
+                (marks, piled) = (0, 0);
+                continue;
+            }
+        };
+        let is_thai_or_lao = matches!(one, '\u{e00}'..='\u{eff}');
+        let (above, below) = (
+            CanonicalCombiningClass::Above,
+            CanonicalCombiningClass::Below,
+        );
+        marks += 1;
+        piled +=
+            usize::from(encloses || is_thai_or_lao || [above, below].contains(&class.get(one)));
+        if marks > MOST_MARKS || piled > MOST_PILED {
+            return true;
+        }
+    }
+    false
 }
 
 const APART: char = '\u{200c}';
@@ -311,6 +355,77 @@ mod tests {
         assert_eq!(marks(1_999), Ok("a".to_owned()));
         assert_eq!(marks(2_000), Err(NoTitle::TooLong));
         assert_eq!(title(&"é".repeat(200)), Ok("é".repeat(200)));
+    }
+
+    /// Each as it is typed with every mark by itself, and as one letter with its marks where there is one.
+    #[test]
+    fn names_with_marks_that_their_writing_has_are_taken() {
+        for name in [
+            // Vietnamese and Yoruba.
+            "Nguye\u{302}\u{303}n Thi\u{323} Ha\u{300}",
+            "Tru\u{31b}o\u{31b}\u{300}ng Vie\u{323}\u{302}t",
+            "O\u{323}la\u{301}bi\u{301}si\u{301}",
+            // Greek as it was written, and Lithuanian with its stress.
+            "\u{3c9}\u{314}\u{342}\u{345}",
+            "i\u{307}\u{301}",
+            // Thai and Lao: a vowel and a tone on one letter, and a sign that it is not said.
+            "น้ำทิพย์ ศรีสุวรรณ",
+            "ผู้ใหญ่บ้าน ที่นี่",
+            "ສີສຸວັນ ເພັດ ນ້ຳ",
+            // Hebrew with its points: a letter with a dot in it, one over it and a vowel under it, and the
+            // sign by which it is sung.
+            "שָׁלוֹם בֵּן־גּוּרְיוֹן",
+            "ש\u{5bc}\u{5c1}\u{5b8}\u{5bd}\u{596}",
+            // Arabic with its vowels, and as the Quran has it.
+            "مُحَمَّدٌ",
+            "ٱللَّٰهُ",
+            "ٱلرَّحْمَٰنِ",
+            "ل\u{651}\u{64e}\u{670}\u{653}",
+            // Hindi, Bengali, Tamil, Burmese, Khmer and Tibetan.
+            "हिंदी ज़िंदगी क\u{93c}\u{94d}\u{902}",
+            "বাঁকুড়া",
+            "ஸ்ரீநிவாசன்",
+            "မြို့ ညွှန့် လွှုံ့",
+            "ភ្នំពេញ ស្រ្តី",
+            "བསྒྲུབས་ ཧཱུྃ",
+            // A key as an emoji, and a digit in a ring.
+            "1\u{fe0f}\u{20e3} Desk",
+        ] {
+            assert!(title(name).is_ok(), "{}", name.escape_unicode());
+        }
+    }
+
+    #[test]
+    fn more_marks_on_a_letter_than_any_writing_has_are_refused() {
+        let on = |letter: &str, marks: &str| title(&format!("Kim {letter}{marks} Park"));
+        for (letter, marks, most) in [
+            ("a", "\u{301}", 3),
+            ("a", "\u{323}", 3),
+            ("a", "\u{20dd}", 3),
+            ("ส", "\u{e47}", 3),
+            ("ส", "\u{e49}", 3),
+            ("ນ", "\u{ec9}", 3),
+            ("ب", "\u{64e}", 6),
+            ("ש", "\u{5b8}", 6),
+            ("a", "\u{334}", 6),
+        ] {
+            assert!(on(letter, &marks.repeat(most)).is_ok(), "{marks:?}");
+            let more = on(letter, &marks.repeat(most + 1));
+            assert_eq!(more, Err(NoTitle::Piled), "{marks:?}");
+        }
+        // Above and below count as one, and so do marks with what cannot be seen between them.
+        let mixed = on("a", "\u{301}\u{323}\u{300}\u{324}");
+        assert_eq!(mixed, Err(NoTitle::Piled));
+        let apart = on("a", &"\u{301}\u{34f}\u{200d}".repeat(4));
+        assert_eq!(apart, Err(NoTitle::Piled));
+        let first = title(&"\u{301}".repeat(4));
+        assert_eq!(first, Err(NoTitle::Piled));
+        // Each letter begins anew.
+        assert!(title(&"a\u{301}\u{302}\u{303}".repeat(20)).is_ok());
+        // What is stored from before is shown as it is.
+        let old = format!("a{}", "\u{301}".repeat(30));
+        assert_eq!(title_shown(&old), old);
+        assert_eq!(name_part_shown(Some(&old)), Some(old));
     }
 
     /// Two that look the same are the same.
