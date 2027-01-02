@@ -5,7 +5,7 @@
 **STAGES 1 TO 5 ARE ON `main` since 30 December 2026 (6c4c265). STAGE 6 HAS BEGUN:** the owner on 1 January 2027, "lets proceed with 6".
 
 **How stage 6 goes**
-1. **Now, side by side:** the attackers of areas 1, 2, 3 and 6 ([50](tickets/50-attackers.md), rules in [`attacker.md`](../.claude/agents/attacker.md)); 51a, the order and the cost of the mutants; one agent that sorts `later.md` by area and says of each row whether it is mended, worth mending, or for the honest list (it changes nothing).
+1. **The first wave of attackers (areas 1, 2, 3 and 6) is over,** and `later.md` is sorted. **Now:** the mends, pieces of the sorted list, and 51a.
 2. **Then** the attackers of 4, 5 and 7, as the first end (about six `target` folders at once), with 52 and 53.
 3. What attackers find and blocks is mended at once by builders who did not write the part, and the same attacker looks again. What they find stands in `../hallkeep-wt/attack/`, **never here before its mend is on `main`**. What of `later.md` is worth it goes by area, in pieces under 1,500 lines, after the blocking ones of that area.
 4. 54 when the finds are mended, 55 after it, then 60.
@@ -17,16 +17,18 @@
 | 50, area 1: sign-in, passwords, recovery, sessions (one pass; its claims not checked yet) | hk-attack-1: resting | `attack/1-*.md` |
 | 50, area 2: OpenID Connect (done; not driven: what an app insists on by `claims`, `packages/js`, `examples/app`) | hk-attack-2: resting | `attack/2-*.md` |
 | 50, area 3: walls, API, keys, agents, MCP (one pass; its claims not checked yet) | hk-attack-3: resting | `attack/3-*.md` |
-| 50, area 6: provisioning, outgoing requests, outside logins, sign-up | hk-attack-6b (the first only read) | `attack/6b-*.md` |
-| 51a: the nights of mutants, what decides first | hk-long-1 | branch `51a-mutants` |
+| 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
+| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281, with hk-r281; run 53245713542 by hand still goes |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
-| Mending 789, 777, 295 | hk-mend-1 | PR 280, its checks run; then two readers |
+| Mending 789, 777, 295 | hk-mend-1 | PR 280: one reader said yes, one no; one fix round with hk-mend-1, then hk-r280-b looks again |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Pieces 3 and 4 of the list for later | hk-piece-3, hk-piece-4 | branches `later-3-first-start`, `later-4-adding-an-app` |
+| Piece 3 of the list for later | hk-piece-3 | branch `later-3-first-start` |
+| Piece 6, with what PR 282 left in `later.md` | hk-piece-6 | branch `later-6-app-page` |
+| Piece 5 | hk-piece-5 | branch `later-5-sign-in-pages`; two readers |
 
-**Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`). Area 3 is finishing its last gaps now.
+**Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
-**Areas 1, 3 and 6 of 50 had one pass, which stands as it is** (the owner, 2 January: nothing is run again). Their reports are as the attackers wrote them and nobody checked them; the honest list says so, and `docs/security/tried.md` too when it is written.
+**Areas 1, 2, 3 and 6 of 50 had their pass, which stands as it is** (the owner, 2 January: nothing is run again). Their reports are as the attackers wrote them and nobody checked them; the honest list says so, and `docs/security/tried.md` too when it is written.
 
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 

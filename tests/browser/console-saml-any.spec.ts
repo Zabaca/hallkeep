@@ -425,3 +425,120 @@ test("a file that says nothing of names or certificates leaves what was chosen a
   const { saml } = await ask<{ saml: object }>(page, hallkeep, "GET", "/apps/handbook");
   expect(saml).toMatchObject({ naming: { from: "permanent_id", format: "persistent" } });
 });
+
+test("what is pasted for the metadata and is something else is called what it is", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  // Stands in for the API where an app would have to be reached over https.
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/organizations/*/saml/metadata", async (route) => {
+    sent.push(route.request().postDataJSON());
+    const detail = "It has a DOCTYPE, which nothing in SAML needs and which can make a reader do harm.";
+    const faults = [{ field: "address", code: "value_wrong", detail, fix: "Open it." }];
+    await route.fulfill({
+      status: 400,
+      contentType: "application/problem+json",
+      json: { code: "request_wrong", title: "The request cannot be taken as it is", detail: "", faults },
+    });
+  });
+  await page.goto(`${home}/apps?open=new-app.any-saml`);
+  const wrong = beside(page).getByRole("alert");
+  for (const [pasted, called] of [
+    ["<!DOCTYPE html>\n<html><head><title>Sign in</title></head></html>", "This is a web page"],
+    ["-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", "This is a certificate"],
+    ['{"entityID": "https://handbook.example.com"}', "This is JSON"],
+    ["-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----", "This is a private key"],
+  ] as const) {
+    await read(page, pasted);
+    await expect(wrong).toContainText(`${called}, and not the metadata.`);
+    await expect(wrong).toContainText("call its metadata, or type the values here yourself.");
+  }
+  expect(sent).toEqual([]);
+  for (const [width, colorScheme] of [
+    [360, "dark"],
+    [1440, "light"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 900 });
+    await held(page, "any-saml-not-metadata", `${width}-${colorScheme}`, true);
+  }
+
+  // A link without its https:// gets it, and what stands behind this one is a page to sign in.
+  await read(page, "handbook.example.com/metadata");
+  await expect(wrong).toContainText("The link gives a web page, such as a page to sign in, and not the metadata.");
+  await expect(wrong).toContainText("Open the link yourself and paste what is there");
+  expect(sent).toEqual([{ address: "https://handbook.example.com/metadata" }]);
+});
+
+test("what is wrong with an address or with what the app is told stands at its field", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any-saml`);
+  await page.getByLabel("What is it called?").fill("Handbook");
+  await itsId(page).fill("handbook");
+  for (const [address, said] of [
+    ["https://handbook.example.com/saml#done", "Take out the # and what follows it"],
+    ["https://robin@handbook.example.com/saml", "Take out what stands before the @"],
+  ] as const) {
+    await answers(page).fill(address);
+    await add(page).click();
+    await expect(answers(page)).toBeFocused();
+    await expect(answers(page)).toHaveAttribute("aria-invalid", "true");
+    await expect(answers(page)).toHaveAccessibleDescription(new RegExp(said));
+  }
+  await answers(page).fill("https://handbook.example.com/saml");
+
+  const advanced = page.locator("details.advanced");
+  await advanced.locator("summary").click();
+  const second = page.getByLabel("What the app calls it, 2", { exact: true });
+  await second.fill("email");
+  await advanced.locator("summary").click();
+  await expect(second).toBeHidden();
+  await add(page).click();
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAccessibleDescription(/told something by this name already/);
+  await expect(beside(page)).not.toContainText("or its metadata, as it stands there");
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await held(page, "any-saml-at-its-field", "360-dark", true);
+});
+
+test("what one file filled in goes with the next, and what was set by hand stays", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any-saml`);
+  const permanent = page.getByRole("radio", { name: /^An ID that never changes/ });
+  const found = beside(page).locator(".found");
+  await read(page, metadata({ id: "https://one.example.com" }));
+  await expect(permanent).toBeChecked();
+  await page.locator("details.advanced > summary").click();
+  await page.getByLabel("Its requests have to be signed").check();
+  const certificates = page.getByLabel("The certificates that it signs with");
+  await certificates.fill("set by hand");
+
+  // Loaded again, it is still known what the file put there.
+  await page.reload();
+  // This one takes any kind of name.
+  await read(
+    page,
+    metadata({
+      id: "https://two.example.com",
+      names: "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified",
+    }),
+  );
+  await expect(found).toContainText("It takes any kind of name.");
+  await expect(found).not.toContainText("email address");
+  await expect(itsId(page)).toHaveValue("https://two.example.com");
+  await expect(permanent).not.toBeChecked();
+  await page.locator("details.advanced > summary").click();
+  await expect(certificates).toHaveValue("set by hand");
+});

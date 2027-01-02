@@ -1,7 +1,7 @@
 // Adding an app that Hallkeep knows: find it, give its address, put what stands there into it.
 
 import type { Page } from "@playwright/test";
-import { ask, beside, held, northwind, title } from "./console.ts";
+import { ask, beside, held as sound, northwind, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 import { byKeyboard } from "./keyboard.ts";
 
@@ -109,26 +109,47 @@ test("an app is found by typing, added with its address, and what to put where i
   await expect(settings(page, "Grafana")).toHaveCount(0);
 });
 
-test("Enter does nothing on an app that cannot be added, nor before the list has come", async ({
-  hallkeep,
-  device: _,
-  page,
-}) => {
+test("Enter before the list of apps has come is done when it is here", async ({ hallkeep, device: _, page }) => {
   const { home } = await northwind(hallkeep, page);
   let come = () => {};
-  const held = new Promise<void>((resolve) => {
+  let held = new Promise<void>((resolve) => {
     come = resolve;
   });
   await page.route("**/api/v1/organizations/*/templates", async (route) => {
     await held;
     await route.continue();
   });
+  const kept = page.getByRole("status").filter({ hasText: "as soon as the list of apps is here" });
   await page.goto(`${home}/apps?open=new-app`);
   await find(page).fill("grafana");
   await find(page).press("Enter");
+  await expect(kept).toBeVisible();
   await expect(title(page)).toHaveText("Add an app");
-  await expect(page).toHaveURL(`${home}/apps?open=new-app`);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await sound(page, "picker-kept", "360-dark");
   come();
+  await expect(title(page)).toHaveText("Add Grafana");
+
+  // Typed on after the press, it was of what stood there then.
+  held = new Promise<void>((resolve) => {
+    come = resolve;
+  });
+  await page.goto(`${home}/apps?open=new-app`);
+  await page.reload();
+  await find(page).fill("grafana");
+  await find(page).press("Enter");
+  await expect(kept).toBeVisible();
+  await find(page).fill("immi");
+  await expect(kept).toHaveCount(0);
+  come();
+  await oneFound(page);
+  await expect(title(page)).toHaveText("Add an app");
+});
+
+test("Enter does nothing on an app that cannot be added", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app`);
   await find(page).fill("Microsoft 365");
   await expect(rows(page)).toHaveCount(3);
   await find(page).press("Enter");
@@ -331,7 +352,7 @@ test("adding an app that trusts a certificate fits a phone and a desk, light and
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
         await page.evaluate(() => window.scrollTo(0, 0));
-        await held(page, `certificate-${name}`, `${width}-${colorScheme}`, true);
+        await sound(page, `certificate-${name}`, `${width}-${colorScheme}`, true);
       }
     }
   };
@@ -396,7 +417,7 @@ test("picking an app fits a phone and a desk, light and dark, and works by keybo
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
         await page.evaluate(() => window.scrollTo(0, 0));
-        await held(page, `pick-${name}`, `${width}-${colorScheme}`, true);
+        await sound(page, `pick-${name}`, `${width}-${colorScheme}`, true);
       }
     }
   };

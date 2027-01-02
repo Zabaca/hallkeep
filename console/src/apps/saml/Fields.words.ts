@@ -8,6 +8,8 @@ export const words = {
   addressHelp: "Also called ACS URL or reply URL. People are sent there, with who they are.",
   noAddress: "Say where the app takes answers.",
   notWhole: "This is no whole address. It looks like https://notes.example.com/saml.",
+  fragment: "Take out the # and what follows it: an address to answer at has no such part.",
+  named: "Take out what stands before the @: an address here holds no name and no password.",
   number: (n: number) =>
     `Its metadata calls this address ${n}, and a request can ask for it by that.`,
   naming: {
@@ -19,6 +21,7 @@ export const words = {
   attributes: "What else it is told of people",
   attributesHelp: "The app says which it wants, and what it calls them.",
   noAttribute: "Say what the app calls it, or remove it.",
+  twice: "The app is told something by this name already. Remove one, or call it something else.",
   nth: (n: number) => `What the app calls it, ${n}`,
   from: (n: number) => `What it is, ${n}`,
   source: (from: string) => sources[from] ?? from,
