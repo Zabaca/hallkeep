@@ -37,6 +37,7 @@ pub async fn page<S: Storage>(
     let asked = Asked::of(asked);
     let request = app.request(&here, asked.request.as_deref()).await?;
     let Some(found) = here.to_sign_out(&app).await? else {
+        here.forget_typed();
         let to = match request {
             Some((id, request)) => onward(&request.continue_at, id, None),
             None => "/sign-in?signed-out".to_owned(),

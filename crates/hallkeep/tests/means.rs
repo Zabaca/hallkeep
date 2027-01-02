@@ -392,6 +392,57 @@ async fn an_address_that_was_typed_goes_along_in_that_browser_and_no_other() {
     );
 }
 
+/// At a browser that several use, the next one would read whose address was typed there. What somebody typed on a page
+/// of their own stays, for when they have signed in again.
+#[tokio::test]
+async fn an_address_that_was_typed_is_gone_once_somebody_is_in_or_has_left() {
+    let mut place = Place::with_a_password().await;
+    let kept = |browser: &Browser| {
+        browser
+            .cookies
+            .keys()
+            .any(|name| name.ends_with("hk_typed"))
+    };
+    let mut browser = place.server.browser();
+    password(&mut browser, ROBIN, "seven green goats").await;
+    assert!(kept(&browser));
+    assert_eq!(password(&mut browser, ROBIN, PASSWORD).await.onward(), "/");
+    assert!(!kept(&browser));
+
+    // By a passkey too, which says nothing of an address.
+    browser.sign_out().await;
+    password(&mut browser, ROBIN, "seven green goats").await;
+    assert!(kept(&browser));
+    let done = browser.sign_in("/sign-in", &mut place.passkey).await;
+    assert!(done.status < 400 && !kept(&browser), "{}", done.body);
+
+    password(&mut browser, ROBIN, "seven green goats").await;
+    browser.sign_out().await;
+    assert!(!kept(&browser));
+    // Their session can be over before they press the button.
+    password(&mut browser, ROBIN, "seven green goats").await;
+    assert_eq!(
+        browser.get("/sign-out").await.onward(),
+        "/sign-in?signed-out"
+    );
+    assert!(!kept(&browser));
+
+    browser.sign_in("/sign-in", &mut place.passkey).await;
+    let form = browser.get("/passkeys/new").await.form_token();
+    place
+        .run("UPDATE session_proofs SET proven_at = now() - interval '16 minutes'")
+        .await;
+    let named = [("name", "Key in the safe")];
+    let to = browser.send_in("/passkeys/new", &form, &named).await;
+    assert!(kept(&browser), "{}", to.body);
+    let to = to.onward();
+    let back = browser.sign_in(&to, &mut place.passkey).await.onward();
+    assert!(kept(&browser));
+    let page = browser.get(&back).await;
+    assert!(page.body.contains("Key in the safe"), "{}", page.body);
+    assert!(!kept(&browser));
+}
+
 #[tokio::test]
 async fn a_second_step_belongs_to_one_browser_and_one_person_and_counts_once() {
     let mut place = Place::with_a_password().await;
@@ -1003,7 +1054,7 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         let body = page_at(&mut through_outside, from).await;
         // An app may take the outside login, which the console never does.
         let says = if from == GO {
-            "by an outside login. That does not count for this: sign in by something of your own."
+            "by <b><bdi>Google</bdi></b>. That login does not count for this: sign in by something of your own."
         } else {
             ONCE_MORE
         };

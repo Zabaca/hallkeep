@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
     AppId, FirstStep, GoesInto, JustShown, Mention, Next, OrganizationId, PendingRequest, PersonId,
-    RequestId, Session, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
+    Proven, RequestId, Session, SetUp, SignInRefusal, SignedInBy, TakesPeople, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -375,6 +375,27 @@ impl<S: Storage> App<S> {
         })
     }
 
+    /// What the outside login is called that they came by last, as its button calls it. None when it is off by now.
+    /// Nobody learns anything new by it: it is the login of this very session.
+    async fn came_by(&self, session: &Session) -> Result<Option<String>, Problem> {
+        let logins = session
+            .proofs
+            .iter()
+            .filter_map(|proof| match proof.proven {
+                Proven::SignIn(SignedInBy::OutsideLogin(by)) => Some((proof.at, by)),
+                _ => None,
+            });
+        let Some((_, by)) = logins.max_by_key(|(at, _)| *at) else {
+            return Ok(None);
+        };
+        // Whose login it is says nothing to a customer.
+        if let Some(server) = by.taken_from() {
+            return Ok(Some(server.name().to_owned()));
+        }
+        let way = self.way(by.id).await?;
+        Ok(way.map(|way| way.login.settings.title))
+    }
+
     /// Writes a refused sign-in down, and gives the number it is found by.
     pub async fn refused(
         &self,
@@ -539,9 +560,13 @@ async fn shown<S: Storage>(
         _ => false,
     };
     let way = app.signing_in_to(on_the_way_to.as_ref()).await?;
-    let came_by_own = session.as_ref().is_none_or(Session::has_own_sign_in);
+    let by_outside = session.as_ref().filter(|one| !one.has_own_sign_in());
+    let by_outside = match by_outside.filter(|_| on_the_way_to.is_none()) {
+        Some(session) => Some(app.came_by(session).await?),
+        None => None,
+    };
     show(&SignInPage {
-        takes_own: !came_by_own && on_the_way_to.is_none(),
+        takes_own: by_outside,
         frame: frame.on(way),
         app: on_the_way_to.map(|app| app.title),
         takes_new,
@@ -660,6 +685,7 @@ pub async fn out<S: Storage>(
 ) -> Result<Response, Problem> {
     let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
     let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+    here.forget_typed();
     if let Some(found) = here.to_sign_out(&app).await? {
         let now = OffsetDateTime::now_utc();
         let ended = app.storage.end_session(found.person, found.session, now);

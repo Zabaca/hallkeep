@@ -1,2 +1,4 @@
-{% if look.has_links() %}<p class="small links">{% if let Some(address) = &look.help_address %}<a href="{{ address }}" rel="noreferrer">Help</a>{% endif %}{% if let Some(address) = &look.terms_address %}<a href="{{ address }}" rel="noreferrer">Terms</a>{% endif %}{% if let Some(address) = &look.privacy_address %}<a href="{{ address }}" rel="noreferrer">Privacy</a>{% endif %}</p>
+{#- After the answer, so that whoever goes by Tab is at the way in first, and under the question on a wide screen.
+    Whose they are is in each name: a screen reader reads links out of a list, without what stands around them. -#}
+{% if look.has_links() %}<p class="small links">{% if let Some(address) = &look.help_address %}<a href="{{ address }}" rel="noreferrer">Help<span class="unseen"> from {{ owner }}</span></a>{% endif %}{% if let Some(address) = &look.terms_address %}<a href="{{ address }}" rel="noreferrer">Terms<span class="unseen"> of {{ owner }}</span></a>{% endif %}{% if let Some(address) = &look.privacy_address %}<a href="{{ address }}" rel="noreferrer">Privacy<span class="unseen"> at {{ owner }}</span></a>{% endif %}</p>
 {% endif %}
