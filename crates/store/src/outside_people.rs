@@ -375,6 +375,18 @@ impl OutsidePeople for Store {
         .await
     }
 
+    async fn take_unknown_account(
+        &self,
+        unknown: &UnknownAccount,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.system(System::SignIn, |mut tx| async move {
+            let taken = tx.take_unknown(unknown, now).await?;
+            Ok((tx, taken))
+        })
+        .await
+    }
+
     async fn connect_account(
         &self,
         by: &FullySignedIn,
@@ -397,19 +409,9 @@ impl OutsidePeople for Store {
             let Some(place) = tx.belongs_at(login.organization()).await? else {
                 return Ok((tx.enter(System::SignIn).await?, Connected::NotAMember));
             };
-            // From here on it is used up, whatever comes of it. Of two at once the second waits, and finds none.
+            // From here on it is used up, whatever comes of it.
             let mut tx = tx.enter(System::SignIn).await?;
-            let taken = sqlx::query(
-                "DELETE FROM outside_begun WHERE id = $1 AND what = 'unknown' AND browser_hash = $2
-                    AND edition = $3 AND expires_at > $4",
-            )
-            .bind(unknown.id)
-            .bind(unknown.browser.as_slice())
-            .bind(login.edition)
-            .bind(now)
-            .execute(tx.connection())
-            .await?;
-            if taken.rows_affected() == 0 {
+            if !tx.take_unknown(unknown, now).await? {
                 return Ok((tx, Connected::Over));
             }
             let mut tx = tx.in_organization(login.organization()).await?;
@@ -541,6 +543,28 @@ impl OutsidePeople for Store {
             Ok((tx, ()))
         })
         .await
+    }
+}
+
+impl Tx<System> {
+    /// Whether it was there, for this browser and for the login as it is now. Of two at once the second waits, and finds
+    /// none.
+    async fn take_unknown(
+        &mut self,
+        unknown: &UnknownAccount,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        let taken = sqlx::query(
+            "DELETE FROM outside_begun WHERE id = $1 AND what = 'unknown' AND browser_hash = $2
+                AND edition = $3 AND expires_at > $4",
+        )
+        .bind(unknown.id)
+        .bind(unknown.browser.as_slice())
+        .bind(unknown.login.edition)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(taken.rows_affected() == 1)
     }
 }
 

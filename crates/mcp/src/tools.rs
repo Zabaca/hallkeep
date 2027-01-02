@@ -2492,7 +2492,7 @@ fn left_by_hand(done: &Value, answer: &mut Value) -> Option<String> {
         left.push("The new front checks close nothing until the proxy before each app in new_front_checks asks Hallkeep, with its key.");
     }
     if has_note(done, "proxy_key_unknown") {
-        left.push("Nobody knows the key of those that the note proxy_key_unknown names: a person makes one with \"hallkeep front-check new-key NAME\", which shows it, and gives it to the proxy.");
+        left.push("Nobody knows the key of those that the note proxy_key_unknown names: a person makes one with \"hallkeep front-check new-key NAME\", which shows it, and gives it to the proxy. Every new key ends the one before, so they make no second one.");
     }
     (!left.is_empty()).then(|| {
         format!(

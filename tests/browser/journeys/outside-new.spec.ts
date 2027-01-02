@@ -51,7 +51,13 @@ async function logins(hallkeep: Hallkeep, page: Page) {
  * Whoever says yes at GitHub is back with this account at `login`. Playwright holds no request that a redirect leads
  * to, and this one would leave the machine: so a page of the test's own goes on in the place of our 303.
  */
-async function comesBack(hallkeep: Hallkeep, page: Page, login: Login, address: string) {
+async function comesBack(
+  hallkeep: Hallkeep,
+  page: Page,
+  login: Login,
+  address: string,
+  more: object = {},
+) {
   await page.route(/\/(outside\/go|invitation\/[^/]+\/by)\//, async (route) => {
     const answer = await route.fetch({ maxRedirects: 0 });
     expect(answer.status()).toBe(303);
@@ -71,6 +77,7 @@ async function comesBack(hallkeep: Hallkeep, page: Page, login: Login, address: 
       called: address,
       name: "Kim Lind",
       name_there: "Kim Lind",
+      ...more,
     });
     const body = `<a href="${hallkeep.address}/outside/account/${id}">Yes</a>`;
     await route.fulfill({ contentType: "text/html", body });
@@ -142,6 +149,24 @@ test("an invitation is taken by an outside login, whose host stands on the butto
   await expect(back).toHaveURL(`${hallkeep.address}/apps`);
   expect(await places()).toEqual(was);
   await later.close();
+
+  // Where somebody is signed in already, they are asked before Kim takes their place.
+  const until = new Date(Date.now() + 600_000).toISOString();
+  const instead = { instead: { signed_in_at: null, until } };
+  await comesBack(hallkeep, page, github, "kim@elsewhere.example", instead);
+  for (const answer of ["Stay signed in as", "Go on, and sign"]) {
+    await page.goto(`${hallkeep.address}/outside/go/${github.id}`);
+    await follow(page, "Yes");
+    await expect(heading(page)).toContainText("Go on with another account?");
+    await expect(page.getByText("kim@elsewhere.example")).toBeVisible();
+    if (answer.startsWith("Stay")) await look(page, "outside-instead");
+    await press(page, answer);
+    await expect(page).not.toHaveURL(/outside/);
+    await page.goto(`${hallkeep.address}/ways-in`);
+    const kim = page.getByText("Kim Lind");
+    if (answer.startsWith("Stay")) await expect(kim).toHaveCount(0);
+    else await expect(kim.first()).toBeVisible();
+  }
 });
 
 test("whoever comes uninvited shows an address by six digits, and joins", async ({

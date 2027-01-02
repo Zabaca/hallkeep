@@ -19,6 +19,8 @@ export const words = {
     `To sign in by ${login}, sign out, use its button and come back here within 15 minutes. A passkey is set up on your page of ways to sign in.`,
   atOnce: (login: string) =>
     `It counts at once: whoever is signed in some other way has to sign in by ${login}.`,
+  agents:
+    "Agents and their keys go on, also those that somebody made while signed in some other way. End those that nobody should have under Agents.",
   anew: (login: string, several: boolean) =>
     `${login} never ${several ? "say" : "says"} when somebody signed in there. So an app that asks for a new sign-in opens only to the owners who are named here, and to whoever also shows something of their own, such as a passkey, and then goes by ${login} once more.`,
   /** Whoever is named is counted with everybody else, and gets in without it. */

@@ -1463,6 +1463,47 @@ async fn whoever_is_in_too_many_groups_is_told_so_and_not_sent_on() {
     assert_eq!(count(&server, "app_sessions").await, "1");
 }
 
+/// The same of few groups, where the app is told them under many names. Nothing is written down as opened, and an app
+/// that asked quietly is told only that it did not work.
+#[tokio::test]
+async fn few_groups_under_many_names_are_too_much_as_well() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        let groups = |n: u32| SamlAttribute {
+            name: format!("groups{n}"),
+            from: SamlSource::Groups,
+        };
+        connection.attributes = (1..=50).map(groups).collect();
+    })
+    .await;
+    let groups = format!(
+        "SET session_replication_role = replica;
+        WITH made AS (INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
+            FROM organizations o, generate_series(1, 200) n RETURNING id, organization_id),
+        opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
+        app.saml.app.id
+    );
+    server.database.run(groups).await;
+    let page = browser.get(&app.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let noted = logged(&server, "saml_answer_too_long").await;
+    let reference = noted["reference"].as_str().unwrap();
+    assert!(page.body.contains(reference), "{}", page.body);
+    let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
+    assert_eq!(app.error(&quiet), "Responder");
+    assert_eq!(count(&server, "app_sessions").await, "0");
+    // With fewer names it fits.
+    let fewer = "UPDATE saml_connections SET attributes = attributes[1:5], sources = sources[1:5]";
+    server.database.run(fewer).await;
+    let told = app.answer(&browser.get(&app.asking("", "")).await).said;
+    assert_eq!(told.matches("group-200x").count(), 5);
+}
+
 /// Somebody whom two organizations let in says through which, and the app hears of that one.
 #[tokio::test]
 async fn someone_in_two_organizations_chooses_and_comes_to_the_app() {

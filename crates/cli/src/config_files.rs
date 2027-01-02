@@ -6,7 +6,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use hallkeep_config::{EXAMPLE, Fault, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
+use hallkeep_config::{
+    Doubt, EXAMPLE, Fault, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema,
+};
 use hallkeep_core::plain_or;
 use serde_json::{Map, Value, json};
 
@@ -259,8 +261,34 @@ fn read(file: &Path, text: &str, name: &str, issuer: Option<&str>) -> Result<Fil
 
 /// In the form in which the server says it.
 fn wrong(file: &Path, faults: &Faults) -> Problem {
-    let told = faults.first.iter().map(told);
-    in_file(file, told.collect(), faults.count)
+    let first = faults.first.iter().map(told).collect();
+    let doubted = faults.doubted.iter().flat_map(|one| &one.doubts);
+    only_if_there(in_file(file, first, faults.count), doubted)
+}
+
+/// What is wrong in any case, and beside it what only the server can judge.
+fn only_if_there<'a>(problem: Problem, doubts: impl Iterator<Item = &'a Doubt>) -> Problem {
+    let doubts: Vec<_> = doubts.map(|one| told(&one.fault)).collect();
+    if doubts.is_empty() {
+        return problem;
+    }
+    let words = said_of_doubts(&doubts);
+    problem.naming("only_if_there", doubts, words)
+}
+
+fn said_of_doubts(doubts: &[Value]) -> String {
+    let mut said =
+        "This is taken only where it is there already, and refused when it is new:".to_owned();
+    for one in doubts {
+        said.push_str(&format!(
+            "\n  line {}, {}: {} {}",
+            text(one, "/line"),
+            text(one, "/field"),
+            text(one, "/detail"),
+            text(one, "/fix")
+        ));
+    }
+    said
 }
 
 fn told(fault: &Fault) -> Value {
@@ -322,18 +350,7 @@ fn check(file: &Path, issuer: Option<&str>) -> Done {
         }
         let doubts = items(answer, "/only_if_there");
         if !doubts.is_empty() {
-            said.push_str(
-                "\n\nThis is taken only where it is there already, and refused when it is new:",
-            );
-        }
-        for one in doubts {
-            said.push_str(&format!(
-                "\n  line {}, {}: {} {}",
-                text(one, "/line"),
-                text(one, "/field"),
-                text(one, "/detail"),
-                text(one, "/fix")
-            ));
+            said.push_str(&format!("\n\n{}", said_of_doubts(doubts)));
         }
         said
     }))
@@ -363,7 +380,8 @@ impl PlanToMake {
         }
         if !faults.is_empty() {
             let count = faults.len();
-            return Err(in_file(&self.file, faults, count));
+            let problem = in_file(&self.file, faults, count);
+            return Err(only_if_there(problem, read.doubts.iter()));
         }
         let mut body = json!({
             "file": name,

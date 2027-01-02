@@ -7,6 +7,6 @@
 <p class="big">{{ detail }}</p>
 <div class="stack">
 {% if let Some(again) = again %}<a class="b yes" href="{{ again }}">Try again</a>
-{% endif %}<a class="b{% if again.is_none() %} yes{% endif %}" href="{{ another_way }}">Sign in another way</a>
-</div>
+{% endif %}{% if let Some(another_way) = another_way %}<a class="b{% if again.is_none() %} yes{% endif %}" href="{{ another_way }}">Sign in another way</a>
+{% endif %}</div>
 {% endblock %}
