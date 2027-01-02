@@ -24,7 +24,7 @@
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291: one reader said no; one fix round with hk-mend-1 (letter `leaver-openid-logins.md`), then hk-r291-a and hk-r291-b look again; migration 0094 is in it |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
 | Piece 9, and two rows of `later.md` marked with it | hk-piece-9: done | PR 293: the reader says yes; one round with hk-piece-9, since "done" is still said where something is left; then hk-r293 |
-| Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14: done | PR 292 at 239dea0e5, with hk-r292-a and hk-r292-b |
+| Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14: done | PR 292 at 239dea0e5: hk-r292-b holds it for one clause ("nothing to sign up for"), hk-r292-a still reads; then one round with hk-piece-14 |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
 | Piece 15 | hk-piece-15 | branch `later-15-look-pictures`; one reader |
 | Piece 16 | hk-piece-16 | branch `later-16-look-view`; one reader |
