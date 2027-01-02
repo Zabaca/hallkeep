@@ -1243,10 +1243,10 @@ pub fn did(event: &Event) -> String {
         }
         Event::DatabaseRestored { known_until, .. } => match known_until {
             Some(at) => format!(
-                "restored the database from a copy that knows of nothing after {}",
+                "restored the database from a backup that knows of nothing after {}",
                 day_and_time(*at)
             ),
-            None => "restored the database from a copy".to_owned(),
+            None => "restored the database from a backup".to_owned(),
         },
         // Whoever did it is who joined.
         Event::SignedUp {
