@@ -893,9 +893,14 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
                     let mut shown_as = person(one);
                     put(&mut shown_as, "roles", shown(one, "/roles", |role| own(text(role, ""))));
                     put(&mut shown_as, "groups", shown(one, "/groups", |group| theirs(text(group, "/name"))));
-                    let leaves = text(one, "/leaving/at");
-                    if !leaves.is_empty() {
-                        put(&mut shown_as, "leaves_on", own(leaves));
+                    if let Some(date) = one.get("leaving").filter(|date| !date.is_null()) {
+                        let held = date.get("held") == Some(&Value::Bool(true));
+                        let called = if held { "was_to_leave_on" } else { "leaves_on" };
+                        put(&mut shown_as, called, own(text(date, "/at")));
+                        put(&mut shown_as, "date_set_by", set_by(date));
+                        if held {
+                            put(&mut shown_as, "why_they_stayed", "They were the only owner at that time, so nothing was done. Once there is another owner, set a date again, or end it now.".into());
+                        }
                     }
                     shown_as
                 }),
@@ -1799,6 +1804,16 @@ async fn give_role<A: Asks>(asks: &A, sent: GiveRole) -> Done {
     Ok(warned(answer, warning))
 }
 
+/// Who set a date on which somebody leaves.
+fn set_by(date: &Value) -> Value {
+    let kind = text(date, "/by/kind");
+    let mut said = json!({ "kind": own(kind) });
+    if kind != "operator" {
+        put(&mut said, "name", theirs(text(date, "/by/name")));
+    }
+    said
+}
+
 /// What is left for people to do when somebody leaves, also in the answer that it waits.
 const BY_HAND: &str = "left_to_do_by_hand";
 /// So many of the apps that they never opened are named.
@@ -1855,7 +1870,7 @@ fn account_in(app: &Value) -> Value {
         put(&mut one, "is_here", false.into());
     }
     let said: Value = items(app, "/account_notes")
-        .map(|note| theirs(text(note, "/detail")))
+        .map(|note| json!({ "says": theirs(text(note, "/detail")), "fix": told(text(note, "/fix")) }))
         .collect();
     if said != json!([]) {
         put(&mut one, "about_their_account", said);
@@ -1872,30 +1887,62 @@ fn by_hand(report: &Value) -> Value {
     };
     let of = |turn: To| items(report, "/apps").filter(move |app| whose_turn(app) == turn);
     let used: Vec<_> = of(To::Remove).filter(was_opened).map(account_in).collect();
-    let unused: Vec<_> = of(To::Remove).filter(|app| !was_opened(app)).collect();
-    let mut left = json!({
-        "accounts_inside_apps": {
+    let mut unused: Vec<_> = of(To::Remove).filter(|app| !was_opened(app)).collect();
+    let mut look: Vec<_> = of(To::Look).map(account_in).collect();
+    let mut left = json!({});
+    let known_since = own(text(report, "/log_since"));
+    let is_back = !text(report, "/at").is_empty()
+        && report.pointer("/person/is_here") == Some(&Value::Bool(true));
+    // One of these can be one that stays, and nobody is told to remove that.
+    let is_unread =
+        items(report, "/unread").any(|part| ["accounts", "customers"].contains(&text(part, "")));
+    if is_back {
+        look.extend(used.iter().cloned());
+        unused.clear();
+        let said = json!({
+            "what": "They belong to the organization again and may use their accounts in these again. This is about the time before. Remove none before they were asked.",
+            "apps": std::mem::take(&mut look),
+            "known_since": known_since.clone(),
+        });
+        put(&mut left, "accounts_that_they_may_use_again", said);
+    } else if is_unread {
+        look.extend(used.iter().cloned());
+    } else {
+        let said = json!({
             "what": "Hallkeep does nothing inside these apps, or knows of no account of theirs there. Somebody has to look for theirs in each of these and remove it there. If they have the app through another organization too, it is the same account. Ask them before you remove it. Where sign_ins_there is ended, not_told or unknown, the app may keep them signed in until then.",
             "signed_in_to": used,
-            "known_since": own(text(report, "/log_since")),
-        },
-        "tokens": "An app that checks tokens by itself can let them in for up to five minutes more.",
-    });
+            "known_since": known_since.clone(),
+        });
+        put(&mut left, "accounts_inside_apps", said);
+    }
+    if !is_back {
+        let said =
+            "An app that checks tokens by itself can let them in for up to five minutes more.";
+        put(&mut left, "tokens", said.into());
+    }
+    let is_for_others = !is_back && (!look.is_empty() || !used.is_empty() || !unused.is_empty());
+    if !look.is_empty() {
+        let what = if is_unread {
+            "Their account in these may be open, and it may be one that they keep: not all of that could be read. Look in each, and ask them before anything is removed. departure_report reads it again once they have left."
+        } else {
+            "Hallkeep could not make sure that nothing of theirs is open in these. Look in each, and close what is theirs there. If they have the app through another organization too, ask them first."
+        };
+        let mut said = json!({ "what": what, "apps": look });
+        if is_unread {
+            put(&mut said, "known_since", known_since);
+        }
+        put(&mut left, "accounts_that_may_be_open", said);
+    }
     for (turn, called, what) in [
-        (
-            To::Look,
-            "accounts_that_may_be_open",
-            "Hallkeep could not make sure that nothing of theirs is open in these. Look in each, and close what is theirs there. If they have the app through another organization too, ask them first.",
-        ),
         (
             To::SayYes,
             "waiting_for_a_yes",
-            "Hallkeep closes or deletes their account in these only after somebody who may manage the app has said yes in Hallkeep. Until then it stays as it is.",
+            "Hallkeep closes or deletes their account in these only after a person who may manage the app has said yes in Hallkeep. For the account of an owner that has to be an owner. Until then it stays as it is. Each says where to answer.",
         ),
         (
             To::Hallkeep,
             "hallkeep_sees_to",
-            "Hallkeep has closed their account in these, or closes it. Nobody has to remove it there.",
+            "Hallkeep has closed their account in these, or closes it. Nobody has to remove that one there. Where one of these says something about a second account, somebody looks for it.",
         ),
     ] {
         let apps: Vec<_> = of(turn).map(account_in).collect();
@@ -1904,10 +1951,12 @@ fn by_hand(report: &Value) -> Value {
         }
     }
     let is_open_to_anybody = |app: &&Value| {
-        app.get("anybody_may_sign_up") == Some(&Value::Bool(true)) && whose_turn(app) != To::Leave
+        !is_back
+            && app.get("anybody_may_sign_up") == Some(&Value::Bool(true))
+            && whose_turn(app) != To::Leave
     };
     // Where Hallkeep does it itself, nobody is told to close anything there.
-    if of(To::Look).next().is_some() || !used.is_empty() || !unused.is_empty() {
+    if is_for_others {
         let said = "An app that knows people by their address may give whoever has their address next the old account. Close it there before that address is invited again.";
         put(&mut left, "before_the_address_is_used_again", said.into());
     }
@@ -2063,6 +2112,7 @@ async fn person_leaves<A: Asks>(asks: &A, mut sent: PersonLeaves) -> Done {
             "done": true,
             "person": person(&whom),
             "was_to_leave_on": own(text(&said, "/at")),
+            "it_was_set_by": set_by(&said),
         });
         return Ok(warned(answer, warning));
     }

@@ -91,18 +91,17 @@ pub(super) struct AccountRow {
     sought: Option<String>,
 }
 
-/// Says of each app what these rows say of the account there. `leaving`: they have not left, and it is what would be. It
-/// is their highest role.
+/// Says of each app what these rows say of the account there. `had` is the highest role of whoever leaves.
 pub(super) fn say<'a>(
     rows: Vec<AccountRow>,
     apps: impl Iterator<Item = &'a mut AppLeft>,
-    leaving: Option<Role>,
+    had: Role,
 ) {
     let read = rows.into_iter().map(|row| (row.app_id, row));
     let mut read: HashMap<_, _> = read.collect();
     for app in apps {
         let row = read.remove(&app.app.id.as_uuid());
-        app.account = row.as_ref().and_then(|row| account(row, leaving));
+        app.account = row.as_ref().and_then(|row| account(row, had));
         // What was so as they left stays in the report.
         let several = row.map(|row| row.several.len()).filter(|many| *many > 1);
         let several = u32::try_from(several.unwrap_or_default()).unwrap_or(u32::MAX);
@@ -116,6 +115,7 @@ impl Tx<InOrganization> {
         &mut self,
         on: &mut Reading,
         member: MembershipId,
+        had: Role,
         apps: impl Iterator<Item = &'a mut AppLeft> + Send,
     ) -> Result<()> {
         const PARTS: [Part; 1] = [Part::Accounts];
@@ -132,13 +132,13 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await;
         let read = self.ends(on, &PARTS, read.map_err(Into::into), "").await?;
-        say(read.0, apps.into_iter(), None);
+        say(read.0, apps.into_iter(), had);
         Ok(())
     }
 }
 
 /// What became of the account there. None where nothing is done in the app by Hallkeep, and nothing was.
-fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
+fn account(row: &AccountRow, had: Role) -> Option<AccountNow> {
     let now = |state| AccountNow {
         state,
         at: None,
@@ -154,7 +154,7 @@ fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
         asks_first: false,
     };
     if !(row.is_connected && row.is_agreed) {
-        return (row.was_known && !row.is_connected).then(|| AccountNow {
+        return row.was_known.then(|| AccountNow {
             was_looked_after: true,
             ..now(AccountState::ByHand)
         });
@@ -188,9 +188,10 @@ fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
         AccountState::BeingClosed
     };
     // Of whoever loses the app at a workspace that nobody has spoken for, a person is asked. For an owner only an owner's
-    // word counts.
-    let asks = |role| !row.is_own || (role == Role::Owner && !row.said_by_owner);
-    let asks_first = leaving.is_some_and(asks) && state == AccountState::BeingClosed;
+    // word counts. It is asked at the first look since they left.
+    let asks = !row.is_own || (had == Role::Owner && !row.said_by_owner);
+    let asks_first =
+        asks && state == AccountState::BeingClosed && !row.is_said && should != Some("have_none");
     let state = if asks_first {
         AccountState::Waits
     } else {
@@ -213,7 +214,8 @@ fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
         is_stopped: row.stopped.is_some(),
         stopped_by: row.stopped.as_deref().and_then(Stopped::from_word),
         was_open: row.is_open,
-        was_looked_after: row.was_known && !row.has_row,
+        // What is found where the app is connected now says nothing of one that they had at another address.
+        was_looked_after: row.was_known && (!row.has_row || state == AccountState::NoneKnown),
         ids: row.several.clone(),
         asks_first,
         sought: row

@@ -310,8 +310,9 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             let ask = Ask::delete(&["people", &id, "leaving"]);
             Ok(Said::new(server.ask(ask).await?, |date| {
                 format!(
-                    "They stay. They were to leave on {}, and that date is gone.",
-                    time(date, "/at")
+                    "They stay. They were to leave on {}, set {}, and that date is gone.",
+                    time(date, "/at"),
+                    whoever(date, "/by")
                 )
             }))
         }

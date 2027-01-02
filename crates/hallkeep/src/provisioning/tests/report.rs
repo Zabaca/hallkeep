@@ -133,11 +133,59 @@ async fn a_question_is_nothing_to_tick() {
     let world = World::new(peer_ways(&STRICT)).await;
     world.works(&peer).await;
     world.said_whose(false).await;
-    world.ends_robin().await;
+    // Nobody is asked before the first look at the app, and the report says already that somebody will be.
+    let at_once = world.ends_robin().await;
+    assert_eq!(state(&at_once), AccountState::Waits);
+    assert!(at_once.account.unwrap().asks_first);
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::Waits, false));
+    assert!(app.account.unwrap().asks_first);
     world.hours(&peer).await;
     let (app, needs) = world.says_left().await;
     assert_eq!((state(&app), needs), (AccountState::Waits, false));
-    assert!(app.account.is_some_and(|one| one.waits.is_some()));
+    assert!(
+        app.account
+            .is_some_and(|one| one.waits.is_some() && !one.asks_first)
+    );
+    // Once it is closed by a yes, nobody is said to be asked when it is looked at again.
+    let asked = world.asked().await;
+    world.yes_to(&[&asked[0]]).await.unwrap();
+    assert_eq!(state(&world.says_left().await.0), AccountState::BeingClosed);
+    world.hours(&peer).await;
+    assert_eq!(state(&world.says_left().await.0), AccountState::Closed);
+    world.wants().await;
+    assert_eq!(state(&world.says_left().await.0), AccountState::BeingClosed);
+}
+
+/// The report goes by how the app is connected now. An account that it had before is said until it was looked for there,
+/// and after that what was found.
+#[tokio::test]
+async fn after_an_app_is_connected_anew_the_report_says_that_there_was_an_account() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world.ends_robin().await;
+    let id = id_of(&peer, ROBIN).await;
+    let app = Ref::Id(world.fixture.a.app);
+    let gone = world.store().remove_provisioning(&world.by, &app, None);
+    gone.await.unwrap();
+    let change = ConnectionChange {
+        address: Some(peer.address()),
+        ways: Some(peer_ways(&STRICT)),
+        ..world.token()
+    };
+    world.connect(change).await;
+    let says = async || {
+        let (app, needs) = world.says_left().await;
+        (state(&app), app.account.unwrap().was_looked_after, needs)
+    };
+    assert_eq!(says().await, (AccountState::ByHand, true, true));
+    world.run("UPDATE provisioning SET agreed_at = now()").await;
+    assert_eq!(says().await, (AccountState::NotSure, true, true));
+    world.wants().await;
+    world.hours(&peer).await;
+    assert!(!is_open(&peer, &id).await);
+    assert_eq!(says().await, (AccountState::NoneKnown, true, true));
 }
 
 #[tokio::test]

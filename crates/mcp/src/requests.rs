@@ -148,6 +148,9 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["audit-log", "export"]) => "search_log".to_owned(),
         ("GET", ["apps", app, "people"]) => format!("who_can_use with app={app}"),
         ("GET", ["apps", app, "provisioning"]) => format!("hallkeep provisioning show {app}"),
+        ("GET", ["apps", app, "provisioning", "waiting"]) => {
+            format!("hallkeep provisioning waiting {app}")
+        }
         ("PATCH", ["apps", app, "provisioning"]) => {
             format!("hallkeep provisioning connect {app} --address ADDRESS")
         }

@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, readAgain, useRead } from "../api/read.ts";
+import { type Read, readAgain, useList, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
@@ -105,6 +106,9 @@ const Leaves = ({
     await read.fresh().catch(() => undefined);
     readAgain();
   };
+  const back = (
+    <ActionButton label={words.date.stays} busyLabel={words.date.taking} action={stays} />
+  );
   return (
     <Section title={words.date.title}>
       {date.held ? (
@@ -118,9 +122,16 @@ const Leaves = ({
         </>
       )}
       {may && decided && <p>{words.date.decided}</p>}
-      {may && !decided && (
-        <ActionButton label={words.date.stays} busyLabel={words.date.taking} action={stays} />
-      )}
+      {may && !decided && self && !date.own && <IfOnlyOwner id={it.id}>{back}</IfOnlyOwner>}
+      {may && !decided && (!self || date.own) && back}
     </Section>
   );
+};
+
+/** What only the last owner may do about a date that somebody else set: with another one it is for that one. */
+const IfOnlyOwner = ({ id, children }: { id: string; children: ReactNode }) => {
+  const owners = useList("/people", {}, { role: "owner" });
+  if (owners.load.state === "loading") return null;
+  const others = owners.load.state === "ready" && owners.load.value.some((one) => one.id !== id);
+  return others ? <p>{words.date.decided}</p> : children;
 };

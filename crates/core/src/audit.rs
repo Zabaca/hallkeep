@@ -44,22 +44,38 @@ pub struct DateBefore {
     pub by: Maker,
 }
 
-/// Which line of a report on somebody who left was ticked, by its id alone. The entry can outlast the taking
-/// out of a name, so it keeps nothing that the report says beside the id.
+/// Which line of a report on somebody who left was ticked, by its id. The entry can outlast the taking out of a
+/// name, so it keeps nothing that the report says beside the id but what an app was called.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TickedLine {
-    App { app: AppId },
-    Key { key: KeyId },
-    Invitation { invitation: InvitationId },
-    Login { login: OutsideLoginId },
-    File { file: String },
+    App {
+        app: AppId,
+        /// Entries of an older version have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    Key {
+        key: KeyId,
+    },
+    Invitation {
+        invitation: InvitationId,
+    },
+    Login {
+        login: OutsideLoginId,
+    },
+    File {
+        file: String,
+    },
 }
 
 impl From<&ReportLine> for TickedLine {
     fn from(line: &ReportLine) -> Self {
         match line {
-            ReportLine::App(app) => Self::App { app: *app },
+            ReportLine::App(app) => Self::App {
+                app: *app,
+                title: None,
+            },
             ReportLine::Key(key) => Self::Key { key: *key },
             ReportLine::Invitation(invitation) => Self::Invitation {
                 invitation: *invitation,

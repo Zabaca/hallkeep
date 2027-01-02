@@ -26,7 +26,7 @@ export const endingOf = (report: Departure, organization: string, text: typeof w
         : text.apps(apps.length, shared.list(apps)),
     text.signIns,
     ...(closes.length === 0 ? [] : [text.closes(shared.list(closes))]),
-    ...(asks.length === 0 ? [] : [text.asks(shared.list(asks))]),
+    ...(asks.length === 0 ? [] : [text.asks(shared.list(asks), report.roles.includes("owner"))]),
     ...(theirs.length === 0 ? [] : [text.keeps(shared.list(theirs))]),
     ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
     ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
