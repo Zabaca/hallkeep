@@ -23,7 +23,7 @@
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9: done | PR 299: two kinds of fault are not in the one list yet; one round with hk-piece-9, then hk-r299 |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297: both say yes; a last short round with hk-piece-10 (letter `later-10-common-parts.md`), which hk-r297-b looks at |
-| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
+| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344, with hk-r301-a and hk-r301-b |
 | Piece 17 | hk-piece-17: done | PR 298 at 3027583d1: both say yes and found the same step back; one fix round with hk-piece-17 (letter `later-17-saml-many.md`), then hk-r298-b |
 | Piece 21 | hk-piece-21 | branch `later-21-moving`; two readers |
 | Next, as builders are free: 22, 23; 18 after piece 10; 2 once PR 279 is decided | nobody | |
