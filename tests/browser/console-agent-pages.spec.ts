@@ -167,7 +167,7 @@ test("what waits is listed where an agent that changes things is added", async (
   await expect(beside(page)).toContainText("Making somebody an owner or an admin");
   await expect(beside(page)).toContainText("Changing somebody’s address, or starting a recovery");
   await expect(beside(page)).toContainText(
-    "For an app that more than ten people have, or that another organization uses: a change that stops",
+    "For an app that more than ten people have, or that another organization uses: another secret",
   );
   await expect(beside(page)).toContainText("Signing with another SAML key for an app that anybody was given");
   await expect(beside(page)).toContainText("This list is not complete");
