@@ -364,6 +364,31 @@ fn serve_stops_at_once_while_it_waits_for_the_database() {
     assert_eq!(said.trim(), "Hallkeep has stopped.");
 }
 
+/// On a slow machine the first start sets the database up for many seconds.
+#[test]
+fn serve_says_that_it_is_setting_up_the_database_when_that_takes_long() {
+    // It takes connections and says nothing.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("postgres://x@{}/x", silent.local_addr().unwrap());
+    let ring = KeyRing::new_line().unwrap();
+    let mut running = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("serve")
+        .envs([("HALLKEEP_DATABASE_URL", url.as_str()), ADDRESS, LISTEN])
+        .env(KeyRing::VARIABLE, ring.as_str())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _connection = silent.accept().unwrap();
+    let lines = BufReader::new(running.stderr.take().unwrap()).lines();
+    let mut lines = lines.map(Result::unwrap);
+    // It gives up on the database after some seconds, and then the lines end.
+    let said = lines.any(|line| line.contains("Setting up the database"));
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(said);
+}
+
 #[test]
 fn serve_says_all_that_is_missing_or_wrong_at_once() {
     let said = serve_refused(&[]);

@@ -47,6 +47,8 @@ If something does not work, Hallkeep's log says what about the question was wron
 
 What there is nothing to say of is left out or empty. So are the groups of someone who came through another organization than the app's own, because a group's name means something only where it was made.
 
+Someone in many groups makes long headers, since the groups stand in `Hallkeep-Groups` and again in `Hallkeep-Token`: about 150 bytes for each group with a name of the longest kind. The configuration for nginx has room for 32 KB of them (`proxy_buffer_size`), and nginx answers 500 to whoever has more. The app has to take them too, and some take less: Node.js takes 16 KB unless it is told otherwise (`--max-http-header-size`).
+
 An app that can check a token should go by that one alone, because no mistake in a proxy or a network can forge it. Hold it against the keys at Hallkeep's `/oauth/keys`. The `iss` has to be Hallkeep's address, `aud` the app's client id, `host` the app's host, the `typ` in its head `front-check+jwt`, and `exp` not past.
 
 ## What must not be left out
@@ -138,6 +140,7 @@ This is for whoever runs Hallkeep with several copies, and only for the update t
 ## Good to know
 
 - **When Hallkeep or its database is away, the app is closed.**
+- **A request with very long cookies is refused.** Hallkeep takes 32 KB of address and headers together. Behind Caddy, Traefik and Envoy a browser that sends more gets status 431 with no words from Hallkeep, and shows a page of its own. nginx refuses earlier, with 400: a header of more than 8 KB, unless `large_client_header_buffers` gives more. Clearing the cookies of the site helps.
 - **A WebSocket is asked about when it opens.** One that is open stays so when access ends, until either side closes it. Have the app or the proxy close them after a time, if that matters.
 - **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, or they lose access, the app is closed at the next request. With access given back they sign in anew.
 - **Whoever is away for longer than the organization's rules allow signs in again** (`idle_minutes`), at the app as at Hallkeep. Each request that is let through counts as a sign of the person, for the organization through which they came. Someone who belongs to several and works all morning in the app of one can have to sign in again for another whose rules are stricter. It is noted about once a minute, so it can be up to a minute early.
