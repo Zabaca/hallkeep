@@ -14,6 +14,7 @@ use std::time::Duration;
 use hallkeep_core::{AppId, Mention, PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
 use hallkeep_store::testing::until;
+use hallkeep_store::testing::without_tokens;
 use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, pending, run};
 use test_server::{Answers, HANGS_UP, Security, TestServer};
@@ -1171,7 +1172,8 @@ async fn somebody_else_gets_on_where_one_is_still_signed_in() {
         assert!(to.starts_with("/sign-in?request="), "{to}");
         let page = there.get(&to).await;
         for word in ["Robin", "You are signed in", SOMEONE_ELSE] {
-            assert!(!page.body.contains(word), "{word}: {}", page.body);
+            let read = without_tokens(&page.body);
+            assert!(!read.contains(word), "{word}: {}", page.body);
         }
         assert!(page.body.contains(BY_PASSWORD), "{}", page.body);
         assert_eq!(robins.clone().get("/apps").await.onward(), "/sign-in");
@@ -1238,7 +1240,8 @@ async fn whoever_has_no_passkey_is_offered_what_gets_them_to_a_change() {
         "{}",
         page.body
     );
-    assert!(!page.body.contains("Kim"), "{}", page.body);
+    let read = without_tokens(&page.body);
+    assert!(!read.contains("Kim"), "{}", page.body);
     assert!(
         page.body
             .contains(&format!("href=\"{ISSUER}/sign-in/password\">{BY_PASSWORD}")),

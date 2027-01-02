@@ -13,6 +13,7 @@ use std::time::Duration;
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{Acting, AppId, Asks, OrganizationId, Organizations, PersonId};
 use hallkeep_store::testing::until;
+use hallkeep_store::testing::without_tokens;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -2422,7 +2423,7 @@ async fn a_link_leads_to_the_issuer_and_is_not_logged() {
     let made = hostile.post(&format!("{HERE}/invitations"), &sam).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let link = link_in_letter(&mail, 1).await;
-    assert!(!mail.letters()[0].text.contains("evil"));
+    assert!(!without_tokens(&mail.letters()[0].text).contains("evil"));
     hostile.cookies.clear();
     let page = hostile.get(&link).await;
     assert!(page.body.contains(SAM) && !page.body.contains("evil"));
@@ -3230,7 +3231,7 @@ async fn the_letter_of_an_invitation_looks_as_its_page_does() {
     assert_eq!(owner.post(&invitations, &tom).await.status, 201);
     link_in_letter(&own, 2).await;
     let linked = own.letters().pop().unwrap().text;
-    assert!(!linked.contains("evil"), "{linked}");
+    assert!(!without_tokens(&linked).contains("evil"), "{linked}");
 }
 
 /// Ticket 42 and refusal R26: an agent makes no customer without a person's yes, and the yes makes the one that

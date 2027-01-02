@@ -9,6 +9,7 @@ use hallkeep_core::{Invitations, MOST_APP_ROLES, Role, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::until;
+use hallkeep_store::testing::without_tokens;
 use reqwest::Method;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -621,7 +622,7 @@ async fn a_plan_is_applied_once_as_it_was_planned_and_only_where_it_was_made() {
     let own = api.plan("a.toml", text, json!({}), &auditor).await.good();
     assert_eq!(own["changes"], one["changes"]);
     assert_eq!(api.apply(&own, &auditor).await.problem(), "not_permitted");
-    assert!(!api.exported(&owner).await.contains("night"));
+    assert!(!without_tokens(&api.exported(&owner).await).contains("night"));
 
     let done = api.apply(&one, &owner).await.good();
     assert_eq!(done["changes"], one["changes"]);

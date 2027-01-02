@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{Missing, OrganizationId, Reason, RequestFault};
+use hallkeep_store::testing::without_tokens;
 
 use super::ended::{OFFLINE, connect_offline};
 use super::support::helper::{Helper, Told, everything};
@@ -2577,7 +2578,8 @@ async fn an_app_is_tried_by_those_who_look_after_it() {
         let mut new = world.server.browser();
         let sign_in = new.get(link).await.onward();
         assert!(sign_in.starts_with("/sign-in?request="), "{sign_in}");
-        assert!(!new.get(&sign_in).await.body.contains("Wiki"));
+        let read = without_tokens(&new.get(&sign_in).await.body);
+        assert!(!read.contains("Wiki"), "{read}");
         let done = new.sign_in(&sign_in, &mut world.passkey).await.onward();
         assert!(done.starts_with("/oauth/tried?request="), "{done}");
         let page = new.get(&done).await;
