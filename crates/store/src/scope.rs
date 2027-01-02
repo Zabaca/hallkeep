@@ -430,8 +430,9 @@ pub struct Tx<S> {
 struct Open(Arc<AtomicU32>);
 
 impl Open {
-    fn new(count: &Arc<AtomicU32>) -> Self {
-        count.fetch_add(1, Ordering::Relaxed);
+    fn new(count: &Arc<AtomicU32>, most: &AtomicU32) -> Self {
+        let now = count.fetch_add(1, Ordering::Relaxed) + 1;
+        most.fetch_max(now, Ordering::Relaxed);
         Self(count.clone())
     }
 }
@@ -1261,7 +1262,7 @@ impl Store {
         Ok(Tx {
             inner,
             scope,
-            open: Open::new(&self.open),
+            open: Open::new(&self.open, &self.most),
             unknown: unknown.map(|system| (system, deadline)),
             by: None,
             allowed_by: None,
@@ -1309,6 +1310,40 @@ mod tests {
             title: "Title".to_owned(),
             external_id: None,
         }
+    }
+
+    /// The pool hands its connections out in turn, so one that asks every second keeps all of them open.
+    #[tokio::test]
+    async fn what_was_not_needed_at_once_is_closed_down_to_two() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_connections(20);
+        let mut held = Vec::new();
+        for _ in 0..5 {
+            held.push(store.begin(System::Upkeep).await.unwrap());
+        }
+        for tx in held {
+            tx.commit().await.unwrap();
+        }
+        let all_back = async || {
+            while store.pool.num_idle() < 5 {
+                tokio::task::yield_now().await;
+            }
+        };
+        within_a_minute("they come back", all_back()).await;
+
+        // All five were open at once since it was last looked.
+        store.let_go_of_spare_connections().await;
+        assert_eq!(store.pool.size(), 5);
+        // One after the other since, which is what Hallkeep asks of itself.
+        for _ in 0..10 {
+            let tx = store.begin(System::Upkeep).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        within_a_minute("they come back", all_back()).await;
+        store.let_go_of_spare_connections().await;
+        assert_eq!(store.pool.size(), 2);
+        let tx = store.begin(System::Upkeep).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// Where one index has the first half of an order and another has all of it, Postgres sorts the second half
