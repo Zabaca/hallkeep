@@ -259,6 +259,8 @@ pub enum Event {
         invitations: u64,
         approvals: u64,
     },
+    /// An owner said that all was looked at which came back with the backup.
+    RestoreLookedThrough,
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
         member: Named<MembershipId>,
@@ -1310,6 +1312,7 @@ impl Event {
             | Self::OrganizationBroughtBack { .. }
             // It takes nearly all away, while nothing else runs that it could go before.
             | Self::DatabaseRestored { .. }
+            | Self::RestoreLookedThrough
             | Self::SignedUp { .. }
             | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
@@ -1530,6 +1533,7 @@ impl Event {
         "organization_ended",
         "organization_brought_back",
         "database_restored",
+        "restore_looked_through",
         // 44
         "outside_login_added",
         "outside_login_changed",
@@ -2736,6 +2740,10 @@ mod tests {
                 },
                 json!({ "kind": "database_restored", "known_until": "1970-01-01T00:00:00Z", "sign_ins": 4,
                     "keys": 3, "invitations": 2, "approvals": 1 }),
+            ),
+            (
+                Event::RestoreLookedThrough,
+                json!({ "kind": "restore_looked_through" }),
             ),
             (
                 Event::OutsideLoginAdded {

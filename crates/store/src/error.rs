@@ -31,6 +31,12 @@ pub enum Error {
         "This takes too long to find, and nothing was changed. Ask for less at once: in the audit log a shorter time, elsewhere a smaller limit."
     )]
     TooLong,
+    /// The connection has another name in Postgres than the one that was given to it. Whoever has to know that no other
+    /// copy is connected cannot tell. Nothing was done.
+    #[error(
+        "Something between this command and Postgres, such as a connection pooler, gives connections another name, so a Hallkeep that still runs cannot be told from this command. Nothing was changed. Run this again with the database's own address in HALLKEEP_DATABASE_URL, past the pooler."
+    )]
+    Renamed,
     /// The connection was lost while the change was being saved.
     #[error(
         "The database went away while this was being saved, so it may or may not have been done. Look before you try again."
@@ -131,6 +137,7 @@ impl Error {
             Self::Unavailable | Self::Full => "database_unavailable",
             Self::Busy | Self::TooLong => "database_busy",
             Self::Interrupted => "database_interrupted",
+            Self::Renamed => "database_through_pooler",
             Self::Taken(Taken::Name) => "name_taken",
             Self::Taken(Taken::ExternalId) => "external_id_taken",
             Self::Taken(Taken::Address) => "address_taken",
@@ -401,6 +408,7 @@ mod tests {
             Error::Unavailable,
             Error::Busy,
             Error::Interrupted,
+            Error::Renamed,
             Error::Reference,
             Error::Ended,
             Error::Management(Failure::Gone),
@@ -412,7 +420,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 19);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 20);
     }
 
     #[test]

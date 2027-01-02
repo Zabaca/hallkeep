@@ -10,7 +10,7 @@ A restored database is as it was when the backup was made. It knows nothing of w
 
 Hallkeep's own login cannot make a backup. Every table lets it see one organization at a time, so `pg_dump` stops with `query would be affected by row-level security policy`. **Do not give it `--enable-row-security`** to get past that: it then ends well, and the file has all tables and none of the rows.
 
-Make a role that only reads, and sees everything. Start Hallkeep once in this version before, which takes from everybody else the functions that write with its own rights. Then, as a superuser of Postgres:
+Make a role that only reads, and sees everything. Start Hallkeep once in this version before, or run `hallkeep migrate` as the owner of the schema if Hallkeep's login is another: that takes from everybody else the functions that write with its own rights. Then, as a superuser of Postgres:
 
 ```sql
 CREATE ROLE hallkeep_backup LOGIN BYPASSRLS;
@@ -97,6 +97,8 @@ Now this has ended, all of it or nothing, and the audit log of each organization
 
 The command is refused with `database_in_use` while a Hallkeep may still run on the database, and says who is connected: the role, the program, from where and since when. What counts is a role that may change Hallkeep's tables. A monitor or a backup that can only read is in the way only while it reads, and your own `psql` only while it has a transaction open. Whoever connects while the command works waits until all has ended. Whoever holds a table that the command writes is named as well, also a `psql`.
 
+Give the command the database's own address, not that of a connection pooler. One that gives its connections a name of its own hides who is connected, and the command is refused with `database_through_pooler`.
+
 **Still stop every Hallkeep first.** One that runs on without a connection is not seen by the command, and has the old signing key in its memory. When it finds the database again, its old sessions and keys are refused, but it signs new tokens with the old key and publishes that, until it reads the keys again: up to an hour. If one was forgotten, stop it now and start it anew.
 
 If you restore once more, run the command once more. A second run changes nothing as long as Hallkeep was not started in between. After that it ends all that came since, new sign-ins and new keys too: look without `--yes` first.
@@ -124,6 +126,8 @@ Then `hallkeep end-organization SHORT-NAME --take-back` brings it back.
 ## After a restore
 
 Start Hallkeep where only you reach it: leave the proxy in front closed to everybody else. `hallkeep key create --owner` makes a key for what is below. Where there are several organizations, make one for each, with `--organization` and its short name. Then go through this list, and only then let people in.
+
+Home in the console has this list too, in short and with links, for whoever may read the audit log. So has the API: `GET /api/v1/organizations/{organization}/restore`. It stays there until an owner says that all of it was looked at, but no longer than the audit log keeps the restore: 365 days, or what the organization has set, which can be 30. With a short one, go through it before that.
 
 Hallkeep cannot know what happened after the backup was made, and does not guess. What does know: people; the database that was lost, if you still have it; letters that were sent; and a copy of the audit log, if you keep one.
 

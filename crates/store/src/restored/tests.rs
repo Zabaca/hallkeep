@@ -343,6 +343,42 @@ async fn it_is_refused_while_anything_is_connected_that_could_serve() {
     assert_eq!(alive(&fixture).await, before);
 }
 
+/// Another copy has the same name then, and cannot be told from this one's own connections.
+#[tokio::test]
+async fn it_is_refused_where_its_connection_has_another_name_on_the_way() {
+    let fixture = Fixture::create().await;
+    let before = alive(&fixture).await;
+    let kept = fixture.database.superuser().await;
+    kept.close().await.unwrap();
+    fixture.store.pool.close().await;
+    let url = testing::all_by_one_name(&fixture.database.url()).await;
+    let (serves, says) = (testing::open(&url).await, testing::open(&url).await);
+    serves.organizations().await.unwrap();
+    for is_sure in [false, true] {
+        let said = says.restored(is_sure, now()).await;
+        assert_eq!(said, Err(Error::Renamed));
+    }
+    assert_eq!(alive(&fixture).await, before);
+}
+
+/// Whatever the address calls it, Postgres keeps the whole name that Hallkeep makes of it.
+#[tokio::test]
+async fn a_long_name_or_one_in_another_script_is_kept_on_the_way() {
+    let fixture = Fixture::create().await;
+    let kept = fixture.database.superuser().await;
+    kept.close().await.unwrap();
+    fixture.store.pool.close().await;
+    let url = fixture.database.url();
+    let and = if url.contains('?') { '&' } else { '?' };
+    for name in ["%E3%83%AD".repeat(36), "a%20name%20".repeat(9)] {
+        let store = testing::open(&format!("{url}{and}application_name={name}")).await;
+        assert!(!store.own_name().starts_with("hallkeep"));
+        let said = store.restored(false, now()).await;
+        assert!(matches!(said, Ok(Restored::Would(_))), "{name}: {said:?}");
+        store.pool.close().await;
+    }
+}
+
 /// Whoever holds one of the tables that this writes, the log among them, is named and not waited for. A hold that
 /// nobody can be named for is no reason to go on either.
 #[tokio::test]

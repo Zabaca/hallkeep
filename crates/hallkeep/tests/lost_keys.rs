@@ -12,7 +12,7 @@ use std::time::Duration;
 use hallkeep_core::SamlLogins;
 use hallkeep_keys::{KeyRing, Place, Purpose, Sealed};
 use hallkeep_saml_sign_in::new_key;
-use hallkeep_store::testing::{Fixture, TestDatabase};
+use hallkeep_store::testing::{self, Fixture, TestDatabase};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, Connection, Executor, PgConnection};
 use support::{Server, command, run};
@@ -431,6 +431,31 @@ async fn a_wrong_key_ring_takes_nothing_out() {
         }
     }
     assert_eq!(lost.opening(&ring(&right), None).await, before);
+}
+
+/// Refusal R77. Behind something that gives all connections one name, a copy that serves cannot be told from the
+/// command's own connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_goes_where_its_connection_has_another_name_on_the_way() {
+    let (right, wrong) = (line(), line());
+    let lost = Lost::with(&right, None).await;
+    let before = lost.all().await;
+    let database = &lost.server.database;
+    let url = testing::all_by_one_name(&database.url()).await;
+    let serves = testing::open(&url).await;
+    serves.organizations().await.unwrap();
+    for arguments in [
+        &["key-ring", "lost"][..],
+        &["key-ring", "lost", &name(&right), "--yes"],
+    ] {
+        let mut command = command(database, arguments);
+        let command = command.env("HALLKEEP_DATABASE_URL", &url);
+        let out = command.env(KeyRing::VARIABLE, &wrong).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(6), "{said}");
+        assert!(said.contains("[database_through_pooler]"), "{said}");
+    }
+    assert_eq!(lost.all().await, before);
 }
 
 /// Refusal R77. Something is sealed between the look and the yes, which the yes does not name.

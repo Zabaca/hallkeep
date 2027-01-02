@@ -1,6 +1,7 @@
 //! What whoever runs Hallkeep says after the database was restored from a backup (ticket 53, refusal R76). The guide is
 //! `docs/backups.md`.
 
+use hallkeep_core::CameAlong;
 use hallkeep_store::{CameBack, Connected, Restored, ToLookAt};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -129,13 +130,11 @@ fn told(found: &CameBack, now: OffsetDateTime, ended: &str) -> String {
         said.push_str(&format!("\n  {many:>6}  {what}"));
     }
     said.push_str(
-        "\n\nNot ended, because only you can know. Each of these is again as it was in the backup:\
-        \n  - whoever has left since is a member again, with their roles and apps\
-        \n  - a role, a group or an app that was taken away since is given again\
-        \n  - a passkey, a second step or a password that was removed or changed since works again\
-        \n  - sign-in rules, apps, outside logins, and the secrets and certificates that were replaced since are the old ones\
-        \n  - a name or an address that was removed since is there again",
+        "\n\nNot ended, because only you can know. Each of these is again as it was in the backup:",
     );
+    for one in CameAlong::ALL.into_iter().filter(|one| one.is_back()) {
+        said.push_str(&format!("\n  - {}", one.says()));
+    }
     for one in &found.organizations {
         said.push_str(&about(one));
     }
