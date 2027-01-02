@@ -203,7 +203,9 @@ test("a role that a group gives too is not said to go", async ({ hallkeep, devic
   await post("/access", { app: wiki, person, role: editor });
 
   await sam.goto(`${home}/people?open=person.${person}`);
-  await expect(beside(sam).getByText("which stays, with the role Editor.")).toBeVisible();
+  const goesOn = "which stays, with the role Editor. Their sign-ins to Wiki go on.";
+  await expect(beside(sam).getByText(goesOn)).toBeVisible();
+  await expect(beside(sam).getByText("ends their sign-ins")).toHaveCount(0);
   // No role goes, so nothing is asked.
   await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
   await expect(beside(sam).getByText("They have Wiki through a group, so it is changed there")).toBeVisible();
@@ -214,7 +216,7 @@ test("a role that a group gives too is not said to go", async ({ hallkeep, devic
   await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
   const asked = sam.getByRole("alertdialog");
   await expect(asked).toContainText("Their role in Wiki, Author, goes with it.");
-  await expect(asked).toContainText("They also have it through a group, which stays, with the role Editor.");
+  await expect(asked).toContainText(`They also have it through a group, ${goesOn}`);
   await expect(asked).not.toContainText("gives no role");
   await expect(asked).not.toContainText("sign-ins to Wiki end");
 });
@@ -330,4 +332,33 @@ test("an admin is not told to answer what only an owner may", async ({ hallkeep,
   await expect(kim.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toBeVisible();
   await kim.waitForLoadState("networkidle");
   await expect(kim.getByRole("link", { name: "Read and answer" })).toHaveCount(0);
+});
+
+test("a role with the title of one that a group gives is still asked about", async ({ hallkeep, device: _, page, browser }) => {
+  const { apps } = await northwind(hallkeep, page);
+  const wiki = apps.get("wiki") ?? "";
+  const role = async (name: string) =>
+    (await ask(page, hallkeep, "POST", `/apps/${wiki}/roles`, { name, title: "Editor" })).id;
+  const [one, other] = [await role("editor"), await role("wiki-editor")];
+  const { sam, id, home } = await lakeside(browser, hallkeep, page, wiki);
+  const api = `${hallkeep.address}/api/v1/organizations/${id}`;
+  const headers = { origin: hallkeep.address };
+  const post = async (path: string, data: object) =>
+    (await (await sam.request.post(`${api}${path}`, { headers, data })).json()) as { id: string };
+  const { items } = (await (await sam.request.get(`${api}/people`)).json()) as { items: { id: string }[] };
+  const person = items[0]?.id ?? "";
+  const group = await post("/groups", { name: "editors", title: "Editors" });
+  await post(`/groups/${group.id}/members`, { person });
+  await post("/access", { app: wiki, group: group.id, role: one });
+  await post("/access", { app: wiki, person, role: other });
+  await sam.goto(`${home}/people?open=person.${person}`);
+  await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
+  const asked = sam.getByRole("alertdialog");
+  await expect(asked).toBeVisible();
+  // Two of one title are told apart by their short names.
+  await expect(asked).toContainText("Their role in Wiki, Editor (wiki-editor), goes with it.");
+  await expect(asked).toContainText("which stays, with the role Editor (editor).");
+  await sam.setViewportSize({ width: 360, height: 900 });
+  await sam.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await held(sam, "customer-take-twin-role", "360-dark");
 });

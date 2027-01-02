@@ -35,13 +35,22 @@ export const CustomerAccess = ({
     .flatMap((one) => one.access.filter((way) => way.group !== null));
   const byGroup = ofGroups.length > 0;
   if (!has && byGroup) return <p className="soft">{words.byGroup(app.title)}</p>;
-  const titles = (of: { role: string | null }[]) =>
-    [...new Set(of.flatMap(({ role }) => (role === null ? [] : [role])))].map((role) => {
-      const known = roles.state === "ready" ? roles.value.find((one) => one.name === role) : null;
-      return known?.title ?? role;
-    });
-  const stays = titles(ofGroups);
-  const goes = titles(given).filter((title) => !stays.includes(title));
+  const namesOf = (of: { role: string | null }[]) => [
+    ...new Set(of.flatMap(({ role }) => (role === null ? [] : [role]))),
+  ];
+  const kept = namesOf(ofGroups);
+  // Compared by name: two roles of an app can have one title.
+  const lost = namesOf(given).filter((name) => !kept.includes(name));
+  /** With its short name where another role of the app has the same title. */
+  const called = (name: string) => {
+    const all = roles.state === "ready" ? roles.value : [];
+    const title = all.find((one) => one.name === name)?.title;
+    if (title === undefined) return name;
+    const twice = all.some((one) => one.name !== name && one.title === title);
+    return twice ? `${title} (${name})` : title;
+  };
+  const stays = kept.map(called);
+  const goes = lost.map(called);
   const change = async () => {
     if (!has) await api.post("/access", {}, { app: app.app, person });
     for (const one of given) await api.remove("/access/{access}", { access: one.id });
@@ -57,8 +66,11 @@ export const CustomerAccess = ({
       }}
     >
       <p className="soft">
-        {has ? words.takeWhat(app.title) : words.letWhat(app.title)}
-        {has && byGroup && ` ${words.groupToo(stays)}`}
+        {!has
+          ? words.letWhat(app.title)
+          : byGroup
+            ? words.groupToo(app.title, stays)
+            : words.takeWhat(app.title)}
       </p>
       <div className="buttons">
         {goes.length > 0 ? (
@@ -70,7 +82,7 @@ export const CustomerAccess = ({
               words.roleGoes(goes.join(", "), app.title),
               ...(byGroup ? [] : [words.noRoleBack(app.title), words.signedOut(app.title)]),
             ]}
-            note={byGroup ? words.groupToo(stays) : words.staysIn(app.title)}
+            note={byGroup ? words.groupToo(app.title, stays) : words.staysIn(app.title)}
             yes={{
               label: words.takeYes(app.title),
               busyLabel: words.taking,

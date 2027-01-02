@@ -27,10 +27,13 @@ export const words = {
     `Their sign-ins to ${app} end, and the server of ${app} cannot give it back to them.`,
   takeYes: (app: string) => `Yes, take ${app} away`,
   takeNo: "Leave it",
-  groupToo: (roles: string[]) =>
-    roles.length === 0
-      ? "They also have it through a group, which stays."
-      : `They also have it through a group, which stays, with the ${roles.length === 1 ? "role" : "roles"} ${roles.join(", ")}.`,
+  groupToo: (app: string, roles: string[]) => {
+    const as =
+      roles.length === 0
+        ? ""
+        : `, with the ${roles.length === 1 ? "role" : "roles"} ${roles.join(", ")}`;
+    return `They also have it through a group, which stays${as}. Their sign-ins to ${app} go on.`;
+  },
   byGroup: (app: string) =>
     `They have ${app} through a group, so it is changed there: take them out of the group.`,
   busy: "Inviting…",
