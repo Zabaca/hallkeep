@@ -4375,7 +4375,8 @@ export interface components {
              * @description The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is
              *     a certificate or the address where people sign in: ask whoever runs the other server whether each is that
              *     server's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is
-             *     connected. By OpenID Connect it is the server or the client: see `server`.
+             *     connected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not
+             *     among them: nobody here runs those servers.
              */
             logins: components["schemas"]["LoginLeft"][];
             person: components["schemas"]["PersonLeft"];
@@ -8018,7 +8019,10 @@ export interface components {
         };
         /**
          * @description The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out
-         *     whose it is. Whoever set the login up or chose its client may know the client secret: give the login another one.
+         *     whose it is. If it is theirs, or nobody can say, turn the login off with
+         *     `POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not
+         *     keep them out. If it is the organization's own, have another client secret made there and give it to the login:
+         *     whoever set the login up or chose its client may know the one it has.
          */
         ServerLeft: {
             /** @description Who chose the client ID. */

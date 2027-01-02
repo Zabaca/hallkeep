@@ -3891,7 +3891,7 @@
             ]
           },
           "logins": {
-            "description": "The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is\na certificate or the address where people sign in: ask whoever runs the other server whether each is that\nserver's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is\nconnected. By OpenID Connect it is the server or the client: see `server`.",
+            "description": "The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is\na certificate or the address where people sign in: ask whoever runs the other server whether each is that\nserver's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is\nconnected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not\namong them: nobody here runs those servers.",
             "items": {
               "$ref": "#/components/schemas/LoginLeft"
             },
@@ -10663,7 +10663,7 @@
         "type": "object"
       },
       "ServerLeft": {
-        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out\nwhose it is. Whoever set the login up or chose its client may know the client secret: give the login another one.",
+        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out\nwhose it is. If it is theirs, or nobody can say, turn the login off with\n`POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not\nkeep them out. If it is the organization's own, have another client secret made there and give it to the login:\nwhoever set the login up or chose its client may know the one it has.",
         "properties": {
           "client_set": {
             "$ref": "#/components/schemas/ByThem",

@@ -5333,7 +5333,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
         UPDATE outside_logins SET disabled_at = NULL WHERE by_saml;
         SET session_replication_role = replica;
         UPDATE outside_logins SET kind = 'open_id', issuer = 'https://login.example.com', title = 'Partner',
-            client_id = 'hallkeep', client_set_at = now(), set_up_by_membership = '{0}' WHERE id = '{2}';
+            client_id = 'hallkeep', client_set_at = now(), set_up_at = now(), set_up_by_membership = '{0}' WHERE id = '{2}';
         SET session_replication_role = DEFAULT",
         a.member.membership, a.organization, a.outside.id
     );
