@@ -257,7 +257,7 @@ pub enum MoveRefused {
     )]
     Changed,
     #[error(
-        "Somebody has shown that this address is theirs, and it is that of no member here. Invite them instead. An app may take them for somebody new."
+        "Somebody has shown that this address is theirs, and it is that of no member here. Invite them instead. An app may take them for somebody new, and one that knows people by their address for whoever had it before."
     )]
     BelongsElsewhere,
     #[error(
@@ -265,7 +265,7 @@ pub enum MoveRefused {
     )]
     NotSaid,
     #[error(
-        "It is the address of a member who left. If they are to come back, or if somebody else has it now, invite them. An app may take them for somebody new."
+        "It is the address of a member who left. If they are to come back, or if somebody else has it now, invite them. An app may take them for somebody new, and one that knows people by their address for whoever had it before."
     )]
     Left,
     #[error(

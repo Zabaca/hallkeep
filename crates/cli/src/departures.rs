@@ -38,6 +38,7 @@ pub fn departure(report: &Value) -> String {
     parts.push(apps(report));
     parts.extend(next_holder(report));
     parts.extend(open_to_anybody(report));
+    parts.extend(logins(report));
     parts.extend(files(report));
     parts.extend(invitations(report));
     parts.extend(keys(report));
@@ -89,6 +90,7 @@ fn said(part: &str) -> String {
         "keys" => "which keys they made",
         "requests" => "what their agents still waited for",
         "invitations" => "which invitations they sent",
+        "logins" => "which logins rest on something that they put there",
         "files" => "whom every configuration file names",
         "customers" => "whether they are a customer of one of these apps",
         "accounts" => "what became of their accounts in apps",
@@ -372,6 +374,7 @@ fn ticks(report: &Value) -> Option<String> {
     let mut rows = Vec::new();
     for (at, what) in [
         ("/apps", ("/title", "")),
+        ("/logins", ("/title", "the login ")),
         ("/files", ("/file", "the file ")),
         ("/invitations", ("/address", "the invitation to ")),
         ("/keys", ("/agent/name", "the key of ")),
@@ -392,6 +395,28 @@ fn ticks(report: &Value) -> Option<String> {
         format!(
             "Tick what is done, with \"hallkeep person tick {id} LINE\".\n\n{}",
             table(["LINE", "WHAT", "TICKED"], rows)
+        )
+    })
+}
+
+/// The logins that are on and believe somebody by what they put there.
+fn logins(report: &Value) -> Option<String> {
+    let mut rows = Vec::new();
+    for one in items(report, "/logins") {
+        let id = text(one, "/id");
+        let mut add = |what: String| rows.push([text(one, "/title"), what, id.clone()]);
+        let address = text(one, "/sign_in_address");
+        if !address.is_empty() {
+            add(format!("the address {address}"));
+        }
+        for fingerprint in items(one, "/certificates") {
+            add(format!("the certificate {}", text(fingerprint, "")));
+        }
+    }
+    (!rows.is_empty()).then(|| {
+        format!(
+            "They put this into logins that are on. Whoever has the key to a certificate there can come in as anybody who is connected, and they may still have it. Ask whoever runs the other server whether each is that server's. Take away a certificate that is not, with \"hallkeep outside-login remove-certificate\".\n\n{}",
+            table(["LOGIN", "WHAT", "ID"], rows)
         )
     })
 }
@@ -513,6 +538,8 @@ mod tests {
             "keys": [{ "id": "a-key", "agent": { "name": "deploy" }, "line": "key:a-key", "ticked": ticked }],
             "requests": [{ "id": "a-request", "agent": { "name": "deploy" }, "asked_at": "2027-01-10T09:30:00Z" }],
             "invitations": [{ "id": "an-invitation", "address": "sam@example.com", "line": "invitation:an-invitation", "ticked": null }],
+            "logins": [{ "id": "a-login", "title": "Northwind", "sign_in_address": "https://sso.example.com/in",
+                "certificates": ["3F:0A"], "line": "login:a-login", "ticked": null }],
             "files": [
                 { "file": "hallkeep.toml", "in_effect": true, "planned_at": null, "line": "file:hallkeep.toml" },
                 { "file": "next.toml", "in_effect": false, "planned_at": "2027-01-09T10:00:00Z" },
@@ -546,6 +573,12 @@ An app that knows people by their address may give whoever has ana@example.com n
 
 Anybody may sign up to Wiki: they can come in again as somebody new, and an app that knows them by their address gives them their old account.
 
+They put this into logins that are on. Whoever has the key to a certificate there can come in as anybody who is connected, and they may still have it. Ask whoever runs the other server whether each is that server's. Take away a certificate that is not, with \"hallkeep outside-login remove-certificate\".
+
+LOGIN      WHAT                                    ID
+Northwind  the address https://sso.example.com/in  a-login
+Northwind  the certificate 3F:0A                   a-login
+
 These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
 
 A text of next.toml that was planned on 2027-01-09 10:00 UTC and not applied names them. Take them out of it before it is planned again.
@@ -571,6 +604,7 @@ Tick what is done, with \"hallkeep person tick an-id LINE\".
 
 LINE                      WHAT                               TICKED
 app:books                 Books                              at the machine, 2027-01-11 08:00 UTC
+login:a-login             the login Northwind                not yet
 file:hallkeep.toml        the file hallkeep.toml             not yet
 invitation:an-invitation  the invitation to sam@example.com  not yet
 key:a-key                 the key of deploy                  the agent helpdesk, 2027-01-11 09:00 UTC

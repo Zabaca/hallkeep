@@ -52,6 +52,7 @@ pub enum TickedLine {
     App { app: AppId },
     Key { key: KeyId },
     Invitation { invitation: InvitationId },
+    Login { login: OutsideLoginId },
     File { file: String },
 }
 
@@ -63,6 +64,7 @@ impl From<&ReportLine> for TickedLine {
             ReportLine::Invitation(invitation) => Self::Invitation {
                 invitation: *invitation,
             },
+            ReportLine::Login(login) => Self::Login { login: *login },
             ReportLine::File(file) => Self::File { file: file.clone() },
         }
     }

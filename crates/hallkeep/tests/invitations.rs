@@ -780,7 +780,9 @@ async fn whoever_has_the_mailbox_of_somebody_who_left_is_somebody_else() {
     // The other way has a page of its own.
     assert!(!page.body.contains("Make your passkey"), "{}", page.body);
     let page = lee.get(&format!("{link}?new")).await;
-    let known = page.body.find("No app here will know you from before");
+    let known = page
+        .body
+        .find("may take you for whoever had this one before");
     let make = page.body.find("Make your passkey");
     assert!(known.is_some() && known < make, "{}", page.body);
     let done = lee
@@ -1743,6 +1745,11 @@ async fn whoever_comes_back_is_asked_to_be_who_they_were() {
         let note = notes.iter().find(|note| note["code"] == "begins_again");
         let note = note.unwrap()["detail"].as_str().unwrap();
         assert!(note.starts_with("\"Sam Ito\" belonged here"), "{note}");
+        // An app that goes by the address knows it, whoever has it by now.
+        assert!(
+            made["notes"].to_string().contains("close the old account"),
+            "{made}"
+        );
         let link = made["link"].as_str().unwrap();
         link.strip_prefix(ISSUER).unwrap().to_owned()
     };

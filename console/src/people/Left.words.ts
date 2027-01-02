@@ -8,6 +8,7 @@ const parts: Record<string, string> = {
   keys: "which keys stop",
   requests: "what their agents still waited for",
   invitations: "which invitations they sent",
+  logins: "which logins rest on what they put there",
   files: "which files name them",
   customers: "whether they keep an app as a customer",
   accounts: "what became of their accounts in apps",
@@ -83,6 +84,21 @@ export const words = {
     planned: (file: string, when: string) =>
       `A text of ${file} that was planned ${when} names them and was not applied. Take them out before it is.`,
     unknownFile: (file: string) => `Hallkeep does not know who is named in ${file}. Look in it.`,
+    /** What they put into a login that is on: so many certificates, and whether they chose its address. */
+    login: (login: string, certificates: number, address: boolean) => {
+      const what = [
+        ...(certificates === 0
+          ? []
+          : [certificates === 1 ? "a certificate" : `${certificates} certificates`]),
+        ...(address ? ["the address where people sign in"] : []),
+      ];
+      const key =
+        certificates === 0
+          ? ""
+          : " Whoever has the key to a certificate there can come in as anybody who is connected.";
+      return `${login} is on, and rests on ${shared.list(what)} that they put there.${key} Ask whoever runs the other server whether that is still right, and take out what is not.`;
+    },
+    seeLogin: "Open the login",
     see: "Open the invitation",
     next: (address: string) =>
       `An app that knows people by their address may give whoever has ${address} next the old account. Close it there before that address is invited again.`,
@@ -133,6 +149,7 @@ export const words = {
     key: (agent: string, at: number, of: number) =>
       `a new key for ${agent}${of === 1 ? "" : `, ${at} of ${of}`}`,
     invitation: (address: string) => `the invitation to ${address}`,
+    login: (login: string) => `what they put into ${login}`,
     file: (file: string) => `their name in ${file}`,
   },
 } as const;
