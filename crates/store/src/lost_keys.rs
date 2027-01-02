@@ -153,6 +153,12 @@ pub struct TakeOut {
     pub now: OffsetDateTime,
 }
 
+impl LostSealed {
+    fn is_outdated(&self, change: Option<&TakeOut>) -> bool {
+        self.is_outdated || change.is_some_and(|change| change.ring_keys != self.missing)
+    }
+}
+
 /// How many people are asked for in one trip.
 const AT_ONCE: usize = 500;
 /// What stands at a letter that nobody can open any more.
@@ -227,12 +233,6 @@ impl Store {
             Ok((tx.anywhere(), true))
         })
         .await
-    }
-}
-
-impl LostSealed {
-    fn is_outdated(&self, change: Option<&TakeOut>) -> bool {
-        self.is_outdated || change.is_some_and(|change| change.ring_keys != self.missing)
     }
 }
 

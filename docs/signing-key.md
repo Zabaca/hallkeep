@@ -77,7 +77,7 @@ This is for when the whole key ring is gone, and for when one line of it is. Wha
 
 6. Give each app that uses SAML its new certificate. The command named the organizations and the apps. The certificate is in the console under Settings, "The certificate that apps trust", and `hallkeep saml show` prints it.
 
-Codes that are over and letters that were sent are not touched: Hallkeep never opens them again.
+Codes that are over and letters that were sent are not touched: Hallkeep never opens them again, and removes them by itself.
 
 With `--json` both commands give what they found as fields, also when they only looked. Without `--yes` they then end with the exit code 2.
 
