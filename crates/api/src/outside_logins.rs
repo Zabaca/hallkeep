@@ -304,7 +304,8 @@ struct OutsideLoginShown {
     /// What is to be done.
     notes: Vec<Note>,
     /// Only in the answer that took a certificate away since others may have its key: the other logins that still have
-    /// one with that key. Left out when they could not be read, which a note says then.
+    /// one with that key. Left out when they could not be read, which a note says then. Where a person had to allow it
+    /// first, the approval says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     key_still_at: Option<Vec<KeyStillAt>>,
@@ -404,9 +405,9 @@ struct SetterShown {
 }
 
 /// Another login that has a certificate with a key that others may have.
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[schema(as = OutsideLoginKeyStillAt)]
-struct KeyStillAt {
+pub(crate) struct KeyStillAt {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
     #[schema(example = "Dentists")]
@@ -1402,13 +1403,17 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let after = because.zip(kind.saml().zip(login.kind.saml()));
     let is_known = matches!(after, Some((TakenBecause::KeyMayBeKnown, _)));
     let others = match &after {
-        Some((_, (was, is))) if is_known => with_keys_of(&call, gone_from(was, is)).await,
+        Some((_, (was, is))) if is_known => {
+            let gone: Vec<_> = gone_from(was, is).iter().map(|one| one.key).collect();
+            let logins = read_logins(&call.storage, &call.by).await;
+            logins.map(|logins| with_keys(&logins, &gone))
+        }
         _ => None,
     };
     let after = after.map(|(because, (was, is))| after_one_went(because, was, is, login.on));
     let mut shown = shown(&call, login);
     if is_known {
-        shown.notes.extend(at_others(others.as_deref()));
+        shown.notes.extend(at_others(others.as_deref(), "that key"));
         shown.key_still_at = others;
     }
     shown.notes.extend(after.unwrap_or_default());
@@ -1424,39 +1429,58 @@ fn gone_from<'a>(was: &'a TheirSaml, is: &TheirSaml) -> Vec<&'a TheirCertificate
     all.filter(|one| !is_there(one)).collect()
 }
 
-/// The logins that have a certificate with one of these keys, which the one that they went from has no
-/// more. None when they cannot be read: the change is made all the same.
-async fn with_keys_of<S: Storage>(
-    call: &Call<S>,
-    gone: Vec<&TheirCertificate>,
-) -> Option<Vec<KeyStillAt>> {
-    let logins = match call.storage.outside_logins(&call.by).await {
-        Ok(logins) => logins,
-        Err(error) => {
-            tracing::warn!(code = "outside_logins_not_read", %error, "Which other logins have a certificate with a key that may be known could not be read.");
-            return None;
-        }
+/// None when they cannot be read, which keeps nobody from what is done already.
+async fn read_logins<S: Storage>(storage: &S, by: &Acting) -> Option<Vec<OutsideLoginSettings>> {
+    let logins = storage.outside_logins(by).await;
+    let warn = |error: &_| {
+        tracing::warn!(code = "outside_logins_not_read", error = %error, "Which logins have a certificate with a key that may be known could not be read.");
     };
-    let has = |login: &OutsideLoginSettings| {
+    logins.inspect_err(warn).ok()
+}
+
+/// The logins that have a certificate with one of these keys, whichever certificate it is.
+fn with_keys(logins: &[OutsideLoginSettings], keys: &[[u8; 32]]) -> Vec<KeyStillAt> {
+    let has = |login: &&OutsideLoginSettings| {
         let server = login.kind.saml();
         let mut all = server.iter().flat_map(|server| &server.certificates);
-        all.any(|one| gone.iter().any(|gone| gone.key == one.key))
+        all.any(|one| keys.contains(&one.key))
     };
-    let others = logins.iter().filter(|one| has(one));
-    let others = others.map(|one| KeyStillAt {
+    let those = logins.iter().filter(has).map(|one| KeyStillAt {
         id: one.id.as_uuid(),
         title: one.title.clone(),
         enabled: one.on,
     });
-    Some(others.collect())
+    those.collect()
+}
+
+/// The same for whoever reads later that a person allowed it: the logins that have a key now of which somebody said
+/// that others may have it. An approval and the logins are both for whoever has [`Permission::Read`], so no title goes to
+/// anybody who could not read it there.
+pub(crate) async fn still_known<S: Storage>(
+    storage: &S,
+    by: &Acting,
+) -> (Option<Vec<KeyStillAt>>, Option<Note>) {
+    let others = async {
+        let logins = read_logins(storage, by).await?;
+        let servers = logins.iter().filter_map(|one| one.kind.saml());
+        let keys = servers.flat_map(|server| server.certificates.iter().map(|one| one.key));
+        let known = storage.known_keys(by, keys.collect()).await;
+        let warn = |error: &_| {
+            tracing::warn!(code = "known_keys_not_read", error = %error, "Which keys may be known could not be read.");
+        };
+        Some(with_keys(&logins, &known.inspect_err(warn).ok()?))
+    };
+    let others = others.await;
+    let note = at_others(others.as_deref(), "a key that others may have");
+    (others, note)
 }
 
 /// Where a key that others may have still counts, or will once somebody turns the login on.
-fn at_others(others: Option<&[KeyStillAt]>) -> Option<Note> {
+fn at_others(others: Option<&[KeyStillAt]>, key: &str) -> Option<Note> {
     let Some(others) = others else {
         return Some(Note::new(
             "key_at_others",
-            "Whether another login here has a certificate with that key could not be read.",
+            format!("Whether another login here has a certificate with {key} could not be read."),
             "Look at each of them, and take it away there too, with \"key_may_be_known\".",
         ));
     };
@@ -1465,8 +1489,8 @@ fn at_others(others: Option<&[KeyStillAt]>) -> Option<Note> {
         let those: Vec<_> = those.map(|one| quoted(&one.title)).collect();
         (!those.is_empty()).then(|| listed(&those))
     };
-    let on = named(true).map(|those| format!("A certificate with that key is still at {those}, so whoever has the key can come in there. Take it away there too."));
-    let off = named(false).map(|those| format!("A certificate with that key is still at {those}, where nobody comes in while it is off. Take it away there before it is turned on."));
+    let on = named(true).map(|those| format!("A certificate with {key} is still at {those}, so whoever has the key can come in there. Take it away there too."));
+    let off = named(false).map(|those| format!("A certificate with {key} is still at {those}, where nobody comes in while it is off. Take it away there before it is turned on."));
     let said: Vec<_> = on.into_iter().chain(off).collect();
     (!said.is_empty()).then(|| {
         Note::new(
@@ -2128,7 +2152,7 @@ mod tests {
             enabled,
         };
         let said = |others: &[KeyStillAt]| {
-            let said = as_told(at_others(Some(others)).into_iter().collect());
+            let said = as_told(at_others(Some(others), "that key").into_iter().collect());
             let detail = said.first()?["detail"].as_str().unwrap();
             // What others chose is marked in the words, for whoever shows them to an agent.
             assert!(detail.contains('\u{fdd0}'), "{detail}");
@@ -2143,7 +2167,7 @@ mod tests {
         assert_eq!(said(&[dentists()]).unwrap(), off);
         let both = said(&[staff(), dentists(), labs()]).unwrap();
         assert_eq!(both, format!("{on} {off}"));
-        let unread = as_told(at_others(None).into_iter().collect());
+        let unread = as_told(at_others(None, "that key").into_iter().collect());
         assert_eq!(codes(&unread), ["key_at_others"]);
     }
 

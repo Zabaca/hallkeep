@@ -659,6 +659,19 @@ fn waiting(approval: &Value) -> Value {
             put(&mut shown_as, "done_by", theirs(by));
         }
     }
+    if items(approval, "/notes").next().is_some() {
+        put(&mut shown_as, "notes", notes(approval));
+    }
+    if approval.get("key_still_at").is_some() {
+        let still = shown(approval, "/key_still_at", |one| {
+            json!({
+                "id": own(text(one, "/id")),
+                "title": theirs(text(one, "/title")),
+                "enabled": one.get("enabled"),
+            })
+        });
+        put(&mut shown_as, "key_still_at", still);
+    }
     shown_as
 }
 
@@ -935,7 +948,7 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             }
             answer = json!({
                 "changes": changes,
-                "next": "Only a person can allow one, on its page. approved: Hallkeep has done it. Where that made an app or a front check, a person still sets up the app, or the proxy before it: left_to_do_by_hand says so for a day after it was asked for. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
+                "next": "Only a person can allow one, on its page. approved: Hallkeep has done it, and notes says what is still to be done elsewhere. Where that made an app or a front check, a person still sets up the app, or the proxy before it: left_to_do_by_hand says so for a day after it was asked for. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
             });
             with_more(&mut answer, &all);
         }

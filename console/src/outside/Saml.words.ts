@@ -49,6 +49,10 @@ export const words = {
     leftOut: (fingerprints: readonly string[]) =>
       `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, so no login takes that anew.`,
     takeOut: "Take it out at your server, and see that it signs with the other one.",
+    stillThere: (fingerprints: readonly string[]) =>
+      `Still there: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, and this login goes on believing it. Take it away further down on this page, and say that somebody else may have its key.`,
+    notNamed: (fingerprints: readonly string[]) =>
+      `These stay too, though they are not in there: ${fingerprints.join(" and ")}. Take away what your server uses no more.`,
     noneLeft:
       "No other certificate is in there. Have your server make a new key, and read it again.",
     another: (issuer: string) =>

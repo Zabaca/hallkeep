@@ -10,7 +10,7 @@ import { say } from "../lib/say.ts";
 import { type Login, sameServer } from "./outside.ts";
 import { certificateIn, mayBeKey, metadataIn, typedIn } from "./pasted.ts";
 import { words as saml } from "./Saml.words.ts";
-import { type Change, lastDay, theirs } from "./saml.ts";
+import { type Change, fromMetadata, lastDay, theirs } from "./saml.ts";
 
 const words = saml.theirs;
 
@@ -43,9 +43,13 @@ export const Theirs = ({
   const all = useRead("/outside-logins", {});
   const logins = all.load.state === "ready" ? all.load.value.logins : [];
   const same = sameServer(login, logins, login.issuer ?? found?.said.issuer ?? issuer);
-  // One whose key others may have is not taken again, and does not keep the others out.
-  const certificates = found?.said.certificates.filter((one) => !one.key_may_be_known) ?? [];
-  const out = found?.said.certificates.filter((one) => one.key_may_be_known) ?? [];
+  const {
+    taken,
+    leftOut,
+    stillThere,
+    notNamed,
+    all: each,
+  } = fromMetadata(login, found?.said.certificates ?? []);
   const save = async (change: Change) => {
     // The form goes with what was missing, so the focus goes to the top of what then stands here.
     const thing = box.current?.closest<HTMLElement>(".leaf-thing");
@@ -136,20 +140,24 @@ export const Theirs = ({
                 {words.at(found.said.sign_in_address)}
               </p>
               <p>{words.look(found.said.sign_in_host)}</p>
-              {certificates.length > 0 && (
-                <p>{words.signs(certificates.map((one) => lastDay(one.ends_at)))}</p>
-              )}
-              {out.length > 0 && (
+              {taken.length > 0 && <p>{words.signs(taken.map((one) => lastDay(one.ends_at)))}</p>}
+              {leftOut.length > 0 && (
                 <p>
-                  {words.leftOut(out.map((one) => one.fingerprint))}
-                  {certificates.length > 0 && ` ${words.takeOut}`}
+                  {words.leftOut(leftOut)}
+                  {taken.length > 0 && ` ${words.takeOut}`}
                 </p>
               )}
-              {certificates.length === 0 && <p>{words.noneLeft}</p>}
+              {stillThere.length > 0 && (
+                <p>
+                  <b>{words.stillThere(stillThere)}</b>
+                </p>
+              )}
+              {notNamed.length > 0 && <p>{words.notNamed(notNamed)}</p>}
+              {taken.length === 0 && <p>{words.noneLeft}</p>}
             </>
           )}
         </div>
-        {found !== undefined && same === undefined && certificates.length > 0 && (
+        {found !== undefined && same === undefined && taken.length > 0 && (
           <ActionButton
             tone="main"
             label={words.save}
@@ -159,7 +167,7 @@ export const Theirs = ({
                 theirs(login, {
                   issuer: found.said.issuer,
                   signIn: found.said.sign_in_address,
-                  certificates: certificates.map((one) => one.pem),
+                  certificates: each,
                 }),
               )
             }

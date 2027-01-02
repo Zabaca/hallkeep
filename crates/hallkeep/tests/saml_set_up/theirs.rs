@@ -251,6 +251,13 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         "saml": { "certificates": [said["certificates"][0]["pem"]] },
     });
     let other = api.post(LOGINS, other, &admin).await.good();
+    // It is another certificate there, as a server makes one anew for the key that it has.
+    let anew = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        SELECT c.organization_id, c.login_id, 'anew', c.key_hash, c.ends_at
+            FROM outside_certificates c JOIN outside_logins l ON l.id = c.login_id WHERE l.title = 'Dentists';
+        DELETE FROM outside_certificates c USING outside_logins l
+            WHERE l.id = c.login_id AND l.title = 'Dentists' AND c.certificate <> 'anew'";
+    api.fixture.database.run(anew.to_owned()).await;
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
     let mut notes = gone["notes"].as_array().unwrap().iter();
