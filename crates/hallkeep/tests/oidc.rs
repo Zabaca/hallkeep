@@ -2746,8 +2746,26 @@ async fn a_named_organization_that_opens_nothing_says_not_why() {
     );
     assert_eq!(quiet, vec![same; all.len()]);
 
+    // The page goes by what they know of themselves: one that is not theirs has no button, whether it exists, has the
+    // app or was theirs. One that is theirs has it, and says nothing of whether the app is open to that one.
     let mut shown = Vec::new();
-    for organization in all {
+    for (at, organization) in [
+        &not_theirs,
+        &none,
+        &left,
+        &without_the_app,
+        &without_the_app,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if at == 4 {
+            let opened =
+                "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+                WHERE o.name = 'westwind'";
+            server.database.run(opened).await;
+        }
         let asks = [("organization", organization.as_str())];
         let to = browser.get(&app.asking(&asks)).await.onward();
         assert!(to.starts_with("/no-access?request="), "{to}");
@@ -2761,9 +2779,11 @@ async fn a_named_organization_that_opens_nothing_says_not_why() {
         let body = body.replace(&after[..36], "THE REQUEST");
         shown.push(body.replace(&number[..9], "THE NUMBER"));
     }
-    for one in &shown[1..] {
-        assert_eq!(one, &shown[0]);
-    }
+    assert_eq!(shown[1], shown[0]);
+    assert_eq!(shown[2], shown[0]);
+    assert_eq!(shown[4], shown[3]);
+    let has_button = |page: &String| page.contains("/no-access/ask");
+    assert!(!has_button(&shown[0]) && has_button(&shown[3]));
 }
 
 /// An app goes on naming the organization. So the page of a yes that another one gave is shown only where
