@@ -19,7 +19,11 @@
 | 50, area 3: organizations' walls, API, keys, agents, MCP | hk-attack-3 | `attack/3-*.md` |
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up | hk-attack-6b (the first only read) | `attack/6b-*.md` |
 | 51a: the nights of mutants, what decides first | hk-long-1 | branch `51a-mutants` |
-| `later.md`, sorted by area | hk-later | `lists/later-by-area.md` |
+| `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
+| Mending 789, 777, 295 | hk-mend-1 | branch `leaver-left-open` |
+| Mending 687, 755 (first half) | hk-mend-2 | branch `agents-and-lost-tokens` |
+
+**The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
 1. Nothing on `main`: its sweep is green in all there is (52880210151 at ce7a275, 31 December, 25 of 25), after PR 278 mended two browser tests that pressed too late.
