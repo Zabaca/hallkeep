@@ -8,6 +8,7 @@ export const words = {
   passwordNote: "With a second step beside it, when one is asked for.",
   email_code: "A code by mail",
   emailNote: "Whoever reads their mail gets in.",
+  emailNoMail: "There is no mail server here, so no code is sent and nobody gets in by one.",
   outside_login: "Another login",
   outsideNote: "While one is on. See Outside logins.",
   outside_login_of_app: "The app's login at Google or GitHub",

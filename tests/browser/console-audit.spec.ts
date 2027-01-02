@@ -162,6 +162,26 @@ test("a word of a line finds the lines of its kind", async ({ hallkeep, device: 
   await expect(page).toHaveURL(/what=approval_answered/);
 });
 
+test("typing alone looks for nothing, so the log is put away until something is pressed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/audit-log`);
+  const entries = page.locator(".entries");
+  await expect(entries).toBeVisible();
+  await page.getByLabel("Find in the log").fill("Ana");
+  await expect(page.getByText("Press what you mean, and the log shows only that.")).toBeVisible();
+  await expect(entries).toHaveCount(0);
+  await held(page, "audit-offered", "1440");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await held(page, "audit-offered", "360-dark");
+  await page.getByLabel("Find in the log").fill("");
+  await expect(entries).toBeVisible();
+});
+
 test("two words name who and what, and what names nothing shows nothing", async ({
   hallkeep,
   device: _,

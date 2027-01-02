@@ -89,7 +89,7 @@ test("an agent is added: it only reads unless chosen, and what is shown works as
   expect(key).toMatch(/^hk_key_/);
   await expect(beside(page)).toContainText("The key works until");
   await expect(beside(page)).toContainText(hallkeep.address);
-  await expect(beside(page).getByRole("link", { name: "the API description" })).toHaveAttribute(
+  await expect(beside(page).getByRole("link", { name: "the description for programmers" })).toHaveAttribute(
     "href",
     "/api/openapi.json",
   );
@@ -100,7 +100,7 @@ test("an agent is added: it only reads unless chosen, and what is shown works as
   });
   expect(stdout).toContain("deploy-agent");
 
-  await expect(beside(page)).toContainText("put HALLKEEP_SERVER and HALLKEEP_KEY there instead.");
+  await expect(beside(page)).toContainText("put HALLKEEP_SERVER and HALLKEEP_KEY into that file instead.");
   await kept(page).click();
   await expect(page.getByText("deploy-agent was added")).toBeAttached();
   await expect(title(page)).toHaveText("deploy-agent");
@@ -131,7 +131,7 @@ test("what it did stands before what it may do, and leads to the log", async ({
 
   await page.goto(`${home}/agents?open=agent.${id}`);
   await expect(beside(page)).toContainText("Nothing yet.");
-  await expect(beside(page)).toContainText("Not used yet.");
+  await expect(beside(page)).toContainText("The key it has now has not been used yet.");
   const made = await byAgent(hallkeep, key, "/groups", { name: "night", title: "Night shift" });
   expect(made.status, await made.text()).toBe(201);
   await page.reload();
@@ -140,12 +140,64 @@ test("what it did stands before what it may do, and leads to the log", async ({
   await expect(beside(page)).toContainText(/added the group .*Night shift/);
   await expect(beside(page)).toContainText("Changes everything but who is an owner.");
   await expect(beside(page)).toContainText(
-    "Nothing waits for a person: that is turned off.",
+    "Waiting for a yes is turned off, so it does most risky things at once.",
   );
+  await beside(page).getByText("What waits all the same").click();
+  await expect(beside(page)).toContainText("Setting or taking back the date on which somebody leaves");
   await beside(page).getByRole("link", { name: "All that it did" }).click();
   await expect(page).toHaveURL(new RegExp(`/audit-log\\?who=agent\\.${id}$`));
   await expect(page.getByText(/added the group/)).toBeVisible();
   await expect(page.getByText(/added the agent/)).toHaveCount(0);
+});
+
+test("what waits is listed where an agent that changes things is added", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/agents?open=new-agent`);
+  const what = beside(page).getByText("What waits for a yes");
+  await expect(beside(page).getByRole("radio", { name: "Only reads" })).toBeChecked();
+  await expect(what).toHaveCount(0);
+  await beside(page).getByRole("radio", { name: /^Changes things/ }).check();
+  await what.click();
+  await expect(beside(page)).toContainText("Making somebody an owner or an admin");
+  await expect(beside(page)).toContainText("Changing somebody’s address, or starting a recovery");
+  // Which apps is chosen above the button that makes the key, like all else.
+  const advanced = await beside(page).getByText("Advanced").boundingBox();
+  const button = await submit(page).boundingBox();
+  expect(advanced?.y).toBeLessThan(button?.y ?? 0);
+  await held(page, "agent-what-waits", "1440");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await held(page, "agent-what-waits", "360-dark", true);
+});
+
+test("what became of what an agent asked for stands beside the asking", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const { key, id } = await agentWith(page, hallkeep, "deploy");
+  const role = { role: "admin" };
+  const asked = await byAgent(hallkeep, key, `/people/${people.get("Ana Duarte")}/roles`, role);
+  expect(asked.status).toBe(202);
+  const { approval } = await asked.json();
+  const line = /asked to make Ana Duarte an admin\. /;
+
+  await page.goto(`${home}/agents?open=agent.${id}`);
+  await expect(beside(page)).toContainText(new RegExp(`${line.source}Still waiting`));
+  await page.goto(approval.page);
+  await page.getByRole("button", { name: /^No/ }).click();
+  await expect(page.getByText(/said no just now/)).toBeVisible();
+  await page.goto(`${home}/agents?open=agent.${id}`);
+  await expect(beside(page)).toContainText(new RegExp(`${line.source}You said no`));
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await beside(page).getByText("What waits for a yes").click();
+  await held(page, "agent-answered", "360-dark", true);
 });
 
 test("a key can be for some apps only and for a short time", async ({
