@@ -1,7 +1,8 @@
 # Each night: do the tests notice when a line that came to main is broken? Four machines judge for
-# three hours each, and the next night goes on where this one stopped. What there is to know is in the
-# run's summary, survivors by name. A run is red only when something could not be judged. How it is kept:
-# scripts/mutants-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions
+# three hours each, what decides who gets in first, and the next night goes on where this one stopped. What there is to
+# know is in the run's summary: how many hours are left, and survivors by name. A run is red for a survivor that
+# nobody has told yet, and when something broke, and not because there is more to do. How it is kept and in which
+# order: scripts/mutants-night. The sweep (sweep.yml) starts it too, when the timer has not come for a day. Actions
 # are pinned by commit, as in touched.yml.
 name: mutants
 
@@ -14,6 +15,10 @@ on:
         description: On how many machines at most
         type: number
         default: 4
+      minutes:
+        description: For how many minutes each, 40 at least
+        type: number
+        default: 180
 
 concurrency:
   # One after the other, since each begins with what the last one left.
@@ -26,6 +31,7 @@ permissions:
 
 env:
   GH_TOKEN: ${{ github.token }}
+  MINUTES: ${{ inputs.minutes || 180 }}
 
 jobs:
   plan:
@@ -54,12 +60,14 @@ jobs:
       # A fork can have a branch of the same name, and what it uploads is not ours.
       # Until 29 December 2026 it was named `mutants-state`. That one is left alone: a test that got no connection to
       # the database had counted as one that notices the mutant.
+      # A branch that has none yet goes on from that of main, and keeps what it finds to itself.
       - name: What the last night left
         run: |
           mkdir -p target/night/state
           last="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutants-judged&per_page=100" --jq '
-            [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.GITHUB_REF_NAME
-              and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .id // empty')"
+            [.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | (map(select(.workflow_run.head_branch == env.GITHUB_REF_NAME)) | max_by(.created_at))
+              // (map(select(.workflow_run.head_branch == "main")) | max_by(.created_at)) | .id // empty')"
           if [ -n "$last" ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$last/zip" >"$RUNNER_TEMP/state.zip"
             unzip -q "$RUNNER_TEMP/state.zip" -d target/night/state
@@ -102,13 +110,14 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,nextest@0.9.154
       - run: gh run download "$GITHUB_RUN_ID" --name mutants-plan --dir target/night
-      # The database is that of scripts/test-postgres. One that GitHub starts takes 100 connections, which all tests
-      # together run out of, and then nothing is judged here.
+      # Red when it could not judge, and what it did judge still goes to `end`. The database is that of
+      # scripts/test-postgres. One that GitHub starts takes 100 connections, which all tests together run out of, and
+      # then nothing is judged here.
       - run: scripts/mutants-night share "$MACHINE" "$MACHINES"
         env:
           MACHINES: ${{ strategy.job-total }}
-          MINUTES: 180
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: mutants-found-${{ matrix.machine }}
           path: |

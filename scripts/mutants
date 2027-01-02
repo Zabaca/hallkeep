@@ -96,7 +96,7 @@ trusted() {
   if [ -s "$first/fails" ]; then
     printf 'scripts/mutants: these fail on the code as it is, so what they caught is not judged:\n%s\n' "$(cat "$first/fails")" >&2
   fi
-  awk -F '\t' 'NR == FNR { fails[$1]; next } !($2 in fails) { print $1 }' "$first/fails" "$first/noticed" |
+  awk -F '\t' '!second { fails[$1]; next } !($2 in fails) { print $1 }' "$first/fails" second=1 "$first/noticed" |
     LC_ALL=C sort >"$first/witnesses"
 }
 
