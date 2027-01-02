@@ -110,6 +110,28 @@ This is for one organization whose key was changed in the database, with a key r
 
 The console does these three with one button: Settings, "The certificate that apps trust". It says first which apps let nobody in until they have the new one.
 
+## A newer ring key, while people sign in
+
+With several copies of Hallkeep and something in front of them, such as a load balancer, nobody notices it. That is so only if each copy is restarted like this, one after the other:
+
+- **Take it out of the front first,** and then stop it. From the moment that it is told to stop it finishes what it has begun and takes no new connection. Or have the front try another copy when one refuses the connection. Without either, somebody gets an error.
+- **Wait until it is ready** before it goes back into the front, and before the next one is stopped: `/readyz` answers 200, and `hallkeep ready` says so on its machine.
+
+Then:
+
+1. Make a newer ring key with `hallkeep key-ring new <new file>`, and take its line.
+2. Add the line **above the last one** in the key ring of every copy, and restart them. They all open with it now, and none seals with it yet.
+3. Look whether every copy has it. As it starts, each logs the names of its ring keys, the last one last: `These ring keys are in the key ring, and the last one seals.` A name is the 16 letters and digits after `hk_ring_` in the line, and no secret. Nothing else tells of a copy that was forgotten, until people get errors there.
+4. Move the line to the end in every copy, and restart them in the same way. From then on it seals.
+
+If it is put at the end at once, a copy that has not restarted cannot open what the others seal, and people who sign in there get an error. With one copy, put it at the end and restart.
+
+Keep every older line. What was sealed with it stays sealed with it, and Hallkeep does not start without it.
+
+Once the newer one is last, two things begin anew. What an agent has asked for and a person has not answered yet can be asked for a second time, so that two requests wait. And the letters that an app may send to one address are counted from nothing.
+
+The signing keys need nothing: Hallkeep makes a new one every three months and publishes it a week before it signs.
+
 ## After a backup was restored: the key for SAML
 
 This is for organizations with apps that use SAML. Each organization signs for those with a key of its own, which is in the database too. If it went over to another key after the backup was made, **the key from before signs again**. Neither Hallkeep's pages nor its audit log can know that, since both come from the backup.
