@@ -22,12 +22,12 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | A small one after PR 297 (letter `after-297.md`) | hk-piece-10 | PR 304, draft: two more places of the same; then hk-r297-b |
-| Piece 21 | hk-piece-21: done | PR 300 at ed0faa862: hk-r300-b says yes, hk-r300-a looks again; three sentences wait in the letter `later-21-last.md` |
-| Piece 23 (and half of 670) | hk-piece-9: done | PR 303 at 85c39bd86: hk-r303-a says yes, with points for one round (letter `later-23-round.md`), sent when hk-r303-b has reported |
+| A small one after PR 300 (letter `later-21-last.md`) | hk-piece-21 | branch `after-300`; hk-r300-b reads it |
+| Piece 23 (and half of 670) | hk-piece-9 | PR 303: hk-r303-a says yes, hk-r303-b no; one fix round (letter `later-23-round.md`), then both again |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
 | Piece 22 | hk-piece-20: done | PR 305 at e8c3b9132, with hk-r305-a and hk-r305-b |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
-| Piece 18 | hk-piece-17 | branch `later-18-certificates`; two readers |
+| Piece 18 | hk-piece-17: done | PR 306 at c9b7f244c, with hk-r306-a and hk-r306-b |
 | Next, as builders are free: 24 (with 54), 26; 2 and 19 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
@@ -47,7 +47,7 @@
 
 **The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
 
-**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0094 (0013, 0035 and 0075 stay empty). **Next free: 0098** (0095 is PR 303's: an index on `jobs`; 0096 is piece 22's: keys of certificates that are not taken again; 0097 is PR 300's: which app an owner said is the same one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
+**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0094 and 0097 (0013, 0035 and 0075 stay empty). **Next free: 0098** (0095 is PR 303's: an index on `jobs`; 0096 is piece 22's: keys of certificates that are not taken again; 0097 is PR 300's: which app an owner said is the same one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
 
 **What a login by a customer's SAML rests on (45).** A change to `crates/saml`, `fuzz`, `Cargo.toml` or the lock files makes these hours count for the state before it: `saml_answer` 58.5 million inputs, `saml_signed` 10 million, `saml_their_metadata` 208 million (fuzz 52679018551 and 52763829744), none with a find, and `xmlsec1` hashed the very bytes that were read in all 704 answers that were taken. Before the first release with it: an older copy that still serves does not know the rules of the switch, so none is turned on until every copy is new.
 
