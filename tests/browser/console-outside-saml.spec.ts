@@ -417,6 +417,13 @@ test("a private key that is pasted never leaves the page", async ({ hallkeep, de
   const panel = beside(page);
   const forms = [key, `${cert}${key}`, bare(key)];
 
+  await page.goto(`${home}/settings?open=new-outside.saml`);
+  for (const form of forms) {
+    await page.getByRole("textbox", { name: "What stands on the button" }).fill(form);
+    await expect(panel).toContainText("This is a private key.");
+    await nowhere();
+  }
+
   await page.goto(`${home}/settings?open=outside.${id}`);
   const theirs = page.getByRole("textbox", { name: "Its metadata: the link" });
   for (const form of forms) {

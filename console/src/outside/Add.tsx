@@ -12,6 +12,7 @@ import { words } from "./area.words.ts";
 import { words as text } from "./Outside.words.ts";
 import { type Login, sameServer } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
+import { useNoKey } from "./use-no-key.ts";
 
 type Adds = "google" | "github" | "open_id" | "saml";
 
@@ -85,8 +86,9 @@ const New = ({ kind, logins }: { kind: Adds; logins: readonly Login[] }) => {
   });
   const domain = adding.field("domain");
   const any = adding.field("any");
-  const issuer = adding.field("issuer");
-  const title = adding.field("title");
+  const { wasKey, noKey } = useNoKey();
+  const issuer = noKey(adding.field("issuer"));
+  const title = noKey(adding.field("title"));
   const same = sameServer({ kind }, logins, issuer.value);
   return (
     <SavingForm
@@ -121,6 +123,7 @@ const New = ({ kind, logins }: { kind: Adds; logins: readonly Login[] }) => {
       {kind === "open_id" && (
         <Field {...issuer} label={text.add.address} help={text.add.addressHelp} type="url" />
       )}
+      {wasKey && <p role="alert">{saml.pasted.key}</p>}
       {same !== undefined && <p>{text.add.sameServer(same.title)}</p>}
     </SavingForm>
   );

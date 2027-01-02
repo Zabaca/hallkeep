@@ -3045,7 +3045,7 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
     assert_eq!(fingerprints().len(), 2);
     let taken = owner.types_words(&[again.as_slice(), &why].concat()).good();
     assert!(taken.contains(&format!("Taken away: {new}")), "{taken}");
-    assert_eq!(fingerprints(), [old.clone()]);
+    assert_eq!(fingerprints(), std::slice::from_ref(&old));
     owner
         .types_words(&["outside-login", "add-certificate", &id, &next])
         .good();
