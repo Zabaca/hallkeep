@@ -1166,7 +1166,12 @@ fn an_app_that_may_be_another_is_shown_before_the_yes() {
         assert_eq!(item.mark, Some(Mark::BeforeYes));
         let then = item.then.concat();
         let count = format!("knows {} people by", kept.len());
-        for part in [&*count, "taken for somebody else", "added anew"] {
+        for part in [
+            &*count,
+            "taken for somebody else",
+            "added anew",
+            "Whoever opened it from here before that yes stays",
+        ] {
             assert!(then.contains(part), "{part}: {then}");
         }
         assert!(!then.contains("nobody somebody else"), "{then}");

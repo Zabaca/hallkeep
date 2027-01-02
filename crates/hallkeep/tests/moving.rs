@@ -2644,3 +2644,30 @@ async fn an_app_of_which_no_owner_read_is_said_to_be_another_until_one_has() {
     assert!(first.is_some() && first < then, "{said}");
     assert!(then < said.find("--for-good"), "{said}");
 }
+
+/// Refusal R41: also an app that is another only since the run looked at it, and before its ids were kept, is said to
+/// be perhaps another by that run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_is_another_as_its_ids_are_kept_is_said_to_be_by_that_run() {
+    let all = [person(1, "Kim Aziz"), person(2, "Lee Boro")];
+    let mut there = Move::of(all.to_vec()).await;
+    let key = there.key().await;
+    let back = "https://wiki.example.com/back";
+    let add = ["app", "add", "wiki", "--title", "Desk", "--redirect", back];
+    there.types_elsewhere(&key, &add);
+    let id = there.agreed().await;
+    // As the first id goes in, and so after the last look before it.
+    let becomes = "CREATE FUNCTION becomes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+            UPDATE hallkeep.oidc_connections SET redirect_addresses = ARRAY['https://desk.example.com/back'];
+            RETURN NULL; END $$;
+        CREATE TRIGGER becomes AFTER INSERT ON app_person_ids
+            FOR EACH STATEMENT EXECUTE FUNCTION becomes()";
+    there.server.database.run(becomes).await;
+    let (exit, said) = there.types(&format!("--move {id}"));
+    assert!(
+        exit == 0 && said.contains("an id is kept of 2 of 2."),
+        "{said}"
+    );
+    assert!(said.contains("It may be another app than Wiki"), "{said}");
+    assert!(!said.contains("it knows 2 of 2 again"), "{said}");
+}
