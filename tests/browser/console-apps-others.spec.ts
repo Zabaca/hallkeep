@@ -110,7 +110,10 @@ test("an offer that was answered meanwhile opens nothing, and says so", async ({
   await expect(accept).toBeVisible();
   hallkeep.run("offer", "refuse", offers[0] ?? "");
   await accept.click();
-  await expect(waiting(page).getByRole("listitem").first()).toContainText("There is no such offer here");
+  // Said, and the list is read at once, so that no button stands for what is not there.
+  const line = page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/);
+  await expect(line).toBeFocused();
+  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
   await expect(beside(page)).toHaveCount(0);
   await expect(others(page)).toHaveCount(0);
 });
