@@ -81,6 +81,16 @@ const Value = ({ field, value }: { field: string; value: string }) => (
   </div>
 );
 
+/** What its template says first, such as a warning, which still counts once the app is added. */
+export const PutFirst = ({ told }: { told: Told }) =>
+  told.first === undefined || told.first.length === 0 ? null : (
+    <ul className="before">
+      {told.first.map((one) => (
+        <li key={one}>{one}</li>
+      ))}
+    </ul>
+  );
+
 /** What else its template says of it, and how far that has been tried. */
 export const PutNotes = ({ told }: { told: Told }) => (
   <div className="stack-tight">

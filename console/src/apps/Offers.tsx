@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { readAgain, useInLists } from "../api/read.ts";
+import { readAgain, useAll, useInLists } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Section } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
@@ -11,6 +11,7 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { When } from "../kit/When.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
+import { toProblem } from "../lib/problem.ts";
 import { usePressedAnew } from "../lib/use-pressed-anew.ts";
 import { words } from "./Offers.words.ts";
 import "../kit/Requests.css";
@@ -23,6 +24,19 @@ type Offer = Answer<"get", "/offers">["items"][number];
 interface Said {
   words: string;
 }
+
+/** So long a page waits for the offers, which stand above other things. One read that hangs holds no more. */
+const WAITS = 3_000;
+
+export const useOffers = () => {
+  const of = useAll("/offers", {}).load;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), WAITS);
+    return () => clearTimeout(timer);
+  }, []);
+  return { of, waits: of.state === "loading" && !late };
+};
 
 /** What other organizations offer to open to this one. Not there while there is nothing. */
 export const Offers = ({ of }: { of: Load<Offer[]> }) => {
@@ -105,22 +119,36 @@ const Choice = ({ offer, all, onAnswered, onGone }: Answered) => {
   const text = words.refuse;
   const alike = all.filter((one) => one.id !== offer.id && one.from === from);
   const gone = () => inLists("/offers", (offers) => offers.filter((one) => one.id !== offer.id));
+  /** One that is not there any more is said to be so, and what is there is read at once. */
+  const unlessGone = async (answer: () => Promise<void>) => {
+    try {
+      await answer();
+    } catch (thrown) {
+      if (toProblem(thrown).code !== "offer_not_found") throw thrown;
+      gone();
+      onAnswered({ words: words.meanwhile(from, app.title) });
+      readAgain();
+    }
+  };
   return (
     <ActionButton
       tone="main"
       label={words.accept.label(app.title)}
       busyLabel={words.accept.busy}
-      action={async () => {
-        const { value } = await api.post("/offers/{offer}/accept", { offer: offer.id }, undefined);
-        inLists("/apps-from-others", (apps) => [
-          ...apps.filter((one) => one.id !== value.id),
-          value,
-        ]);
-        gone();
-        onAnswered();
-        show(thingId("app-from-other", value.id));
-        readAgain();
-      }}
+      action={() =>
+        unlessGone(async () => {
+          const path = "/offers/{offer}/accept";
+          const { value } = await api.post(path, { offer: offer.id }, undefined);
+          inLists("/apps-from-others", (apps) => [
+            ...apps.filter((one) => one.id !== value.id),
+            value,
+          ]);
+          gone();
+          onAnswered();
+          show(thingId("app-from-other", value.id));
+          readAgain();
+        })
+      }
     >
       <Confirm
         trigger={text.trigger(app.title)}
@@ -140,12 +168,13 @@ const Choice = ({ offer, all, onAnswered, onGone }: Answered) => {
         yes={{
           label: text.yes(app.title),
           busyLabel: text.busy,
-          action: async () => {
-            await api.remove("/offers/{offer}", { offer: offer.id });
-            gone();
-            onAnswered({ words: text.done(from, app.title) });
-            readAgain();
-          },
+          action: () =>
+            unlessGone(async () => {
+              await api.remove("/offers/{offer}", { offer: offer.id });
+              gone();
+              onAnswered({ words: text.done(from, app.title) });
+              readAgain();
+            }),
         }}
         no={text.no}
         onGone={(isUnsure) =>
