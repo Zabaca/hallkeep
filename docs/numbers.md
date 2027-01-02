@@ -9,7 +9,7 @@ Taken with `scripts/numbers` on 2027-01-02, on one machine of GitHub's: 4 proces
 | In front | Caddy 2.11.9 | Caddy 2.11.9 |
 | Filled with | 1,000 people (and once 100,000), 50 apps that sign in with OIDC, one group with everybody that has access to all, one app behind the front check | the same, by its own API |
 
-To take them again, on a Linux machine with Docker, 4 processors and 8 GB, where nothing else is at work. It takes some 100 minutes, and leaves the table in `target/numbers/table.md` and each single value in `results.jsonl`:
+To take them again, on a Linux machine with Docker, python3, 4 processors and 8 GB, where nothing else is at work (the head of the script says what else it needs). It takes some 100 minutes, and leaves the table in `target/numbers/table.md` and each single value in `results.jsonl`:
 
 ```
 scripts/numbers

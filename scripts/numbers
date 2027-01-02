@@ -5,8 +5,8 @@
     scripts/numbers hallkeep           one of them alone, and the same for `authentik` and `large`
     scripts/numbers table <folder>     the table of what was measured there
 
-Needs Linux, Docker with Compose 2.24 or newer, python3, openssl, git and the network, 4 processors and
-8 GB of memory. Nothing else should be at work on the machine. About two hours. Everything runs in containers
+Needs Linux with cgroups of version 2, Docker with Compose 2.24 or newer, python3, curl, openssl, git and
+the network, 4 processors and 8 GB of memory. Nothing else should be at work on the machine. About two hours. Everything runs in containers
 with names of their own, which are gone afterwards, and no port of the machine is used.
 
 Each server runs with its database as its own documentation sets it up, behind the same proxy (Caddy), one
