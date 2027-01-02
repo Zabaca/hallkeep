@@ -1,7 +1,8 @@
 //! Joining a customer of an app by the domain of one's address (ticket 42g, refusal R73).
 
 use hallkeep_core::{
-    ByDomain, Departures, JoinsByDomain, Keeps, MaySignUp, MembershipId, Opens, WhoSignsUp,
+    ByDomain, Departures, Invitations, JoinsByDomain, Keeps, MaySignUp, MembershipId,
+    NewInvitation, NewLink, Opens, Role, WhoSignsUp,
 };
 
 use super::who::{WAIT, only};
@@ -401,8 +402,53 @@ async fn nobody_joins_by_a_domain_where_the_app_was_not_made_for_both_or_takes_p
         assert_eq!(came, SignedUp::NotOpen, "{undo}");
         open.run(&back).await;
     }
+    // Nor is the page told of one that the app was not made for.
+    open.run(&made(lakeside, false)).await;
+    assert_eq!(open.offered(ROBIN_AT).await, []);
+    open.run(&made(lakeside, true)).await;
+    assert_eq!(open.offered(ROBIN_AT).await, [lakeside]);
     let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
     assert_eq!(came, SignedUp::Joined(lakeside));
+}
+
+/// Where each makes their own, whoever is invited chooses. One that has invited them and lets them in by their domain
+/// as well is offered once.
+#[tokio::test]
+async fn one_that_has_invited_them_is_not_offered_again_for_their_domain() {
+    let open = open().await;
+    let lakeside = open.lets_in(5).await;
+    let second = open.lets_in(6).await;
+    open.each_their_own().await;
+    let (store, app) = (&open.fixture.store, open.fixture.a.app);
+    let invitation = NewInvitation {
+        address: ROBIN_AT.to_owned(),
+        name: None,
+        role: Role::Member,
+        groups: Vec::new(),
+        link: NewLink {
+            hash: [9; 32],
+            letter: None,
+            handed: true,
+        },
+    };
+    let by = operator(lakeside);
+    store.invite(&by, &invitation, None, now()).await.unwrap();
+    let gives =
+        format!("UPDATE invitations SET gives_app = '{{app}}' WHERE address = '{ROBIN_AT}'");
+    open.run(&gives).await;
+
+    let code = shown(store, app, ROBIN_AT).await;
+    let may = store.may_sign_up(code, WantsInto::Unsaid, now()).await;
+    let may = may.unwrap();
+    let MaySignUp::Choose {
+        offered, by_domain, ..
+    } = may
+    else {
+        panic!("{may:?}")
+    };
+    let invited: Vec<_> = offered.all.iter().map(|one| one.id).collect();
+    let by_domain: Vec<_> = by_domain.iter().map(|one| one.organization).collect();
+    assert_eq!((invited, by_domain), (vec![lakeside], vec![second]));
 }
 
 /// Refusals R58 and R73: an address that they had there before counts as the one that they had last, also with

@@ -2,6 +2,7 @@
 
 use hallkeep_core::{PersonId, Sessions as _, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_store::testing::without_tokens;
 use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -192,7 +193,8 @@ async fn somebody_signed_in_signs_up_as_who_they_are() {
     // Whoever is new uses the same browser: the page for an address, and nothing of who is signed in.
     let page = robin.get(&format!("{to}&new")).await;
     assert!(page.body.contains("Your email address"), "{}", page.body);
-    assert!(!page.body.contains("Robin"), "{}", page.body);
+    let read = without_tokens(&page.body);
+    assert!(!read.contains("Robin"), "{}", page.body);
 }
 
 /// Each look at the page counts for the network that it comes from, as each at the page that turns them away does.

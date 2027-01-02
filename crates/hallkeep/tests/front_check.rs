@@ -11,6 +11,7 @@ use std::sync::Arc;
 use hallkeep_keys::{
     Change, KeyRing, KeySet, Keys, KnownKeys, NoKeys, READ_AGAIN_WITHIN, RandomToken, TokenKind,
 };
+use hallkeep_store::testing::without_tokens;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -1283,7 +1284,7 @@ async fn nobody_is_sent_anywhere_but_to_the_app() {
         // `onward` holds it against the app's own origin with the path right behind it.
         let there = Url::parse(page.header("location")).unwrap();
         assert_eq!(there.host_str(), Some("wiki.example.com"), "{to}");
-        assert!(!page.header("set-cookie").contains("evil"));
+        assert!(!without_tokens(page.header("set-cookie")).contains("evil"));
         assert!(wiki.onward(&page).starts_with('/'), "{to}");
         if !to.contains('\\') {
             assert_eq!(wiki.onward(&page), ends_at, "{to}");

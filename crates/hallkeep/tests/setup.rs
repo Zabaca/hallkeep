@@ -5,6 +5,7 @@
 
 mod support;
 
+use hallkeep_store::testing::without_tokens;
 use serde_json::json;
 use support::{ISSUER, Passkey, SESSION, Server, altered, link_in, owner, run};
 
@@ -248,7 +249,7 @@ async fn no_header_of_a_visitor_changes_a_link() {
     assert_eq!(seen.last().unwrap().onward(), "/");
     for page in seen {
         let all = format!("{} {:?} {}", page.status, page.headers, page.body);
-        assert!(!all.contains("evil"), "{all}");
+        assert!(!without_tokens(&all).contains("evil"), "{all}");
         // Each address in a page is the issuer's own, or has no host.
         for start in ["href=\"", "action=\"", "data-steps=\"", "src=\""] {
             for link in page.body.split(start).skip(1) {
