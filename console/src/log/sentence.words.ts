@@ -7,6 +7,7 @@ export const words = {
     organization_made: "made {organization}{for_app}",
     organization_ended: "ended {organization}",
     organization_brought_back: "brought {organization} back",
+    database_restored: "said that the database was restored from a copy",
     recovery_link_made: "made a link with which {owner} can add a new passkey",
   },
   you: "You",

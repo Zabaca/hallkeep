@@ -14,6 +14,7 @@ use sqlx::{
 };
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
+use uuid::Uuid;
 
 use crate::error::Error;
 use crate::scope::{Limits, Settings, System, limits};
@@ -21,7 +22,7 @@ use crate::turns::Turns;
 use crate::{Lane, Store};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
-const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
+pub(crate) const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How many connections one copy of the program opens at most, when nobody says.
 pub const USUAL_CONNECTIONS: u32 = 20;
@@ -341,7 +342,13 @@ pub(crate) fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
     {
         return Err(SetupError::Address);
     }
-    PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)
+    let options = PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)?;
+    // Each copy has a name of its own among those who are connected, so that [`Store::restored`] tells its own
+    // connections from those of another.
+    let called = options.get_application_name().unwrap_or("hallkeep");
+    let called: String = called.chars().take(30).collect();
+    let copy = Uuid::now_v7().simple();
+    Ok(options.application_name(&format!("{called} {copy}")))
 }
 
 /// Connects, and waits a while for a database that is starting.
