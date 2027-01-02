@@ -25,7 +25,7 @@
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: both say yes; goes in when its checks are green |
 | Piece 17 | hk-piece-17: done | PR 298 at 16a831785: both say yes; goes in when its checks are green |
 | Piece 21 | hk-piece-21: done | PR 300 at 2235ed85f, with hk-r300-a and hk-r300-b |
-| Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25, now at the lost tick (below) | PR 302 at 084395ae9: read by the lead, cleared; goes in when its checks are green (Docker Hub was away once). Its worktree stays until the builder reports |
+| Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25: done | PR 302 at 084395ae9: read by the lead, cleared; goes in when its checks are green (Docker Hub was away once). |
 | Piece 23 | hk-piece-9 | branch `later-23-accounts`; two readers for 728 |
 | Next, as builders are free: 22 once PR 301 is in (from the branch `45i-signs`, which no longer joins cleanly); 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
@@ -52,7 +52,7 @@
 
 **To keep in mind**
 - A failed browser test leaves its recording (`gh run download <run> -n failures-<n>`). Look at the evidence first: of five that were red once in one day, four had a cause, and one was a real fault in Safari.
-- Red once, with hk-piece-25: `journeys/asking.spec.ts:155` in Firefox at 360 px (PR 301, which touches nothing of it): a tick in the form for a new key was lost as the list of apps came in.
+- `journeys/asking.spec.ts:155` can be red by chance until its row in `later.md` is mended: a line of the console moves under the hand (`agents/Narrow.tsx`).
 - Red once, cause not known: `onward.spec.ts:209` in Firefox (the browser went away while Playwright closed the context; 130 runs were green), and `console.spec.ts:74`, which hung for 30 s.
 - A test that takes turns until none is left has an end of its own (`all_turns`, `until`, `within_a_minute` in `store/src/testing.rs`), and `scripts/guarded` ends one that takes too much memory: on 26 December one took 180 GB and the machine with it.
 - The claim `organization` costs one warning in the OpenID suite, kept on purpose, since many apps read only the ID token.
