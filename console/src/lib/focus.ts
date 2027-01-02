@@ -52,9 +52,9 @@ on("focusin", ({ target }) => {
   around = [];
   for (let at = target.parentElement; at !== null; at = at.parentElement) around.push(at);
 });
-// Who presses beside everything has left it there themselves.
+// Who presses beside everything has left it there themselves. A press on what has the focus leaves it where it is.
 on("pointerdown", ({ target }) => {
-  if (target instanceof Element && !inDialog(target)) last = undefined;
+  if (target instanceof Element && !inDialog(target) && !last?.contains(target)) last = undefined;
 });
 
 new MutationObserver(() => {

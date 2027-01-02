@@ -308,6 +308,33 @@ test("after a group or an app is removed, the focus is on the page and not on no
   await expect(focused(page)).toHaveAttribute("id", "main");
 });
 
+test("the last 'show more' leaves the keyboard where it was", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  for (let i = 0; i < 60; i++) await ask(page, hallkeep, "POST", "/groups", { name: `g-${i}`, title: `Group ${i}` });
+  await page.goto(`${home}/audit-log`, { waitUntil: "networkidle" });
+  const more = page.getByRole("button", { name: "Show what came before" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(more).toHaveCount(0);
+  // The first of what came takes the place of the button, and not the top of the page.
+  await expect(page.locator("li:focus")).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
+});
+
+test("kept once and then removed by mouse, the focus is on the page", async ({ hallkeep, device: _, page }) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`, { waitUntil: "networkidle" });
+  const trigger = page.getByRole("button", { name: "Remove this group" });
+  await trigger.click();
+  await dialog(page).getByRole("button", { name: /^Keep/ }).click();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await dialog(page).getByRole("button", { name: /^Yes/ }).click();
+  await expect(focused(page)).toHaveAttribute("id", "main");
+});
+
 test("after an agent is ended, the focus is on what was said of it", async ({ hallkeep, device: _, page }) => {
   const { home } = await northwind(hallkeep, page);
   await ask(page, hallkeep, "POST", "/keys", { agent: "deploy-agent", role: "admin" });
