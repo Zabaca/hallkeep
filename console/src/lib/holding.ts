@@ -19,6 +19,18 @@ export const hold = (ask: Ask): (() => void) => {
 
 export const isHeld = (): boolean => holders.length > 0;
 
+const forgetters: (() => void)[] = [];
+
+/** `forget` is called when whoever was asked goes on without what held the page. */
+export const whenLeft = (forget: () => void): void => {
+  forgetters.push(forget);
+};
+
+/** They go on without it. What was kept in memory for them to save is forgotten. */
+export const left = (): void => {
+  for (const forget of forgetters) forget();
+};
+
 /** Goes on, or asks first. Everything that changes the address inside the console goes through it. */
 export const unlessHeld = (go: () => void): void => {
   const ask = holders.at(-1);

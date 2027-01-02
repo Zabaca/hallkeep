@@ -21,12 +21,13 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at 164deb3e5: cleared, one test line changed by the lead and `main` joined; goes in when its checks are green. A small one follows it (letter `after-297.md`) |
+| A small one after PR 297 (letter `after-297.md`) | hk-piece-10 | branch `after-297`; hk-r297-b reads it |
 | Piece 21 | hk-piece-21 | PR 300: hk-r300-b says yes, hk-r300-a no; one fix round with hk-piece-21 (letter `later-21-round.md`), then hk-r300-a and hk-r300-b |
-| Piece 23 | hk-piece-9 | branch `later-23-accounts`; two readers for 728 |
+| Piece 23 (and half of 670) | hk-piece-9: done | PR 303 at 85c39bd86, with hk-r303-a and hk-r303-b |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
 | Piece 22, from the branch `45i-signs`, which no longer joins cleanly | hk-piece-20 | branch `later-22-outside-console`; two readers |
-| Next, as builders are free: 18 after piece 10; 2 once PR 279 is decided | nobody | |
+| The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
+| Next, as builders are free: 18; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
@@ -35,7 +36,7 @@
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
-1. `main`: green in all there is at f876f095d (53256952513, 25 of 25, 2 January; to PR 285). The next, 53267873288 (to PR 290, and 295), is red in `store` by two codes alike in the helper `opened` (`store/src/oidc.rs`), which PR 296 mended; nothing else of it was red. **The one after PR 296 (on `main` since 2 January) has to be green.**
+1. `main`: green in all there is at 17a38295b (53275325582, 2 January; to PR 296). The next takes in PRs 298, 299, 301 and 302.
 2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 

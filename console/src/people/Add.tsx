@@ -49,10 +49,10 @@ const IN_A_ROW = 3;
 
 /** After one of these, the addresses that are left would meet the same. */
 const STOPS =
-  /^(unreachable|no_mail_server|too_many_invitations|not_permitted|role_above_own|not_signed_in|sign_in_missing|sign_in_again|database_unavailable|database_busy)$/;
+  /^(unreachable|no_mail_server|too_many_invitations|not_permitted|role_above_own|not_signed_in|sign_in_missing|sign_in_again|database_unavailable|database_busy|somebody_else|not_sent)$/;
 
 /** After one of these they sign in and come back, so what did not go through is kept for then. */
-const SIGN_IN = /^(sign_in_again|not_signed_in|sign_in_missing)$/;
+const SIGN_IN = /^(sign_in_again|not_signed_in|sign_in_missing|somebody_else)$/;
 
 const forSignIn = (outcomes: Outcome[]): Problem | undefined =>
   outcomes.find((one) => SIGN_IN.test(one.problem?.code ?? ""))?.problem;

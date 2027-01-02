@@ -17,6 +17,7 @@ import type { Problem } from "../lib/problem.ts";
 import { dropDraftsOfOthers } from "../save/kept.ts";
 import { SessionOver } from "../session/SessionOver.tsx";
 import { goSignIn } from "../session/sign-in.ts";
+import { useDrawnFor } from "../session/who.ts";
 import { words } from "./App.words.ts";
 import { addressIn, areas } from "./areas.ts";
 import { Lazily } from "./lazily.tsx";
@@ -77,12 +78,13 @@ const usualOf = (all: readonly MyOrganization[]): MyOrganization | undefined =>
   all[0];
 
 const Inside = ({
-  organizations,
+  organizations: read,
   onePasskey,
 }: {
   organizations: readonly MyOrganization[];
   onePasskey: boolean;
 }) => {
+  const organizations = useDrawnFor(read);
   const path = usePath();
   const [, , named = "", ...within] = path.replace(/\/+$/, "").split("/");
   const asked = organizations.find((one) => one.name === named || one.id === named);
@@ -162,7 +164,7 @@ const Inside = ({
     );
   }
   return (
-    // Someone else who signed in meanwhile gets pages of their own, with nothing typed in them.
+    // Whoever else goes on here gets pages of their own, with nothing typed in them.
     <OrganizationContext key={organization.caller.id} value={organization}>
       <Pages organization={organization} within={within} places={places} />
       <SessionOver />
