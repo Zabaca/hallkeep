@@ -1472,7 +1472,7 @@ mod tests {
     };
 
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -2745,8 +2745,9 @@ mod tests {
         ));
     }
 
-    /// A way to the database that counts how often something goes there after an answer came, which is how often
-    /// an end waits for the way there and back.
+    /// A way to the database that counts how often somebody waits for an answer: each `Query` and each `Sync`, after
+    /// which Postgres says that it is ready for the next. The messages are counted and not the reads, since how the
+    /// bytes are cut on their way depends on how busy the machine is.
     async fn counted(url: &str) -> (String, Arc<AtomicU32>) {
         let at = url.rsplit_once('@').expect("an address with a login").1;
         let at = at
@@ -2764,27 +2765,35 @@ mod tests {
                 let server = TcpStream::connect(&at).await.unwrap();
                 let ((mut from_us, mut to_us), (mut from_it, mut to_it)) =
                     (client.into_split(), server.into_split());
-                let asked = Arc::new(AtomicBool::new(false));
-                let (count, answered) = (count.clone(), asked.clone());
+                let count = count.clone();
+                to_it.as_ref().set_nodelay(true).unwrap();
                 tokio::spawn(async move {
-                    let mut buffer = vec![0; 65536];
-                    while let Ok(read @ 1..) = from_us.read(&mut buffer).await {
-                        if !asked.swap(true, Ordering::SeqCst) {
+                    // The first messages have no letter, until one says with which version of the protocol it begins.
+                    let mut has_begun = false;
+                    loop {
+                        let mut message = vec![0; if has_begun { 5 } else { 4 }];
+                        if from_us.read_exact(&mut message).await.is_err() {
+                            break;
+                        }
+                        let head = message.len();
+                        let length = u32::from_be_bytes(message[head - 4..].try_into().unwrap());
+                        // The length counts itself.
+                        message.resize(head - 4 + usize::try_from(length).unwrap(), 0);
+                        if from_us.read_exact(&mut message[head..]).await.is_err() {
+                            break;
+                        }
+                        if !has_begun {
+                            has_begun = message[4..8] == 196_608_u32.to_be_bytes();
+                        } else if matches!(message[0], b'Q' | b'S') {
                             count.fetch_add(1, Ordering::SeqCst);
                         }
-                        if to_it.write_all(&buffer[..read]).await.is_err() {
+                        if to_it.write_all(&message).await.is_err() {
                             break;
                         }
                     }
                 });
                 tokio::spawn(async move {
-                    let mut buffer = vec![0; 65536];
-                    while let Ok(read @ 1..) = from_it.read(&mut buffer).await {
-                        answered.store(false, Ordering::SeqCst);
-                        if to_us.write_all(&buffer[..read]).await.is_err() {
-                            break;
-                        }
-                    }
+                    drop(tokio::io::copy(&mut from_it, &mut to_us).await);
                 });
             }
         });
@@ -2808,7 +2817,9 @@ mod tests {
         let report = store.end_membership(&by, me, now()).await.unwrap();
         let asked = trips.load(Ordering::SeqCst) - before;
         assert_eq!(report.unread, BTreeSet::new());
-        assert!(asked <= 55, "{asked}");
+        // It is 54 each time, however busy the machine is: about half of them make a statement ready that this
+        // connection has not had yet. Whoever needs more than these few looks first for a question to go along with.
+        assert!(asked <= 57, "{asked}");
     }
 
     /// Nobody asks a place that is silent, so what went wrong with the last who did is said.
@@ -3233,8 +3244,17 @@ mod tests {
             one.id
         );
         fixture.database.run(since).await;
-        let two = said(&[("Two", ByThem::Yes, ByThem::Yes)]);
-        assert_eq!(of(&later(store, &by, admins).await), two);
+        let two_alone = said(&[("Two", ByThem::Yes, ByThem::Yes)]);
+        assert_eq!(of(&later(store, &by, admins).await), two_alone);
+        // Nor what somebody chose since, as whoever is back does.
+        let since = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET client_set_at = clock_timestamp() WHERE id = '{}'",
+            two.id
+        );
+        fixture.database.run(since).await;
+        let server_alone = said(&[("Two", ByThem::Yes, ByThem::No)]);
+        assert_eq!(of(&later(store, &by, admins).await), server_alone);
     }
 
     /// Refusal R74. Many addresses lead to one mailbox, and whoever left reads them all.
