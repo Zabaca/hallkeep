@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | A small one after PR 297 | hk-piece-10: done | PR 304 at 290e22650, with hk-r297-b |
-| A small one after PR 300 (letter `later-21-last.md`) | hk-piece-21 | branch `after-300`; hk-r300-b reads it |
+| A small one after PR 300 | hk-piece-21: done | PR 307 at 496ec1669, green, with hk-r300-b |
 | Piece 23 (and half of 670) | hk-piece-9 | PR 303: hk-r303-a says yes, hk-r303-b no; one fix round (letter `later-23-round.md`), then both again |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
 | Piece 22 | hk-piece-20: done | PR 305 at e8c3b9132: hk-r305-b says yes, with points for one round (letter `later-22-round.md`), sent when hk-r305-a has reported |
