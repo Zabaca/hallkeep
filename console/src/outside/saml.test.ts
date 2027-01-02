@@ -6,6 +6,7 @@ import {
   fromMetadata,
   isOfWhoLeft,
   lastDay,
+  markedInstead,
   NOTHING_SAID,
   type Server,
   theirs,
@@ -33,6 +34,7 @@ const certificate = (
   is_authority: false,
   last_signed_at: null,
   signs_people_in: false,
+  key_may_be_known: false,
 });
 
 const server: Server = {
@@ -115,6 +117,16 @@ describe("a login by SAML", () => {
 });
 
 // Refusal R69: whoever turns one on is shown what the last try says nothing for, and says that it stays.
+test("whoever takes another one than the marked one away for its key is told so", () => {
+  const marked = { ...certificate("BB"), key_may_be_known: true };
+  const it = { ...server, certificates: [certificate("AA"), marked] };
+  expect(markedInstead(it, certificate("AA"), "key_may_be_known")).toEqual(["BB"]);
+  expect(markedInstead(it, certificate("AA"), "replaced")).toEqual([]);
+  expect(markedInstead(it, certificate("AA"), "")).toEqual([]);
+  expect(markedInstead(it, marked, "key_may_be_known")).toEqual([]);
+  expect(markedInstead(server, certificate("AA"), "key_may_be_known")).toEqual([]);
+});
+
 test("saving metadata takes no certificate away, and takes none anew whose key others may have", () => {
   const read = (fingerprint: string, key_may_be_known = false) => ({
     fingerprint,

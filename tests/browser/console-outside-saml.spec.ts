@@ -577,6 +577,8 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   const inItsOwn = beside(await opened);
   await expect(inItsOwn.getByRole("heading", { name: "Dentists" })).toBeVisible();
   await expect(inItsOwn).not.toContainText("still at");
+  // There the certificate is marked, for as long as it is there.
+  await expect(inItsOwn).toContainText("Somebody said here that others may have its key");
   await (await opened).close();
   await expect(panel).toContainText("still at Dentists");
   await page.goto(`${home}/settings?open=outside.${(await dentists.json()).id}`);
@@ -608,6 +610,16 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await page.getByRole("button", { name: "Save it" }).first().click();
   await expect(panel.getByRole("heading", { name: "Try it" })).toBeVisible();
   await expect(panel.getByRole("button", { name: /^Take away / })).toHaveCount(3);
+  // One is marked, and whoever is about to take another one away for that reason reads which.
+  const list = panel.getByRole("list", { name: "Certificates that Hallkeep takes answers by" });
+  await expect(list.getByText("Somebody said here that others may have its key")).toHaveCount(1);
+  const unmarked = list.getByRole("listitem").filter({ hasNotText: "Somebody said here" }).first();
+  await unmarked.getByRole("button", { name: /^Take away / }).click();
+  await expect(panel).not.toContainText("Nobody said so of this one.");
+  await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await panel.getByText("Nobody said so of this one.").scrollIntoViewIfNeeded();
+  await shown(page, "saml-not-the-marked-one");
+  await page.getByRole("button", { name: "Keep it" }).click();
   await page.goto(`${home}/settings?open=outside.${id}`);
   await page.reload();
   await fill.fill(metadata(known));

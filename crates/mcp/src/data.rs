@@ -239,6 +239,17 @@ pub fn own(text: &str) -> Value {
     }
 }
 
+/// The SHA-256 of a certificate, as the API writes it.
+pub fn fingerprint(text: &str) -> Value {
+    let pairs: Vec<_> = text.split(':').collect();
+    let is_byte = |pair: &&str| pair.len() == 2 && pair.bytes().all(|one| one.is_ascii_hexdigit());
+    if pairs.len() == 32 && pairs.iter().all(is_byte) {
+        Value::from(text)
+    } else {
+        theirs(text)
+    }
+}
+
 /// An address at Hallkeep: its pages, with nothing in them that somebody chose.
 pub fn address(text: &str) -> Value {
     const PLACES: [&str; 13] = [

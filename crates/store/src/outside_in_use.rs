@@ -34,6 +34,7 @@ pub(crate) fn certificate(of: u8, key: u8) -> TheirCertificate {
         last_signed_at: None,
         last_tried_by: None,
         signs_people_in: false,
+        key_may_be_known: false,
         added_by: None,
     }
 }
@@ -386,6 +387,9 @@ async fn a_key_that_was_said_to_be_known_never_comes_back() {
     let b = &tried.fixture.b;
     let elsewhere = inside(store, b, &b.admin).await;
     add(&elsewhere, certificate(2, 2)).await.unwrap();
+    let theirs = store.outside_logins(&elsewhere).await.unwrap();
+    let mut theirs = theirs.iter().filter_map(|one| one.kind.saml());
+    assert!(theirs.all(|server| server.certificates.iter().all(|one| !one.key_may_be_known)));
 }
 
 /// Whoever turns the login on reads on whose word an agent set what. The log has it as well, for as long as it keeps an

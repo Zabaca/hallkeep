@@ -233,6 +233,15 @@ export const warningOf = (
   return said !== undefined && isKnown ? `${certificates.allTheSame} ${said}` : said;
 };
 
+/**
+ * Those of which somebody said that others may have the key, where another one is about to go for that reason. Whoever
+ * followed the link from another login may have meant one of these, and a key that is said to be known is out for good.
+ */
+export const markedInstead = (server: Server, one: Certificate, because: Why): string[] =>
+  because !== "key_may_be_known" || one.key_may_be_known
+    ? []
+    : server.certificates.filter((other) => other.key_may_be_known).map((it) => it.fingerprint);
+
 /** A certificate's last day, by the clock that the API and the sign-in pages go by. */
 export const lastDay = (at: string, now = new Date()): string => {
   const [moment, zone] = [new Date(at), { timeZone: "UTC" }];

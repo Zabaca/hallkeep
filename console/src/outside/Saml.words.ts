@@ -136,6 +136,10 @@ export const words = {
     signedTry: (when: string) =>
       `Last signed ${when}, in a try by somebody who is no owner, which does not show that your server uses it.`,
     unsigned: "Has not signed anything yet.",
+    marked:
+      "Somebody said here that others may have its key, and this login goes on believing it. Take it away, and say that somebody else may have its key.",
+    notMarked: (fingerprints: readonly string[]) =>
+      `Nobody said so of this one. Of ${fingerprints.join(" and ")} somebody did, and it stays when this one goes. If that is the one you mean, keep this and take that away: no login here takes this one's key again after it.`,
     until: (date: string) => `Until ${date}.`,
     ended: (date: string) => `Ended on ${date}. Answers are still taken by it.`,
     added: (date: string) => `Added on ${date}.`,
