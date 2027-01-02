@@ -79,9 +79,9 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 45b | Reading a customer's signed answer, the crate alone, ahead of 45 | 45a | merged d7b7d40 |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | merged 6c4c265 |
 | 46 | TypeScript library and example app | 41 | merged aee2d02 |
-| | **6. Hardening** (not before the owner says so, 2026-12-29) | | |
-| 50 | Attackers, one for each area | 46 | todo |
-| 51 | Fuzzing, all mutants, every conformance plan, weekly | 46 | todo |
+| | **6. Hardening** (the owner, 2027-01-01: "lets proceed with 6") | | |
+| 50 | Attackers, one for each area | 46 | building |
+| 51 | Fuzzing, all mutants, every conformance plan, weekly | 46 | building |
 | 52 | Memory and speed beside authentik | 46 | todo |
 | 53 | Database lost and restored; upgrades | 46 | todo |
 | 54 | Docs for people and agents, one-command install | 50 | todo |

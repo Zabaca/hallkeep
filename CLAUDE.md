@@ -40,7 +40,7 @@ This program decides who gets in, so a mistake here is rarely visible.
 
 ## Working here
 
-- The build is led by `.claude/agents/lead.md`; `builder.md` and `reviewer.md` beside it say how a ticket is built and reviewed.
+- The build is led by `.claude/agents/lead.md`; `builder.md` and `reviewer.md` beside it say how a ticket is built and reviewed, and `attacker.md` how one area is attacked (stage 6).
 - Change code on a branch in its own worktree. A change to how anyone signs in, or to how organizations are kept apart, is reviewed by an agent that did not write it.
 - A ticket's spec names the files that are its own (**Owns**). A migration has the next number in line, which the lead gives each ticket of a wave beforehand: 0008 is 10b, 0009 is 11, 0010 is 14, 0011 is 15, 0012 is 16, 0013 is 12, 0014 is 13, 0015 is 17, 0016 is 18. A statement in a migration that changes rows of a table with walls stands between `ALTER TABLE ... NO FORCE ROW LEVEL SECURITY` and `FORCE` again: without that it changes nothing, and says nothing, for a login that is no superuser. One that builds on a table made after 0050, and makes no removal policies itself, is named in `the_walls_are_the_same_whether_the_end_of_an_organization_came_first_or_last` (`store/src/setup.rs`), as 0077 is.
 - **What is made is made again, never merged by hand.** Whoever merges second takes either side of `docs/api/openapi.json` and `console/src/api/schema.ts`, then runs `HALLKEEP_WRITE=1 cargo test -p hallkeep --test api description` and `HALLKEEP_WRITE=1 scripts/test-api-types`, in this order.

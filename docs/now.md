@@ -2,17 +2,31 @@
 
 **Lead: after a compaction read [your rules](../.claude/agents/lead.md) before anything else,** "A finding: now or later" above all. Rewritten by the lead at each step; git wins where they disagree. What stood here before is in its history (`git log -p docs/now.md`).
 
-**STAGES 1 TO 5 ARE ON `main` since 22:58 UTC, 30 December 2026 (6c4c265, PR 276). THE LEAD HOLDS HERE.** The owner, 2026-12-29: "hold after, do not proceed to 6". Nothing of stage 6 (50 to 55) begins and nobody is sent for it until the owner says so. The nights go on by themselves.
+**STAGES 1 TO 5 ARE ON `main` since 30 December 2026 (6c4c265). STAGE 6 HAS BEGUN:** the owner on 1 January 2027, "lets proceed with 6".
 
-**In flight:** nothing. No pull request is open and no agent is at work. Held: nothing.
+**How stage 6 goes**
+1. **Now, side by side:** the attackers of areas 1, 2, 3 and 6 ([50](tickets/50-attackers.md), rules in [`attacker.md`](../.claude/agents/attacker.md)); 51a, the order and the cost of the mutants; one agent that sorts `later.md` by area and says of each row whether it is mended, worth mending, or for the honest list (it changes nothing).
+2. **Then** the attackers of 4, 5 and 7, as the first end (about six `target` folders at once), with 52 and 53.
+3. What attackers find and blocks is mended at once by builders who did not write the part, and the same attacker looks again. What they find stands in `../hallkeep-wt/attack/`, **never here before its mend is on `main`**. What of `later.md` is worth it goes by area, in pieces under 1,500 lines, after the blocking ones of that area.
+4. 54 when the finds are mended, 55 after it, then 60.
 
-**Next, whatever the owner answers**
+**In flight** (agents by name; worktrees `../hallkeep-wt/attack-<n>`)
+
+| What | Agent | Where |
+|---|---|---|
+| 50, area 1: sign-in, passwords, recovery, sessions | hk-attack-1 | `attack/1-*.md` |
+| 50, area 2: OpenID Connect | hk-attack-2 | `attack/2-*.md` |
+| 50, area 3: organizations' walls, API, keys, agents, MCP | hk-attack-3 | `attack/3-*.md` |
+| 50, area 6: provisioning, outgoing requests, outside logins, sign-up | hk-attack-6 | `attack/6-*.md` |
+| 51a: the nights of mutants, what decides first | hk-long-1 | branch `51a-mutants` |
+| `later.md`, sorted by area | hk-later | `lists/later-by-area.md` |
+
+**Beside it**
 1. Nothing on `main`: its sweep is green in all there is (52880210151 at ce7a275, 31 December, 25 of 25), after PR 278 mended two browser tests that pressed too late.
 2. The nights of mutants judge since 30 December, and are far too slow for what has come together (some 230 of 11,023 in the first two; ticket [51](tickets/51-long-runs.md) says what to do). Each is red until all is judged, which tells nothing: only a survivor in its summary does, and it gets a test or a row, in stage 6.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
 **Waits on the owner**
-- Whether stage 6 begins. (On 30 December the owner chose first to have the new version on the private trial.)
 - The landing page stays private until the owner says otherwise (31 December); nobody asks again.
 - Later: one person who tries Google and GitHub as a login for customers (`KnownServer::TRIED` is empty).
 
