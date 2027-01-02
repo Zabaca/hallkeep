@@ -238,7 +238,7 @@ impl Tx<System> {
                     ended_at,
                 }),
                 None => {
-                    let looked = there.to_look_at(organization, held).await?;
+                    let looked = there.what_to_look_at(organization, held).await?;
                     found.organizations.push(looked);
                 }
             }
@@ -418,7 +418,7 @@ impl Tx<InOrganization> {
         Ok((before, held))
     }
 
-    async fn to_look_at(
+    async fn what_to_look_at(
         &mut self,
         organization: Mention<OrganizationId>,
         accounts_held: Vec<String>,

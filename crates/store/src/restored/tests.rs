@@ -1,5 +1,8 @@
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
 use hallkeep_core::{Acting, Organizations};
-use sqlx::{Connection, PgPool};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{ConnectOptions, Connection, PgPool};
 
 use super::*;
 use crate::testing::{self, Fixture, TestLogin};
@@ -310,6 +313,44 @@ async fn it_is_refused_while_anything_else_is_connected() {
         "{others:?}"
     );
     assert_eq!(alive(&fixture).await, before);
+}
+
+/// Whoever starts Hallkeep a moment too early does not serve beside it.
+#[tokio::test]
+async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
+    let fixture = Fixture::create().await;
+    let url = fixture.database.url();
+    let kept = fixture.database.superuser().await;
+    kept.close().await.unwrap();
+    // As somebody who looks at the database with `psql`, and is in the way of it for a while.
+    let options: PgConnectOptions = url.parse().unwrap();
+    let mut holds = options.application_name("psql").connect().await.unwrap();
+    let lock = "BEGIN; LOCK TABLE hallkeep.sessions IN SHARE MODE";
+    holds.execute(lock).await.unwrap();
+    let has_begun = AtomicBool::new(false);
+    let says = async {
+        let said = fixture.store.restored(true, now()).await.unwrap();
+        assert!(matches!(said, Restored::Now(_)));
+    };
+    let starts = async {
+        fixture.database.until_one_waits().await;
+        has_begun.store(true, SeqCst);
+        let _store = testing::open(&url).await;
+        let open = "SELECT count(*) FROM sessions WHERE revoked_at IS NULL";
+        assert_eq!(
+            fixture.database.value(open).await,
+            "0",
+            "it serves beside it"
+        );
+    };
+    let goes = async {
+        testing::until("the other starts", async || has_begun.load(SeqCst)).await;
+        // It has all the time to start that it needs. When it does not wait, it is red above.
+        let waits = fixture.database.until_waiting(2, || false);
+        let _ = tokio::time::timeout(Duration::from_secs(3), waits).await;
+        holds.execute("COMMIT").await.unwrap();
+    };
+    tokio::join!(says, starts, goes);
 }
 
 /// The role of `docs/backups.md` sees every organization at once. A program that ran as it would have no walls.
