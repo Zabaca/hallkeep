@@ -25,7 +25,7 @@
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
 | Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288: the reader said no; one fix round with hk-piece-12, then hk-r288 looks again |
-| Piece 13 (122, 123, 349 at f8e2696b; 49 and 196 were gone) | hk-piece-13: done | PR 290 at b3dd47db6, with hk-r290 |
+| Piece 13 (122, 123, 349 at f8e2696b; 49 and 196 were gone) | hk-piece-13: done | PR 290 at b3dd47db6, cleared; merge when green |
 | Piece 9, and two rows of `later.md` marked with it | hk-piece-9 | branch `later-9-apps-from-a-file` |
 | Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14 | branch `later-14-letters`; two readers |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
