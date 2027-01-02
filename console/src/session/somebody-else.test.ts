@@ -24,4 +24,6 @@ test("an organization that asks for another sign-in does not say who is there", 
   expect(isSomebodyElse([at("a", "1")], [at("a", null)])).toBe(false);
   expect(isSomebodyElse([at("a", null)], [at("a", "1")])).toBe(false);
   expect(isSomebodyElse([], [at("a", "1")])).toBe(false);
+  // Nor is that of one where they never were a word for them.
+  expect(isSomebodyElse([at("a", "1")], [at("c", null)])).toBe(true);
 });

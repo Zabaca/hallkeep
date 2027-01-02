@@ -13,6 +13,6 @@ export const isSomebodyElse = (
   );
   const both = is.filter((one) => one.caller_id !== null && before.has(one.id));
   if (both.length > 0) return both.some((one) => before.get(one.id) !== one.caller_id);
-  // Nowhere both: somebody else, unless one of these asks for more before it says who is there.
-  return before.size > 0 && is.every((one) => one.role !== null);
+  // Nowhere both: somebody else, unless one of theirs now asks for more before it says who is there.
+  return before.size > 0 && !is.some((one) => one.role === null && before.has(one.id));
 };

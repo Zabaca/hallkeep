@@ -143,8 +143,9 @@ export const request = async <T>(
   body?: unknown,
   extra: Extra = {},
 ): Promise<Got<T>> => {
-  if (method !== "get") await mayChange();
   for (let tried = 1; ; tried += 1) {
+    // Also before it is sent again: whoever waited out a limit may be somebody else by then.
+    if (method !== "get") await mayChange();
     const asked = performance.now();
     const { answer, text } = await send(method.toUpperCase(), path, body, extra);
     const value = read(text);

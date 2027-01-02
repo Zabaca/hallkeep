@@ -9,8 +9,8 @@ export const words = {
     title: (name: string) => `${name} is signed in now`,
     detail: (name: string) =>
       `Somebody signed in as ${name} in this browser, so nothing more is sent from this page.`,
-    kept: (name: string) =>
-      `What was filled in and not saved is still here. Sign in again as ${name} to go on with it. It is thrown away if you go on to the other pages.`,
+    kept: (was: string, is: string) =>
+      `What was filled in and not saved is still here. Sign in again as ${was} to go on with it. It is thrown away if you go on as ${is}.`,
     again: (name: string) => `Sign in again as ${name}`,
     go: (name: string) => `Go on as ${name}`,
     someone: "Somebody else",

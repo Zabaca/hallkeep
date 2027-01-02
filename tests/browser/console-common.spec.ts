@@ -143,7 +143,7 @@ test("who goes on as somebody else gets nothing of what was typed, and is told s
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(dialog(page)).toBeVisible({ timeout: 300 });
   }).toPass();
-  await expect(dialog(page)).toContainText("It is thrown away if you go on to the other pages.");
+  await expect(dialog(page)).toContainText("It is thrown away if you go on as Noor Haddad.");
   await expect(name).toHaveValue("Night shift");
   await dialog(page).getByRole("button", { name: "Go on as Noor Haddad" }).click();
   await expect(page.getByRole("button", { name: "Noor Haddad" })).toBeVisible();

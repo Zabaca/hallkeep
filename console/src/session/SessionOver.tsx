@@ -52,7 +52,7 @@ export const SessionOver = () => {
           {isOther ? (
             <>
               <p>{words.other.detail(name)}</p>
-              <p>{words.other.kept(caller.name)}</p>
+              <p>{words.other.kept(caller.name, name)}</p>
             </>
           ) : (
             <p>{words.detail(caller.name)}</p>
