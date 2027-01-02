@@ -24,6 +24,7 @@
 | Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286: the reader said no; one fix round with hk-piece-8, then hk-r286 looks again |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
 | Piece 11 (178, 186, 204, 209, 221, 317, 457, 584 at f8e2696b, 792 for the command) | hk-piece-11: done | PR 287 at 1d0739948, with hk-r287; piece 9 after it; piece 2 once PR 279 is decided |
+| Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
 | Pieces 12 (without 659) and 13 | hk-piece-12, hk-piece-13 | branches `later-12-people-and-customers`, `later-13-api` |
 | Piece 7, and `later.md`'s row on earlier addresses | hk-piece-7 | branch `later-7-invitations`; migration 0095; two readers |
 
