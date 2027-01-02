@@ -10,6 +10,7 @@ import { LetIn } from "./LetIn.tsx";
 import { words } from "./Outside.words.ts";
 import { type Login, stageOf, whereItLeads } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
+import { type After, AfterOneWent } from "./SamlAfter.tsx";
 import { Certificates } from "./SamlCertificates.tsx";
 import { Ours } from "./SamlOurs.tsx";
 import { SamlSettings } from "./SamlSettings.tsx";
@@ -25,8 +26,8 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
   const connected = came.load.state === "ready" ? came.load.value.people.connected : 0;
   const [wasMeanwhile, setWasMeanwhile] = useState(false);
   // What the answer to taking a certificate away said, which no later reading says again.
-  const [after, setAfter] = useState<string | undefined>(undefined);
-  const told = useRef<HTMLParagraphElement>(null);
+  const [after, setAfter] = useState<After | undefined>(undefined);
+  const told = useRef<HTMLDivElement>(null);
   // It stands at the top, and whoever pressed is further down.
   useEffect(() => {
     if (after !== undefined) told.current?.scrollIntoView({ block: "center" });
@@ -40,9 +41,9 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
         </p>
       )}
       {after !== undefined && (
-        <p role="alert" ref={told}>
-          {after}
-        </p>
+        <div role="alert" ref={told}>
+          <AfterOneWent of={after} />
+        </div>
       )}
       {may && stage === "missing" && (
         <>

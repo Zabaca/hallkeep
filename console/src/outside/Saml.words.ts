@@ -161,6 +161,12 @@ export const words = {
     taking: "Taking away…",
     keep: "Keep it",
     taken: "The certificate is taken away.",
+    still: {
+      at: "A certificate with that key is still at ",
+      and: " and ",
+      on: ", so whoever has the key can come in there. Take it away there too.",
+      off: ", where nobody comes in while it is off. Take it away there before it is turned on.",
+    },
     last: "It is the only one. Turn the login off before taking it away. If somebody else may have its key, do that now.",
     goneAlready: (fingerprint: string) =>
       `Somebody else took ${fingerprint} away meanwhile. The audit log says why. If somebody else may have its key and that is not why it went, turn the login off: whoever came in by it alone then signs in again.`,

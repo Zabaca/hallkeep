@@ -254,10 +254,22 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
     let mut notes = gone["notes"].as_array().unwrap().iter();
-    let told = notes.find(|one| one["code"] == "key_was_known").unwrap();
+    let told = notes.find(|one| one["code"] == "key_at_others").unwrap();
     let detail = told["detail"].as_str().unwrap();
-    assert!(detail.contains("is still at \"Dentists\", so"), "{detail}");
+    assert!(
+        detail.contains("is still at \"Dentists\", where nobody"),
+        "{detail}"
+    );
     assert!(!detail.contains("Northwind account"), "{detail}");
+    let still = json!([{ "id": other["id"], "title": "Dentists", "enabled": false }]);
+    assert_eq!(gone["key_still_at"], still);
+    assert!(
+        api.get(&at, &admin)
+            .await
+            .good()
+            .get("key_still_at")
+            .is_none()
+    );
     let other = format!("{LOGINS}/{}", other["id"].as_str().unwrap());
     let other = api.get(&other, &admin).await.good();
     assert_eq!(other["saml"]["certificates"].as_array().unwrap().len(), 1);

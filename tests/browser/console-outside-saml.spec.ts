@@ -568,9 +568,14 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
   await expect(panel).toContainText("Another login that has one already keeps it");
   await page.getByRole("button", { name: "Take it away" }).click();
-  await expect(panel).toContainText('still at "Dentists", so whoever has the key can come in there');
-  await expect(panel.getByText("still at \"Dentists\"")).toBeInViewport();
+  await expect(panel).toContainText("still at Dentists, where nobody comes in while it is off.");
+  await expect(panel.getByText("still at Dentists")).toBeInViewport();
   await shown(page, "saml-known-elsewhere");
+  // Its name leads there, where nothing is said of what went here.
+  await panel.getByRole("link", { name: "Dentists" }).click();
+  await expect(panel.getByRole("heading", { name: "Dentists" })).toBeVisible();
+  await expect(panel).not.toContainText("still at");
+  await page.goBack();
   await page.reload();
   await fill.fill(metadata(known));
   await page.getByRole("button", { name: "Read it" }).click();

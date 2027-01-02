@@ -7212,6 +7212,13 @@
               "null"
             ]
           },
+          "key_still_at": {
+            "description": "Only in the answer that took a certificate away since others may have its key: the other logins that still have\none with that key. Left out when they could not be read, which a note says then.",
+            "items": {
+              "$ref": "#/components/schemas/OutsideLoginKeyStillAt"
+            },
+            "type": "array"
+          },
           "kind": {
             "$ref": "#/components/schemas/OutsideLoginKind"
           },
@@ -7463,6 +7470,31 @@
           "member",
           "name",
           "connected_at"
+        ],
+        "type": "object"
+      },
+      "OutsideLoginKeyStillAt": {
+        "description": "Another login that has a certificate with a key that others may have.",
+        "properties": {
+          "enabled": {
+            "description": "Whether people sign in by it, so that whoever has the key can too.",
+            "example": true,
+            "type": "boolean"
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "example": "Dentists",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "enabled"
         ],
         "type": "object"
       },
@@ -29112,6 +29144,13 @@
                       "has_secret": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "issuer": null,
+                      "key_still_at": [
+                        {
+                          "enabled": true,
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "title": "Dentists"
+                        }
+                      ],
                       "kind": "google",
                       "lets_in": "here_or_invited",
                       "notes": [
@@ -29274,6 +29313,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29409,6 +29455,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29771,6 +29824,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29984,6 +30044,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30162,6 +30229,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30395,6 +30469,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30617,6 +30698,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30956,6 +31044,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -31192,6 +31287,13 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
