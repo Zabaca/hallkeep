@@ -194,7 +194,7 @@ What an organization, and each of its apps, shows of itself on the pages of the 
 _Avoid_: Theme, branding, white label
 
 **Line of text** (of a look):
-What an organization says in its own words on the sign-in pages, quoted under its name so that nobody takes it for Hallkeep's: one line of at most 120 characters, with nothing in it that could be read as a link, an email address or a number to call. It can say anything else, so an agent's waits for a person.
+What an organization says in its own words on the sign-in pages, quoted under its name so that nobody takes it for Hallkeep's: one line of at most 120 characters. What looks like a link, an email address or a number to call is refused. It can say anything else, so an agent's waits for a person.
 _Avoid_: Message, Welcome text, Banner, Tagline
 
 **Picture** (of a look):

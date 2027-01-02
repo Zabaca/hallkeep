@@ -106,8 +106,11 @@ impl Reader<'_> {
         if let Some(id) = values::uuid(text) {
             return Some(LoginCalled::Id(OutsideLoginId::from_uuid(id)));
         }
-        match values::title(text) {
-            Ok(title) => Some(LoginCalled::Title(title)),
+        match values::title_kept(text) {
+            Ok(title) => {
+                let title = self.doubted((spot, "title"), at, spot, title);
+                Some(LoginCalled::Title(title))
+            }
             Err(_) => self.wrong(
                 spot,
                 at,

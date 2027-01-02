@@ -3,7 +3,9 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use hallkeep_core::{NoTitle, OWN_PATH, TITLE_LENGTH, could_be_a_link, one_line, origin_of};
+use hallkeep_core::{
+    NoTitle, OWN_PATH, TITLE_LENGTH, as_seen, could_be_a_link, one_line, origin_of,
+};
 use ipnet::IpNet;
 use url::{Host, Url};
 use uuid::Uuid;
@@ -125,12 +127,30 @@ pub fn name(sent: &str) -> Read<String> {
     Ok(sent.to_owned())
 }
 
-const PILED: &str = "One letter in this has more marks over or under it than any writing has, and they would be drawn over the lines beside it.";
-const UNPILED: &str = "Take some of its marks away. The accents, vowels and tones that a name is written with all stay.";
+fn piled() -> Wrong {
+    Wrong {
+        detail: "One letter in this has more marks over or under it than any writing has, and they would be drawn over the lines beside it.".to_owned(),
+        fix: "Take some of its marks away. The accents, vowels and tones that a name is written with all stay.".to_owned(),
+    }
+}
+
+/// A value as it is kept, and why it is not taken when it is new. What is stored from before is no change.
+pub type Kept = (String, Option<Wrong>);
+
+/// For one that is new.
+fn as_new((kept, doubt): Kept) -> Read<String> {
+    doubt.map_or(Ok(kept), Err)
+}
 
 /// What people read, as it is kept: `hallkeep_core::title` says what is left out of it.
 pub fn title(sent: &str) -> Read<String> {
-    hallkeep_core::title(sent).or_else(|why| match why {
+    title_kept(sent).and_then(as_new)
+}
+
+/// The same for one that can be there already.
+pub fn title_kept(sent: &str) -> Read<Kept> {
+    let kept = hallkeep_core::title(sent).map(|kept| (kept, None));
+    kept.or_else(|why| match why {
         NoTitle::Nothing => wrong(
             "There is nothing in this that can be seen.",
             "Give what people should read, such as \"Grafana\".",
@@ -143,15 +163,21 @@ pub fn title(sent: &str) -> Read<String> {
             "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
             "Give one line of plain text. Letters that are read from right to left need no such mark.",
         ),
-        NoTitle::Piled => wrong(PILED, UNPILED),
+        NoTitle::Piled => Ok((as_seen(sent), Some(piled()))),
     })
 }
 
 /// What another system calls something. It is compared exactly, so nothing is left out of it: what would be
 /// is refused.
 pub fn outside_id(sent: &str) -> Read<String> {
-    if title(sent)? == sent {
-        return Ok(sent.to_owned());
+    outside_id_kept(sent).and_then(as_new)
+}
+
+/// The same for one that can be there already.
+pub fn outside_id_kept(sent: &str) -> Read<Kept> {
+    let (kept, doubt) = title_kept(sent)?;
+    if kept == sent {
+        return Ok((kept, doubt));
     }
     wrong(
         "This has something in it that cannot be seen, or a space too many.",
@@ -215,11 +241,17 @@ pub fn colour(sent: &str) -> Read<String> {
 pub const LINE_LENGTH: usize = 120;
 
 /// The line of its own words that a look has. It stands on the sign-in page, where what is written is
-/// believed, so nothing in it can be followed or called.
+/// believed, so nothing is taken that looks as if it could be followed or called.
 pub fn look_line(sent: &str) -> Read<String> {
+    look_line_kept(sent).and_then(as_new)
+}
+
+/// The same for one that can be there already.
+pub fn look_line_kept(sent: &str) -> Read<Kept> {
     const PLAIN: &str =
         "Give one line of plain words, such as \"Welcome back. Lost? Ask the front desk.\".";
-    let line = one_line(sent, LINE_LENGTH).or_else(|why| match why {
+    let line = one_line(sent, LINE_LENGTH).map(|line| (line, None));
+    let (line, doubt) = line.or_else(|why| match why {
         NoTitle::Nothing => wrong("There is nothing in this that can be seen.", PLAIN),
         NoTitle::TooLong => wrong(
             format!("This is longer than {LINE_LENGTH} characters."),
@@ -229,15 +261,13 @@ pub fn look_line(sent: &str) -> Read<String> {
             "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
             PLAIN,
         ),
-        NoTitle::Piled => wrong(PILED, UNPILED),
+        NoTitle::Piled => Ok((as_seen(sent), Some(piled()))),
     })?;
-    if could_be_a_link(&line) {
-        return wrong(
-            "Something in this could be read as a link, an email address or a number to call.",
-            "Leave that out. The links for help, terms and privacy have places of their own.",
-        );
-    }
-    Ok(line)
+    let link = could_be_a_link(&line).then(|| Wrong {
+        detail: "Something in this looks like a link, an email address or a number to call.".to_owned(),
+        fix: "Leave that out, or write it in words, such as \"from 9.30 to 17.30\" or \"from 2026 to 2027\". The links for help, terms and privacy have places of their own.".to_owned(),
+    });
+    Ok((line, doubt.or(link)))
 }
 
 /// An address that a page of the way in links to. It is kept exactly as it is sent, and whoever is asked

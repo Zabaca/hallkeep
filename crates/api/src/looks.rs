@@ -354,8 +354,8 @@ pub struct LookToChange {
     /// Written `#rgb`, `#rrggbb`, `rgb()`, `hsl()` or `oklch()`, and kept as `#rrggbb`.
     #[schema(max_length = 100)]
     colour: Option<String>,
-    /// One line of plain words, with nothing in it that could be read as a link, an email address or a
-    /// number to call. It waits for a person when an agent sends it.
+    /// One line of plain words. What looks like a link, an email address or a number to call is refused. It
+    /// waits for a person when an agent sends it.
     #[schema(max_length = 120)]
     line: Option<String>,
     /// Each address begins with https:// and has no name or password in it.

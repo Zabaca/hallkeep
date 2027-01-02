@@ -128,7 +128,7 @@ fn has_number(text: &str) -> bool {
     let dash = CodePointSetData::new::<Dash>();
     let is_number = |run: &str| {
         let digits = run.chars().filter(|one| one.is_numeric()).count();
-        (digits >= 7 && !is_from_to(run)) || has_machine(run)
+        (digits >= 7 && !is_counted(run)) || has_machine(run)
     };
     let mut run = String::new();
     let mut letters = text.chars().peekable();
@@ -153,30 +153,17 @@ fn has_number(text: &str) -> bool {
     is_number(&run)
 }
 
-/// Opening hours, as in 9.30-17.30, or a year and the next. No telephone calls those.
-fn is_from_to(run: &str) -> bool {
-    let dash = CodePointSetData::new::<Dash>();
-    let run = run.trim_matches(|one: char| !one.is_numeric());
-    let Some((from, to)) = run.split_once(|one| dash.contains(one)) else {
-        return false;
-    };
-    let (from, to) = (from.trim(), to.trim());
-    let number = |text: &str| {
-        let is_plain = text.bytes().all(|one| one.is_ascii_digit());
-        is_plain.then(|| text.parse::<u16>().ok()).flatten()
-    };
-    let is_hour = |text: &str| {
-        text.split_once('.').is_some_and(|(hour, minute)| {
-            let is_short = hour.len() <= 2 && minute.len() == 2;
-            let fits = |one: Option<u16>, most| one.is_some_and(|one| one <= most);
-            is_short && fits(number(hour), 24) && fits(number(minute), 59)
-        })
-    };
-    let year = |text: &str| number(text).filter(|year| (1900..2100).contains(year));
-    let is_next = year(from)
-        .zip(year(to))
-        .is_some_and(|(from, to)| from + 1 == to);
-    (is_hour(from) && is_hour(to)) || is_next
+/// A number as it is counted, with a comma before each three digits, as in 1,000,000. Nothing else may stand
+/// beside it.
+fn is_counted(run: &str) -> bool {
+    let run = run.trim().trim_end_matches('.');
+    let mut parts = run.split(',');
+    let first = parts.next().unwrap_or_default();
+    let are_digits = |part: &str| part.bytes().all(|one| one.is_ascii_digit());
+    (1..=3).contains(&first.len())
+        && !first.starts_with('0')
+        && are_digits(first)
+        && parts.all(|part| part.len() == 3 && are_digits(part))
 }
 
 /// Four numbers of at most 255 with a dot between them.
@@ -473,10 +460,16 @@ mod tests {
             "800\u{a0}555\u{2009}0100",
             "\u{ff0b}1\u{ff08}800\u{ff09}5550100",
             "800\u{3002}555\u{3002}0100",
-            "Call 9.30-17.305",
-            "Call 25.00-17.30",
-            "2026-2028",
-            "2026-2027-1",
+            "Call 20.30-12.45",
+            "+65, 2026-2027",
+            "Since 1998\u{2013}2026",
+            "1,000,0000",
+            "1,000,00,000",
+            "1234,567",
+            "0,800,555",
+            "+1,000,000",
+            "1,000,000-1",
+            "1\u{ff0c}000\u{ff0c}000",
             "10.0.0.1/login",
             "http 10.0.0.1:8080",
             "At 192.168.1.20.",
@@ -495,8 +488,11 @@ mod tests {
             "J.R. Vega",
             "No. 5",
             "Open 9.30 to 17.00",
-            "Open 9.30\u{2013}17.30, Sat 10.00 - 14.00.",
-            "Class of 2026\u{2013}2027",
+            "Open 9:30-17:30",
+            "From 2026 to 2027",
+            "Serving 1,000,000 people",
+            "Over 12,345,678.",
+            "1,000,000",
             "In 2026, 2027, 2028 and 2029",
             "Floor 3, room 12, desk 4, 2nd door",
             "Lot 1,250 \u{2013} 3",

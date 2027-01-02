@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::http::{HeaderValue, Method};
-use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
+use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef, values};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
     NamesThen, OutsideLoginId, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref,
@@ -565,7 +565,8 @@ async fn export<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 }
 
 fn file_name(value: &Value) -> Read<String> {
-    let name = rules::title(value)?;
+    // One that is kept beside what it sets has to be found again.
+    let (name, _) = rules::held(value, values::title_kept)?;
     if name.chars().count() > LONGEST_NAME {
         return wrong(
             format!("This is longer than {LONGEST_NAME} characters."),
@@ -705,19 +706,37 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let (issuer, saml) = (call.issuer.clone(), call.saml.clone());
     let read = move || {
         let file = hallkeep_config::read_within(&sent, &name, Some(&issuer), &mut effort);
-        let wanted = with_secrets(file.map_err(of_faults)?, secrets, &issuer, &*saml)?;
-        Ok::<_, Problem>(Wanted {
+        let file = file.map_err(of_faults)?;
+        let doubted = (!file.doubts.is_empty()).then(|| file.clone());
+        let wanted = with_secrets(file, secrets, &issuer, &*saml)?;
+        let wanted = Wanted {
             allow_remove,
             takes_over,
             let_go,
             once,
             without_ids,
             ..wanted
-        })
+        };
+        Ok::<_, Problem>((wanted, doubted))
     };
-    let (place, wanted) = apart(place, read).await?;
+    let (place, read) = apart(place, read).await?;
     drop(waits);
-    let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
+    let (wanted, doubted) = read?;
+    let place = match doubted {
+        Some(file) => {
+            // What is there from before a rule is no change, and only what is new is held against it.
+            let setup = call.storage.setup(&call.by).await.map_err(not_planned)?;
+            let (place, new) = apart(place, move || file.new_faults(&setup)).await?;
+            if !new.is_empty() {
+                let count = new.len();
+                let first = new.into_iter().take(MOST_FAULTS);
+                return Err(in_file(first.map(of_file).collect(), count));
+            }
+            place
+        }
+        None => place,
+    };
+    let plan = call.storage.make_plan(&call.by, &wanted, call.now).await;
     let plan = plan.map_err(not_planned)?;
     can_be_written_to(&call, &plan)?;
     let (place, waits) = match call.by.actor() {

@@ -1027,6 +1027,107 @@ async fn a_line_and_a_title_from_before_a_rule_go_on_being_shown() {
     }
 }
 
+/// What is exported is taken as it is, also where a rule came after it. Only what is new is held to the rule.
+#[tokio::test]
+async fn an_export_with_a_line_from_before_a_rule_can_be_applied() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let here = "/api/v1/organizations/northwind-dental";
+    set(&mut owner, LOOK, json!({ "line": "Welcome back." })).await;
+    let plan = async |owner: &mut Browser, text: &str| {
+        let plan = json!({ "file": "h.toml", "text": text });
+        owner.post(&format!("{here}/plans"), &plan).await
+    };
+    let piled = format!("No{}rthwind", "\u{301}".repeat(9));
+    for sql in [
+        "UPDATE looks SET line = 'Since 1998\u{2013}2026'".to_owned(),
+        "UPDATE looks SET line = 'Serving 1,000,000 people'".to_owned(),
+        format!("UPDATE looks SET line = 'Hi'; UPDATE organizations SET title = '{piled}'"),
+    ] {
+        server.database.run(sql).await;
+        let export = owner.get(&format!("{here}/export")).await;
+        let text = export.json()["text"].as_str().unwrap().to_owned();
+        let plan = plan(&mut owner, &text).await;
+        assert_eq!(plan.status, 200, "{}", plan.body);
+        assert_eq!(plan.json()["changes"], json!([]), "{}", plan.body);
+    }
+
+    // Each other title and name that a file holds.
+    app(&mut owner, "Wiki").await;
+    let file = "[groups.staff]\ntitle = \"Staff\"\nexternal_id = \"e-1\"\n\
+                [apps.wiki.roles]\neditor = \"Editor\"\n\
+                [apps.wiki.look]\nline = \"Hi\"\n\
+                [outside_logins.\"Work\"]\nkind = \"google\"\nclient_id = \"x.example.com\"\nenabled = false\n";
+    let made = plan(&mut owner, file).await;
+    assert_eq!(made.status, 200, "{}", made.body);
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let done = owner
+        .post(&format!("{here}/plans/{id}/apply"), &json!({}))
+        .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let line = "Since 1998\u{2013}2026";
+    server
+        .database
+        .run(format!(
+            "UPDATE groups SET title = '{piled}', external_id = '{piled}';
+             UPDATE apps SET title = '{piled}';
+             UPDATE roles SET title = '{piled}' WHERE app_id IS NOT NULL;
+             UPDATE outside_logins SET title = '{piled}';
+             UPDATE memberships SET given_name = '{piled}', family_name = '{piled}';
+             UPDATE looks SET line = '{line}'"
+        ))
+        .await;
+    let export = owner.get(&format!("{here}/export")).await;
+    let text = export.json()["text"].as_str().unwrap().to_owned();
+    assert!(text.matches(&piled).count() >= 8, "{text}");
+    let same = plan(&mut owner, &text).await;
+    assert_eq!(same.status, 200, "{}", same.body);
+    assert_eq!(same.json()["changes"], json!([]), "{}", same.body);
+
+    // The colour goes through beside it, and so does another name of the same group and app.
+    let look =
+        |line: &str| format!("[organization.look]\ncolour = \"#990000\"\nline = \"{line}\"\n");
+    let other = plan(&mut owner, &look(line)).await;
+    assert_eq!(other.status, 200, "{}", other.body);
+    let renamed = format!(
+        "[groups.people]\nrenamed_from = \"staff\"\ntitle = \"{piled}\"\n\
+         [apps.pages]\nrenamed_from = \"wiki\"\ntitle = \"{piled}\"\n"
+    );
+    let renamed = plan(&mut owner, &renamed).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
+
+    // One that is refused and is not what is there, at its place in the file.
+    let another = plan(&mut owner, &look("Since 1998\u{2013}2027")).await;
+    assert_eq!(another.status, 422, "{}", another.body);
+    let fault = &another.json()["faults"][0];
+    assert_eq!(fault["field"], "organization.look.line", "{}", another.body);
+    assert_eq!(fault["line"], 3, "{}", another.body);
+    assert!(
+        another.body.contains("from 2026 to 2027"),
+        "{}",
+        another.body
+    );
+    // Without a server nobody can say which it is, so both are told.
+    let path = std::env::temp_dir().join(format!("{}.toml", AppId::new()));
+    std::fs::write(&path, look(line)).unwrap();
+    let (went_well, said) = run(&server.database, &["check", path.to_str().unwrap()]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(went_well, "{said}");
+    assert!(said.contains("refused when it is new"), "{said}");
+    assert!(said.contains("line 3, organization.look.line"), "{said}");
+    // What is there in one place is new in another.
+    for elsewhere in [
+        format!("[groups.desk]\ntitle = \"{piled}\"\n"),
+        format!("[apps.wiki.roles]\nreader = \"{piled}\"\n"),
+        format!("[groups.staff]\ntitle = \"{piled}\u{301}\"\n"),
+        format!("[organization.look]\nline = \"{piled}\"\n"),
+    ] {
+        let said = plan(&mut owner, &elsewhere).await;
+        assert_eq!(said.status, 422, "{elsewhere}: {}", said.body);
+        assert_eq!(said.json()["code"], "file_wrong", "{}", said.body);
+    }
+}
+
 /// A picture on the page where people sign in can say anything, so a person sees it and says yes.
 #[tokio::test]
 async fn an_agent_sets_a_picture_only_with_a_persons_yes_who_sees_it() {

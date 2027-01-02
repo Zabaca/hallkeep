@@ -77,10 +77,11 @@ pub fn one_line(sent: &str, most: usize) -> Result<String, NoTitle> {
         .any(|one| breaks(one) || turns(one) || is_no_letter(one))
     {
         Err(NoTitle::Hidden)
-    } else if is_piled(&kept) {
-        Err(NoTitle::Piled)
     } else if kept.chars().count() > most {
         Err(NoTitle::TooLong)
+    } else if is_piled(&kept) {
+        // The last, so that whoever lets this pass knows that nothing else is wrong with it.
+        Err(NoTitle::Piled)
     } else {
         Ok(kept)
     }

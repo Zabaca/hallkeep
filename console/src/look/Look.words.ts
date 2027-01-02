@@ -53,7 +53,7 @@ export const words = {
   help: {
     colour:
       "Written like #1a7f64. It fills the side where people answer, and what stands on it is drawn so that it can be read.",
-    line: "One line of your own words, shown on the sign-in page under your organization's name. Nothing in it can be a link or a number to call.",
+    line: "One line of your own words, shown on the sign-in page under your organization's name. What looks like a link, an email address or a number to call is refused.",
     help_address: "Where somebody who cannot get in asks for help. It begins with https://.",
     terms_address: "It begins with https://.",
     privacy_address: "It begins with https://.",
