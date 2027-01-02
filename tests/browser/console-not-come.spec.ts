@@ -172,7 +172,7 @@ test("before the press it says how many letters can go today, and an owner sees 
   await expect(button).toHaveCount(0);
 });
 
-test("after the first hundred the next ones are shown, marked and written to", async ({
+test("those not yet written to stand first, and none or some of them can be marked", async ({
   hallkeep,
   device: _,
   page,
@@ -184,13 +184,26 @@ test("after the first hundred the next ones are shown, marked and written to", a
   await page.goto(`${home}/people?open=not-come`);
   const at = beside(page);
   await expect(at).toContainText("What goes out here is not there for invitations today.");
+  await expect(at).not.toContainText("a letter whose link still works");
+  await expect(at.getByRole("checkbox")).toHaveCount(100);
+  await at.getByRole("button", { name: "Show the next 30" }).click();
+  await expect(at.getByRole("checkbox")).toHaveCount(130);
+  await at.getByRole("button", { name: "Mark none" }).click();
+  await expect(at.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(at.getByRole("button", { name: /^Send/ })).toHaveCount(0);
+  await at.getByRole("checkbox", { name: "Many 1003" }).check();
+  await expect(at.getByRole("button", { name: "Send 1 letter" })).toBeVisible();
+  await page.reload();
+  await expect(at.getByRole("checkbox")).toHaveCount(100);
+  await shown(page, "not-come-many");
   await at.getByRole("button", { name: "Send 100 letters" }).click();
   await expect(at.getByRole("heading", { name: "100 letters go out now" })).toBeFocused();
   await at.getByRole("button", { name: "Write to others" }).click();
-  await expect(at).toContainText("Everybody shown so far was written to, or has a role here.");
-  await expect(at.getByRole("checkbox")).toHaveCount(0);
-  await at.getByRole("button", { name: "Show the next 30" }).click();
+  await expect(at).toContainText("100 of them have a letter whose link still works. 30 have none.");
+  // No page of those who were written to stands before the rest.
   await expect(at.getByRole("checkbox", { checked: true })).toHaveCount(30);
+  await expect(at.getByRole("checkbox")).toHaveCount(30);
+  await shown(page, "not-come-next-day");
   await at.getByRole("button", { name: "Send 30 letters" }).click();
   await expect(at.getByRole("heading", { name: "30 letters go out now" })).toBeFocused();
 });

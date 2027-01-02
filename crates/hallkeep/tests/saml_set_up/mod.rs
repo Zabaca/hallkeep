@@ -67,7 +67,7 @@ async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
         ),
         (
             with(&|new| new["saml"]["addresses"][0]["address"] = json!("javascript:alert(1)")),
-            "saml.addresses",
+            "saml.addresses[0]",
             "value_wrong",
         ),
         (
@@ -120,6 +120,49 @@ async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
     let login = api.get(SAML, &admin).await.good();
     assert_eq!(login["keys"], json!([]));
     assert_eq!(login["notes"][0]["code"], "no_saml_key");
+}
+
+/// Of several addresses it is said which, of a new app and of one that is there.
+#[tokio::test]
+async fn an_address_in_a_list_that_cannot_be_is_told_with_its_place() {
+    let (api, admin) = start().await;
+    api.post(APPS, notes(), &admin).await.good();
+    let at = |name: &str| json!({ "address": format!("https://notes.example.com/{name}") });
+    let bad = json!({ "address": "javascript:alert(1)" });
+    let long = at(&"a".repeat(3000));
+    let numbered = |name: &str, number: u16| {
+        let mut one = at(name);
+        one["number"] = json!(number);
+        one
+    };
+    for (list, told) in [
+        (json!([at("a"), bad]), vec!["saml.addresses[1]"]),
+        (
+            json!([bad, at("a"), long]),
+            vec!["saml.addresses[0]", "saml.addresses[2]"],
+        ),
+        (
+            json!([at("a"), at("b"), at("a")]),
+            vec!["saml.addresses[2]"],
+        ),
+        (
+            json!([numbered("a", 1), at("b"), numbered("c", 1)]),
+            vec!["saml.addresses[2]"],
+        ),
+        (json!([]), vec!["saml.addresses"]),
+    ] {
+        let mut new = notes();
+        new["name"] = json!("other");
+        new["saml"]["addresses"] = list.clone();
+        let change = json!({ "saml": { "addresses": list } });
+        let expected: Vec<_> = told
+            .iter()
+            .map(|field| ((*field).to_owned(), "value_wrong".to_owned()))
+            .collect();
+        assert_eq!(faults(&api.post(APPS, new, &admin).await), expected);
+        let said = api.patch(&format!("{APPS}/notes"), change, &admin).await;
+        assert_eq!(faults(&said), expected);
+    }
 }
 
 #[tokio::test]

@@ -152,7 +152,7 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
         header(
             "If-Match",
             route.needs_version,
-            "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "\"3\"",
         );
     }
