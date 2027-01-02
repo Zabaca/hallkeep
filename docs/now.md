@@ -27,6 +27,7 @@
 | Piece 21 | hk-piece-21: done | PR 300 at 2235ed85f, with hk-r300-a and hk-r300-b |
 | Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25: done | PR 302 at 084395ae9: read by the lead, cleared; goes in when its checks are green (Docker Hub was away once). |
 | Piece 23 | hk-piece-9 | branch `later-23-accounts`; two readers for 728 |
+| Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
 | Next, as builders are free: 22 once PR 301 is in (from the branch `45i-signs`, which no longer joins cleanly); 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
