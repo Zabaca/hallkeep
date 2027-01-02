@@ -21,7 +21,7 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297: hk-r297-b says no to fbcb79e3f; the last round, with hk-piece-10 (letter `later-10-common-parts.md`), then hk-r297-b; held if it still blocks |
+| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at 53564284c: its last round is done, with hk-r297-b; held if it still blocks. A small one follows it (letter `after-297.md`) |
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: both say yes; goes in when its checks are green |
 | Piece 17 | hk-piece-17: done | PR 298 at 16a831785: both say yes; goes in when its checks are green |
 | Piece 21 | hk-piece-21: done | PR 300 at 2235ed85f, with hk-r300-a and hk-r300-b |
