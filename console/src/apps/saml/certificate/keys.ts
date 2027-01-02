@@ -251,7 +251,7 @@ export const endShut = async (api: Api, shut: readonly Key[], told: Told, isBoth
     await holdTo(api, login, still, told);
     if (login.apps_staying.length > 0) await signWith(api, active, {});
     await end(api, beside);
-  } else if (isBoth && first.id === active.id && opens(beside)) {
+  } else if (isBoth && opens(beside)) {
     await holdTo(api, login, [first], told);
     try {
       await signWith(api, beside, { apps_stay: true });

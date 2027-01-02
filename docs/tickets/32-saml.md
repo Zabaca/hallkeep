@@ -1059,13 +1059,22 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 Built 2027-01-02. Nobody is led to end a certificate without reading which apps stop.
 
 - **One that does not open can be ended here,** whichever of the two it is, or both with one button when the key ring is lost. A question comes first: which apps let nobody in until they have the other certificate, and that an ended one does not come back when the key ring is found. One that opens again by then is not ended.
-- **The only one that opens is not ended.** With every app on a new one that did not open, the page offered to end the old one. Now it offers that, and a theft too, only once the one that does not open is gone, and says so.
+- **The only one that opens is not ended,** as far as the page can know when it reads the keys again, right before the end. That is so for "End the old certificate", for "Go back to one certificate" and after a theft. One past its end is the exception: no app can go over to it, so with the new one not opening both go, and the question says so.
 - **Each end is for the apps that were read.** Before anything is changed, the keys and every app are read again. One that was added, or put on another certificate, stops it, and nothing is done. A tick is for the apps that it named.
+- **Apps go over one by one,** also after a theft: first every app stays, then each that was named goes over, then the old one ends. One that was added in that very moment stays, the API refuses the end, and the page names it and asks for a tick.
+- **An old one that does not open and that no app is answered with** is not told as if all were well: after the ring was lost no app has the new one yet, so the page shows it and says that an app without it lets nobody in.
 - **What is said afterwards** is chosen from how it is then. Where somebody did more meanwhile, it says that more was changed.
-- **The way back to one** is there as long as no app uses the new one, and the page says so before a new one is made. An app that was added with the new one is not offered the old one. Whoever has no access to an app is told to ask somebody who has.
+- **"Go back to one certificate"** is there as long as no app uses the new one, and the page says so before a new one is made. It also says that an app into which the new one was put in place of the old one needs the old one back. An app that was added with the new one is not offered the old one. Whoever has no access to an app is told to ask somebody who has.
 - **What a certificate is for,** and what other apps call it, stands on the page. An app's name leads to its page.
 - **Ended here** lists the last five that were ended, from the log, for whoever may read it: when, and the name in the certificate, which has the id of its key. The fingerprint is there only when the log has it, which is once the key began to sign as the second one. The organization's first key never did. The log does not say that it was a theft either, so what stands there is true of both.
 
-**Not closed:** between reading again and ending there is a moment in which somebody can change an app. The API then refuses to end a key that an app stays with, but where every app goes over at once, one that came in that moment goes too.
+- **After a theft** the page says to end the sessions in the apps themselves, and its words are those of the page for an outside login's certificates: "Somebody else may have its key".
+- **The API's note** on a key that signs and does not open no longer says that nobody can sign in to an app with SAML while apps stay with one that opens. It names those, and what it says to do puts none of them on the lost key.
 
-**Tried:** each of the faults in the running console before it was mended. 34 deciding lines of `keys.ts` and 13 of the page were broken one at a time: each is red but one, which changes nothing.
+**Not closed:**
+
+- A key that stops opening between that last reading and the end: the API ends the other one.
+- When the one that signs is past its end, apps go over to it all at once, so one that was added in that moment goes too.
+- When the new one does not open, the old one is past its end and apps stay with it, nothing can be changed here or by the API before the key is mended. The page says so and has no button.
+
+**Tried:** each of the faults in the running console before it was mended. The deciding lines of `keys.ts`, of the page and of the API's note were broken one at a time in both rounds. What lived got a test, but for one line that changes nothing.

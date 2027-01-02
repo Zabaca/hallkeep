@@ -713,13 +713,27 @@ async fn a_lost_key_that_signs_is_not_told_as_if_it_kept_everybody_out() {
     assert_eq!(left["apps_staying"], json!([]));
     assert_eq!(left["keys"][0]["id"], one.as_str());
     assert_eq!(closed(&left), Vec::<Value>::new());
-    // Alone it keeps everybody out, and that is said.
-    let lost =
-        "SET session_replication_role = replica; UPDATE saml_keys SET private_key = 'sealed'";
-    api.fixture.database.run(lost).await;
-    let login = api.get(SAML, &admin).await.good();
-    let detail = closed(&login)[0]["detail"].as_str().unwrap().to_owned();
-    assert!(detail.contains("sign in to an app with SAML"), "{detail}");
+
+    // Where no app stays with the one before, or that one does not open either, everybody is out, and that is said.
+    let next = api.post(&keys, json!({}), &admin).await.good();
+    let next = next["keys"][1]["id"].as_str().unwrap().to_owned();
+    api.post(&sign(&next), json!({}), &admin).await.good();
+    let lost = async |which: &str| {
+        let lost = format!(
+            "SET session_replication_role = replica;
+            UPDATE saml_keys SET private_key = 'sealed' WHERE {which}"
+        );
+        api.fixture.database.run(lost).await;
+        let login = api.get(SAML, &admin).await.good();
+        closed(&login)[0]["detail"].as_str().unwrap().to_owned()
+    };
+    let everybody = "nobody can sign in to an app with SAML";
+    let one_lost = lost("signs").await;
+    assert!(one_lost.contains(everybody), "{one_lost}");
+    let app = json!({ "app": "notes" });
+    api.post(&sign(&one), app, &admin).await.good();
+    let both_lost = lost("true").await;
+    assert!(both_lost.contains(everybody), "{both_lost}");
 }
 
 /// Whatever is known of a change is said before it as it is said after, and one that is refused is refused

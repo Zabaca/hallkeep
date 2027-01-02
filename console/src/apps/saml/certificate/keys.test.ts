@@ -369,6 +369,17 @@ describe("nothing is ended", () => {
     expect(left()).toEqual(["b-made"]);
   });
 
+  test("when an app goes back to the old one at that very moment", async () => {
+    const back: Meanwhile = (is) => ({
+      ...is,
+      apps_staying: [...is.apps_staying, { id: "notes", name: "notes", title: "notes" }],
+    });
+    const { api: it, left } = api(login([now, old], ["wiki"]), undefined, [wiki, notes], back);
+    const told = { all: [wiki, notes], stop: [wiki] };
+    expect(await code(leaveAtOnce(it, old, told))).toBe("saml_key_signs");
+    expect(left()).toContain("a-old");
+  });
+
   test("but for one that signs past its end, to which apps go at once", async () => {
     const past = { pem: "", fingerprint: "", ends_at: "2020-01-01T12:00:00Z" };
     const { api: it, asked } = api(login([{ ...now, certificate: past }, old], ["wiki"]));
@@ -476,6 +487,16 @@ describe("what does not open is ended", () => {
       return [said, made.left()];
     };
     expect(await run(ends(past, "former"), true)).toEqual(["done", ["b-made"]]);
+    // It was not the API that said so, or an app came that nobody was told of: then nothing is ended.
+    for (const [failsAt, all, said] of [
+      ["sign a-old new", told.all, "Error: sign a-old new"],
+      [undefined, [wiki], "saml_apps_changed"],
+    ] as const) {
+      const made = api(login([signs, ends(past, "former")]), failsAt, [wiki, notes]);
+      const ended = endShut(made.api, [signs], { all, stop: all }, true);
+      expect(await code(ended)).toBe(said);
+      expect(made.asked).toEqual(failsAt === undefined ? [] : [failsAt]);
+    }
     // Nobody was told that both go.
     expect(await run(ends(past, "former"), false)).toEqual(["saml_key_over", ["b-new", "a-old"]]);
     // The clock of whoever is here was wrong: it is good, so it stays.
