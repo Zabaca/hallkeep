@@ -21,7 +21,6 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 25, and the two that were red by chance on 2 January | hk-piece-25: done | PR 296 at ead276e5d: mended as its reader wrote it, and read by the lead; merge when green; rows 347, 372, 373, 374, 551, 595, 607, 608, 620, 814 mended, 561 was gone |
 | The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9: done | PR 299 at c3b20fd40, with hk-r299 |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at b449170dc: hk-r297-a says no, hk-r297-b yes; one fix round with hk-piece-10 (letter `later-10-common-parts.md`), then both again |
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
@@ -36,7 +35,7 @@
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
-1. `main`: green in all there is at f876f095d (53256952513, 25 of 25, 2 January; to PR 285). The next, 53267873288 (to PR 290, and 295), is red in `store` by two codes alike in the helper `opened` (`store/src/oidc.rs`), which PR 296 mends; nothing else of it was red so far. **The one after PR 296 is in has to be green.**
+1. `main`: green in all there is at f876f095d (53256952513, 25 of 25, 2 January; to PR 285). The next, 53267873288 (to PR 290, and 295), is red in `store` by two codes alike in the helper `opened` (`store/src/oidc.rs`), which PR 296 mended; nothing else of it was red. **The one after PR 296 (on `main` since 2 January) has to be green.**
 2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
