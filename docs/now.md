@@ -15,7 +15,7 @@
 | What | Agent | Where |
 |---|---|---|
 | 50, area 1: sign-in, passwords, recovery, sessions | hk-attack-1 | `attack/1-*.md` |
-| 50, area 2: OpenID Connect (reopened: key change, wrong-person hint, back-channel, advisories, g9 recheck) | hk-attack-2 | `attack/2-*.md` |
+| 50, area 2: OpenID Connect (six reopened doors held; last two: unproven-address claim, R43 address-takeover) | hk-attack-2 | `attack/2-*.md` |
 | 50, area 3: walls, API, keys, agents, MCP (driven; done, MakerGone proven) | hk-attack-3: done | `attack/3-*.md` |
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up | hk-attack-6b (the first only read) | `attack/6b-*.md` |
 | 51a: the nights of mutants, what decides first | hk-long-1 | branch `51a-mutants` |
