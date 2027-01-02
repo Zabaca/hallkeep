@@ -183,6 +183,6 @@ export async function tour(
   await page.goto(await hallkeep.mailbox.invitation(ROBIN));
   await at("invitation-left");
   await page.getByText("I am new here, or cannot sign in that way any more").click();
-  await page.getByText("No app here will know you from before").waitFor();
+  await page.getByText("Here you begin as somebody new").waitFor();
   await at("invitation-left-new");
 }
