@@ -117,6 +117,7 @@ test("nothing is sent once somebody else is signed in, and what was typed waits 
   await expect(dialog(page)).toHaveCount(0);
   await expect(name).toHaveValue("Night shift");
   await expect(beside(page).getByRole("alert")).toContainText("Not sent: somebody else is signed in now");
+  await expect(beside(page).getByRole("alert")).toContainText("throws away what was filled in");
   // Coming back to the tab does not ask again. Pressing does.
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await add.click();
@@ -191,6 +192,39 @@ test("what is shown once stays in sight when the reads are refused to who signed
   await page.waitForTimeout(500);
   await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
   await expect(beside(page).locator(".secret-value code").first()).toHaveText(secret);
+});
+
+test("who looks first opens nothing that was read for who was there, and what is on the screen stays", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const nav = (name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
+  await page.goto(`${home}/people`);
+  await expect(page.getByText("Jonas Weber")).toBeVisible();
+  // To another page without loading anew, and nothing is changed on the way: People is remembered.
+  await nav("Apps").click();
+  await page.getByRole("button", { name: "Add an app" }).or(page.getByRole("link", { name: "Add an app" })).click();
+  await page.getByText("Any app with OpenID Connect").click();
+  const name = page.getByLabel("What is it called?");
+  await name.fill("Rota");
+
+  await somebodyElse(context, hallkeep, page, "member");
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(name).toHaveValue("Rota");
+
+  // To another page, which was read before: it is read again, as whoever is there, and not remembered.
+  await nav("People").click();
+  await expect(page.getByRole("main").getByRole("alert").first()).toBeVisible();
+  for (const name of ["Jonas Weber", "Ana Duarte", "jonas.weber@example.com"]) {
+    await expect(page.getByRole("main")).not.toContainText(name);
+  }
 });
 
 test("who goes on as somebody else gets nothing of what was typed, and is told so first", async ({

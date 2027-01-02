@@ -3,7 +3,7 @@ export const words = {
     code: "somebody_else",
     title: "Not sent: somebody else is signed in now",
     detail: "They signed in in this browser. Nothing was changed.",
-    fix: "Sign in again as who you were, or load the page again.",
+    fix: "Sign in again as who you were. Loading the page again as who is signed in now throws away what was filled in.",
   },
   notSentUnsaid: {
     code: "somebody_else",

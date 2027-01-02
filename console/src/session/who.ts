@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { beforeChange, type MyOrganization, whoAmI } from "../api/client.ts";
-import { keptWhile } from "../api/read.ts";
+import { keptWhile, shutAway } from "../api/read.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { mayBeSomebodyElse } from "./somebody-else.ts";
 import { words } from "./who.words.ts";
@@ -9,7 +9,7 @@ import { words } from "./who.words.ts";
  * Who the pages on screen are for. Somebody else can sign in from another tab, and from then on the browser sends
  * their cookie with whatever is asked from here. So before anything is changed it is asked who is signed in, and when
  * that is or may be somebody else, nothing is sent. The pages stay, with what was typed in them and what is shown
- * only once, until whoever is there says what is to become of them.
+ * only once, until whoever is there says what is to become of them. What else was read is not shown to them.
  */
 
 type All = readonly MyOrganization[];
@@ -39,6 +39,7 @@ export const nowSignedIn = (is: All, isRefused = false): void => {
     !mayBeSomebodyElse(other, next);
   if (isSaid && !isRefused) return;
   other = next;
+  shutAway(other !== undefined);
   for (const listener of listeners) listener();
 };
 

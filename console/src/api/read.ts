@@ -32,6 +32,16 @@ export const keptWhile = (ask: () => Promise<boolean>): void => {
   isHeld = ask;
 };
 
+/** Whether somebody else may be at the browser. Then only what is on the screen is remembered. */
+let isShut = false;
+
+/** Says whether somebody else may be there. Once that is over, what is on screen is read again. */
+export const shutAway = (is: boolean): void => {
+  const was = isShut;
+  isShut = is;
+  if (was && !is) readAgain();
+};
+
 /** Who is told that something came, or did not. */
 const watchers = new Set<() => void>();
 const tellWatchers = () => {
@@ -47,6 +57,8 @@ class Reading<T> {
   private readonly keepsFor: number;
   /** Whether what is shown is from before a try that came to nothing. */
   outOfDate = false;
+  /** Whether what is shown was taken from memory, and no answer has come to it since. */
+  private isRemembered = false;
 
   constructor(fetch: () => Promise<Got<T>>, keepsFor: number) {
     this.fetch = fetch;
@@ -56,6 +68,7 @@ class Reading<T> {
   readonly get = (): Load<Got<T>> => this.load;
 
   readonly subscribe = (listener: () => void) => {
+    if (!this.watched && this.load.state === "ready") this.isRemembered = true;
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -89,7 +102,10 @@ class Reading<T> {
     const turn = this.turn;
     this.at = Date.now();
     const got = await this.fetch();
-    if (turn === this.turn) this.set(ready(got));
+    if (turn === this.turn) {
+      this.isRemembered = false;
+      this.set(ready(got));
+    }
     return got;
   };
 
@@ -105,7 +121,10 @@ class Reading<T> {
       // What was read stays while the server is away or the session is over. When the thing itself
       // is gone or no longer theirs to see, it goes.
       const isGone = /_not_found$|^not_permitted$/.test(problem.code);
-      const stays = this.load.state === "ready" && (!isGone || (await isHeld()));
+      const isShown = this.load.state === "ready";
+      // Somebody else's refusal leaves what was on the screen. What came from memory for them goes.
+      const held = isShown && isGone && (await isHeld());
+      const stays = isShown && (!isGone || (held && !this.isRemembered));
       if (turn !== this.turn) return;
       this.at = 0;
       if (stays) this.set(this.load, true);
@@ -127,7 +146,8 @@ const readings = new Map<string, Reading<unknown>>();
 
 const readingOf = <T>(key: string, fetch: () => Promise<Got<T>>, keepsFor: number): Reading<T> => {
   const known = readings.get(key);
-  if (known !== undefined) return known as Reading<T>;
+  // While somebody else may be there, what is not on the screen is read anew for whoever opens it.
+  if (known !== undefined && (!isShut || known.watched)) return known as Reading<T>;
   for (const [old, reading] of readings) {
     if (readings.size < KEPT) break;
     if (!reading.watched) readings.delete(old);
