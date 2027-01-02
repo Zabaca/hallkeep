@@ -17,7 +17,7 @@ A change is judged in tiers, each by a list that is the same here and in CI. A r
 | At each edit | The plain logic of the crates you changed, without a database: about 10 seconds | `scripts/touched --quick` |
 | Before a merge, and on each push to a pull request | What the change touches (`touched.yml`): the crates and all that is built on them, a changed page in Chromium, and always format, lints and the tests that read the whole source | `scripts/touched` |
 | On `main`, at each push, one after the other and always the newest | Everything (`sweep.yml`): all tests, three browsers, and the judges from outside | `scripts/check`, and the judges below |
-| Each night and each week, on `main` | `scripts/mutants` on what came in, which tells of every changed line that can be broken without a test noticing; `scripts/large` | `mutants.yml`, `large.yml` |
+| Each night and each week, on `main` | `scripts/mutants` on what came in, which tells of every changed line that can be broken without a test noticing; `scripts/large`; `scripts/samael-newer`, whether there is a newer `samael` | `mutants.yml`, `large.yml`, `samael.yml` |
 
 `scripts/touched --say` tells what a change needs and runs nothing. **A file that it cannot place means everything, never nothing:** give a new kind of file its place in `scripts/touched`, and a line in `scripts/test-touched`. "Green" on a pull request means the second row and no more, so a fault in the third is found on `main` some half an hour after the merge, and the run there names what came in since the last green one. `scripts/check` with the name of a part runs that part. Tests need nextest (`cargo install --locked cargo-nextest`), pages need bun.
 
