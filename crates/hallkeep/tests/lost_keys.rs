@@ -289,7 +289,7 @@ impl Lost {
 
 /// Where another connection is. Opening the database takes the lock of the setup too, for a moment: so each of these
 /// says more than that.
-const YES_FINDS_A_TABLE_HELD: &str = "state = 'idle in transaction' AND query LIKE 'ROLLBACK TO SAVEPOINT%'
+const YES_FINDS_A_TABLE_HELD: &str = "state = 'idle in transaction' AND query = 'ROLLBACK TO SAVEPOINT looks'
     AND EXISTS (SELECT FROM pg_locks l WHERE l.pid = a.pid AND locktype = 'advisory' AND granted AND classid = 1751215212)";
 const YES_STANDS_AT_ITS_LAST_STEP: &str = "EXISTS (SELECT FROM pg_locks l
     WHERE l.pid = a.pid AND locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = 53)";
