@@ -26,7 +26,7 @@
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
 | A small one after PR 305 | hk-piece-20 | branch `after-305`; hk-r305-a and hk-r305-b read it |
 | Piece 18 | hk-piece-17: done | PR 306 at f40a71783: cleared by both; goes in when its checks are green |
-| Piece 26 | hk-piece-10: done | PR 309 at 02e95eceb, with hk-r300-b |
+| Piece 26 | hk-piece-10: done | PR 309 at 02e95eceb: cleared; goes in when its checks are green |
 | 53a: backup, restore and what comes after one | hk-53a | branch `53a-restored`; two readers |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17 | branch `53b-lost-keys`; two readers |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
