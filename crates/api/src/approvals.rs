@@ -947,6 +947,11 @@ impl<S: Storage> Approver<S> {
         {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
+        if let Some(id) = asked.plan
+            && approval.state == ApprovalState::Approved
+        {
+            notes.extend(plans::left_to_do(&self.app, by, id).await);
+        }
         let read = words::for_reader(asked, by);
         let (mut says, folds) = words::parts(&read, &approval.agent);
         if approval.state == ApprovalState::Waits {
