@@ -871,9 +871,6 @@ fn with_secrets(
             "Leave it out, or refer to it in the file, such as secret = { variable = \"WIKI_SECRET\" }.",
         ));
     }
-    if faults.count > 0 {
-        return Ok(Err(faults));
-    }
     // For what needs a secret and has none in the file: one that nobody is shown.
     let mut unknown = BTreeMap::new();
     for kind in [SecretKind::App, SecretKind::ProxyKey] {
@@ -892,13 +889,10 @@ fn with_secrets(
         |one| certificates.get(&one.at).cloned(),
         |one| theirs.get(&one.at).cloned(),
     );
-    let (mut faults, mut count) = (Vec::new(), 0);
+    // Each setting is judged by itself, so a certificate or a secret that was refused makes no other wrong.
     for login in &wanted.outside_logins {
         for (spot, fault) in crate::outside_logins::unfit_in_a_file(login, issuer, saml) {
-            count += 1;
-            if faults.len() < MOST_FAULTS {
-                faults.push(words::at(fault, spot));
-            }
+            faults.add(words::at(fault, spot));
         }
     }
     for app in &wanted.apps {
@@ -908,20 +902,17 @@ fn with_secrets(
         let of = of.map(|saml| (saml, Some("blanks")));
         for (wanted, place) in written.into_iter().chain(of) {
             for (spot, why) in unfit(wanted, saml) {
-                count += 1;
-                if faults.len() < MOST_FAULTS {
-                    let at = match place {
-                        Some(place) => format!("apps.{}.{place}", app.name),
-                        None => format!("apps.{}.saml.{}", app.name, why.field),
-                    };
-                    let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
-                    faults.push(words::at(fault, spot));
-                }
+                let at = match place {
+                    Some(place) => format!("apps.{}.{place}", app.name),
+                    None => format!("apps.{}.saml.{}", app.name, why.field),
+                };
+                let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
+                faults.add(words::at(fault, spot));
             }
         }
     }
-    if count > 0 {
-        return Err(in_file(faults, count));
+    if faults.count > 0 {
+        return Ok(Err(faults));
     }
     Ok(Ok(wanted))
 }
@@ -1005,7 +996,6 @@ fn not_applied(problem: Problem) -> Problem {
     }
 }
 
-/// Those that needed no database.
 /// What is wrong with a file: the first few in its order, and how many there are. What has no place in it
 /// comes last.
 #[derive(Default)]

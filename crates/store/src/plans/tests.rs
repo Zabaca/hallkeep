@@ -4,8 +4,8 @@
 
 use hallkeep_core::provisioning::{Closing, ExternalIds, OwnConnection, Provisioning};
 use hallkeep_core::{
-    AppChange, At, EntryFilter, Failure, GroupChange, LoginCalled, LoginKind, MOST_WAYS,
-    Management, Method, NewKey, OrganizationFailure, Organizations, OutsideLoginFailure,
+    AppChange, At, EntryFilter, Failure, FrontChecks, GroupChange, LoginCalled, LoginKind,
+    MOST_WAYS, Management, Method, NewKey, OrganizationFailure, Organizations, OutsideLoginFailure,
     OutsideLoginId, Page, Risk, RulesChange, SamlAddress, Sessions, SignedInBy, Spot, WantedAccess,
     WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
     WantedOutsideLogin, WantedProvisioning, WantedRole, WantedRules, WantedSaml, WantedTheirSaml,
@@ -42,6 +42,43 @@ fn file(name: &str) -> Wanted {
         allow_remove: true,
         ..Wanted::default()
     }
+}
+
+/// A key that nobody knows is told of only while there is a proxy that needs one and nobody made another.
+#[tokio::test]
+async fn a_key_is_unknown_until_another_is_made_or_none_is_needed() {
+    let fixture = unmanaged().await;
+    let (store, by) = (&fixture.store, Acting::operator(fixture.a.organization));
+    let names = ["made", "ended", "removed", "left"];
+    let apps = names.map(|name| WantedApp {
+        front_check: Some(WantedFrontCheck {
+            host: Some(at(format!("{name}.example.com"))),
+            ..WantedFrontCheck::default()
+        }),
+        ..app(name)
+    });
+    let wanted = Wanted {
+        apps: apps.into(),
+        ..file("a.toml")
+    };
+    let id = plan(&fixture, &wanted).await.id;
+    store.apply_plan(&by, id, now()).await.unwrap();
+    let unknown = async || {
+        let plan = store.plan(&by, id, now()).await.unwrap();
+        let mut unknown = plan.tells.without_proxy_key;
+        unknown.sort();
+        unknown
+    };
+    let of = |name: &str| Ref::Name(name.to_owned());
+    assert_eq!(unknown().await, ["ended", "left", "made", "removed"]);
+    let made = store.new_proxy_key(&by, &of("made"), None, [9; 32]).await;
+    made.unwrap();
+    assert_eq!(unknown().await, ["ended", "left", "removed"]);
+    let ended = store.end_front_check(&by, &of("ended"), None).await;
+    ended.unwrap();
+    assert_eq!(unknown().await, ["left", "removed"]);
+    store.remove_app(&by, &of("removed"), None).await.unwrap();
+    assert_eq!(unknown().await, ["left"]);
 }
 
 /// Whoever a plan takes the last way in from is signed out of the app, at once and however many ways it

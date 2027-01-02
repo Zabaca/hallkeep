@@ -279,6 +279,8 @@ pub fn read_within(
         }
     };
     let wanted = reader.whole(table.get_ref(), name);
+    // They were read by kind, and are told in the order of the file.
+    reader.doubts.sort_by_key(|doubt| doubt.fault.spot);
     if reader.effort.is_over() {
         reader.faults.clear();
         reader.doubts.clear();
