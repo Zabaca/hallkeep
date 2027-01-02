@@ -37,7 +37,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::means::{FRESH_FOR, fresh_to_change, who_is_fresh};
-use crate::outside::{Known, NotSaid, Others, browser, said, whole};
+use crate::outside::{BUSY, Known, NotSaid, Others, browser, said, whole};
 use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -98,12 +98,31 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
 pub struct Going {
     pub browser: [u8; 32],
     asked: Asked,
+    /// Whether they wanted to choose the account there, so that they still do where they have to begin again.
+    #[serde(default)]
+    pub another: bool,
 }
 
 impl Going {
     /// The way there again.
     fn again(&self, here: &Here, login: OutsideLoginId) -> String {
-        here.link(&self.asked.at(&way_to(login)))
+        let way = self.asked.at(&way_to(login));
+        let and = if way.contains('?') { '&' } else { '?' };
+        let another = if self.another {
+            format!("{and}another=1")
+        } else {
+            String::new()
+        };
+        here.link(&format!("{way}{another}"))
+    }
+
+    /// The same, for another account there.
+    fn again_by_another(&self, here: &Here, login: OutsideLoginId) -> String {
+        let another = Self {
+            another: true,
+            ..self.clone()
+        };
+        another.again(here, login)
     }
 
     fn another_way(&self, here: &Here) -> String {
@@ -326,8 +345,8 @@ struct NotInPage {
     /// What an admin finds it by.
     reference: Option<String>,
     again: Option<String>,
-    /// The page with the other ways to sign in.
-    another_way: String,
+    /// The page with the other ways to sign in, for whoever came to do that.
+    another_way: Option<String>,
 }
 
 /// An account that nobody here is known by.
@@ -514,9 +533,53 @@ pub fn over(here: &Here, fault: Fault) -> Result<Response, Problem> {
         detail: fault.to_string(),
         reference: None,
         again: None,
-        another_way: here.link(SIGN_IN),
+        another_way: Some(here.link(SIGN_IN)),
     };
     show_as(StatusCode::BAD_REQUEST, &page)
+}
+
+/// In place of [`BUSY`], with the ways on: what else went wrong is told as it is. Without `going` it is not known where
+/// they were going.
+pub fn busy(
+    problem: Problem,
+    here: &Here,
+    login: OutsideLoginId,
+    going: Option<&Going>,
+) -> Result<Response, Problem> {
+    let (again, another_way) = match going {
+        Some(going) => (going.again(here, login), going.another_way(here)),
+        None => (here.link(&way_to(login)), here.link(SIGN_IN)),
+    };
+    let detail = "Your account is fine. Wait a moment, then try again.";
+    later(problem, here, detail, again, Some(another_way))
+}
+
+/// The same for an admin's try, which begins at `again`.
+pub fn busy_try(problem: Problem, here: &Here, again: String) -> Result<Response, Problem> {
+    let detail = "Nothing is wrong with the login. Wait a moment, then try again.";
+    later(problem, here, detail, again, None)
+}
+
+fn later(
+    problem: Problem,
+    here: &Here,
+    detail: &str,
+    again: String,
+    another_way: Option<String>,
+) -> Result<Response, Problem> {
+    if problem != Problem::from(&BUSY) {
+        return Err(problem);
+    }
+    let page = NotInPage {
+        frame: Frame::of(here),
+        title: BUSY.title.to_owned(),
+        detail: detail.to_owned(),
+        // No admin has anything to look up.
+        reference: None,
+        again: Some(again),
+        another_way,
+    };
+    show_as(BUSY.status, &page)
 }
 
 /// Why nobody came in, whichever way the other server speaks.
@@ -660,12 +723,14 @@ pub async fn not_in<S: Storage>(
         },
         reference,
         again: going.map(|going| going.again(here, way.login.settings.id)),
-        another_way: going.map_or_else(|| here.link(SIGN_IN), |going| going.another_way(here)),
+        another_way: Some(
+            going.map_or_else(|| here.link(SIGN_IN), |going| going.another_way(here)),
+        ),
     };
     show_as(StatusCode::BAD_REQUEST, &page)
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 pub struct Another {
     /// Sent by whoever wants to choose the account there again.
     another: Option<String>,
@@ -690,13 +755,13 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     let going = Going {
         browser: here.browser(),
         asked: Asked::of(asked),
+        another: another.is_ok_and(|Query(sent)| sent.another.is_some()),
     };
     let to = ToApp::of(&app, &here, &way, &going.asked).await?;
     let called = called(&way, to.as_ref());
     let failed = |fault: Fault| not_in(&app, &here, &called, Some(&going), fault.into());
-    let choose = another.is_ok_and(|Query(sent)| sent.another.is_some());
     if way.login.settings.kind.saml().is_some() {
-        return outside_saml::leaves(&app, &here, &way, going.clone(), choose).await;
+        return outside_saml::leaves(&app, &here, &way, going.clone()).await;
     }
     let used = match whole(&app, &here, way.organization, &way.login)? {
         Some(Ok(used)) => used,
@@ -705,12 +770,13 @@ pub async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let login = way.proves();
-    let server = match others.server(of_way(&here, &way), &used, now).await? {
-        Ok(server) => server,
-        Err(not) => return failed(not.fault).await,
+    let server = match others.server(of_way(&here, &way), &used, now).await {
+        Ok(Ok(server)) => server,
+        Ok(Err(not)) => return failed(not.fault).await,
+        Err(problem) => return busy(problem, &here, login.id, Some(&going)),
     };
     let wants = AskedThere {
-        choose,
+        choose: going.another,
         no_longer_ago: going.asked.asks_anew().map(|_| Duration::ZERO),
         ..AskedThere::default()
     };
@@ -770,10 +836,12 @@ pub async fn comes<S: Storage, O: Sends>(
         returned,
         now,
     )
-    .await?;
+    .await;
     let said = match said {
-        Ok(said) => said,
-        Err(why) => return failed(why).await,
+        Ok(Ok(said)) => said,
+        Ok(Err(why)) => return failed(why).await,
+        // This is the browser that set off, so it may be told where that was going.
+        Err(problem) => return busy(problem, here, login.id, Some(&going)),
     };
     let account = OutsideAccount {
         issuer: said.who().issuer().to_owned(),
@@ -947,7 +1015,7 @@ fn taken_by_none(here: &Here, way: &OutsideWay, going: &Going) -> Result<Respons
         ),
         reference: None,
         again: None,
-        another_way: going.another_way(here),
+        another_way: Some(going.another_way(here)),
     };
     show_as(StatusCode::FORBIDDEN, &page)
 }
@@ -966,7 +1034,7 @@ fn belongs_no_more(
         detail,
         reference,
         again: None,
-        another_way: going.another_way(here),
+        another_way: Some(going.another_way(here)),
     }
 }
 
@@ -1194,8 +1262,10 @@ async fn account<S: Storage>(
     let called = is.called();
     let (login, place) = (called.login.settings.title, called.place);
     let Ok((session, _)) = fresh else {
-        let again = is.came.going.again(&is.here, is.unknown.login.id);
-        let and = if again.contains('?') { '&' } else { '?' };
+        let another = is
+            .came
+            .going
+            .again_by_another(&is.here, is.unknown.login.id);
         let new_at = is.new_at(&app).await?;
         return show(&UnknownPage {
             frame,
@@ -1205,7 +1275,7 @@ async fn account<S: Storage>(
             called: is.came.called,
             name_there: is.came.name,
             is_unverified: is.came.is_unverified,
-            another: format!("{again}{and}another=1"),
+            another,
             new_at,
         });
     };

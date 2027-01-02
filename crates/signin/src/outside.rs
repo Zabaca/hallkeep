@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use askama::Template;
-use axum::extract::rejection::{FormRejection, QueryRejection};
-use axum::extract::{Query, RawQuery, State};
+use axum::extract::rejection::FormRejection;
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -37,7 +37,6 @@ use uuid::Uuid;
 use crate::approvals::{path_of, stored_or_missing};
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
-use crate::sign_in::Asked as OnTheWay;
 use crate::site::{Here, Part};
 use crate::turns::{Asker, Turns, WAITS};
 use crate::when::When;
@@ -75,7 +74,7 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
             "/outside/try/{organization}/{login}",
             get(page::<S, O>).post(go::<S, O>),
         )
-        .route("/outside/go/{login}", get(sets_off::<S, O>))
+        .route("/outside/go/{login}", get(coming::go::<S, O>))
         .route("/outside/back/{login}", get(back::<S, O>))
         .layer(Extension(Arc::new(Others {
             sends,
@@ -83,54 +82,6 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
             looks: Mutex::default(),
             turns: Turns::default(),
         })))
-}
-
-/// The same for whoever came to sign in, with the ways on.
-#[derive(Template)]
-#[template(path = "outside_not_in.html")]
-struct BusyPage {
-    frame: Frame,
-    title: &'static str,
-    detail: &'static str,
-    /// No admin has anything to look up.
-    reference: Option<String>,
-    again: Option<String>,
-    another_way: String,
-}
-
-impl BusyPage {
-    /// In place of [`BUSY`]. What else went wrong is told as it is.
-    fn instead_of(
-        problem: Problem,
-        here: &Here,
-        login: &str,
-        asked: &OnTheWay,
-    ) -> Result<Response, Problem> {
-        let login = login.parse::<OutsideLoginId>();
-        let (true, Ok(login)) = (problem == Problem::from(&BUSY), login) else {
-            return Err(problem);
-        };
-        let page = Self {
-            frame: Frame::of(here),
-            title: BUSY.title,
-            detail: "Your account is fine. Wait a moment, then try again.",
-            reference: None,
-            again: Some(here.link(&asked.at(&coming::way_to(login)))),
-            another_way: here.link(&asked.at(coming::SIGN_IN)),
-        };
-        show_as(BUSY.status, &page)
-    }
-}
-
-/// What is read here of the sealed part of a sign-in, which `coming` writes: where they were going.
-#[derive(Deserialize)]
-struct Left {
-    going: Going,
-}
-
-#[derive(Deserialize)]
-struct Going {
-    asked: OnTheWay,
 }
 
 /// A login as it is set up, and whose it is.
@@ -509,11 +460,15 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         Some(Err(fault)) => Some(Err(NotFound::from(*fault))),
         Some(Ok(used)) => {
             let now = OffsetDateTime::now_utc();
-            Some(
-                others
-                    .server(of_theirs(&here, &by, &login), used, now)
-                    .await?,
-            )
+            let server = others.server(of_theirs(&here, &by, &login), used, now);
+            match server.await {
+                Ok(server) => Some(server),
+                Err(problem) => {
+                    let id = login.settings.id;
+                    let again = outside_tried_at(&here.site.issuer, by.organization(), id);
+                    return coming::busy_try(problem, &here, again);
+                }
+            }
         }
     };
     let settings = login.settings;
@@ -576,7 +531,14 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
         return outside_saml::go(&app, &here, &by, person, login.settings, seen).await;
     }
     let again = outside_tried_at(&here.site.issuer, by.organization(), login.settings.id);
-    let failed = |fault| not_gone(&here, &login.settings.title, again, Trouble::of(fault));
+    let failed = |fault| {
+        not_gone(
+            &here,
+            &login.settings.title,
+            again.clone(),
+            Trouble::of(fault),
+        )
+    };
     let used = match whole(&app, &here, by.organization(), &login)? {
         Some(Ok(used)) => used,
         Some(Err(fault)) => return failed(fault),
@@ -584,12 +546,11 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let id = login.settings.id;
-    let server = match others
-        .server(of_theirs(&here, &by, &login), &used, now)
-        .await?
-    {
-        Ok(server) => server,
-        Err(not) => return failed(not.fault),
+    let server = others.server(of_theirs(&here, &by, &login), &used, now);
+    let server = match server.await {
+        Ok(Ok(server)) => server,
+        Ok(Err(not)) => return failed(not.fault),
+        Err(problem) => return coming::busy_try(problem, &here, again),
     };
     let begun = used.begin(&server, Asked::default(), browser(&here)?, now);
     let (to, begun) = match begun {
@@ -633,21 +594,6 @@ pub fn not_gone(
         came: None,
     };
     show_as(StatusCode::BAD_REQUEST, &page)
-}
-
-/// Sends somebody off to sign in, or says that too many are on their way.
-async fn sets_off<S: Storage, O: Sends + Send + 'static>(
-    app: State<App<S>>,
-    Extension(here): Extension<Here>,
-    others: Extension<Arc<Others<O>>>,
-    Part(login): Part<String>,
-    asked: Result<Query<OnTheWay>, QueryRejection>,
-    another: Result<Query<coming::Another>, QueryRejection>,
-) -> Result<Response, Problem> {
-    let asked = OnTheWay::of(asked);
-    let (for_them, to) = (Extension(here.clone()), Part(login.clone()));
-    let went = coming::go(app, for_them, others, to, Ok(Query(asked.clone())), another).await;
-    went.or_else(|problem| BusyPage::instead_of(problem, &here, &login, &asked))
 }
 
 /// Whatever is shown here has a code in its address, so it leads nowhere with it (RFC 9700, 4.2.4).
@@ -701,16 +647,7 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     let begun = match begun {
         BegunOutside::Try(begun) => begun,
         BegunOutside::SignIn(begun) => {
-            let (of, row, sealed) = (begun.login.id, begun.id, begun.sealed.clone());
-            let came = coming::comes(app, here, others, begun, returned, now).await;
-            // Whoever gets as far as a turn is in the browser that set off, so it may be told where that was going.
-            return match came {
-                Err(problem) if problem == Problem::from(&BUSY) => {
-                    let left: Left = app.unseal(of, row, sealed)?;
-                    BusyPage::instead_of(problem, here, login, &left.going.asked)
-                }
-                came => came,
-            };
+            return coming::comes(app, here, others, begun, returned, now).await;
         }
     };
     let Some(session) = here.session(app).await? else {
@@ -739,8 +676,10 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     let opened = opened.map_err(Problem::failed)?;
     let text = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
     let of = of_theirs(here, &by, &login);
-    let said = said(here, others, of, &used, text, returned, now).await?;
-    let said = said.map_err(|why| why.fault);
+    let said = match said(here, others, of, &used, text, returned, now).await {
+        Ok(said) => said.map_err(|why| why.fault),
+        Err(problem) => return coming::busy_try(problem, here, again),
+    };
     let came = said.and_then(|said| Came::of(&said, &login.settings));
     let came = match came {
         Ok(came) => came,

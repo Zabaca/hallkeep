@@ -605,21 +605,28 @@ async fn an_account_there_alone_makes_no_network_known() {
 async fn whoever_finds_many_there_has_a_way_on() {
     let all = Arc::new(start().await);
     let from = [198, 51, 100, 8];
+    let admin = all.admin().await;
+    let tried = format!("/outside/back/{}?{}", all.login.id, all.goes(&admin).await);
     all.theirs.is("nobodys", ADDRESS);
     let on_the_way = format!("?request={}", Uuid::now_v7());
-    let to = format!("{}{on_the_way}", way(all.login.id));
+    // They asked to choose the account there.
+    let to = format!("{}{on_the_way}&another=1", way(all.login.id));
     let mut ready = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         let browser = stranger();
         let page = all.asks_from(from, &browser, &to, None).await;
         let query = all.there(location(&page));
         ready.push((browser, format!("/outside/back/{}?{query}", all.login.id)));
     }
     let (last, last_at) = ready.pop().unwrap();
+    let (_, of_another) = ready.pop().unwrap();
     // This one's server is not known yet, so that it has to be asked before anybody goes there.
     let other = add(&all.fixture, &all.ring, &all.by, THEIRS).await;
     on(&all, other.id).await;
     let to_other = format!("{}{on_the_way}", way(other.id));
+    // And one that an admin looks at, whose server nobody else asks for.
+    let looked_at = add(&all.fixture, &all.ring, &all.by, THEIRS).await;
+    let other_page = all.page_of(&all.fixture.a, looked_at.id);
 
     // Longer than anybody waits for a turn.
     all.theirs.most.store(0, Ordering::Relaxed);
@@ -634,15 +641,33 @@ async fn whoever_finds_many_there_has_a_way_on() {
         assert!(!first.is_empty());
     }
     let new = stranger();
-    let (back, off) = tokio::join!(
+    let (back, off, lost, back_tried, looks) = tokio::join!(
         all.asks_from(from, &last, &last_at, None),
         all.asks_from(from, &new, &to_other, None),
+        all.asks_from(from, &new, &of_another, None),
+        all.asks_from(from, &admin, &tried, None),
+        all.asks_from(from, &admin, &other_page, None),
     );
+    // In a browser that did not set off nothing is said of where somebody was going.
+    assert_eq!(lost.status, 400, "{}", lost.body);
+    assert!(!lost.body.contains("request="), "{}", lost.body);
+    // Whoever tries a login did not come to sign in.
+    let its_page = all.page_of(&all.fixture.a, all.login.id);
+    for (page, again) in [(&back_tried, &its_page), (&looks, &other_page)] {
+        assert_eq!(page.status, 503, "{}", page.body);
+        let again = format!(r#"href="{ISSUER}{again}">Try again</a>"#);
+        assert!(page.body.contains(&again), "{again}: {}", page.body);
+        assert!(!page.body.contains("another way"), "{}", page.body);
+    }
+    leads_nowhere(&back_tried);
     for (page, again) in [(&back, &to), (&off, &to_other)] {
         assert_eq!(page.status, 503, "{}", page.body);
         for told in [
             "Many are signing in through other servers just now".to_owned(),
-            format!(r#"href="{ISSUER}{again}">Try again</a>"#),
+            format!(
+                r#"href="{ISSUER}{}">Try again</a>"#,
+                again.replace('&', "&#38;")
+            ),
             format!(r#"href="{ISSUER}/sign-in{on_the_way}">Sign in another way</a>"#),
         ] {
             assert!(page.body.contains(&told), "{told}: {}", page.body);
