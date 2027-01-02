@@ -122,7 +122,10 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     while let Some(desk) = all.join_next().await {
         desk.unwrap();
     }
-    println!("told that it was busy: {} times", busy.load(Ordering::Relaxed));
+    println!(
+        "told that it was busy: {} times",
+        busy.load(Ordering::Relaxed)
+    );
     // The invitation of the first owner is no membership yet.
     assert_eq!(place.value(IN).await, "100");
 }

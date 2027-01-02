@@ -519,7 +519,11 @@ impl Browser {
                 return page;
             };
             let before = busy.fetch_add(1, Ordering::Relaxed);
-            assert!(before < MOST_BUSY, "busy {before} times before: {}", page.body);
+            assert!(
+                before < MOST_BUSY,
+                "busy {before} times before: {}",
+                page.body
+            );
             tokio::time::sleep(Duration::from_secs(1)).await;
             request = again;
         }
