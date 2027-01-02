@@ -31,7 +31,7 @@ Restart every copy of Hallkeep. It makes a new key as it starts. Apps that keep 
 
 ## The whole key ring is lost for good
 
-**What stops:** all of the above, and everything else that was encrypted with it stays closed: a password of a mail server has to be entered again, and letters that were waiting are not sent.
+**What stops:** all of the above, and everything else that was encrypted with it stays closed: a password of a mail server has to be entered again, each app whose accounts Hallkeep looks after needs its token again (until then nobody is closed out of it, which Home and the reports on leaving say), and letters that were waiting are not sent.
 
 ```sql
 BEGIN;

@@ -1614,11 +1614,7 @@ async fn an_agent_has_an_app_ask_less_only_by_a_persons_yes() {
     let outlasts = "whoever signs out of Hallkeep stays signed in to it";
     let headers = "one of Hallkeep's own headers is let through";
     for (path, body, words) in [
-        (
-            &at,
-            json!({ "oidc": { "pkce_required": false } }),
-            without,
-        ),
+        (&at, json!({ "oidc": { "pkce_required": false } }), without),
         (
             &at,
             json!({ "oidc": { "outlasts_sign_out": true } }),
