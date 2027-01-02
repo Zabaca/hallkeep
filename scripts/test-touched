@@ -111,6 +111,34 @@ touched crates/core/src/saml.rs 'no:saml  '
 touched crates/front-check/src/lib.rs containers
 touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik
 
+# A judge of the crate that it changes: what only another program sees. Tests of a crate change nothing that a
+# judge of the image sees. The two spaces are those of the judge's own line.
+for one in crates/authentik/src/client.rs crates/authentik/tests/real.rs docs/moving/login-2026.8.sql \
+  docs/moving/login-2026.11.sql docs/moving/login-remove.sql; do
+  touched "$one" 'authentik  '
+done
+touched docs/moving/README.md 'no:authentik  '
+for one in crates/oidc/src/token.rs crates/keys/src/signing_key.rs crates/signin/src/pages.rs \
+  crates/signin/templates/sign_in.html crates/visits/src/lib.rs crates/core/src/oidc.rs \
+  crates/hallkeep/src/server.rs tests/browser/device.ts compose.yaml Dockerfile conformance/run.ts; do
+  touched "$one" 'conformance  '
+done
+touched crates/oidc/src/tests.rs 'no:conformance  '
+touched crates/store/src/lib.rs 'no:conformance  ' 'no:authentik  '
+
+# What the console or another crate takes in or reads from a crate or from elsewhere.
+touched crates/look/cases/accent.json 'check console' 'package(=hallkeep-look)' 'no:check browser'
+for one in caddy/Caddyfile envoy/envoy.yaml nginx/wiki.conf.template traefik/wiki.yaml; do
+  touched "docs/front-check/$one" 'check console' 'console-apps.spec' containers
+done
+touched docs/front-check/README.md 'no:check console'
+# The console has "../README.md" in it, which is not this one.
+touched README.md 'no:check console'
+touched crates/scim/tests/common/mod.rs 'package(=hallkeep)' 'package(=hallkeep-scim)'
+touched crates/look/cases/pictures/photo.jpg 'binary(=look)'
+touched crates/saml-sign-in/src/problem.rs 'package(=hallkeep-mcp)'
+touched crates/authentik/tests/filled/mod.rs 'binary(=moving_real)'
+
 # One that is left out at both ends would be missed by nobody.
 known="$(sed -nE 's/^judges=\((.*)\)$/\1/p' scripts/touched | tr ' ' '\n' | sort)"
 there="$(sed -n '/^jobs:/,$p' .github/workflows/judges.yml | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort)"
