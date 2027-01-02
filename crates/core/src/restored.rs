@@ -11,6 +11,8 @@ pub struct ToLookThrough {
     pub restored_at: OffsetDateTime,
     /// The newest thing that the backup knew of. It can have been made later than that.
     pub known_until: Option<OffsetDateTime>,
+    /// From when on the audit log no longer keeps the restore, by how long it is kept today. It is not said after that.
+    pub said_until: OffsetDateTime,
     pub items: Vec<CameAlong>,
 }
 
@@ -35,6 +37,8 @@ pub enum CameAlong {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WhoSeesToIt {
     Admins,
+    /// What an owner has is out of an admin's reach.
+    AdminsButForOwners,
     Owners,
     EachPerson,
 }
@@ -43,6 +47,9 @@ impl WhoSeesToIt {
     pub fn says(self) -> &'static str {
         match self {
             Self::Admins => "An admin or an owner can change it.",
+            Self::AdminsButForOwners => {
+                "An admin or an owner can change it. Where it is about an owner, only an owner can."
+            }
             Self::EachPerson => "Each person looks at their own. Ask everybody, and owners first.",
             Self::Owners => "An owner takes it out again, on the page of that person.",
         }
@@ -120,10 +127,10 @@ impl CameAlong {
             }
             Self::Names => "A name or an address that was removed since is there again.",
             Self::Invitations => {
-                "Open invitations have ended, and whoever joined since is not here. Invite them again."
+                "Open invitations have ended, and whoever joined since is not here. Invite again whoever is still wanted: \"hallkeep invitation list\" names those whose invitation ended."
             }
             Self::Agents => {
-                "The keys of all agents have ended. Each agent that is still wanted needs a new one."
+                "Some agents have no key that works. Each of them that is still wanted needs a new one."
             }
             Self::Accounts => {
                 "Hallkeep changes no account in an app until somebody has read what it would change there, and agreed."
@@ -133,6 +140,7 @@ impl CameAlong {
 
     pub fn who(self) -> WhoSeesToIt {
         match self {
+            Self::People | Self::Access => WhoSeesToIt::AdminsButForOwners,
             Self::WaysIn => WhoSeesToIt::EachPerson,
             Self::Names => WhoSeesToIt::Owners,
             _ => WhoSeesToIt::Admins,
@@ -143,11 +151,13 @@ impl CameAlong {
     pub fn page(self, issuer: &str, organization: &str) -> String {
         let within = match self {
             Self::WaysIn => return format!("{issuer}/ways-in"),
-            Self::People | Self::Names | Self::Invitations => "people",
-            Self::Access => "groups",
+            // A person's own page has their roles, groups and apps.
+            Self::People | Self::Access | Self::Invitations => "people",
+            // Most of them have left.
+            Self::Names => "people?ended=true",
             Self::Apps | Self::SamlNames | Self::Accounts => "apps",
             Self::Rules => "settings?open=setting.signin",
-            Self::OutsideLogins => "settings",
+            Self::OutsideLogins => "settings?open=outside-logins",
             Self::SamlCertificate => "settings?open=setting.certificate",
             Self::Agents => "agents",
         };

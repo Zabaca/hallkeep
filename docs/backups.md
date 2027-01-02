@@ -125,7 +125,7 @@ Then `hallkeep end-organization SHORT-NAME --take-back` brings it back.
 
 Start Hallkeep where only you reach it: leave the proxy in front closed to everybody else. `hallkeep key create --owner` makes a key for what is below. Where there are several organizations, make one for each, with `--organization` and its short name. Then go through this list, and only then let people in.
 
-Home in the console has this list too, in short and with links, for whoever may read the audit log. So has the API: `GET /api/v1/organizations/{organization}/restore`. It stays there until an owner says that all of it was looked at.
+Home in the console has this list too, in short and with links, for whoever may read the audit log. So has the API: `GET /api/v1/organizations/{organization}/restore`. It stays there until an owner says that all of it was looked at, but no longer than the audit log keeps the restore: 365 days, or what the organization has set, which can be 30. With a short one, go through it before that.
 
 Hallkeep cannot know what happened after the backup was made, and does not guess. What does know: people; the database that was lost, if you still have it; letters that were sent; and a copy of the audit log, if you keep one.
 

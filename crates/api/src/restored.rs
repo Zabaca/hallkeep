@@ -26,7 +26,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<Restore>(),
             show,
         )
-        .more("What happened after the backup was made is lost, and Hallkeep cannot know what it was. So each thing on the list is for somebody who does. It is said until an owner says that all was looked at, or the audit log no longer keeps the restore."),
+        .more("What happened after the backup was made is lost, and Hallkeep cannot know what it was. So each thing on the list is for somebody who does. It is said until an owner says that all was looked at, or until `said_until`, when the audit log no longer keeps the restore."),
         Route::inside(
             Method::POST,
             "/restore/done",
@@ -54,6 +54,11 @@ pub struct Restore {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-04-10T08:12:00Z")]
     known_until: Option<OffsetDateTime>,
+    /// From when on this is no longer said, done or not: the audit log does not keep the restore for longer. It follows
+    /// `audit_kept_days` of the organization. Null where there is nothing to look at.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2028-04-09T09:30:00Z")]
+    said_until: Option<OffsetDateTime>,
     /// In the order in which to look at them.
     to_look_at: Vec<LeftToLookAt>,
 }
@@ -87,6 +92,7 @@ impl Restore {
         Self {
             restored_at: found.as_ref().map(|one| one.restored_at),
             known_until: found.as_ref().and_then(|one| one.known_until),
+            said_until: found.as_ref().map(|one| one.said_until),
             to_look_at: found
                 .map(|one| one.items.into_iter().map(item).collect())
                 .unwrap_or_default(),

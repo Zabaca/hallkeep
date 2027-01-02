@@ -16,8 +16,9 @@ export const Restored = ({ of, onDone }: { of: Read<Restore>; onDone: () => unkn
   if (of.load.state === "failed") {
     return <ProblemView problem={of.load.problem} onRetry={of.load.retry} />;
   }
-  const { restored_at, known_until, to_look_at } = of.load.value;
+  const { restored_at, known_until, said_until, to_look_at } = of.load.value;
   if (restored_at === null) return null;
+  const stays = said_until !== null && words.stays(said_until);
   return (
     <section className="home-owed home-restored stack-tight" aria-label={words.title}>
       <h2>{words.title}</h2>
@@ -37,7 +38,9 @@ export const Restored = ({ of, onDone }: { of: Read<Restore>; onDone: () => unkn
       </Lines>
       {role === "owner" ? (
         <>
-          <p>{words.doneMeans}</p>
+          <p>
+            {words.doneMeans} {stays}
+          </p>
           <ActionButton
             label={words.done}
             busyLabel={words.saying}
@@ -48,7 +51,9 @@ export const Restored = ({ of, onDone }: { of: Read<Restore>; onDone: () => unkn
           />
         </>
       ) : (
-        <p>{words.byOwner}</p>
+        <p>
+          {words.byOwner} {stays}
+        </p>
       )}
     </section>
   );

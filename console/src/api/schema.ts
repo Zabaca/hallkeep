@@ -2354,7 +2354,7 @@ export interface paths {
         };
         /**
          * Says whether the database was restored from a backup, and what is left to look at since.
-         * @description What happened after the backup was made is lost, and Hallkeep cannot know what it was. So each thing on the list is for somebody who does. It is said until an owner says that all was looked at, or the audit log no longer keeps the restore. Needs the permission `read_audit_log`.
+         * @description What happened after the backup was made is lost, and Hallkeep cannot know what it was. So each thing on the list is for somebody who does. It is said until an owner says that all was looked at, or until `said_until`, when the audit log no longer keeps the restore. Needs the permission `read_audit_log`.
          */
         get: operations["show_restore"];
         put?: never;
@@ -7685,6 +7685,13 @@ export interface components {
              * @example 2027-04-10T09:30:00Z
              */
             restored_at: string | null;
+            /**
+             * Format: date-time
+             * @description From when on this is no longer said, done or not: the audit log does not keep the restore for longer. It follows
+             *     `audit_kept_days` of the organization. Null where there is nothing to look at.
+             * @example 2028-04-09T09:30:00Z
+             */
+            said_until: string | null;
             /** @description In the order in which to look at them. */
             to_look_at: components["schemas"]["LeftToLookAt"][];
         };
@@ -29023,6 +29030,7 @@ export interface operations {
                      * @example {
                      *       "known_until": "2027-04-10T08:12:00Z",
                      *       "restored_at": "2027-04-10T09:30:00Z",
+                     *       "said_until": "2028-04-09T09:30:00Z",
                      *       "to_look_at": [
                      *         {
                      *           "code": "people",
@@ -29061,6 +29069,7 @@ export interface operations {
                      * @example {
                      *       "known_until": "2027-04-10T08:12:00Z",
                      *       "restored_at": "2027-04-10T09:30:00Z",
+                     *       "said_until": "2028-04-09T09:30:00Z",
                      *       "to_look_at": [
                      *         {
                      *           "code": "people",

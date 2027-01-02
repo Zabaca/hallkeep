@@ -83,6 +83,6 @@ The lead adds a line here for each thing that somebody notices while an older co
 
 **Left.**
 
-- It is said for as long as the audit log keeps the restore, which is 30 days at the least.
+- It is said for as long as the audit log keeps the restore, which is 30 days at the least, and says until when. To keep that one entry for longer would change the function and the trigger by which the log ages, for a list that is of use in the first days.
 - A customer's admin has no Home in the console, so a customer's organization has it in the API alone.
 - No tool of the agents' server (MCP) reads it yet. An agent reads it by the API.

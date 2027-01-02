@@ -236,6 +236,7 @@ test("after a restore Home says what is left to look at, until an owner says tha
     }
   }
 
+  await expect(told(page)).toContainText("Until then this stays here, but not after");
   // Each link leads to a page that is there, and what it opens as well.
   const links = told(page).getByRole("link");
   const pages = await links.evaluateAll((all) => all.map((one) => (one as HTMLAnchorElement).href));
@@ -245,6 +246,9 @@ test("after a restore Home says what is left to look at, until an owner says tha
     expect(answer?.status(), one).toBe(200);
     await expect(title(page), one).not.toHaveText(/nothing|not found|is not here/i);
   }
+
+  await page.goto(pages.find((one) => one.endsWith("ended=true")) ?? "");
+  await expect(page.getByRole("checkbox", { name: "Also show who has left" })).toBeChecked();
 
   const context = await browser.newContext();
   const theirs = await context.newPage();

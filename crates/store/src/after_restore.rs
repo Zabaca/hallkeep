@@ -12,14 +12,14 @@ use crate::Store;
 use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
 
-/// What is so now: whether anything signs for SAML, an app has SAML, an outside login is on, an agent has no key, and an app waits for a
-/// yes to work in its accounts.
+/// What is so now: whether anything signs for SAML, an app has SAML, an outside login is on, an agent has no key that
+/// works, and an app waits for a yes to work in its accounts.
 type There = (bool, bool, bool, bool, bool);
 
 impl AfterRestore for Store {
     async fn to_look_through(&self, by: &Acting) -> Result<Option<ToLookThrough>> {
         self.read(by, |mut tx| async move {
-            let Some((restored_at, known_until)) = tx.restored_and_not_done().await? else {
+            let Some((restored_at, known_until, said_until)) = tx.restored_and_not_done().await? else {
                 return Ok((tx, None));
             };
             let (signs, saml, outside, agents, accounts): There = sqlx::query_as(
@@ -28,7 +28,7 @@ impl AfterRestore for Store {
                     EXISTS (SELECT FROM outside_logins WHERE organization_id = $1 AND disabled_at IS NULL),
                     EXISTS (SELECT FROM agents a WHERE a.organization_id = $1 AND a.ended_at IS NULL
                         AND NOT EXISTS (SELECT FROM keys k WHERE k.organization_id = $1 AND k.agent_id = a.id
-                            AND k.ended_at IS NULL)),
+                            AND k.ended_at IS NULL AND k.expires_at > now())),
                     EXISTS (SELECT FROM provisioning WHERE organization_id = $1 AND agreed_at IS NULL)",
             )
             .bind(tx.organization())
@@ -45,6 +45,7 @@ impl AfterRestore for Store {
             let found = ToLookThrough {
                 restored_at,
                 known_until,
+                said_until,
                 items: CameAlong::ALL.into_iter().filter(is_there).collect(),
             };
             Ok((tx, Some(found)))
@@ -72,12 +73,13 @@ impl AfterRestore for Store {
 }
 
 impl Tx<InOrganization> {
-    /// When the database was restored, and the newest thing that the backup knew of.
+    /// When the database was restored, the newest thing that the backup knew of, and when the log lets go of it.
     async fn restored_and_not_done(
         &mut self,
-    ) -> Result<Option<(OffsetDateTime, Option<OffsetDateTime>)>> {
-        let last: Option<(String, OffsetDateTime, Option<OffsetDateTime>)> = sqlx::query_as(
-            "SELECT kind, at, (details ->> 'known_until')::timestamptz FROM audit_log
+    ) -> Result<Option<(OffsetDateTime, Option<OffsetDateTime>, OffsetDateTime)>> {
+        let last: Option<(String, OffsetDateTime, Option<OffsetDateTime>, OffsetDateTime)> = sqlx::query_as(
+            "SELECT kind, at, (details ->> 'known_until')::timestamptz, at + (now() - audit_kept_since($1))
+            FROM audit_log
             WHERE organization_id = $1 AND kind IN ('database_restored', 'restore_looked_through')
             ORDER BY at DESC, id DESC LIMIT 1",
         )
@@ -86,7 +88,7 @@ impl Tx<InOrganization> {
         .await?;
         Ok(last
             .filter(|(kind, ..)| kind == "database_restored")
-            .map(|(_, at, known)| (at, known)))
+            .map(|(_, at, known, until)| (at, known, until)))
     }
 }
 
@@ -137,6 +139,12 @@ mod tests {
         let found = store.to_look_through(&at_a).await.unwrap().unwrap();
         assert_eq!(found.known_until, Some(OffsetDateTime::UNIX_EPOCH));
         assert_eq!(found.items[0], CameAlong::People);
+        let days = "SELECT audit_retention_days FROM organizations WHERE id = ";
+        let days = fixture
+            .database
+            .value(format!("{days}'{}'", a.organization));
+        let days: i64 = days.await.parse().unwrap();
+        assert_eq!(found.said_until - found.restored_at, Duration::days(days));
 
         let by_owner = || Err(Error::from(OrganizationFailure::RestoreDoneByOwner));
         let key = NewKey {
@@ -160,6 +168,24 @@ mod tests {
         let given = store.give_role(&at_a, a.shared.membership, Role::Owner);
         given.await.unwrap();
         let owner = inside(store, a, &a.shared).await;
+
+        // Agents are on the list while one of them has no key that works, and one that ran out is none.
+        let agents = async || {
+            let found = store.to_look_through(&at_a).await.unwrap().unwrap();
+            found.items.contains(&CameAlong::Agents)
+        };
+        let all = format!(
+            "SET session_replication_role = replica;
+            UPDATE agents SET ended_at = now() WHERE organization_id = '{0}' AND name <> 'owners-agent';
+            UPDATE keys SET ended_at = NULL, expires_at = now() + interval '1 day' WHERE organization_id = '{0}'",
+            a.organization
+        );
+        fixture.database.run(all).await;
+        assert!(!agents().await);
+        let ran_out = "SET session_replication_role = replica;
+            UPDATE keys SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day'";
+        fixture.database.run(ran_out).await;
+        assert!(agents().await);
         // Twice, as from two open pages.
         for _ in 0..2 {
             store.looked_through(&owner).await.unwrap();

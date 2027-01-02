@@ -1,3 +1,4 @@
+import { theDate } from "../apps/when.ts";
 import { moment } from "../people/moment.ts";
 
 /** What came back, and who can see to it, the API says. */
@@ -16,7 +17,7 @@ export const words = {
   links: {
     people: "See the people",
     ways_in: "See your own ways in",
-    access: "See the groups",
+    access: "See what each person has",
     rules: "See how people sign in",
     apps: "See the apps",
     saml_certificate: "See the certificate",
@@ -24,8 +25,8 @@ export const words = {
     outside_logins: "See the outside logins",
     accounts: "See the apps with accounts",
     agents: "See the agents",
-    invitations: "See who is invited",
-    names: "See whose name is back",
+    invitations: "Invite them from the people",
+    names: "See everybody, also who has left",
   } as Readonly<Record<string, string>>,
   /** For one that is newer than this page. */
   look: "Look at it",
@@ -33,5 +34,8 @@ export const words = {
   saying: "Saying so…",
   doneMeans:
     "Say so once all of it was looked at. This list is then gone from Home for everybody, and the audit log keeps who said it.",
-  byOwner: "An owner says when all of it was looked at. Until then this stays here.",
+  byOwner: "An owner says when all of it was looked at.",
+  /** Until then, or until the log no longer has the restore. */
+  stays: (until: string) =>
+    `Until then this stays here, but not after ${theDate(until)}: the audit log does not keep the restore for longer.`,
 } as const;
