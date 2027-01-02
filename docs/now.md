@@ -21,7 +21,7 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 25, and the two that were red by chance on 2 January | hk-piece-25: done | PR 296: the reader holds it for 608 alone (the retry takes every 503); one round with hk-piece-25, then hk-r296; rows 347, 372, 373, 374, 551, 595, 607, 608, 620, 814 mended, 561 was gone |
+| Piece 25, and the two that were red by chance on 2 January | hk-piece-25: done | PR 296 at ead276e5d: mended as its reader wrote it, and read by the lead; merge when green; rows 347, 372, 373, 374, 551, 595, 607, 608, 620, 814 mended, 561 was gone |
 | The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9 | branch `files-told-at-once`; one reader |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at b449170dc: hk-r297-a says no, hk-r297-b yes; one fix round with hk-piece-10 (letter `later-10-common-parts.md`), then both again |
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
