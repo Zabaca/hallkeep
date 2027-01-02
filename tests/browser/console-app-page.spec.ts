@@ -180,3 +180,67 @@ test("a private key is not left standing in the box for metadata", async ({ hall
   await expect(beside(page).getByRole("alert")).toContainText("This is neither a link nor the text of a file.");
   await expect(box).toHaveValue("handbook");
 });
+
+/** The groups that are offered under "Who can use it", whose answer never comes. */
+const OFFERED = /\/organizations\/[^/]+\/groups\?limit=[45](&|$)/;
+
+/** What the browser asked before it left the page, which is answered with yes. */
+function asks(page: Page): string[] {
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
+  return asked;
+}
+
+for (const [setting, shown] of [
+  ["Yes", "Copy the client secret now"],
+  ["No, it has none", "Copy the proxy key now"],
+] as const) {
+  test(`${shown}: on the screen, and leaving asks, while the groups are still read`, async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    await northwind(hallkeep, page);
+    await page.route(OFFERED, () => {});
+    const asked = asks(page);
+    await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app.any`);
+    await page.getByLabel("What is it called?").fill("Rota");
+    await page.getByLabel("Its address").fill("rota.example.com");
+    await page.getByLabel(setting, { exact: true }).check();
+    await page.getByRole("group", { name: /Who can use it/ }).getByRole("checkbox").first().uncheck();
+    await page.getByRole("button", { name: "Add the app" }).click();
+    await expect(beside(page).getByRole("heading", { name: /Who can use it/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: shown })).toBeVisible();
+    await page.reload();
+    expect(asked).toContain("beforeunload");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+}
+
+test("a secret made anew for an app that nobody may open is on the screen, and leaving asks", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const app = await ask(page, hallkeep, "POST", "/apps", {
+    name: "rota",
+    title: "Rota",
+    oidc: { redirect_addresses: ["https://rota.example.com/callback"] },
+  });
+  const asked = asks(page);
+  await page.goto(`${home}/apps?open=app.${app.id}`);
+  const renew = beside(page).getByRole("button", { name: "Make a new one" });
+  await expect(renew).toBeVisible();
+  // From now on nothing more of who may open it comes.
+  await page.route(OFFERED, () => {});
+  await renew.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Yes, make a new secret" }).click();
+  await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+  await page.reload();
+  expect(asked).toContain("beforeunload");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});

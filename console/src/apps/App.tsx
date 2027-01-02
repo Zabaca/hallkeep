@@ -105,6 +105,12 @@ const All = ({ read, app, front }: Parts) => {
   const key = useMade(app.id, "key");
   /** Whether a secret is on the screen that is still to be saved. */
   const unsaved = secret.value !== undefined || key.value !== undefined;
+  /**
+   * A step with something that is shown once waits for nothing: only while it is on the screen does the page
+   * ask before it is left. Once there, it stays.
+   */
+  const [hadSecret, setHadSecret] = useState(unsaved);
+  if (unsaved && !hadSecret) setHadSecret(true);
   /** Kept as it was on arriving, so that the steps do not change places under somebody's hand. */
   const [nobody] = useState(app.grants === 0);
   const [again, setAgain] = useState<Again>();
@@ -266,7 +272,9 @@ const All = ({ read, app, front }: Parts) => {
           onConnect={() => setJust(true)}
         />
       )}
-      {(isWhoHere ? shown : shown.slice(0, shown.indexOf("who") + 1)).map((part) => parts[part])}
+      {(isWhoHere || hadSecret ? shown : shown.slice(0, shown.indexOf("who") + 1)).map(
+        (part) => parts[part],
+      )}
       {/* What stands under who may open it comes once that is all here, so that nothing moves. */}
       {isWhoHere && (
         <>
