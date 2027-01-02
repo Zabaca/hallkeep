@@ -13,6 +13,7 @@ import { say } from "../lib/say.ts";
 import type { Login } from "./outside.ts";
 import { mayBeKey } from "./pasted.ts";
 import { words as saml } from "./Saml.words.ts";
+import { type After, afterOneWent } from "./SamlAfter.tsx";
 import {
   type Certificate,
   type Change,
@@ -48,7 +49,7 @@ export const Certificates = ({
   /** People sign in by it, or somebody is connected to it. */
   isInUse: boolean;
   /** What is still to be done after one went, such as at another login with the same key. */
-  onAfter: (said: string | undefined) => void;
+  onAfter: (said: After | undefined) => void;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -71,7 +72,7 @@ export const Certificates = ({
       throw thrown;
     });
     say(done);
-    onAfter(value.notes.find((note) => note.code === "key_was_known")?.detail);
+    onAfter(afterOneWent(value));
     await readAgain();
   };
   const add = async () => {

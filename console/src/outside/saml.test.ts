@@ -3,6 +3,7 @@ import { commandOf, type Login, stageOf, whereItLeads } from "./outside.ts";
 import {
   afterTaking,
   type Certificate,
+  fromMetadata,
   isOfWhoLeft,
   lastDay,
   NOTHING_SAID,
@@ -114,6 +115,29 @@ describe("a login by SAML", () => {
 });
 
 // Refusal R69: whoever turns one on is shown what the last try says nothing for, and says that it stays.
+test("saving metadata takes no certificate away, and takes none anew whose key others may have", () => {
+  const read = (fingerprint: string, key_may_be_known = false) => ({
+    fingerprint,
+    pem: `pem of ${fingerprint}`,
+    ends_at: "2031-02-09T00:00:00Z",
+    key_may_be_known,
+  });
+  const of = (...all: ReturnType<typeof read>[]) => {
+    const { taken, ...rest } = fromMetadata(login({ saml: server }), all);
+    return { ...rest, taken: taken.map((one) => one.fingerprint) };
+  };
+  expect(of(read("AA", true), read("CC", true), read("DD"))).toEqual({
+    taken: ["AA", "DD"],
+    leftOut: ["CC"],
+    stillThere: ["AA"],
+    notNamed: ["BB"],
+    all: ["AA", "BB", "pem of DD"],
+  });
+  expect(of(read("BB"), read("DD")).all).toEqual(["AA", "BB", "pem of DD"]);
+  expect(of(read("CC", true))).toMatchObject({ taken: [], leftOut: ["CC"], all: ["AA", "BB"] });
+  expect(fromMetadata(login({ saml: null }), [read("DD")]).all).toEqual(["pem of DD"]);
+});
+
 describe("turning a login by SAML on", () => {
   const tried = (is_address: boolean): Server => ({
     ...server,

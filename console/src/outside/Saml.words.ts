@@ -49,6 +49,10 @@ export const words = {
     leftOut: (fingerprints: readonly string[]) =>
       `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, so no login takes that anew.`,
     takeOut: "Take it out at your server, and see that it signs with the other one.",
+    stillThere: (fingerprints: readonly string[]) =>
+      `Still there: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, and this login goes on believing it. Take it away further down on this page, and say that somebody else may have its key.`,
+    notNamed: (fingerprints: readonly string[]) =>
+      `These stay too, though they are not in there: ${fingerprints.join(" and ")}. Take away what your server uses no more.`,
     noneLeft:
       "No other certificate is in there. Have your server make a new key, and read it again.",
     another: (issuer: string) =>
@@ -161,6 +165,12 @@ export const words = {
     taking: "Taking away…",
     keep: "Keep it",
     taken: "The certificate is taken away.",
+    still: {
+      at: "A certificate with that key is still at ",
+      and: " and ",
+      on: ", so whoever has the key can come in there. Take it away there too.",
+      off: ", where nobody comes in while it is off. Take it away there before it is turned on.",
+    },
     last: "It is the only one. Turn the login off before taking it away. If somebody else may have its key, do that now.",
     goneAlready: (fingerprint: string) =>
       `Somebody else took ${fingerprint} away meanwhile. The audit log says why. If somebody else may have its key and that is not why it went, turn the login off: whoever came in by it alone then signs in again.`,
