@@ -786,6 +786,7 @@ const WORDS: &[&str] = &[
     "signing_key_added",
     "signing_key_removed",
     "signing_key_retired",
+    "signs_people_in",
     "some_refused",
     "someone_else",
     "standard",

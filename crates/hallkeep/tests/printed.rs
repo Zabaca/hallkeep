@@ -98,6 +98,7 @@ crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
 crates/cli/src/organization.rs: hallkeep app-role add {app}
 crates/cli/src/organization.rs: hallkeep offer accept {}
+crates/cli/src/outside.rs: hallkeep outside-login remove-certificate {} {one}
 crates/cli/src/problem.rs: --if-version {version}{after}
 crates/cli/src/problem.rs: hallkeep agent show {agent}
 crates/cli/src/problem.rs: hallkeep app change {app}
@@ -186,9 +187,11 @@ crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
-crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login let-in {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
 crates/cli/src/run.rs: hallkeep outside-login set {0}
+crates/cli/src/run.rs: hallkeep outside-login show {0}
 crates/cli/src/run.rs: hallkeep provisioning change {}
 crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/ending.rs: hallkeep end-organization {}

@@ -130,6 +130,42 @@ async fn a_customers_account_signs_them_in_at_the_customer() {
     assert!(!page.body.contains("Organization"), "{}", page.body);
 }
 
+/// Refusal R60: where somebody else is signed in there is a question first, and a yes to it leads on to the app, in
+/// through the customer. Somebody whom it does not sign in signs nobody out.
+#[tokio::test]
+async fn a_customers_account_goes_on_to_the_app_after_the_question() {
+    let all = start().await;
+    assert_eq!(connect(&all, "0042").await.status, 200);
+    let admin = &all.fixture.a.admin;
+    let browser = all.signed_in(admin.session).await;
+    let ended = format!(
+        "SELECT revoked_at IS NOT NULL FROM sessions WHERE id = '{}'",
+        admin.session.as_uuid()
+    );
+    let (_, came) = comes(&all, &browser, "0042", "").await;
+    let (at, page) = unknown(&all, &browser, &came).await;
+    for told in [
+        "You are signed in as admin-a",
+        "Google knows the account above",
+        "If you go on and it signs you in, admin-a is signed out here.",
+    ] {
+        assert!(page.body.contains(told), "{told}: {}", page.body);
+    }
+    rules(&all, r#""passkey""#).await;
+    let none = press(&all, &browser, &at, &page.body, "instead").await;
+    assert_eq!(session_of(&none), None, "{}", none.body);
+    assert_eq!(all.fixture.database.value(ended.clone()).await, "false");
+
+    rules(&all, r#""passkey", "outside_login_of_app""#).await;
+    let (request, came) = comes(&all, &browser, "0042", "").await;
+    let (at, page) = unknown(&all, &browser, &came).await;
+    let done = press(&all, &browser, &at, &page.body, "instead").await;
+    let on = format!("href=\"{ISSUER}/oauth/authorize?request={request}\">Go on to Wiki");
+    assert!(done.body.contains(&on), "{}", done.body);
+    assert_eq!(who(&all, &done).await, Some(b(&all)));
+    assert_eq!(all.fixture.database.value(ended).await, "true");
+}
+
 /// Refusal R60: an app asks for a new sign-in, and Google never says when somebody signed in there. So its button is
 /// not offered for that, the page says why, and whoever goes there by the address comes back with nothing.
 #[tokio::test]

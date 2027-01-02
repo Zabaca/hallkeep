@@ -17,7 +17,7 @@ pub enum Fault {
     )]
     UnfitIssuer,
     #[error(
-        "The issuer has capitals in the name of its server. Write everything up to the first / after https:// small, and the rest letter for letter."
+        "The issuer has capitals in its https:// or in the name of its server. Write everything up to the first / after https:// small, and the rest letter for letter."
     )]
     HostInCapitals,
     #[error(
@@ -46,7 +46,7 @@ pub enum Fault {
     )]
     SecretLost,
     #[error(
-        "GitHub does not let Hallkeep read the email addresses of whoever signs in. A GitHub App needs the account permission \"Email addresses\" for that, to read them. Set it there, then try again."
+        "GitHub does not let Hallkeep read the email addresses of whoever signs in, or GitHub was asked too often. Try again in an hour. If it stays so: a GitHub App needs the account permission \"Email addresses\" for that, to read them. Set it there. An OAuth app needs nothing more."
     )]
     AddressesRefused,
     #[error(

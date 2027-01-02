@@ -373,6 +373,13 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
     }
 }
 
+/// The apps to whose customers it is open, if there are any.
+fn open_to(set_up: &OutsideLoginNoted) -> Option<String> {
+    let apps = set_up.customers_of.iter().map(|title| quoted(title));
+    let apps = apps.collect::<Vec<_>>().join(" and ");
+    (!apps.is_empty()).then_some(apps)
+}
+
 /// What an outside login let in, for whoever turns it off. Of nobody by name (ticket 24).
 fn it_let_in(let_in: &OutsideLetIn) -> Vec<String> {
     let people = |people, one: &str, many: &str| match people {
@@ -1752,10 +1759,15 @@ fn will(event: &Event, known: &[Known]) -> String {
                 || vec!["How many come in by it is told to an admin.".to_owned()],
                 it_let_in,
             );
-            [vec![whole], let_in].concat().join(" ")
+            let customers = open_to(set_up).map(|them| {
+                format!("The customers of {them} come in by it too, and do not while it is off. How many that are is not known here.")
+            });
+            [vec![whole], let_in, Vec::from_iter(customers)]
+                .concat()
+                .join(" ")
         }
         Event::OutsideLoginOpened { login, app } => format!(
-            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. You are not told who comes by it.",
+            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. Where it was open to them before, what they connected then counts again, also in sessions that have not ended since. You are not told who comes by it.",
             quoted(&login.name),
             of(app)
         ),
@@ -1815,6 +1827,9 @@ fn will(event: &Event, known: &[Known]) -> String {
             let only = set_up.only.as_deref().map(quoted);
             says.push(who_joins(&set_up.lets_in, only.as_deref()));
             says.extend(before.iter().map(|before| what_was_before(before, known)));
+            says.extend(open_to(set_up).map(|them| {
+                format!("It is open to the customers of {them}, so their people come in by it again too. How many that are is not known here.")
+            }));
             says.join(" ")
         }
         Event::OutsideLoginChanged {
@@ -2244,6 +2259,10 @@ fn to_one_in_use(
         (
             set_up.on && has("sign_in_address"),
             "Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
+        ),
+        (
+            hallkeep_core::takes_a_known_key(changes),
+            "No login here ever takes a certificate with that key anew, and nobody can undo that. Another login that has one already keeps it until it is taken away there too.",
         ),
         (
             does.is_some() && set_up.none_signed,
@@ -3412,6 +3431,10 @@ mod tests {
                 whole.contains("None of the certificates"),
                 *how == none_signed
             );
+            assert_eq!(
+                whole.contains("ever takes a certificate with that key anew"),
+                changes == &known[..]
+            );
         }
         let empty = Event::OutsideLoginAdded {
             login: login(),
@@ -3449,6 +3472,40 @@ mod tests {
             will(&removed, &[]),
             "Remove the outside login \"Google\", which leads to \"Google\", with its settings and its secret. Whoever is connected to it loses this way in. 2 people here are connected to it. If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here."
         );
+    }
+
+    /// Whoever says yes reads that people come in by it whom nothing here counts.
+    #[test]
+    fn turning_a_login_on_or_off_names_the_customers_it_is_open_to() {
+        let set_up = |apps: &[&str]| {
+            let set_up = serde_json::json!({ "kind": "google", "lets_in": "everybody", "customers_of": apps });
+            serde_json::from_value(set_up).unwrap()
+        };
+        let login = || Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let both = |apps: &[&str]| {
+            let on = Event::OutsideLoginTurnedOn {
+                login: login(),
+                set_up: set_up(apps),
+                before: None,
+            };
+            let off = Event::OutsideLoginTurnedOff {
+                login: login(),
+                set_up: set_up(apps),
+                let_in: None,
+            };
+            [on, off].map(|event| will(&event, &[]))
+        };
+        let [on, off] = both(&["Notes", "Wiki"]);
+        let told = "It is open to the customers of \"Notes\" and \"Wiki\", so their people come in by it again too.";
+        assert!(on.contains(told), "{on}");
+        let told = "The customers of \"Notes\" and \"Wiki\" come in by it too, and do not while it is off.";
+        assert!(off.contains(told), "{off}");
+        for told in both(&[]) {
+            assert!(!told.contains("customers"), "{told}");
+        }
     }
 
     /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.

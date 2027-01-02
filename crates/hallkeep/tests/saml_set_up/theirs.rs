@@ -170,6 +170,7 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     let read = json!({ "text": THEIR_METADATA });
     let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
     let read = read.good();
+    let said = read.clone();
     let new = json!({
         "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
         "saml": {
@@ -232,15 +233,58 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         WHERE login_id = '{id}'"
     );
     api.fixture.database.run(twin).await;
+    let signs = "UPDATE outside_certificates SET last_signed_at = now() WHERE certificate = 'twin'";
+    api.fixture.database.run(signs.to_owned()).await;
     let two = api.get(&at, &admin).await.good();
     let two = two["saml"]["certificates"].as_array().unwrap();
     let twins: Vec<_> = two.iter().map(|one| &one["fingerprint"]).collect();
     assert_eq!(two[0]["same_key_as"], json!([twins[1]]));
     assert_eq!(two[1]["same_key_as"], json!([twins[0]]));
+    let by_time = two
+        .iter()
+        .all(|one| one["signs_people_in"] == !one["last_signed_at"].is_null());
+    let signing = two.iter().filter(|one| one["signs_people_in"] == true);
+    assert!(by_time && signing.count() == 1, "{two:?}");
+    // Another login of the same organization has one with that key, and goes on as it was: it is named.
+    let other = json!({
+        "kind": "saml", "title": "Dentists", "issuer": "https://other.example.com",
+        "saml": { "certificates": [said["certificates"][0]["pem"]] },
+    });
+    let other = api.post(LOGINS, other, &admin).await.good();
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
+    let mut notes = gone["notes"].as_array().unwrap().iter();
+    let told = notes.find(|one| one["code"] == "key_was_known").unwrap();
+    let detail = told["detail"].as_str().unwrap();
+    assert!(detail.contains("is still at \"Dentists\", so"), "{detail}");
+    assert!(!detail.contains("Northwind account"), "{detail}");
+    let other = format!("{LOGINS}/{}", other["id"].as_str().unwrap());
+    let other = api.get(&other, &admin).await.good();
+    assert_eq!(other["saml"]["certificates"].as_array().unwrap().len(), 1);
     assert_eq!(gone["saml"]["certificates"], json!([]));
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
+
+    // The server goes on naming it, and then it is marked, so that it can be left out.
+    assert_eq!(said["certificates"][0]["key_may_be_known"], false);
+    let again = json!({ "text": THEIR_METADATA });
+    let again = api.post(&format!("{LOGINS}/metadata"), again, &admin).await;
+    assert_eq!(again.good()["certificates"][0]["key_may_be_known"], true);
+    let back = json!({ "saml": { "certificates": [said["certificates"][0]["pem"]] } });
+    let refused = api.patch(&at, back, &admin).await;
+    assert_eq!(
+        faults(&refused)[0].0,
+        "saml.certificates",
+        "{}",
+        refused.text
+    );
+    assert!(
+        refused.text.contains("make another key")
+            && refused
+                .text
+                .contains(said["certificates"][0]["fingerprint"].as_str().unwrap()),
+        "{}",
+        refused.text
+    );
 }
 
 /// Refusal R69: whoever turns it on is told what it believes and who put that there, and is refused with the same when

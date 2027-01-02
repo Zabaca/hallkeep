@@ -388,3 +388,236 @@ test("an owner turns it on for the list that they read", async ({ hallkeep, devi
   await expect(panel).toContainText("On. People sign in with it.");
   await expect(turnOn).toHaveCount(0);
 });
+
+// Row 799: whoever has the key comes in as anybody who is connected, so a key that is pasted goes nowhere.
+test("a private key that is pasted never leaves the page", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  const { key, cert } = pair("sso.northwind.example");
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const headers = { origin: hallkeep.address };
+  const made = await page.request.post(at, { headers, data: { kind: "saml", title: "Northwind" } });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { id } = await made.json();
+  const sent: string[] = [];
+  page.on("request", (one) => sent.push(`${one.url()} ${one.postData() ?? ""}`));
+  page.on("console", (one) => sent.push(one.text()));
+  const inIt = key.split("\n").filter((line) => line.length > 20 && !line.startsWith("-"));
+  const nowhere = async () => {
+    const kept = await page.evaluate(() =>
+      JSON.stringify([{ ...sessionStorage }, { ...localStorage }, location.href]),
+    );
+    const fields = await page.locator("input, textarea").evaluateAll((all) =>
+      all.map((one) => (one as HTMLInputElement).value),
+    );
+    const all = [...sent, kept, ...fields, await page.content()].join("\n");
+    for (const line of inIt) expect(all).not.toContain(line);
+    expect(all).not.toMatch(/PRIVATE( |%20)KEY/);
+  };
+  const panel = beside(page);
+  const forms = [key, `${cert}${key}`, bare(key), `${bare(cert)}\n${bare(key)}`];
+
+  await page.goto(`${home}/settings?open=new-outside.saml`);
+  for (const form of forms) {
+    await page.getByRole("textbox", { name: "What stands on the button" }).fill(form);
+    await expect(panel).toContainText("This is a private key.");
+    await nowhere();
+  }
+
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  const theirs = page.getByRole("textbox", { name: "Its metadata: the link" });
+  for (const form of [...forms, metadata(key), `${metadata(cert)}\n${bare(key)}`]) {
+    await theirs.fill(form);
+    await page.getByRole("button", { name: "Read it" }).click();
+    await expect(panel).toContainText("Hallkeep has not sent it anywhere");
+    await nowhere();
+  }
+  await shown(page, "saml-key-pasted");
+  await panel.getByText("No metadata? Type these three.").click();
+  await page.getByRole("textbox", { name: "Where people sign in" }).fill(SIGN_IN);
+  const named = page.getByRole("textbox", { name: "What it calls itself" });
+  const save = page.getByRole("button", { name: "Save it" });
+  for (const form of forms) {
+    await named.fill(THEM);
+    await page.getByRole("textbox", { name: "Its certificate" }).fill(form);
+    await save.click();
+    await expect(panel).toContainText("Hallkeep has not sent it anywhere");
+    await nowhere();
+    await named.fill(form);
+    await save.click();
+    await expect(panel).toContainText("This is a private key.");
+    await nowhere();
+  }
+  await named.fill(THEM);
+  await page.getByRole("textbox", { name: "Its certificate" }).fill(cert);
+  await save.click();
+  await expect(panel).toContainText("Off. Nobody has tried it since it was last changed.");
+
+  await panel.getByText("Add one", { exact: true }).click();
+  for (const form of forms) {
+    await page.getByRole("textbox", { name: "The new certificate" }).fill(form);
+    await page.getByRole("button", { name: "Add it" }).click();
+    await expect(panel).toContainText("Hallkeep has not sent it anywhere");
+    await nowhere();
+  }
+  // What is typed in these is kept in the browser until it is saved.
+  for (const name of ["What it is called", "Where people sign in", "The attribute that holds their name"]) {
+    await page.getByRole("textbox", { name }).fill(key);
+    await expect(panel).toContainText("This is a private key.");
+    await nowhere();
+  }
+  const [{ count }] = await hallkeep.database`SELECT count(*)::int AS count FROM outside_certificates`;
+  expect(count).toBe(1);
+});
+
+// Rows 796 to 798: what is said of the one that goes and of those that stay, with the days, and after somebody else.
+test("a certificate goes with the days of both said, and nobody is talked out of one that leaked", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const headers = { origin: hallkeep.address };
+  const saml = { sign_in_address: SIGN_IN, certificates: [pair("a").cert, pair("b").cert] };
+  const made = await page.request.post(at, {
+    headers,
+    data: { kind: "saml", title: "Northwind", issuer: THEM, saml },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { id, saml: server } = await made.json();
+  const [old, used] = server.certificates.map((one: { fingerprint: string }) => one.fingerprint);
+  const { database } = hallkeep;
+  const signed = (fingerprint: string, days: number) => database`UPDATE outside_certificates
+    SET last_signed_at = now() - make_interval(days => ${days})
+    WHERE fingerprint::bytea = decode(${fingerprint.replaceAll(":", "")}, 'hex')`;
+  await database`UPDATE outside_logins SET disabled_at = NULL, tried_at = now()`;
+  await signed(old, 200);
+  await signed(used, 0);
+  const panel = beside(page);
+  const list = panel.getByRole("list", { name: "Certificates that Hallkeep takes answers by" });
+  const row = list.getByRole("listitem").filter({ hasText: used });
+  const take = row.getByRole("button", { name: `Take away ${used}` });
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  await take.press("Enter");
+  // The question stands where the button was, and so does the focus, and the button has it back.
+  await expect(row.locator("[tabindex='-1']")).toBeFocused();
+  await row.getByRole("button", { name: "Keep it" }).press("Enter");
+  await expect(take).toBeFocused();
+  await take.press("Enter");
+  await row.getByRole("radio", { name: "Our server uses another one now" }).check();
+  await expect(row).toContainText(/This one last signed today at .*, and what stays last signed on /);
+  await shown(page, "saml-take-used");
+  await row.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await expect(row).toContainText("Take it away all the same. This one last signed today at ");
+  await expect(row).toContainText("no login here ever takes one with it anew");
+  await shown(page, "saml-take-leaked");
+
+  // Somebody else takes it away first: it is said, and not only gone.
+  const { version } = await (await page.request.get(`${at}/${id}`)).json();
+  const gone = await page.request.patch(`${at}/${id}`, {
+    headers: { ...headers, "if-match": `"${version}"` },
+    data: { saml: { certificates: [old], taken_because: "replaced" } },
+  });
+  expect(gone.ok(), await gone.text()).toBe(true);
+  await row.getByRole("button", { name: "Take it away" }).click();
+  await expect(panel).toContainText(`Somebody else took ${used} away meanwhile.`);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(panel).toContainText("If somebody else may have its key, do that now.");
+  await shown(page, "saml-gone-meanwhile");
+});
+
+// Row 798: two people save what they read of two servers, and the second one's certificates never go under the first.
+test("what somebody else saved first is named, and nothing is saved over it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/outside-logins`;
+  const headers = { origin: hallkeep.address };
+  const made = await page.request.post(at, { headers, data: { kind: "saml", title: "Northwind" } });
+  const { id } = await made.json();
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  const panel = beside(page);
+  const fill = page.getByRole("textbox", { name: "Its metadata: the link" });
+  await fill.fill(metadata(pair("a").cert));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText(`It calls itself ${THEM}.`);
+  // Its server still names one whose key others may have. The one beside it is taken without that. Another login that
+  // has the same one goes on as it was, and the page names it.
+  const known = pair("sso.northwind.example").cert;
+  const login = await page.request.patch(`${at}/${id}`, {
+    headers,
+    data: { saml: { certificates: [known] } },
+  });
+  expect(login.ok(), await login.text()).toBe(true);
+  const dentists = await page.request.post(at, {
+    headers,
+    data: {
+      kind: "saml",
+      title: "Dentists",
+      issuer: "https://dentists.example",
+      saml: { certificates: [known] },
+    },
+  });
+  expect(dentists.ok(), await dentists.text()).toBe(true);
+  await page.reload();
+  await panel.getByRole("button", { name: /^Take away / }).click();
+  await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await expect(panel).toContainText("Another login that has one already keeps it");
+  await page.getByRole("button", { name: "Take it away" }).click();
+  await expect(panel).toContainText('still at "Dentists", so whoever has the key can come in there');
+  await expect(panel.getByText("still at \"Dentists\"")).toBeInViewport();
+  await shown(page, "saml-known-elsewhere");
+  await page.reload();
+  await fill.fill(metadata(known));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText("No other certificate is in there.");
+  await expect(page.getByRole("button", { name: "Save it" }).first()).not.toBeVisible();
+  const one = metadata(pair("a").cert);
+  const key = /<md:KeyDescriptor.*<\/md:KeyDescriptor>/;
+  await fill.fill(one.replace(key, (good) => `${key.exec(metadata(known))?.[0]}${good}`));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText("Left out: ");
+  await expect(panel).toContainText("see that it signs with the other one");
+  await expect(panel).toContainText("It signs with one certificate, good until");
+  await shown(page, "saml-left-out");
+
+  // A server has one login by SAML, so a second one is not offered to be saved.
+  const there = await page.request.post(at, {
+    headers,
+    data: { kind: "saml", title: "Their first", issuer: THEM },
+  });
+  expect(there.ok(), await there.text()).toBe(true);
+  await page.reload();
+  await fill.fill(metadata(pair("a").cert));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText('The login "Their first" leads to this server already');
+  await expect(page.getByRole("button", { name: "Save it" }).first()).not.toBeVisible();
+  const removed = await page.request.delete(`${at}/${(await there.json()).id}`, { headers });
+  expect(removed.ok(), await removed.text()).toBe(true);
+  await page.reload();
+  await fill.fill(metadata(pair("a").cert));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(page.getByRole("button", { name: "Save it" }).first()).toBeVisible();
+
+  const another = "https://other.example/metadata";
+  const first = await page.request.patch(`${at}/${id}`, {
+    headers,
+    data: {
+      issuer: another,
+      saml: { sign_in_address: "https://other.example/in", certificates: [pair("b").cert] },
+    },
+  });
+  expect(first.ok(), await first.text()).toBe(true);
+  await page.getByRole("button", { name: "Save it" }).click();
+  await expect(panel).toContainText("Somebody else saved a server here meanwhile");
+  await expect(panel).toContainText(`now calls itself ${another}`);
+  await expect(panel).toBeFocused();
+  await shown(page, "saml-saved-meanwhile");
+  const [{ count }] = await hallkeep.database`SELECT count(*)::int AS count FROM outside_certificates
+    WHERE login_id = ${id}::uuid`;
+  expect(count).toBe(1);
+});

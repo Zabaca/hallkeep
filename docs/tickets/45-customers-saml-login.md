@@ -251,7 +251,7 @@ Built 2026-12-29, migration 0079. 45g grew past 1,500 lines, so it is two parts.
 
 **Not done, or not checked**
 
-- That a key was known to somebody is not kept: who adds a certificate with it a year later is told nothing.
+- ~~That a key was known to somebody is not kept.~~ It is since migration 0096: the fingerprint of the key and nothing more, for the whole organization. No login of it takes a certificate with that key anew. One that has such a certificate already keeps it, and the note after the removal names it. Metadata that still names one has it marked `key_may_be_known`, and the console and the command leave it out and take the others.
 - How long an answer takes beside a flood was not measured again after the last of these.
 - No real server changed its certificate against this.
 
@@ -331,7 +331,7 @@ Built 2026-12-30, migration 0080. An owner turns a login by SAML on, in the cons
 | Read before | "New, not audited", each certificate and the address where people sign in, in full, with who set it, their address, whether they left since (`left_at` of `saml.people`), when, on whose word, and what the try shows of it. In the console above the button, by command in `show`, over the API in `saml`, for an agent's yes on its page |
 | Said | `kept_certificates` for each that the try shows nothing of. `names_are_addresses` where the server called whoever tried it by an email address, without which it is refused (`outside_login_names_are_addresses`). Nothing is ticked beforehand, and what was ticked counts for the version that was read |
 | Owners who can still come in | Another login counts only if a certificate of it has signed, and one that stays only if it signed after the one that goes, unless the key may be known. An owner who is disabled counts for nothing |
-| New in the API | `last_try.name_is_address`, and `same_key_as` of a certificate |
+| New in the API | `last_try.name_is_address`; `same_key_as` of a certificate, the others with its key, and `signs_people_in`: somebody came in by it when it last signed, or an owner tried it then |
 | Gone | `OutsideLoginFailure::OnlyToTry`, the note `only_to_try`, and the console's sentence that it cannot be done |
 
 **Decided here**

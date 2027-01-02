@@ -16,6 +16,7 @@ export const words = {
     more: "More",
     openId: "Any OpenID Connect",
     cannot: "Only an owner or an admin sets one up.",
+    noneOn: "Nobody can sign in by these yet: none is on. Open one to see what is to be done next.",
   },
   state: {
     missing: "Off, not set up",
@@ -39,6 +40,10 @@ export const words = {
     both: "Give a domain or tick the box, not both.",
     submit: "Add it and get the return address",
     busy: "Adding…",
+    notYet:
+      "Adding it changes nothing for anybody yet. Nobody can sign in by it until somebody has tried it and an owner has turned it on.",
+    sameServer: (title: string) =>
+      `The login "${title}" leads to the same server. Whoever connects by this one is not known by that one any more.`,
   },
   one: {
     under: {
@@ -88,6 +93,8 @@ export const words = {
     cannot: "Only an owner or an admin changes it.",
     remove: (name: string) => `Remove ${name}`,
     removing: "Removing…",
+    removeChanged:
+      "Somebody changed it meanwhile, and nothing was removed. What goes with it is read again: look at it, and press once more if it is still to go.",
     removeTitle: (name: string) => `Remove ${name}?`,
     removeLost: "Its settings and its secret. One that is made again has another return address.",
     removePeople: (count: number) =>
@@ -130,6 +137,17 @@ export const words = {
     turnOn: (name: string) => `Turn on ${name}`,
     turning: "Turning on…",
     turned: (name: string) => `${name} is on`,
+  },
+  /* What is to be known of the customers of an app to which it is open. How many come by it is not told here. */
+  customers: {
+    on: (apps: string) =>
+      `It is open to the customers of ${apps}, so their people come in by it too, and sessions of theirs from before count again. How many that are is not known here.`,
+    off: (apps: string) =>
+      `The customers of ${apps} come in by it too, and do not while it is off. How many that are is not known here.`,
+    remove: (apps: string, name: string) =>
+      `It is open to the customers of ${apps}. Close ${name} to them first, over the API: until then it is not removed.`,
+    removeGone:
+      "If it was ever open to the customers of an app, every account that their people connected goes for good, also for a login like it that is made later. Whether there are any is not known here.",
   },
   off: {
     title: "Turn it off",

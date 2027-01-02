@@ -198,14 +198,15 @@ impl Login {
         let only = match &kind {
             Kind::OpenId { issuer, only } => {
                 // Its host is shown to people as it is written, and a browser reads some ways to write one as another.
-                let written = issuer.strip_prefix("https://");
-                let written = written.and_then(|at| at.split(['/', ':']).next());
+                let is_small = issuer.starts_with("https://");
+                let written = issuer.split_once("://");
+                let written = written.and_then(|(_, at)| at.split(['/', ':']).next());
                 let read = address(issuer).filter(|read| read.query().is_none());
                 let read = read.ok_or(Fault::UnfitIssuer)?;
                 if is_shared(&read) {
                     return Err(Fault::SharedAddress);
                 }
-                if read.host_str() != written {
+                if !is_small || read.host_str() != written {
                     let is_it =
                         |host: &str| written.is_some_and(|at| at.eq_ignore_ascii_case(host));
                     return Err(match read.host_str() {

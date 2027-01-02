@@ -2220,6 +2220,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         let typed = || crate::OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -3006,6 +3007,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {
