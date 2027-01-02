@@ -450,8 +450,8 @@ impl Tx<InOrganization> {
         sqlx::query(
             "INSERT INTO outside_logins
                 (id, organization_id, disabled_at, created_at, kind, issuer, title,
-                set_up_by_membership, set_up_by_agent, set_up_on_word_of)
-            VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9)",
+                set_up_at, set_up_by_membership, set_up_by_agent, set_up_on_word_of)
+            VALUES ($1, $2, $3, $3, $4, $5, $6, clock_timestamp(), $7, $8, $9)",
         )
         .bind(login.id.as_uuid())
         .bind(self.organization())
@@ -894,6 +894,7 @@ impl Tx<InOrganization> {
                 sign_in_set_by_agent = CASE WHEN sign_in IS DISTINCT FROM $9 THEN $13 ELSE sign_in_set_by_agent END,
                 sign_in_set_on_word_of =
                     CASE WHEN sign_in IS DISTINCT FROM $9 THEN $14 ELSE sign_in_set_on_word_of END,
+                client_set_at = CASE WHEN client_id IS DISTINCT FROM $4 THEN clock_timestamp() ELSE client_set_at END,
                 client_set_by_membership =
                     CASE WHEN client_id IS DISTINCT FROM $4 THEN $12 ELSE client_set_by_membership END,
                 client_set_by_agent = CASE WHEN client_id IS DISTINCT FROM $4 THEN $13 ELSE client_set_by_agent END,

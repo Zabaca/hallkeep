@@ -110,7 +110,7 @@ export const words = {
             : client === "by_them"
               ? "They chose its client, and Hallkeep does not know who set it up."
               : "Hallkeep does not know who set it up.";
-      return `${login} is on, and leads to ${server}. ${who} Whoever runs that server decides who comes in by it: find out whose it is. They may know its client secret too, so make another one there and give it to the login.`;
+      return `${login} is on, and leads to ${server}. ${who} Whoever runs that server decides who comes in by it: find out whose it is. If it is theirs, or nobody can say, turn the login off on its page, under "Turn it off": another client secret does not keep them out. If it is your organization's, make another client secret there and give it to the login: whoever set the login up or chose its client may know the one it has.`;
     },
     seeLogin: "Open the login",
     see: "Open the invitation",

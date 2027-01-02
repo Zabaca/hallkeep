@@ -3,7 +3,9 @@
 --
 -- The server is chosen as the login is added and never changes. As with the address of one by SAML (0078, 0079): neither
 -- of the two ids is there when it was somebody at the machine itself, and the word is that of whoever said yes to an
--- agent, or otherwise of whoever its key goes back to. **Without the time it is not known who it was.**
+-- agent, or otherwise of whoever its key goes back to. **Without the time it is not known who it was.** So the program says
+-- a time whenever it says who, and the trigger makes it the one that it is: a version from before this, which still serves
+-- while the database is updated, says none.
 ALTER TABLE outside_logins
     ADD COLUMN set_up_at timestamptz,
     ADD COLUMN set_up_by_membership uuid,
@@ -105,13 +107,22 @@ BEGIN
     END IF;
     -- Nobody says another time than the one it is.
     IF is_new THEN
-        NEW.set_up_at := now();
+        NEW.set_up_at := CASE WHEN NEW.set_up_at IS NOT NULL THEN now() END;
     ELSIF (NEW.set_up_at, NEW.set_up_by_membership, NEW.set_up_by_agent, NEW.set_up_on_word_of)
         IS DISTINCT FROM (OLD.set_up_at, OLD.set_up_by_membership, OLD.set_up_by_agent, OLD.set_up_on_word_of) THEN
         RAISE EXCEPTION 'who set a login up never changes' USING ERRCODE = 'restrict_violation';
     END IF;
     IF is_new OR NEW.client_id IS DISTINCT FROM OLD.client_id THEN
-        NEW.client_set_at := CASE WHEN NEW.client_id IS NOT NULL THEN now() END;
+        -- Who chose the one from before did not choose this one.
+        IF NEW.client_id IS NOT NULL
+            AND NEW.client_set_at IS DISTINCT FROM (CASE WHEN NOT is_new THEN OLD.client_set_at END) THEN
+            NEW.client_set_at := now();
+        ELSE
+            NEW.client_set_at := NULL;
+            NEW.client_set_by_membership := NULL;
+            NEW.client_set_by_agent := NULL;
+            NEW.client_set_on_word_of := NULL;
+        END IF;
     ELSIF (NEW.client_set_at, NEW.client_set_by_membership, NEW.client_set_by_agent, NEW.client_set_on_word_of)
         IS DISTINCT FROM
         (OLD.client_set_at, OLD.client_set_by_membership, OLD.client_set_by_agent, OLD.client_set_on_word_of) THEN

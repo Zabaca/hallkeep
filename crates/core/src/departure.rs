@@ -357,7 +357,7 @@ pub struct ServerLeft {
 pub enum ByThem {
     Yes,
     No,
-    /// It is from before Hallkeep kept who it was, and the log does not say it any more.
+    /// A version of Hallkeep wrote it that did not keep who it was, and the log did not say it when that was filled in.
     NotKnown,
 }
 

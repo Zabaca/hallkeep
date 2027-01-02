@@ -880,6 +880,7 @@ test("the report says all that Hallkeep does, also what it could not read or do"
     "Partner account is on, and leads to https://login.example.com. They set it up. Whoever runs that server decides",
   );
   await expect(page_).toContainText("Hallkeep does not know who set it up. Whoever runs that server");
+  await expect(page_).toContainText("If it is theirs, or nobody can say, turn the login off on its page");
   await expect(page_.getByRole("button", { name: "Open the login" })).toHaveCount(3);
   await expect(page_).toContainText("A key that they made, of deployer, no longer works.");
   await expect(page_).toContainText(/may give whoever has ana\.duarte@example\.com next the old account/);

@@ -561,6 +561,7 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         // Whoever only chose the address has no key to anything.
         assert!(!says(1).contains("certificate"), "{}", says(1));
         assert!(says(2).contains("whoever runs the other server decides who comes in"));
+        assert!(says(2).contains("have the login turned off"));
         let server = &left["logins_to_look_at"][2];
         assert_eq!(
             server["server"],

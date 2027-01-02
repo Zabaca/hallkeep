@@ -1268,8 +1268,8 @@ const NAMED_IN: &str = "SELECT file, NULL::timestamptz AS planned_at FROM named_
 /// word (`$1` the organization, `$2` the member). One that is off lets nobody in, and whoever turns it on is told who
 /// left. At Google and GitHub nobody here runs the server.
 ///
-/// Of one by OpenID Connect from before 0094 it can be unknown who chose its server or its client. Then it is named for
-/// everybody who leaves, and says so.
+/// Of one by OpenID Connect that a version from before 0094 wrote, it can be unknown who chose its server or its client.
+/// Then it is named for everybody who leaves, and says so.
 ///
 /// Beside what an agent did stands who said yes, and not with which key it came. So it counts for everybody who had
 /// made a key for that agent by then: one too many is looked at, and none is left out.
@@ -2813,13 +2813,27 @@ mod tests {
         let shared = fixture.a.shared.membership;
         store.give_role(&by, shared, Role::Admin).await.unwrap();
         store.take_role(&by, shared, Role::Admin).await.unwrap();
+        // Three logins that the report names: a question of its own for each would be three more.
+        let logins = format!(
+            "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, set_up_at, set_up_by_membership)
+                SELECT gen_random_uuid(), '{org}', 'open_id', 'Login ' || n, 'https://login.example.com', now(), '{me}'
+                FROM generate_series(1, 2) n;
+            INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+                SELECT organization_id, id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', '{me}'
+                FROM outside_logins WHERE by_saml AND organization_id = '{org}';
+            UPDATE outside_logins SET disabled_at = NULL WHERE by_saml AND organization_id = '{org}'",
+            org = fixture.a.organization
+        );
+        fixture.database.run(logins).await;
         let before = trips.load(Ordering::SeqCst);
         let report = store.end_membership(&by, me, now()).await.unwrap();
         let asked = trips.load(Ordering::SeqCst) - before;
         assert_eq!(report.unread, BTreeSet::new());
-        // It is 54 each time, however busy the machine is, with those that make a statement ready which this
-        // connection has not had yet. Whoever needs more than these few looks first for a question to go along with.
-        assert!(asked <= 57, "{asked}");
+        assert_eq!(report.logins.len(), 3);
+        // It is 52, however busy the machine is, with those that make a statement ready which this connection has not had
+        // yet. Two are to spare, which is less than one more for each login. Whoever needs more looks first for a
+        // question to go along with.
+        assert!(asked <= 54, "{asked}");
     }
 
     /// Nobody asks a place that is silent, so what went wrong with the last who did is said.
@@ -3255,6 +3269,75 @@ mod tests {
         fixture.database.run(since).await;
         let server_alone = said(&[("Two", ByThem::Yes, ByThem::No)]);
         assert_eq!(of(&later(store, &by, admins).await), server_alone);
+    }
+
+    /// Refusal R74. The version before 0094 still serves while the database is updated, and says of nothing who it was. It
+    /// is not taken for somebody at the machine itself, nor for whoever chose what was there before.
+    #[tokio::test]
+    async fn what_an_older_copy_writes_of_a_login_is_not_known() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, org) = (operator(a), a.organization);
+        let admin = inside(store, a, &a.admin).await;
+        let kept = NewOutsideLogin {
+            id: OutsideLoginId::new(),
+            kind: OutsideKind::OpenId {
+                issuer: "https://login.example.com".to_owned(),
+            },
+            set: OutsideLoginChange {
+                title: Some("Kept".to_owned()),
+                client_id: Some("first".to_owned()),
+                ..OutsideLoginChange::default()
+            },
+        };
+        store
+            .add_outside_login(&admin, &kept, None, now())
+            .await
+            .unwrap();
+        // As the version before writes.
+        let older = format!(
+            "INSERT INTO outside_logins (id, organization_id, disabled_at, created_at, kind, issuer, title)
+                VALUES (gen_random_uuid(), '{org}', now(), now(), 'open_id', 'https://late.example.com', 'Late');
+            UPDATE outside_logins SET client_id = 'second', version = version + 1 WHERE title IN ('Late', 'Kept');
+            UPDATE outside_logins SET disabled_at = NULL WHERE title IN ('Late', 'Kept')"
+        );
+        fixture.database.run(older).await;
+        let said = async |who: MembershipId| {
+            let report = store.before_leaving(&by, who, now()).await.unwrap();
+            let each = report.logins.iter().map(|one| {
+                let server = one.server.as_ref().unwrap();
+                (one.login.name.clone(), server.set_up, server.client)
+            });
+            each.collect::<Vec<_>>()
+        };
+        let late = ("Late".to_owned(), ByThem::NotKnown, ByThem::NotKnown);
+        for (who, set_up) in [
+            (a.member.membership, ByThem::No),
+            (a.admin.membership, ByThem::Yes),
+        ] {
+            let kept = ("Kept".to_owned(), set_up, ByThem::NotKnown);
+            assert_eq!(said(who).await, [kept, late.clone()]);
+        }
+        // Once somebody gives it another client, it is known who chose that.
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = now()")
+            .await;
+        let third = OutsideLoginChange {
+            client_id: Some("third".to_owned()),
+            ..OutsideLoginChange::default()
+        };
+        store
+            .change_outside_login(&admin, kept.id, None, &third)
+            .await
+            .unwrap();
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml")
+            .await;
+        let kept = ("Kept".to_owned(), ByThem::Yes, ByThem::Yes);
+        assert_eq!(said(a.admin.membership).await, [kept, late.clone()]);
+        assert_eq!(said(a.member.membership).await, [late]);
     }
 
     /// Refusal R74. Many addresses lead to one mailbox, and whoever left reads them all.

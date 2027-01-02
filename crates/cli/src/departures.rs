@@ -450,7 +450,7 @@ fn servers(report: &Value) -> Option<String> {
         .collect();
     (!rows.is_empty()).then(|| {
         format!(
-            "These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. Whoever set a login up may know its client secret: make another one there, and give it with \"hallkeep outside-login change\".\n\n{}",
+            "These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. If it is theirs, or nobody can say, turn the login off with \"hallkeep outside-login turn-off\": another client secret does not keep them out. If it is the organization's own, make another client secret there, and give it with \"hallkeep outside-login set\": whoever set the login up or chose its client may know the one it has. Logins by Google and GitHub are not in this list.\n\n{}",
             table(["LOGIN", "SERVER", "WHO", "ID"], rows)
         )
     })
@@ -617,7 +617,7 @@ LOGIN      WHAT                                    ID
 Northwind  the address https://sso.example.com/in  a-login
 Northwind  the certificate 3F:0A                   a-login
 
-These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. Whoever set a login up may know its client secret: make another one there, and give it with \"hallkeep outside-login change\".
+These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. If it is theirs, or nobody can say, turn the login off with \"hallkeep outside-login turn-off\": another client secret does not keep them out. If it is the organization's own, make another client secret there, and give it with \"hallkeep outside-login set\": whoever set the login up or chose its client may know the one it has. Logins by Google and GitHub are not in this list.
 
 LOGIN    SERVER                     WHO             ID
 Partner  https://login.example.com  they set it up  b-login
@@ -663,6 +663,16 @@ This report can be read until 2028-01-10 14:03 UTC, with \"hallkeep person depar
 
 This is not complete. Hallkeep does not know which keys they made, nor whom every configuration file names.";
         assert_eq!(departure(&report), expected);
+        // Each of these commands is there.
+        let commands = expected.split("hallkeep outside-login ").skip(1);
+        let commands: Vec<_> = commands.filter_map(|rest| rest.split('"').next()).collect();
+        assert_eq!(commands, ["remove-certificate", "turn-off", "set"]);
+        for one in commands {
+            assert!(
+                <crate::outside::OutsideCommand as clap::Subcommand>::has_subcommand(one),
+                "{one}"
+            );
+        }
 
         // It is said for each of these alone, and of no app that they cannot be in.
         let all = std::mem::take(&mut report["apps"]);
