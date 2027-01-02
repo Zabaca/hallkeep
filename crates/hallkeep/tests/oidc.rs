@@ -621,6 +621,37 @@ async fn a_button_for_an_outside_login_says_whose_it_is() {
     }
 }
 
+/// Where an organization takes the login that the app's maker has for its customers, and nothing of the person's own
+/// would do, the page that turns them away offers that login.
+#[tokio::test]
+async fn whoever_has_nothing_that_would_do_is_offered_the_login_of_the_apps_maker() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let own = "SELECT id FROM organizations";
+    let own: hallkeep_core::OrganizationId = server.database.value(own).await.parse().unwrap();
+    second_organization(&server, &app).await;
+    server.database.outside_login(own).await;
+    server
+        .database
+        .run(format!(
+            r#"INSERT INTO customer_logins (organization_id, app_id, login_id, kind)
+                SELECT organization_id, '{}', id, kind FROM outside_logins;
+            SET session_replication_role = replica;
+            UPDATE app_organizations SET made_for_app = true WHERE served_organization_id <> '{own}';
+            SET session_replication_role = origin;
+            UPDATE memberships SET ended_at = now() WHERE organization_id = '{own}';
+            UPDATE organizations SET rules = '{{"methods": ["outside_login_of_app"], "second_step": false}}'
+                WHERE name = 'southwind'"#,
+            app.id
+        ))
+        .await;
+    let to = browser.get(&app.asking(&[])).await.onward();
+    assert!(to.starts_with("/no-access?"), "{to}");
+    let page = browser.get(&to).await;
+    assert!(page.body.contains("Go on with Google"), "{}", page.body);
+}
+
 /// An app that outlasts signing out, and that was opened by an account at another server, is given nothing more once
 /// that account is taken off. Whoever took it off stays signed in to Hallkeep.
 #[tokio::test]
@@ -2585,6 +2616,45 @@ async fn second_organization(server: &Server, app: &App) -> String {
         .await;
     let id = "SELECT id FROM organizations WHERE name = 'southwind'";
     server.database.value(id).await
+}
+
+/// Somebody who is of the other organization alone, and of none of the app's own: what the app does for them
+/// afterwards, and what they see and end themselves, goes by what is open to theirs.
+#[tokio::test]
+async fn somebody_of_the_other_organization_alone_stays_signed_in_sees_the_app_and_signs_out() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    second_organization(&server, &app).await;
+    let leaves = "UPDATE memberships SET ended_at = now()
+        WHERE organization_id = (SELECT organization_id FROM apps)";
+    server.database.run(leaves).await;
+    let offline = "UPDATE oidc_connections SET offline_access = true";
+    server.database.run(offline).await;
+    let path = app.asking(&[("scope", "openid offline_access")]);
+    let code = app.code(&browser.get(&path).await);
+    let tokens = app.tokens(&server, &code).await;
+    let refreshes = async |with: &Value| {
+        let fields = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", with.as_str().unwrap()),
+        ];
+        let fields = fields.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        answered(|| async { send(&mut app.caller(&server), "/oauth/token", &fields).await }).await
+    };
+    let next = refreshes(&tokens["refresh_token"]).await;
+    assert_eq!(next.status, 200, "{}", next.body);
+
+    let apps = browser.get("/apps").await.body;
+    assert!(apps.contains("Wiki"), "{apps}");
+    let own = browser.get("/ways-in").await.body;
+    assert!(own.contains("Opened from it: Wiki."), "{own}");
+
+    let form = browser.get("/sign-out").await.form_token();
+    let out = browser.submit("/sign-out", format!("form={form}")).await;
+    assert_eq!(out.status, 303, "{}", out.body);
+    let last = refreshes(&next.json()["refresh_token"]).await;
+    assert_eq!(refused(&last), (400, "invalid_grant".to_owned()));
 }
 
 #[tokio::test]

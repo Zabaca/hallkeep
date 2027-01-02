@@ -21,12 +21,11 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 23 (and half of 670) | hk-piece-9 | PR 303: hk-r303-a says yes, hk-r303-b no; one fix round (letter `later-23-round.md`), then both again |
-| Piece 27 | hk-piece-25: done | PR 308 at f44ea79f6, tests alone, with hk-r297-b |
+| Piece 23 | hk-piece-9: done | PR 303 at eb0958962 after its first round, with hk-r303-a and hk-r303-b again |
 | Tests that are red by chance | hk-piece-25 | branch `tests-by-chance`; one reader; then the list of the mutants' night |
 | Piece 22 | hk-piece-20 | PR 305: hk-r305-a says yes, hk-r305-b no; the second and last round (letter `later-22-second.md`), then hk-r305-b, and hk-r305-a for what came after e8c3b9132 |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
-| Piece 18 | hk-piece-17 | PR 306: both say no; one fix round (letter `later-18-round.md`), then both again |
+| Piece 18 | hk-piece-17: done | PR 306 at c8d558c54 after its first round, with hk-r306-a and hk-r306-b again |
 | Piece 26 | hk-piece-10 | PR 309: two costs are made smaller first; then one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
 
