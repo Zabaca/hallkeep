@@ -110,6 +110,22 @@ async fn an_account_by_saml_signs_in_whoever_connected_it_and_no_address_does() 
     assert_eq!(who(all, &came).await, Some(is));
     assert_eq!(location(&came), format!("{ISSUER}/"));
 
+    // Where somebody else is signed in, they say first whether this one may take their place.
+    let admin = all.signed_in(a.admin.session).await;
+    let came = comes(&saml, &admin).await;
+    assert_eq!(who(all, &came).await, None);
+    let (at, page) = unknown(all, &admin, &came).await;
+    assert!(
+        page.body.contains("You are signed in as admin-a"),
+        "{}",
+        page.body
+    );
+    let came = press(all, &admin, &at, &page.body, "instead").await;
+    assert_eq!(
+        who(all, &came).await,
+        Some(a.member.person.as_uuid().to_string())
+    );
+
     // Refusal R69: the log of the organization says by which certificate they came, each time and as they connected it.
     let signed = &saml.key.certificate.fingerprint;
     let signed = hallkeep_core::shown_fingerprint(signed);
@@ -119,7 +135,10 @@ async fn an_account_by_saml_signs_in_whoever_connected_it_and_no_address_does() 
         a.organization, a.member.membership
     );
     let by = all.fixture.database.value(by).await;
-    assert_eq!(by, "outside_login_connected outside_login_used");
+    assert_eq!(
+        by,
+        "outside_login_connected outside_login_used outside_login_used"
+    );
 
     // They do not belong there any more.
     let ends = end_membership(&all.fixture.store, &all.by, a.member.membership);

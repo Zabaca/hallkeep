@@ -663,8 +663,12 @@ async fn signs_in<S: Storage>(
     let came = || Ok(coming::Came::by_saml(&said, going.clone()));
     // Their clock can be behind ours, and they did it after they set off.
     let signed_in_at = Some(said.signed_in_at().max(set_off_at));
-    let account = (&account, signed_in_at);
-    let came_in = coming::came_in(app, (here, &there), &way, &going, None, account, came);
+    let who = coming::CameAs {
+        account: &account,
+        signed_in_at,
+        may_replace: false,
+    };
+    let came_in = coming::came_in(app, (here, &there), &way, &going, None, who, came);
     Ok(came_in.await?.0)
 }
 

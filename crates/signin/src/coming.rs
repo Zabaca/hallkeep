@@ -5,6 +5,9 @@
 //! there, or the page says that it is not, and says the same whatever address came along. Only somebody who has just
 //! shown by means of their own who they are connects one, on a page that names both sides.
 //!
+//! **Nobody takes the place of somebody who is signed in here without a question.** A link from anywhere can lead
+//! there and back, and who is known there in this browser is not always who is signed in here.
+//!
 //! Nothing below [`Came`] knows how the other server speaks.
 
 mod new;
@@ -19,10 +22,10 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    AppId, AtApp, BegunSignIn, ByAccount, Connected, FAULT_BY_SAML, GoesInto, JustShown,
-    NobodyCame, OrganizationId, OutsideAccount, OutsideButton, OutsideLogin, OutsideLoginId,
-    OutsideWay, PendingRequest, PersonId, Proven, Session, SignInRefusal, SignedInBy, Try,
-    UnknownAccount, WhoseLogins,
+    AppId, AtApp, BEGUN_LASTS, BegunSignIn, ByAccount, Connected, FAULT_BY_SAML, GoesInto,
+    JustShown, NobodyCame, OrganizationId, OutsideAccount, OutsideButton, OutsideLogin,
+    OutsideLoginId, OutsideWay, PendingRequest, PersonId, Proven, Session, SignInRefusal,
+    SignedInBy, Try, UnknownAccount, WhoseLogins,
 };
 use hallkeep_keys::{Sealed, new_reference, outside_begun_place};
 use hallkeep_outside::{Asked as AskedThere, Fault, Returned, Said, Sends, Whose};
@@ -85,6 +88,8 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/outside/account/{id}", get(account::<S>))
         .route("/outside/account/{id}/sign-in", post(sign_in::<S>))
         .route("/outside/account/{id}/connect", post(connect::<S>))
+        .route("/outside/account/{id}/instead", post(instead::<S>))
+        .route("/outside/account/{id}/stay", post(stay::<S>))
         .merge(new::routes())
 }
 
@@ -194,6 +199,43 @@ pub struct Came {
     #[serde(default)]
     to: Option<ToApp>,
     going: Going,
+    /// Somebody is known by it, and somebody else is signed in here. It waits for a yes, and for nothing else.
+    #[serde(default)]
+    instead: Option<Instead>,
+}
+
+/// A sign-in that holds and waits until whoever is signed in here has said that the other may take their place.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Instead {
+    /// See [`CameAs::signed_in_at`].
+    #[serde(with = "time::serde::rfc3339::option")]
+    signed_in_at: Option<OffsetDateTime>,
+    /// No later than somebody can come back from there. Whoever sits down here next does not find it.
+    #[serde(with = "time::serde::rfc3339")]
+    until: OffsetDateTime,
+}
+
+impl Instead {
+    fn from(now: OffsetDateTime, signed_in_at: Option<OffsetDateTime>) -> Self {
+        Self {
+            signed_in_at,
+            until: now + BEGUN_LASTS,
+        }
+    }
+
+    fn is_open(&self, now: OffsetDateTime) -> bool {
+        now < self.until
+    }
+}
+
+/// Who came back, as the other server said it.
+#[derive(Clone, Copy)]
+pub struct CameAs<'a> {
+    pub account: &'a OutsideAccount,
+    /// When the server says that they signed in there, where it is one that is asked to do so anew.
+    pub signed_in_at: Option<OffsetDateTime>,
+    /// Whoever is signed in here has said that this one may take their place.
+    pub may_replace: bool,
 }
 
 impl Came {
@@ -219,7 +261,25 @@ impl Came {
             signed_by: None,
             to: None,
             going,
+            instead: None,
         })
+    }
+
+    /// Where the server says who it is, and nothing about them that can be read.
+    fn by_id(account: &OutsideAccount, going: Going) -> Self {
+        Self {
+            called: account.subject.clone(),
+            name: None,
+            name_there: None,
+            issuer: account.issuer.clone(),
+            subject: account.subject.clone(),
+            address: None,
+            is_unverified: false,
+            signed_by: account.signed_by,
+            to: None,
+            going,
+            instead: None,
+        }
     }
 
     pub fn by_saml(said: &SaidBySaml, going: Going) -> Self {
@@ -242,6 +302,7 @@ impl Came {
             signed_by: Some(said.certificate().fingerprint()),
             to: None,
             going,
+            instead: None,
         }
     }
 
@@ -286,6 +347,22 @@ struct UnknownPage {
     another: String,
     /// Where somebody goes whom nobody here has heard of, if any of them gets in.
     new_at: Option<String>,
+}
+
+/// Whoever is signed in here is asked before somebody else takes their place. Of who that is, it says no more than the
+/// other server does.
+#[derive(Template)]
+#[template(path = "outside_instead.html")]
+struct InsteadPage {
+    frame: Frame,
+    at: String,
+    login: String,
+    called: String,
+    name_there: Option<String>,
+    /// Who is signed in.
+    name: String,
+    /// Goes back with the button: the yes is to the end of this session alone.
+    session: String,
 }
 
 /// Both sides, before the account is connected.
@@ -707,8 +784,12 @@ pub async fn comes<S: Storage, O: Sends>(
     // Their clock can be behind ours, and they did it after they set off.
     let signed_in_at = said.signed_in_at().map(|at| at.max(set_off_at));
     let came = || Came::of(&said, going.clone());
-    let account = (&account, signed_in_at);
-    let (page, is_in) = came_in(app, (here, &there), &way, &going, to, account, came).await?;
+    let who = CameAs {
+        account: &account,
+        signed_in_at,
+        may_replace: false,
+    };
+    let (page, is_in) = came_in(app, (here, &there), &way, &going, to, who, came).await?;
     if is_in {
         others.let_in(of_way(here, &way));
     }
@@ -716,18 +797,22 @@ pub async fn comes<S: Storage, O: Sends>(
 }
 
 /// Signs in whoever is known by this account, or asks whose it is. `there` is the browser as it set off, whose cookie
-/// can be an app's request's own and gone soon. `came` is asked only of an account that nobody is known by.
-/// `signed_in_at` is when the server says that they signed in there, where it is one that is asked to do so anew.
-/// With the answer goes whether they are signed in.
+/// can be an app's request's own and gone soon. `came` is asked only where nobody is signed in by it at once. With the
+/// answer goes whether they are signed in.
 pub async fn came_in<S: Storage>(
     app: &App<S>,
     (here, there): (&Here, &Here),
     way: &OutsideWay,
     going: &Going,
     to: Option<ToApp>,
-    (account, signed_in_at): (&OutsideAccount, Option<OffsetDateTime>),
+    who: CameAs<'_>,
     came: impl FnOnce() -> Result<Came, Fault>,
 ) -> Result<(Response, bool), Problem> {
+    let CameAs {
+        account,
+        signed_in_at,
+        may_replace,
+    } = who;
     let login = way.proves();
     let now = OffsetDateTime::now_utc();
     let of_app = to.as_ref().map(ToApp::at);
@@ -766,6 +851,16 @@ pub async fn came_in<S: Storage>(
         };
         return Ok((page, false));
     };
+    let open = there.session(app).await?;
+    if !may_replace && open.is_some_and(|open| open.person != person) {
+        let came = came().unwrap_or_else(|_| Came::by_id(account, going.clone()));
+        let came = Came {
+            to,
+            instead: Some(Instead::from(now, signed_in_at)),
+            ..came
+        };
+        return Ok((waits(app, here, login, &came).await?, false));
+    }
     let is_taken = by.taken_from().is_some();
     // That it was asked for is sealed with what was sent, and nobody comes back without it then. Nobody is sent to Google
     // or GitHub for it: they do not say.
@@ -782,7 +877,12 @@ pub async fn came_in<S: Storage>(
                 noted.await.map_err(Problem::stored::<S>)?;
             }
             let onward = app.goes_to(there, &going.asked).await?;
-            return Ok((with_cookie(&onward.to, cookie), true));
+            // After a form a page of ours goes on, and after the link that they came by nothing has to.
+            let on = match may_replace {
+                true => onward.answer_with(app, there, cookie).await?,
+                false => with_cookie(&onward.to, cookie),
+            };
+            return Ok((on, true));
         }
         Err(why) => why,
     };
@@ -898,7 +998,29 @@ struct Waiting {
     way: OutsideWay,
 }
 
+/// One that nobody here is known by. What waits for a yes alone is none.
 async fn waiting<S: Storage>(app: &App<S>, here: Here, id: &str) -> Result<Waiting, Problem> {
+    let is = any_waiting(app, here, id).await?;
+    match is.came.instead {
+        None => Ok(is),
+        Some(_) => Err((&ACCOUNT_OVER).into()),
+    }
+}
+
+/// One that waits for a yes to take the place of whoever is signed in.
+async fn waiting_instead<S: Storage>(
+    app: &App<S>,
+    here: Here,
+    id: &str,
+) -> Result<(Waiting, Instead), Problem> {
+    let is = any_waiting(app, here, id).await?;
+    match is.came.instead {
+        Some(instead) => Ok((is, instead)),
+        None => Err((&ACCOUNT_OVER).into()),
+    }
+}
+
+async fn any_waiting<S: Storage>(app: &App<S>, here: Here, id: &str) -> Result<Waiting, Problem> {
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
     let is_over = || Problem::from(&ACCOUNT_OVER);
     let id = Uuid::try_parse(id).map_err(|_| is_over())?;
@@ -911,6 +1033,10 @@ async fn waiting<S: Storage>(app: &App<S>, here: Here, id: &str) -> Result<Waiti
     let mut came: Came = app.unseal(unknown.login.id, id, unknown.sealed.clone())?;
     // It can have been closed since.
     came.to = came.to.filter(|to| way.for_customers_of(to.app).is_some());
+    let now = OffsetDateTime::now_utc();
+    if came.instead.is_some_and(|instead| !instead.is_open(now)) {
+        return Err(is_over());
+    }
     Ok(Waiting {
         here,
         unknown,
@@ -999,6 +1125,42 @@ impl Waiting {
         Ok(new.then(|| self.here.link(&format!("{}/new", self.path()))))
     }
 
+    /// The browser as it set off. The cookie that an app's request had can be gone by now.
+    fn there(&self) -> Here {
+        let there = self.here.as_browser(self.came.going.browser);
+        there.unwrap_or_else(|| self.here.clone())
+    }
+
+    /// Asks whoever is signed in. Once nobody is there is nothing to ask, and they go there again.
+    async fn asks_whoever_is_in<S: Storage>(&self, app: &App<S>) -> Result<Response, Problem> {
+        let Some(session) = self.here.session(app).await? else {
+            let again = self.came.going.again(&self.here, self.unknown.login.id);
+            return Ok(Redirect::to(&again).into_response());
+        };
+        let means = app.storage.own_means(session.person).await;
+        let means = means.map_err(Problem::stored::<S>)?;
+        show(&InsteadPage {
+            frame: Frame::of(&self.here),
+            at: self.here.link(&self.path()),
+            login: self.called().login.settings.title,
+            called: self.came.called.clone(),
+            name_there: self.came.name.clone(),
+            name: means.name,
+            session: session.id.as_uuid().to_string(),
+        })
+    }
+
+    /// Uses it up. Of two at once, one has it.
+    async fn take<S: Storage>(&self, app: &App<S>) -> Result<(), Problem> {
+        let now = OffsetDateTime::now_utc();
+        let taken = app.storage.take_unknown_account(&self.unknown, now).await;
+        if taken.map_err(Problem::stored::<S>)? {
+            Ok(())
+        } else {
+            Err((&ACCOUNT_OVER).into())
+        }
+    }
+
     /// Sends them to show who they are, and back.
     async fn first_shows<S: Storage>(&self, app: &App<S>, path: &str) -> Result<Response, Problem> {
         let back = self.path();
@@ -1016,7 +1178,10 @@ async fn account<S: Storage>(
     Part(id): Part<String>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let is = waiting(&app, here, &id).await?;
+    let is = any_waiting(&app, here, &id).await?;
+    if is.came.instead.is_some() {
+        return is.asks_whoever_is_in(&app).await;
+    }
     let fresh = who_is_fresh(&app, &is.here).await?;
     // Whoever opened a link and went there from its page has said that they are new, until they come back from a
     // sign-in: that names the request by which they do.
@@ -1050,10 +1215,7 @@ async fn account<S: Storage>(
     let counts_at = is.counts_at(&counts);
     if counts_at.is_none() && invited.is_some() {
         // The invitation is theirs to take as who they are.
-        let going = &is.came.going;
-        let there = is.here.as_browser(going.browser);
-        let there = there.as_ref().unwrap_or(&is.here);
-        let onward = app.goes_to(there, &going.asked).await?;
+        let onward = app.goes_to(&is.there(), &is.came.going.asked).await?;
         return Ok(Redirect::to(&onward.to).into_response());
     }
     let (place, of_app) = match counts {
@@ -1233,17 +1395,73 @@ async fn connect<S: Storage>(
         Connected::SomebodyElses => return Err(elses.into()),
         Connected::SessionOver => return is.first_shows(&app, SIGN_IN).await,
     }
-    let going = &is.came.going;
-    // The cookie that an app's request had can be gone by now.
-    let there = is.here.as_browser(going.browser);
-    let there = there.as_ref().unwrap_or(&is.here);
-    let onward = app.goes_to(there, &going.asked).await?;
-    onward.answer(&app, there).await
+    let there = is.there();
+    let onward = app.goes_to(&there, &is.came.going.asked).await?;
+    onward.answer(&app, &there).await
+}
+
+/// The yes: whoever is signed in is signed out, and the one who came is in.
+async fn instead<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part(id): Part<String>,
+    sent: Result<Form<Pressed>, FormRejection>,
+) -> Result<Response, Problem> {
+    let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
+    let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+    let (is, Instead { signed_in_at, .. }) = waiting_instead(&app, here, &id).await?;
+    let session = is.here.session(&app).await?;
+    let is_same = |session: Session| session.id.as_uuid().to_string() == sent.session;
+    if !session.is_some_and(is_same) {
+        // The page says who it is now.
+        return Ok(Redirect::to(&is.here.link(&is.path())).into_response());
+    }
+    is.take(&app).await?;
+    let there = is.there();
+    let account = is.came.account(&is.way);
+    let who = CameAs {
+        account: &account,
+        signed_in_at,
+        may_replace: true,
+    };
+    let came = Came {
+        instead: None,
+        ..is.came
+    };
+    let (going, to) = (came.going.clone(), came.to.clone());
+    let browsers = (&is.here, &there);
+    let came_in = came_in(&app, browsers, &is.way, &going, to, who, || Ok(came));
+    Ok(came_in.await?.0)
+}
+
+/// The no: whoever is signed in goes on as they are, to where they were going.
+async fn stay<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part(id): Part<String>,
+    sent: Result<Form<Pressed>, FormRejection>,
+) -> Result<Response, Problem> {
+    let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
+    let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+    let (is, _) = waiting_instead(&app, here, &id).await?;
+    is.take(&app).await?;
+    let there = is.there();
+    let onward = app.goes_to(&there, &is.came.going.asked).await?;
+    onward.answer(&app, &there).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refusal R60: whoever sits down at a browser later does not find a sign-in there that waits for a yes.
+    #[test]
+    fn a_question_is_open_no_longer_than_a_way_back() {
+        let now = OffsetDateTime::now_utc();
+        let instead = Instead::from(now, None);
+        assert!(instead.is_open(now + BEGUN_LASTS - Duration::SECOND));
+        assert!(!instead.is_open(now + BEGUN_LASTS));
+    }
 
     /// It is theirs to mend, and the page says how. So it gets no number, and no admin reads of it.
     #[test]

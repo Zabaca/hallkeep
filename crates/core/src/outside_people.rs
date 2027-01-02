@@ -261,6 +261,13 @@ pub trait OutsidePeople: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<UnknownAccount>, Self::Error>> + Send;
 
+    /// Takes one out, and says whether it was there: of two at once, one has it.
+    fn take_unknown_account(
+        &self,
+        unknown: &UnknownAccount,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
     /// Connects an account to whoever showed just now who they are, and uses up `unknown`. `address` is what the
     /// other server says, for them to tell their accounts apart by.
     fn connect_account(

@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Go on with another account?{% endblock %}
+{% block question %}You are signed in as {{ name }}. Go on with another account?{% endblock %}
+{% block more %}<p class="lede"><b class="address"><bdi>{{ called }}</bdi></b>{% if let Some(name) = name_there %}<br><bdi>{{ name }}</bdi>{% endif %}</p>{% endblock %}
+{% block note %}Nothing has changed yet. If you did not ask for this, stay signed in as {{ name }}.{% endblock %}
+{% block answer %}
+<p class="big">In this browser, {{ login }} knows the account above. If you go on with it, {{ name }} is signed out here.</p>
+<form class="stack" method="post" action="{{ at }}/instead"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b yes">Go on, and sign {{ name }} out</button></form>
+<form class="stack" method="post" action="{{ at }}/stay"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Stay signed in as {{ name }}</button></form>
+{% endblock %}

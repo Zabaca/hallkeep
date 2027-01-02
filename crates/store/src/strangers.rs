@@ -280,6 +280,18 @@ const UNKNOWN_ACCOUNT: Ask = |store, _| {
         assert_eq!(store.unknown_account(Uuid::now_v7(), now).await, Ok(None));
     })
 };
+const TAKE_UNKNOWN_ACCOUNT: Ask = |store, known| {
+    Box::pin(async move {
+        let unknown = hallkeep_core::UnknownAccount {
+            id: Uuid::now_v7(),
+            browser: made_up(),
+            login: OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7()),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.take_unknown_account(&unknown, now).await, Ok(false));
+    })
+};
 const JOIN_BY_ACCOUNT: Ask = |store, known| {
     Box::pin(async move {
         let unknown = hallkeep_core::UnknownAccount {
@@ -795,6 +807,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_people::take_outside_begun",
         After(&[Try::SignInBegun], &[TAKE_OUTSIDE_BEGUN]),
+    ),
+    (
+        "outside_people::take_unknown_account",
+        After(&[Try::SignInBegun], &[TAKE_UNKNOWN_ACCOUNT]),
     ),
     (
         "outside_people::unknown_account",

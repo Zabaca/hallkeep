@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 use hallkeep_core::{
     Acting, CameFrom, Failure, Invitations, Mention, NewInvitation, NewLink, NobodyCame,
     OrganizationId, Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginFailure,
-    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, RequestId, Role, Sessions,
-    SignedInBy, Visitor, Waiting,
+    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, RequestId, Role, SessionId,
+    Sessions, SignedInBy, Visitor, Waiting,
 };
 use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
 use hallkeep_store::testing::begun;
@@ -107,6 +107,9 @@ pub async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &
     if button == "connect" {
         let [session, place] = ["session", "place"].map(|name| field(body, name));
         form += &format!("&session={session}&place={place}");
+    }
+    if button == "instead" {
+        form += &format!("&session={}", field(body, "session"));
     }
     all.asks(browser, &format!("{at}/{button}"), Some(form))
         .await
@@ -259,7 +262,131 @@ async fn coming_by_it_leaves_what_they_showed_by_themselves() {
 
     let admin = all.signed_in(a.admin.session).await;
     let came = comes(&all, &admin, "members", ADDRESS).await;
+    let (at, page) = unknown(&all, &admin, &came).await;
+    let came = press(&all, &admin, &at, &page.body, "instead").await;
     assert_eq!(left(&came).await, [("outside_login", true)]);
+}
+
+/// Refusal R60: a link from anywhere leads there and back. Where the other server knows somebody else than who is signed
+/// in here, nothing changes before they say so, and they are not told who here has that account.
+#[tokio::test]
+async fn nobody_takes_the_place_of_whoever_is_signed_in_without_a_question() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "members").await);
+    let ended = async |session: SessionId| {
+        let ended = format!(
+            "SELECT revoked_at IS NOT NULL FROM sessions WHERE id = '{}'",
+            session.as_uuid()
+        );
+        all.fixture.database.value(ended).await == "true"
+    };
+    let over = |page: &Page| {
+        assert_eq!(page.status, 404, "{}", page.body);
+        assert!(page.body.contains("This sign-in is over"), "{}", page.body);
+    };
+    // With nobody signed in there is nothing to ask.
+    let came = comes(&all, &stranger(), "members", ADDRESS).await;
+    assert!(session_of(&came).is_some());
+
+    let admin = all.signed_in(a.admin.session).await;
+    let asked = async || {
+        let came = comes(&all, &admin, "members", ADDRESS).await;
+        assert_eq!(session_of(&came), None);
+        unknown(&all, &admin, &came).await
+    };
+    let (at, page) = asked().await;
+    for told in ["You are signed in as admin-a", ADDRESS, "People"] {
+        assert!(page.body.contains(told), "{told}: {}", page.body);
+    }
+    assert!(!page.body.contains("member-a"), "{}", page.body);
+    assert!(!ended(a.admin.session).await);
+
+    // Nobody else answers it, and no other page is made of it.
+    let form = format!("form={}", field(&page.body, "form"));
+    for other in [&stranger(), &member] {
+        over(&all.asks(other, &at, None).await);
+    }
+    for (step, form) in [
+        ("connect", Some(&form)),
+        ("sign-in", Some(&form)),
+        ("new", None),
+        ("join", None),
+    ] {
+        over(
+            &all.asks(&admin, &format!("{at}/{step}"), form.cloned())
+                .await,
+        );
+    }
+    // Somebody else has signed in since the page was shown.
+    let elses = format!("{form}&session={}", a.member.session.as_uuid());
+    let elses = all
+        .asks(&admin, &format!("{at}/instead"), Some(elses))
+        .await;
+    assert_eq!((location(&elses), session_of(&elses)), (&*at, None));
+
+    let stays = press(&all, &admin, &at, &page.body, "stay").await;
+    assert_eq!(location(&stays), format!("{ISSUER}/"));
+    over(&press(&all, &admin, &at, &page.body, "instead").await);
+    assert!(!ended(a.admin.session).await);
+
+    let (at, page) = asked().await;
+    let changed = press(&all, &admin, &at, &page.body, "instead").await;
+    let person = a.member.person.as_uuid().to_string();
+    assert_eq!(who(&all, &changed).await, Some(person));
+    assert!(ended(a.admin.session).await);
+    // It counts once.
+    over(&press(&all, &admin, &at, &page.body, "instead").await);
+
+    // What was taken off while the page was open lets nobody in.
+    let shared = all.signed_in(a.shared.session).await;
+    let came = comes(&all, &shared, "members", ADDRESS).await;
+    let (at, page) = unknown(&all, &shared, &came).await;
+    all.fixture.database.run("DELETE FROM outside_people").await;
+    let changed = press(&all, &shared, &at, &page.body, "instead").await;
+    assert_eq!(session_of(&changed), None);
+    let page = all.asks(&shared, location(&changed), None).await;
+    assert!(page.body.contains("Connect this"), "{}", page.body);
+    assert!(!ended(a.shared.session).await);
+}
+
+/// Refusal R60: on the way to an app that asks for a new sign-in, both answers lead on to it. What the other server said
+/// of when they signed in there stands as it was said, however long the question was open.
+#[tokio::test]
+async fn either_answer_leads_on_to_the_app() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "members").await);
+    all.theirs.now(Does::SignsInAnew);
+    let admin = all.signed_in(a.admin.session).await;
+    let kept = on_the_way(&all, &admin).await;
+    let link = format!("{}?request={kept}&again=1", way(all.login.id));
+    let asked = async || {
+        let query = leaves_by(&all, &admin, &link).await;
+        let back = OffsetDateTime::now_utc();
+        let came = all.returns(&admin, &query).await;
+        let (at, page) = unknown(&all, &admin, &came).await;
+        (at, page, back)
+    };
+    let on = format!("content=\"0;url={ISSUER}/oauth/authorize?request={kept}\"");
+    let (at, page, _) = asked().await;
+    let stays = press(&all, &admin, &at, &page.body, "stay").await;
+    assert!(stays.body.contains(&on), "{}", stays.body);
+    assert_eq!(session_of(&stays), None);
+
+    let (at, page, back) = asked().await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let changed = press(&all, &admin, &at, &page.body, "instead").await;
+    assert!(changed.body.contains(&on), "{}", changed.body);
+    let person = a.member.person.as_uuid().to_string();
+    assert_eq!(who(&all, &changed).await, Some(person));
+    let anew = format!(
+        "SELECT concat_ws(' ', is_anew, proven_at <= '{back}'::timestamptz + interval '1 second')
+        FROM session_proofs WHERE method = 'outside_login' ORDER BY proven_at DESC LIMIT 1"
+    );
+    assert_eq!(all.fixture.database.value(anew).await, "t t");
 }
 
 /// Two organizations have the same title, and a login that is called alike. The host says which server a button leads
