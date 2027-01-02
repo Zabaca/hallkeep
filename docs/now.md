@@ -20,9 +20,8 @@
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
-| Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Tests that are red by chance | hk-piece-25: done | PR 311 at 35f6658e6: cleared; goes in when its checks are green. Closes two rows of `later.md`: the signing rounds' "three breaks", and the `to` part of the R60 question |
-| 53a, second half: Home after a restore | hk-53a | PR 318 (Home says what is left), branch `53a-home`, four commits not pushed yet: joins PRs 314 and 315 now, then hk-r303-a (the function that both commands share) and hk-r316-b (Home) |
+| Mending 687, 755 (first half) | a session of its own, at the owner's word (2 January) | PR 279, held until then: reviewed from scratch there, `main` joined, two readers of its own; the lead merges. If that session is stopped too it stays held |
+| 53c: upgrades, the old version beside the new one | hk-53c (new) | branch `53c-upgrades`; `scripts/rehearse-upgrade`, a judge for each migration, `docs/updating.md`; one reader |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
 
@@ -33,7 +32,7 @@
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
-1. `main`: green in all there is at 2532cc0a7 (53311637302, 2 January; everything to PR 309). The next one judges PRs 312, 313 and 317.
+1. `main`: green in all there is at 30f5dd428 (53323197983, 2 January; PRs 312, 313 and 317 in it). The next ones judge 311, 314, 315, 316 and 319.
 2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
@@ -43,7 +42,7 @@
 
 **The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
 
-**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0097 (0013, 0035 and 0075 stay empty). **Next free: 0100** (0098 is 53a's, 0099 is 53b's, if they need one) (0095 is PR 303's: an index on `jobs`; 0096 is piece 22's: keys of certificates that are not taken again; 0097 is PR 300's: which app an owner said is the same one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R78** (R74 is on `main`, R75 stands in PR 279, R76 is 53a's, R77 is 53b's).
+**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0097 (0013, 0035 and 0075 stay empty). **Next free: 0102** (0098 and 0099 were not needed and stay free for nobody; 0100 is 53c's, 0101 PR 279's, if they need one) (0095 is PR 303's: an index on `jobs`; 0096 is piece 22's: keys of certificates that are not taken again; 0097 is PR 300's: which app an owner said is the same one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R78** (R74 is on `main`, R75 stands in PR 279, R76 is 53a's, R77 is 53b's).
 
 **What a login by a customer's SAML rests on (45).** A change to `crates/saml`, `fuzz`, `Cargo.toml` or the lock files makes these hours count for the state before it: `saml_answer` 58.5 million inputs, `saml_signed` 10 million, `saml_their_metadata` 208 million (fuzz 52679018551 and 52763829744), none with a find, and `xmlsec1` hashed the very bytes that were read in all 704 answers that were taken. Before the first release with it: an older copy that still serves does not know the rules of the switch, so none is turned on until every copy is new.
 

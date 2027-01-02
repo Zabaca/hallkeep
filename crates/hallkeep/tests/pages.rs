@@ -6,6 +6,7 @@
 mod support;
 
 use hallkeep_core::{AppId, Mention};
+use hallkeep_store::testing::without_tokens;
 use serde_json::json;
 use support::{
     BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, pending, run,
@@ -505,7 +506,7 @@ async fn a_pending_request_is_carried_through_and_never_told() {
     // In another browser the id is worth nothing.
     let mut other = server.browser();
     let page = other.get(&path).await;
-    assert!(page.status == 200 && !page.body.contains("Wiki"));
+    assert!(page.status == 200 && !without_tokens(&page.body).contains("Wiki"));
     let done = other.sign_in(&path, &mut passkey).await;
     assert_eq!(done.onward(), "/");
     // Nor after its hour.

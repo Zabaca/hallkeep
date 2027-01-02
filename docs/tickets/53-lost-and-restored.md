@@ -71,6 +71,22 @@ The lead adds a line here for each thing that somebody notices while an older co
 - Whoever holds the audit log is named. The command waited ten seconds for them and then said that the database is away.
 - A name that an app with SAML was told after the backup is free again. Tried: somebody else who has that address by now is let into the account. Hallkeep cannot know the name, so the command names the apps and the guide says what to look at.
 
+## Result of 53a, Home (2 January 2027)
+
+**Built.** Home says that Hallkeep was restored, when, the newest thing that the backup knew of, and what is left to look at, each with who can see to it and a link, until an owner says that it is done. `GET /restore` and `POST /restore/done` in the API. What came back is said once, in `core` (`CameAlong`), for the command, the API and Home. No migration: the restore and the owner's word are both entries of the organization's own log.
+
+**Decided.**
+
+- It is read by whoever may read the audit log (owner, admin, helper, auditor, and agents with such a role). The log says already that there was a restore, the list names nobody, and most of it is an admin's to mend: an owner alone with it would have to pass it on.
+- Only an owner who is signed in says that it is done, as with ending an organization. No agent does, also not one with an owner's key, since only people know what happened after the backup.
+- The certificate for SAML, outside logins, agents and accounts are on the list only where there is such a thing to look at now.
+
+**Left.**
+
+- It is said for as long as the audit log keeps the restore, which is 30 days at the least, and says until when. To keep that one entry for longer would change the function and the trigger by which the log ages, for a list that is of use in the first days.
+- A customer's admin has no Home in the console, so a customer's organization has it in the API alone.
+- No tool of the agents' server (MCP) reads it yet. An agent reads it by the API.
+
 ## Result of 53b, the first half: a lost key ring or signing key
 
 `hallkeep key-ring lost` and `hallkeep signing-key new` do what the SQL in `docs/signing-key.md` did, and the guide leads through them. Changing ring keys and signing keys under load is a pull request of its own.

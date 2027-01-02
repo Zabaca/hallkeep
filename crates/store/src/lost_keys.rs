@@ -179,7 +179,7 @@ impl Store {
         judge: impl Fn(&SealedValue) -> std::result::Result<Judged, E>,
         change: Option<&TakeOut>,
     ) -> Result<std::result::Result<LostSealed, E>> {
-        let judge = &judge;
+        let (judge, own) = (&judge, &self.own_name());
         let mode = change.map_or(Mode::OneMoment, |_| Mode::Changes);
         self.run(mode, System::Signing, |mut tx| async move {
             let connected = if change.is_some() {
@@ -188,9 +188,9 @@ impl Store {
                     .bind(SETUP_LOCK)
                     .execute(tx.connection())
                     .await?;
-                tx.who_is_in_the_way(HOLD_SEALED).await?
+                tx.who_is_in_the_way(own, HOLD_SEALED).await?
             } else {
-                tx.who_else_is_connected(true).await?
+                tx.who_else_is_connected(own, true).await?
             };
             let found = LostSealed {
                 connected,

@@ -125,6 +125,28 @@ async fn what_was_alive_in_a_copy_lets_nobody_in() {
     let log = again.get(&format!("{HERE}/audit-log")).await;
     assert!(log.body.contains("database_restored"), "{}", log.body);
 
+    // What is left to look at stays until an owner says that it is done. An agent reads it, and does not say so.
+    let key = run(&server.database, &["key", "create", "--owner"]).1;
+    let key = key.lines().map(str::trim);
+    let key = key
+        .clone()
+        .find(|line| line.starts_with("hk_key_"))
+        .unwrap();
+    let mut agent = server
+        .browser()
+        .with("authorization", &format!("Bearer {key}"));
+    let restore = format!("{HERE}/restore");
+    let left = agent.get(&restore).await.json();
+    assert!(left["known_until"].is_string(), "{left}");
+    assert_eq!(left["to_look_at"][0]["code"], "people", "{left}");
+    let done = format!("{restore}/done");
+    let refused = agent.post(&done, &json!({})).await;
+    assert_eq!(refused.json()["code"], "for_people", "{}", refused.body);
+    assert_eq!(agent.get(&restore).await.json(), left);
+    let said = again.post(&done, &json!({})).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    assert!(agent.get(&restore).await.json()["restored_at"].is_null());
+
     // It was in use since, so a second run would end that too, and says so before it does.
     server.stop();
     let (good, said) = restored(&server, &[]).await;

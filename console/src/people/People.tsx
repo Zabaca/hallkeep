@@ -79,7 +79,10 @@ const List = ({ said, invite, alone: theyAdd = words.alone }: Customer) => {
   const organization = useOrganization();
   const { open, show } = useOpen();
   const [typed, setTyped] = useState("");
-  const [withLeft, setWithLeft] = useState(false);
+  // Home leads here with them shown, after a restore.
+  const [withLeft, setWithLeft] = useState(
+    () => new URLSearchParams(window.location.search).get("ended") === "true",
+  );
   const [all, setAll] = useState(false);
   const search = useSettled(typed.trim(), 200);
   const query = {

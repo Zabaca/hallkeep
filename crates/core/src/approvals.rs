@@ -418,6 +418,8 @@ impl Event {
             | Self::AppRequestRefused { .. }
             | Self::OrganizationBroughtBack { .. }
             | Self::DatabaseRestored { .. }
+            // No agent asks for it: only an owner who is there knows it.
+            | Self::RestoreLookedThrough
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::JoinedByOutsideLogin { .. }
