@@ -21,11 +21,11 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9: done | PR 299 at c3b20fd40, with hk-r299 |
-| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at b449170dc: hk-r297-a says no, hk-r297-b yes; one fix round with hk-piece-10 (letter `later-10-common-parts.md`), then both again |
-| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
-| Piece 17 | hk-piece-17: done | PR 298 at 3027583d1, with hk-r298-a and hk-r298-b |
+| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297: hk-r297-b says no to fbcb79e3f; the last round, with hk-piece-10 (letter `later-10-common-parts.md`), then hk-r297-b; held if it still blocks |
+| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: both say yes; goes in when its checks are green |
+| Piece 17 | hk-piece-17: done | PR 298 at 16a831785: hk-r298-a says yes, hk-r298-b looks again |
 | Piece 21 | hk-piece-21 | branch `later-21-moving`; two readers |
+| Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25 | branch `times-in-turns`; the lead reads it |
 | Next, as builders are free: 22, 23; 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
@@ -51,6 +51,7 @@
 
 **To keep in mind**
 - A failed browser test leaves its recording (`gh run download <run> -n failures-<n>`). Look at the evidence first: of five that were red once in one day, four had a cause, and one was a real fault in Safari.
+- Red once, with hk-piece-25: `journeys/asking.spec.ts:155` in Firefox at 360 px (PR 301, which touches nothing of it): a tick in the form for a new key was lost as the list of apps came in.
 - Red once, cause not known: `onward.spec.ts:209` in Firefox (the browser went away while Playwright closed the context; 130 runs were green), and `console.spec.ts:74`, which hung for 30 s.
 - A test that takes turns until none is left has an end of its own (`all_turns`, `until`, `within_a_minute` in `store/src/testing.rs`), and `scripts/guarded` ends one that takes too much memory: on 26 December one took 180 GB and the machine with it.
 - The claim `organization` costs one warning in the OpenID suite, kept on purpose, since many apps read only the ID token.
