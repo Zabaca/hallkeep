@@ -195,6 +195,20 @@ async fn somebody_signed_in_signs_up_as_who_they_are() {
     assert!(!page.body.contains("Robin"), "{}", page.body);
 }
 
+/// Each look at the page counts for the network that it comes from, as each at the page that turns them away does.
+#[tokio::test]
+async fn the_page_for_somebody_known_is_counted() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    assert_eq!(place.owner.get(&to).await.status, 200);
+    // As when many have looked from there. The page that turned them away made the count.
+    let many =
+        "UPDATE tries SET held_until = now() + interval '1 hour' WHERE kind = 'no_access_page'";
+    place.run(many).await;
+    let page = place.owner.get(&to).await;
+    assert_eq!(page.status, 429, "{}", page.body);
+}
+
 /// What the page holds is of one person and one sign-in.
 #[tokio::test]
 async fn nobody_is_signed_up_by_a_page_that_is_not_theirs() {

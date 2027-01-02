@@ -718,6 +718,60 @@ fn an_app_that_is_not_here_is_a_difference() {
     assert!(words(&answer).contains("Not here yet, or under another short name: wiki."));
 }
 
+/// Each of these alone keeps the two from being called the same, and nothing else is different beside it.
+#[test]
+fn one_difference_alone_is_a_difference() {
+    // At an app, when that one alone was asked for, so that nothing is said of the installation as a whole.
+    let one_app = |there: &(Moving, TheySay), here: &Here| {
+        let (moving, said) = there;
+        let names = moving.app_names();
+        compared(moving, &names, said, here, &a_link(), &[], false)
+    };
+    let all = &[1, 2, 3, 4];
+    assert_eq!(one_app(&there(), &here(all, &[1, 2]))["same"], true);
+    for (ours, at) in [
+        (here(all, &[1, 2, 3]), "/only_here"),
+        (here(all, &[1]), "/only_there"),
+        (here(&[1, 3, 4], &[1]), "/not_members_yet"),
+    ] {
+        let answer = one_app(&there(), &ours);
+        assert_eq!(items(&answer["apps"][0], at).len(), 1, "{at}: {answer:#}");
+        assert_eq!(answer["same"], false, "{at}");
+    }
+    // Who can open it there has no address, and that is said at the app.
+    let mut nobody = there();
+    let second = nobody.0.people.get_mut(&TheirPerson(2)).unwrap();
+    second.address = None;
+    second.known_as.login = "nobody2".to_owned();
+    let said = words(&one_app(&nobody, &here(&[1, 3, 4], &[1])));
+    assert!(said.contains("\n  Not compared. "), "{said}");
+
+    // And in the installation as a whole, where the app is the same in both.
+    let mut fewer = here(all, &[1, 2]);
+    fewer.groups[0].members = addresses(&[1]);
+    let mut unseen = there();
+    let fourth = unseen.0.people.get_mut(&TheirPerson(4)).unwrap();
+    fourth.address = None;
+    fourth.known_as.login = "nobody4".to_owned();
+    for (there, ours, at) in [
+        (there(), here(&[1, 2, 3, 4, 5], &[1, 2]), "/disabled_there"),
+        (there(), here(&[1, 2, 3], &[1, 2]), "/not_members_yet"),
+        (there(), fewer, "/groups"),
+        (unseen, here(all, &[1, 2]), "/not_compared"),
+    ] {
+        let answer = answer(&there, &ours);
+        assert_eq!(items(&answer, at).len(), 1, "{at}: {answer:#}");
+        assert_eq!(answer["same"], false, "{at}");
+    }
+
+    // And somebody whom nobody looked at, where the app is ready to be switched for the others.
+    let again = known(&[(1, "same")]);
+    let (answer, _) = asked(&there(), &here(all, &[1, 2]), &again);
+    assert_eq!(answer["apps"][0]["switch"], "yes", "{answer:#}");
+    assert_eq!(items(&answer["apps"][0], "/not_looked_at").len(), 1);
+    assert_eq!(answer["same"], false);
+}
+
 /// Nobody can find these here by their address, so "no difference" would be a guess.
 #[test]
 fn whoever_cannot_be_compared_is_no_proof_that_there_is_no_difference() {

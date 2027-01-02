@@ -1482,6 +1482,25 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
     api.get("/api/v1/organizations/org-a", &agent).await.good();
 }
 
+/// Refusal R73: the lists of domains that anybody can have an address at can have grown since one was added.
+#[tokio::test]
+async fn a_domain_that_anybody_can_use_lets_nobody_join_though_it_was_added() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let proven = format!(
+        "INSERT INTO domains (organization_id, domain, value, added_at, seen_at)
+        VALUES ('{}', 'mail.example', 'v', now(), now())",
+        a.organization
+    );
+    api.fixture.database.run(proven).await;
+    let path = "/api/v1/organizations/org-a/domains/mail.example/joining";
+    let owner = api.console(a.admin.person).await;
+    let said = api.post(path, json!({}), &owner).await;
+    assert_eq!(said.problem(), "domain_for_anybody", "{}", said.text);
+    let joins = "SELECT joins::text FROM domains WHERE domain = 'mail.example'";
+    assert_eq!(api.fixture.database.value(joins).await, "false");
+}
+
 /// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
 /// asks a person for nothing before it has said so either.
 #[tokio::test]

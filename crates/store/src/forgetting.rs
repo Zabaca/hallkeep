@@ -940,6 +940,86 @@ mod tests {
         assert_eq!(fixture.database.value(kept).await, ADDRESSES[1]);
     }
 
+    /// One that was used is of whoever used it, who can have gone on to another address since.
+    #[tokio::test]
+    async fn an_invitation_to_their_address_that_somebody_used_keeps_it() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        renamed(&fixture, a.member.membership, 1).await;
+        let who = left_long_ago(&fixture).await;
+        let id = Uuid::now_v7();
+        let row = format!(
+            "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at, used_at)
+            VALUES ('{id}', '{}', '{}', '{}', decode(repeat('ab', 32), 'hex'), now() + interval '1 day', now())",
+            a.organization,
+            ADDRESSES[1],
+            a.roles.member.as_uuid()
+        );
+        fixture.database.run(row).await;
+        store.remove_name(&operator(a), who).await.unwrap();
+        let kept = format!("SELECT address::text FROM invitations WHERE id = '{id}'");
+        assert_eq!(fixture.database.value(kept).await, ADDRESSES[1]);
+    }
+
+    /// A report on another's leaving lists invitations by their address. Their name goes from it, and an address of
+    /// an invitation that is not theirs stays.
+    #[tokio::test]
+    async fn the_report_on_another_keeps_an_address_that_may_not_be_theirs() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = operator(a);
+        renamed(&fixture, a.member.membership, 1).await;
+        let who = left_long_ago(&fixture).await;
+        let ended = store.end_membership(&by, a.shared.membership, now());
+        ended.await.unwrap();
+        let listed = format!(
+            "SET session_replication_role = replica;
+            UPDATE departures SET report = jsonb_set(report, '{{invitations}}', '[{{\"id\": \"{}\",
+                    \"address\": \"{}\", \"for\": {{\"id\": \"{who}\", \"name\": \"{}\"}}}}]')
+                WHERE membership_id = '{}'",
+            Uuid::now_v7(),
+            ADDRESSES[1],
+            NAMES[1],
+            a.shared.membership
+        );
+        fixture.database.run(listed).await;
+        store.remove_name(&by, who).await.unwrap();
+        let is = format!(
+            "SELECT concat_ws(' to ', report #>> '{{invitations,0,for,name}}', report #>> '{{invitations,0,address}}')
+            FROM departures WHERE membership_id = '{}'",
+            a.shared.membership
+        );
+        let expected = format!("{SOMEBODY} to {}", ADDRESSES[1]);
+        assert_eq!(fixture.database.value(is).await, expected);
+    }
+
+    /// An agent asked to invite that address before they left, a person said yes, and it was not they who came
+    /// by it. Only what was asked about an invitation that they accepted is theirs.
+    #[tokio::test]
+    async fn the_asking_about_an_invitation_that_they_never_accepted_keeps_its_address() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        renamed(&fixture, a.member.membership, 1).await;
+        let who = left_long_ago(&fixture).await;
+        let approval = Uuid::now_v7();
+        let asked = json!({ "approval": approval, "what": "invites", "address": ADDRESSES[1] });
+        wrote(&fixture, 60, "asked", "approval_asked", &asked).await;
+        let made = json!({ "invitation": Uuid::now_v7(), "address": ADDRESSES[1] });
+        wrote(&fixture, 59, "made", "invitation_made", &made).await;
+        let yes = format!(
+            "SET session_replication_role = replica;
+            UPDATE audit_log SET approval_id = '{approval}' WHERE reference = 'made'"
+        );
+        fixture.database.run(yes).await;
+        store.remove_name(&operator(a), who).await.unwrap();
+        for reference in ["asked", "made"] {
+            assert!(
+                still_has(&fixture, reference, ADDRESSES[1]).await,
+                "{reference}"
+            );
+        }
+    }
+
     /// Where somebody who is here has the address now, what was written about it since may be about them.
     #[tokio::test]
     async fn an_address_that_somebody_here_has_now_is_not_taken_from_what_was_written_since() {
