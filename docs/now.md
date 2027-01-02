@@ -23,7 +23,7 @@
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Tests that are red by chance | hk-piece-25: done | PR 311 at 35f6658e6 after its round, with hk-r297-b after PR 319 |
 | What the night of 2 January's mutants found in `store`, tests alone | hk-piece-25: done | PR 319 at 1d4c17913, with hk-r297-b; no guard was broken |
-| 53a: backup, restore and what comes after one | hk-53a | PR 316 at 7949714bb: cleared; goes in when its checks are green. A red one among `restored`, `ending`, `forgetting`, `oidc` is looked at, not run again: hk-r305-a saw one once, its name lost; PR 318 (Home says what is left), on PR 316: hk-r316-b says yes to 9b529f817; five sentences and links in one round (letter `53a-home.md`), then a short look |
+| 53a: backup, restore and what comes after one | hk-53a | PR 316 at 7949714bb: cleared; goes in when its checks are green. A red one among `restored`, `ending`, `forgetting`, `oidc` is looked at, not run again: hk-r305-a saw one once, its name lost; PR 318 (Home says what is left), branch `53a-home`, four commits not pushed yet: waits for PRs 316, 314 and 315, joins them once, then hk-r303-a (the function that both commands share) and hk-r316-b (Home) |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 1162bee90: cleared by both. Goes in after PR 316, when its checks are green |
 | 53b, second half: changing keys under load | hk-piece-17: done | PR 315 at 08b898075: cleared; goes in after PR 314 |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
