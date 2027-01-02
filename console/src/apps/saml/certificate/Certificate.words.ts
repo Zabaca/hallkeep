@@ -51,7 +51,7 @@ export const words = {
   dropping: "Going back…",
   /** Hallkeep does not know which apps have it, and one that takes a single one has lost the old one by it. */
   dropNote:
-    "The new one is ended then. If you put it into an app in place of the old one, put the old one back first: until then that app lets nobody in.",
+    "The new one is ended then. If you put it into an app in place of the old one, put the old one back into it: until then that app lets nobody in.",
   dropped:
     "The new certificate is gone, and each app is answered with the old one, which stands below. If you put the new one into an app in place of the old one, put the old one back: until then that app lets nobody in.",
   /** After something was refused since somebody else has ended the other one. */
@@ -117,10 +117,13 @@ export const words = {
   isBack: (app: string) => `${app} was put back to the old certificate.`,
   wentBack: (app: string) => `${app} is answered with the old certificate again.`,
 
+  /** Of the one that apps went over to, as long as there is another: nobody knows here which of them have it. */
+  lacks: (isNew: boolean) =>
+    `An app that is answered with the ${isNew ? "new" : "old"} certificate and does not have it lets nobody in. Put it into each that does not. This is the ${isNew ? "new" : "old"} one:`,
   finish: (n: number) =>
     n === 0
       ? "Nothing uses the old one. End it here."
-      : `${n === 1 ? "If the app does not have this one yet, it" : "An app that does not have this one yet"} lets nobody in. Take the old certificate out of ${n === 1 ? "the app if it" : "each app that"} has both, then end it here.`,
+      : `Take the old certificate out of ${n === 1 ? "the app if it" : "each app that"} has both, then end it here.`,
   end: "End the old certificate",
   endTitle: "End the old certificate?",
   endLost: "There is no way back to it: an app that does not have the new one lets nobody in.",
@@ -177,8 +180,13 @@ export const words = {
     if (changed.length === 0) {
       return `${out} An app that does not have the new certificate, which stands below, lets nobody in.`;
     }
+    // Who went over before it stopped is not known to whoever goes on with it.
     const those =
-      changed.length < all.length || all.length === 1 ? changed.join(", ") : "each of them";
+      changed.length >= all.length
+        ? all.length === 1
+          ? changed.join(", ")
+          : "each of them"
+        : `each app that does not have it, ${listed.format(changed)} among them`;
     return `${out} Then put the new certificate, which stands below, into ${those}: before that nobody gets in there.`;
   },
   halfway:
@@ -186,7 +194,7 @@ export const words = {
   /** The other one does not open, so nobody can go over to it and the button is not there. */
   halfwayShut: "The old key is not ended yet. End the one that does not open first.",
   shutFirst: (isNew: boolean) =>
-    `The ${isNew ? "new" : "old"} certificate does not open, so no app can go over to it. End that one first, with the button above. Then this can be done here.`,
+    `The ${isNew ? "new" : "old"} certificate does not open, so no app can go over to it. What is to be done about that one stands above and comes first. Then this can be done here.`,
   otherShut: {
     title: "The other certificate does not open",
     detail:
@@ -209,25 +217,30 @@ export const words = {
     /** `stop` are those that nobody gets in to. */
     none: (n: number) =>
       `${n === 1 ? "Its key does" : "There are two certificates, and the keys of both do"} not open, so nobody can sign in to an app with SAML.`,
-    one: (isNew: boolean, signs: boolean, stop: readonly string[], all: number) => {
-      const added = signs ? " Nobody would get in to an app that is added now." : "";
+    /** `stop` are those on the one that does not open, and `rest` is how many are on the other. */
+    one: (isNew: boolean, signs: boolean, stop: readonly string[], rest: number) => {
       const which = `The key of the ${isNew ? "new" : "old"} certificate does not open.`;
-      const other = isNew ? "old" : "new";
-      if (all === 0) return `${which} No app uses SAML now.${added}`;
-      return stop.length === 0
-        ? `${which} No app is answered with it. ${count(all)} ${all === 1 ? "is" : "are"} answered with the ${other} one, and one that does not have that lets nobody in.${added}`
-        : `${which} Nobody can sign in to ${these(stop)}, which ${stop.length === 1 ? "is" : "are"} answered with it.${added}`;
+      const kept =
+        stop.length === 0
+          ? " No app is answered with it."
+          : ` Nobody can sign in to ${these(stop)}, which ${stop.length === 1 ? "is" : "are"} answered with it.`;
+      const others =
+        rest === 0
+          ? ""
+          : ` ${count(rest)} ${rest === 1 ? "is" : "are"} answered with the ${isNew ? "old" : "new"} one, and one that does not have that lets nobody in.`;
+      const added = signs ? " Nobody would get in to an app that is added now." : "";
+      return `${which}${kept}${others}${added}`;
     },
-    first:
-      "Whoever runs Hallkeep finds in its log why. If they can mend it, all goes on as it was, and nothing is to be done here. Only if the key is lost for good, go on here.",
-    /** Of an old one that no app is answered with: to mend it changes nothing for an app that lacks the new one. */
-    firstNew:
-      "Put the new certificate, which stands below, into each app that does not have it. There is a way back to the old one only if whoever runs Hallkeep can mend it: its log says why it does not open.",
+    /** What mending it changes, which is nothing for an app on the other one. */
+    first: (stop: number) =>
+      stop === 0
+        ? "Whoever runs Hallkeep finds in its log why. Only if they can mend it can an app use it. If the key is lost for good, go on here."
+        : "Whoever runs Hallkeep finds in its log why. If they can mend it, the apps that are answered with it get people in as before. Only if the key is lost for good, go on here.",
     /** The other one opens, and is past its end. */
     over: (day: string) =>
       `The other certificate ended on ${day}, so no app can go over to it. Both are ended here, and a new one is made.`,
-    overStays: (day: string) =>
-      `The other certificate ended on ${day}, so no app can go over to it, and some apps stay with it. So nothing can be changed here before whoever runs Hallkeep has mended the key.`,
+    overStays: (day: string, stay: readonly string[]) =>
+      `Whoever runs Hallkeep finds in its log why, and the best is that they mend it. The other certificate ended on ${day}, so no app can go over to it, and ${these(stay)} ${stay.length === 1 ? "stays" : "stay"} with it. If the key is lost for good, remove ${stay.length === 1 ? "that app" : "those apps"} from Hallkeep: then both certificates can be ended here. Add ${stay.length === 1 ? "it" : "them"} again afterwards, and give ${stay.length === 1 ? "it" : "them"} to people again.`,
     end: (isNew: boolean) => `End the ${isNew ? "new" : "old"} certificate, which does not open`,
     renew: (n: number) =>
       n === 0
@@ -237,17 +250,24 @@ export const words = {
       n === 1 ? "End the certificate that does not open?" : "End both certificates?",
     gone: (n: number) =>
       `${n === 1 ? "It does" : "They do"} not come back, also when the key ring is found later.`,
-    /** `isLeft` when there is another one that opens. */
-    stops: (stop: readonly string[], isLeft: boolean) =>
-      stop.length === 0
-        ? "No app is answered with it. One that does not have the other certificate lets nobody in now, and that stays so until you put it in."
-        : `${these(stop)}: nobody gets in until you put the ${isLeft ? "other" : "new"} certificate into ${stop.length === 1 ? "it" : "each"}.`,
+    /** `isLeft` when there is another one that opens, and `rest` is how many are on that one. */
+    stops: (stop: readonly string[], isLeft: boolean, rest: number) => {
+      const others =
+        "An app on the other certificate that does not have that one lets nobody in now, and that stays so until you put it in.";
+      if (stop.length === 0) {
+        return `No app is answered with it.${rest === 0 ? "" : ` ${others}`}`;
+      }
+      const named = `${these(stop)}: nobody gets in until you put the ${isLeft ? "other" : "new"} certificate into ${stop.length === 1 ? "it" : "each"}.`;
+      return rest === 0 ? named : `${named} ${others}`;
+    },
     yes: (n: number) => (n === 1 ? "Yes, end it" : "Yes, end both"),
     keep: (n: number) => (n === 1 ? "Keep it" : "Keep both"),
-    ended: (stop: readonly string[]) =>
-      stop.length === 0
-        ? "The certificate that did not open is ended. One is left, which stands below: an app that does not have it lets nobody in."
-        : `The certificate that did not open is ended. ${these(stop)} ${stop.length === 1 ? "is" : "are"} answered with the one that stands below. Put it into ${stop.length === 1 ? "the app if it does" : "each app that does"} not have it: before that nobody gets in there.`,
+    ended: (stop: readonly string[]) => {
+      const done = "The certificate that did not open is ended. One is left, which stands below";
+      return stop.length === 0
+        ? `${done}: an app that does not have it lets nobody in.`
+        : `${done}. ${these(stop)} ${stop.length === 1 ? "is" : "are"} answered with it now. Put it into each app that does not have it: before that nobody gets in there.`;
+    },
     isEnded: "The certificate that did not open is ended.",
   },
 

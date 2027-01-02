@@ -16,7 +16,6 @@ import { type Done, EachApp } from "./EachApp.tsx";
 import { Ended } from "./Ended.tsx";
 import {
   type App,
-  activeOf,
   begin,
   isBelow,
   isOver,
@@ -24,13 +23,9 @@ import {
   type Key,
   type Login,
   leaveAtOnce,
-  type Now,
-  newOf,
-  oldOf,
-  opens,
-  stageOf,
+  type State,
+  stateOf,
   takeAway,
-  usersOf,
 } from "./keys.ts";
 import { OneCertificate } from "./OneCertificate.tsx";
 import { Shut } from "./Shut.tsx";
@@ -42,7 +37,7 @@ import "./Certificate.css";
 /** What came of the last press on this visit. */
 interface Said {
   /** It is chosen from how it is, and again at each look, so that it is never said over what says otherwise. */
-  says: (now: Now) => string;
+  says: (now: State) => string;
   app?: App | undefined;
   /** It stays when the button is gone, since some of what was pressed for can have been done. */
   problem?: Problem;
@@ -123,8 +118,8 @@ const Whole = ({
     said?.problem === undefined ||
     (said.old !== undefined && !login.keys.some((key) => key.id === said.old?.id));
 
-  const stage = stageOf(login);
-  const [active, next, old] = [activeOf(login), newOf(login), oldOf(login)];
+  const now = stateOf(login, apps);
+  const { stage, active, next, old, users, all, onOld, shut, lacking } = now;
   const back = isTurnedBack(login);
   if (active === undefined) {
     return (
@@ -134,13 +129,8 @@ const Whole = ({
       </>
     );
   }
-  const users = usersOf(apps, login);
-  const all = users.map((one) => one.app);
-  const onOld = users.filter((one) => one.isOld).map((one) => one.app);
-  const now: Now = { login, stage, users };
-  const shut = login.keys.find((key) => !opens(key));
   // What changes certificates is offered while each opens. The way out of one that does not stands at the top.
-  const isWhole = shut === undefined;
+  const isWhole = shut.length === 0;
   const ends = login.notes.find((note) => note.code === "saml_certificate_ends");
   const isTwo = stage === "changing" || stage === "changed";
   return (
@@ -160,7 +150,7 @@ const Whole = ({
           </p>
         )}
       </div>
-      <Shut login={login} apps={all} may={may} done={done} />
+      <Shut of={now} may={may} done={done} />
       <p>
         {words.purpose} {all.length > 0 && words.pages}
       </p>
@@ -171,6 +161,12 @@ const Whole = ({
               ? words.all(users.length)
               : words.how(all.length - onOld.length, all.length)}
           </h2>
+          {lacking.map((key) => (
+            <div key={key.id} className="stack-tight">
+              <p>{words.lacks(key.id === next?.id)}</p>
+              {key.certificate !== null && <OneCertificate of={key.certificate} />}
+            </div>
+          ))}
           <EachApp login={login} users={users} mine={mine} done={done} />
           <p>
             {back ? words.addedOld : words.added}{" "}
@@ -191,13 +187,8 @@ const Whole = ({
             <Away next={next} done={done} />
           )}
           {active.certificate !== null && ends !== undefined && <b>{ends.detail}</b>}
-          {/* Nobody knows which apps have it, also while the old one does not open. */}
-          {!isWhole && stage === "changed" && active.certificate !== null && (
-            <OneCertificate of={active.certificate} />
-          )}
           {may && stage === "changed" && isWhole && (
             <div className="stack-tight">
-              {active.certificate !== null && <OneCertificate of={active.certificate} />}
               <p>{words.finish(users.length)}</p>
               <EndIt old={old} apps={all} done={done} />
             </div>
@@ -243,7 +234,7 @@ const Whole = ({
       {may && (
         <Stolen
           old={isTwo ? old : active}
-          shut={shut === undefined ? undefined : shut.id === next?.id ? "new" : "old"}
+          shut={isWhole ? undefined : shut[0]?.id === next?.id ? "new" : "old"}
           trust={all}
           out={isTwo ? onOld : all}
           stolen={stolen.current}
@@ -256,7 +247,7 @@ const Whole = ({
   );
 };
 
-const begun = ({ stage, users }: Now): string => {
+const begun = ({ stage, users }: State): string => {
   if (users.length === 0 && stage === "changed") return words.begunAlone;
   return stage === "changing" && users.every((one) => one.isOld)
     ? words.begun
@@ -273,8 +264,8 @@ const Away = ({ next, done }: { next: Key; done: Done }) => {
         label={words.drop}
         busyLabel={words.dropping}
         action={() =>
-          done(takeAway(api, next), ({ stage }) =>
-            stage === "one" ? words.dropped : words.since(words.isDropped),
+          done(takeAway(api, next), (now) =>
+            isBelow(now) ? words.dropped : words.since(words.isDropped),
           )
         }
       />

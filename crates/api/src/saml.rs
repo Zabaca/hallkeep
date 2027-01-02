@@ -266,7 +266,13 @@ pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<(SamlSett
                     closed_active(keys, &open, call.organization())
                 });
             }
-            if stays {
+            if stays && !told.iter().any(|(id, _)| *id == keys.active().id) {
+                notes.push(Note::new(
+                    "saml_app_stays",
+                    "This app is still answered with the key from before. The key that signs now does not open, so its certificate is not here.",
+                    format!("Do not put the app on the key that signs. \"GET /api/v1/organizations/{}/saml\" says what to do about that key.", call.organization()),
+                ));
+            } else if stays {
                 notes.push(Note::new(
                     "saml_app_stays",
                     "This app is still answered with the key from before. The certificate of the one that signs now is the last here.",

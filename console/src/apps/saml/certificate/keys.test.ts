@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Api } from "../../../api/client.ts";
 import { ProblemError } from "../../../lib/problem.ts";
+import { words } from "./Certificate.words.ts";
 import {
   type App,
   answeredWith,
@@ -14,9 +15,11 @@ import {
   leaveAtOnce,
   owedOf,
   stageOf,
+  stateOf,
   takeAway,
   usersOf,
 } from "./keys.ts";
+import { shutSays } from "./says.ts";
 
 const NOW = Date.parse("2027-01-20T12:00:00Z");
 const key = (id: string, state: Key["state"], since = "2027-01-19T12:00:00Z"): Key => ({
@@ -146,10 +149,91 @@ test("an app that was added with the new one never had the old one", () => {
 
 test("what stands below is the new one only where it is alone and opens", () => {
   const [old, now] = [key("a-old", "former"), key("b-new", "active")];
-  const at = (is: Login) => isBelow({ login: is, stage: stageOf(is), users: [] });
+  const at = (is: Login) => isBelow(stateOf(is, []));
   expect(at(login([now]))).toBe(true);
   expect(at(login([closed(now)]))).toBe(false);
   expect(at(login([now, old]))).toBe(false);
+});
+
+describe("in every state that there is", () => {
+  const both = [notes, wiki];
+  const past = { pem: "", fingerprint: "", ends_at: "2020-01-01T12:00:00Z" };
+  // Which signs, and whether the other one did before. Then who stays with that.
+  const states = [
+    { signs: "old", beside: "next", staying: [[]] },
+    { signs: "old", beside: "former", staying: [[], ["wiki"], ["notes", "wiki"]] },
+    { signs: "new", beside: "former", staying: [[], ["wiki"], ["notes", "wiki"]] },
+  ] as const;
+  const table = states.flatMap(({ signs, beside, staying }) =>
+    staying.flatMap((stays) =>
+      (["none", "old", "new", "both"] as const).flatMap((shut) =>
+        [false, true].map((isPast) => {
+          const make = (id: string, name: "old" | "new") => {
+            const one = key(id, signs === name ? "active" : beside);
+            if (shut === name || shut === "both") return closed(one);
+            return isPast && name === "old" ? { ...one, certificate: past } : one;
+          };
+          const [old, next] = [make("a-old", "old"), make("b-new", "new")];
+          const state = stateOf(login([next, old], [...stays]), both, NOW);
+          return { signs, beside, stays, shut, isPast, state, says: shutSays(state).join(" ") };
+        }),
+      ),
+    ),
+  );
+
+  test("nobody is told that all is well, or of an app on another key than its own", () => {
+    for (const { signs, stays, shut, state, says } of table) {
+      const isOnOld = (app: App) => (signs === "old") !== stays.some((id: string) => id === app.id);
+      const onShut = both.filter(
+        (app) => shut === "both" || shut === (isOnOld(app) ? "old" : "new"),
+      );
+      expect(ids(state.stop)).toEqual(ids(onShut));
+      expect(says).not.toMatch(/all goes on|nothing is to be done|kept out/);
+      if (shut === "none") expect(says).toBe("");
+      if (shut !== "old" && shut !== "new") continue;
+      const named = /Nobody can sign in to \d apps? \((.*?)\)/.exec(says)?.[1];
+      expect(named).toBe(onShut.length === 0 ? undefined : ids(onShut).join(" and "));
+      expect(says).toContain(`The key of the ${shut} certificate does not open.`);
+      // The others can lack the one that they are answered with.
+      const others = both.length - onShut.length;
+      expect(says.includes("does not have that lets nobody in")).toBe(others > 0);
+    }
+  });
+
+  test("the certificate that apps went over to is shown as long as there are two", () => {
+    for (const { signs, beside, stays, shut, state } of table) {
+      const onNew = signs === "new" ? both.length - stays.length : stays.length;
+      const isNew = onNew > 0 && shut !== "new" && shut !== "both";
+      const isBack = signs === "old" && beside === "former" && onNew < both.length;
+      const isOld = isBack && shut !== "old" && shut !== "both";
+      expect(ids(state.lacking as unknown as App[])).toEqual([
+        ...(isNew ? ["b-new"] : []),
+        ...(isOld ? ["a-old"] : []),
+      ]);
+    }
+    expect(stateOf(login([key("b-new", "active")]), both).lacking).toEqual([]);
+  });
+
+  test("there is no way on only where an app stays with one past its end, and that is said", () => {
+    for (const { signs, stays, shut, isPast, state, says } of table) {
+      const isOver = signs === "new" && shut === "new" && isPast;
+      expect(state.leftIsOver).toBe(isOver);
+      expect(state.isStuck).toBe(isOver && stays.length > 0);
+      expect(says.includes("go on here")).toBe(shut !== "none" && !state.isStuck);
+      expect(says.includes("from Hallkeep: then both")).toBe(state.isStuck);
+    }
+  });
+});
+
+test("whoever goes on with what somebody else began is told of those before, too", () => {
+  const all = ["Notes", "Wiki", "Zulip"];
+  expect(words.outNow(all, ["Zulip"], [])).toContain(
+    "into each app that does not have it, Zulip among them: before that",
+  );
+  expect(words.outNow(all, all, [])).toContain("into each of them: before that");
+  expect(words.outNow(["Wiki"], ["Wiki"], [])).toContain("into Wiki: before that");
+  for (const one of [[], ["Zulip"]]) expect(words.shut.ended(one)).toContain("app that does not");
+  expect(words.outNow(all, [], [])).toContain("An app that does not have the new certificate");
 });
 
 /** What happens beside whoever is here, right before the first thing that is asked. */

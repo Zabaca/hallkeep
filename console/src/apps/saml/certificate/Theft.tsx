@@ -5,7 +5,7 @@ import { ProblemError } from "../../../lib/problem.ts";
 import { Tick } from "../../Tick.tsx";
 import { words } from "./Certificate.words.ts";
 import type { Done } from "./EachApp.tsx";
-import { type App, isBelow, type Key, leaveAtOnce } from "./keys.ts";
+import { type App, isBelow, type Key, leaveAtOnce, stillThere } from "./keys.ts";
 
 /**
  * Somebody else may have the key: what they can do until the certificate is out of each app, and the way to have every
@@ -37,7 +37,7 @@ export const Theft = ({
   const [known, setKnown] = useState<string>();
   const knows = known === these;
   // Where it stopped halfway they are changed already, and do not have the new one all the same.
-  const changed = useRef(new Set<string>());
+  const changed = useRef(new Map<string, App>());
   const alone = out.length === 1 ? out[0]?.title : undefined;
   const act = () => {
     if (out.length > 0 && !knows) {
@@ -46,12 +46,14 @@ export const Theft = ({
     const titles = trust.map((app) => app.title);
     const goes = () => {
       if (old.certificate !== null) stolen.set(old.id, old.certificate.fingerprint);
-      for (const { title } of out) changed.current.add(title);
+      for (const app of out) changed.current.set(app.id, app);
     };
     return done(
       leaveAtOnce(api, old, { all: trust, stop: out }, goes),
       (now) => {
-        const those = [...changed.current].sort((one, other) => one.localeCompare(other));
+        // One that was removed still trusts the old one, and is not answered with the new one.
+        const those = stillThere(now, [...changed.current.values()]);
+        those.sort((one, other) => one.localeCompare(other));
         return words.outNow(titles, those, [...stolen.values()], isBelow(now));
       },
       { old },

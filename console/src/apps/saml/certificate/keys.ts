@@ -57,17 +57,6 @@ export const stageOf = (login: Login): Stage => {
   return isTurnedBack(login) ? "made" : "changed";
 };
 
-/** How it is when something is said of what was done: somebody else can have done more before the page was read again. */
-export interface Now {
-  login: Login;
-  stage: Stage;
-  users: ReturnType<typeof usersOf>;
-}
-
-/** Whether there is one alone, which the page then shows. */
-export const isBelow = ({ login, stage }: Now): boolean =>
-  stage === "one" && login.keys.every(opens);
-
 /** Those that use SAML, by title, and whether each is answered with the old one while there is a new one. */
 export const usersOf = (apps: readonly App[], login: Login): { app: App; isOld: boolean }[] => {
   const staying = new Set(login.apps_staying.map((one) => one.id));
@@ -85,6 +74,81 @@ export const answeredWith = (apps: readonly App[], login: Login, key: Key): App[
     .filter((one) => one.isOld === isOld)
     .map((one) => one.app);
 };
+
+/**
+ * How it is with the certificates, all of it from one reading. What the page says, shows and offers is chosen from this
+ * and from nothing else: the same key can be the one that signs, be shut or have no app in many ways.
+ */
+export interface State {
+  login: Login;
+  stage: Stage;
+  active: Key | undefined;
+  /** Of two, the one that was made later. Alone, it is this one. */
+  next: Key | undefined;
+  old: Key | undefined;
+  users: ReturnType<typeof usersOf>;
+  all: App[];
+  onOld: App[];
+  onNew: App[];
+  /** What does not open: none, one or both. */
+  shut: Key[];
+  /** The one of two that opens while the other does not. */
+  left: Key | undefined;
+  /** The apps that are answered with what does not open, and the others. */
+  stop: App[];
+  rest: App[];
+  /** No app can go over to `left`, since it is past its end: then that one has to go too. */
+  leftIsOver: boolean;
+  /** And some apps stay with it, so nothing can be changed as long as they are there. */
+  isStuck: boolean;
+  /** To which apps went over from the other one. Nobody knows which of them have it, and one that does not lets nobody in. */
+  lacking: Key[];
+}
+
+export const stateOf = (login: Login, apps: readonly App[], now = Date.now()): State => {
+  const [active, next, old] = [activeOf(login), newOf(login), oldOf(login)];
+  const users = usersOf(apps, login);
+  const on = (isOld: boolean) => users.filter((one) => one.isOld === isOld).map((one) => one.app);
+  const [onOld, onNew] = [on(true), on(false)];
+  const all = users.map((one) => one.app);
+  const shut = login.keys.filter((key) => !opens(key));
+  const left = shut.length === 1 ? login.keys.find(opens) : undefined;
+  const isOldLeft = left !== undefined && left.id === old?.id;
+  const leftIsOver = left !== undefined && left.id !== active?.id && isOver(left, now);
+  const rest = left === undefined ? [] : isOldLeft ? onOld : onNew;
+  const lacking: Key[] = [];
+  if (next !== undefined && old !== undefined) {
+    if (opens(next) && onNew.length > 0) lacking.push(next);
+    // They were on the new one before, or some of them: as long as that one signed nothing it is `next`.
+    const isBack = isTurnedBack(login) && next.state === "former";
+    if (opens(old) && onOld.length > 0 && isBack) lacking.push(old);
+  }
+  return {
+    login,
+    stage: stageOf(login),
+    active,
+    next,
+    old,
+    users,
+    all,
+    onOld,
+    onNew,
+    shut,
+    left,
+    stop: shut.length === 0 ? [] : left === undefined ? all : isOldLeft ? onNew : onOld,
+    rest,
+    leftIsOver,
+    isStuck: leftIsOver && rest.length > 0,
+    lacking,
+  };
+};
+
+/** Whether there is one alone, which the page then shows. */
+export const isBelow = ({ stage, shut }: State): boolean => stage === "one" && shut.length === 0;
+
+/** Of these, by title, those that are still there: one can be removed while the others go over. */
+export const stillThere = ({ all }: State, those: readonly App[]): string[] =>
+  those.filter((app) => all.some((one) => one.id === app.id)).map((app) => app.title);
 
 /** Whether the app ever was answered with the old one. One that was added since the new one began never was. */
 export const hadOld = (app: App, login: Login, changed: ReadonlySet<string>): boolean => {

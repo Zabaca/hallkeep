@@ -1069,12 +1069,27 @@ Built 2027-01-02. Nobody is led to end a certificate without reading which apps 
 - **Ended here** lists the last five that were ended, from the log, for whoever may read it: when, and the name in the certificate, which has the id of its key. The fingerprint is there only when the log has it, which is once the key began to sign as the second one. The organization's first key never did. The log does not say that it was a theft either, so what stands there is true of both.
 
 - **After a theft** the page says to end the sessions in the apps themselves, and its words are those of the page for an outside login's certificates: "Somebody else may have its key".
-- **The API's note** on a key that signs and does not open no longer says that nobody can sign in to an app with SAML while apps stay with one that opens. It names those, and what it says to do puts none of them on the lost key.
+- **The API's note** on a key that signs and does not open no longer says that nobody can sign in to an app with SAML while apps stay with one that opens. It names those, and what it says to do puts none of them on the lost key. The notes on the apps that stay do not either.
 
 **Not closed:**
 
 - A key that stops opening between that last reading and the end: the API ends the other one.
-- When the one that signs is past its end, apps go over to it all at once, so one that was added in that moment goes too.
-- When the new one does not open, the old one is past its end and apps stay with it, nothing can be changed here or by the API before the key is mended. The page says so and has no button.
+- When the one that signs is past its end, apps go over to it all at once, so one that was put back in that moment goes too.
+- When the new one does not open, the old one is past its end and apps stay with it, neither can be ended as long as those apps are there. The best is that the key is mended. If it is lost for good, the way out is to remove the apps that stay, to end both here, and to add those apps again and give them to people again. The page says so, and has no button.
 
-**Tried:** each of the faults in the running console before it was mended. The deciding lines of `keys.ts`, of the page and of the API's note were broken one at a time in both rounds. What lived got a test, but for one line that changes nothing.
+**What the page says in each state** comes from one place, `stateOf` in `keys.ts`, and a test goes through all of them. With two certificates:
+
+| | The page says |
+|---|---|
+| Both open, no app on the new one | How many are on it, and the way for each app. |
+| Both open, some or all on the new one | Also the new certificate, and that an app that is answered with it and does not have it lets nobody in. |
+| Turned back, some or all on the old one again | The same of the old certificate. With some still on the new one, both stand there. |
+| The old one does not open | Which apps nobody can sign in to, or that none is answered with it. How many are on the new one, which stands there, and that one without it lets nobody in. It can be ended. |
+| The new one does not open | The same the other way round. If it signs, also that nobody gets in to an app that is added now. |
+| The new one signs and does not open, the old one is past its end, no app on it | That no app can go over to the old one. Both are ended with one button. |
+| The same, with apps on the old one | No button, and the way out above. |
+| Neither opens | That nobody can sign in to any of them. Both are ended with one button. |
+
+In none of them does it say that all goes on as it was. Hallkeep cannot know which apps have a certificate, only which it answers them with. So where a press ends what an earlier one began, it names the apps of this visit and says it of every app that does not have the new one.
+
+**Tried:** each of the faults in the running console before it was mended. The deciding lines of `keys.ts`, of the page and of the API's note were broken one at a time in both rounds. What lived got a test, but for one line that changes nothing. A press that stops before the last of three apps, and is ended after a reload, is a walk, and so is an app that is removed halfway.

@@ -11,11 +11,12 @@ import {
   activeOf,
   goOver,
   hadOld,
+  isOver,
   type Key,
   type Login,
-  type Now,
   newOf,
   oldOf,
+  type State,
   type usersOf,
 } from "./keys.ts";
 import { OneCertificate } from "./OneCertificate.tsx";
@@ -23,7 +24,7 @@ import { OneCertificate } from "./OneCertificate.tsx";
 type Entry = Answer<"get", "/audit-log">["items"][number];
 
 /** What is so of an app now, or that more was changed since. */
-const sayOf = (app: App, isOld: boolean, text: string, done: string) => (now: Now) =>
+const sayOf = (app: App, isOld: boolean, text: string, done: string) => (now: State) =>
   now.stage !== "one" && now.users.some((one) => one.app.id === app.id && one.isOld === isOld)
     ? text
     : words.since(done);
@@ -31,7 +32,7 @@ const sayOf = (app: App, isOld: boolean, text: string, done: string) => (now: No
 /** What was done to the certificate: at which app, when it was one, or to be rid of which. */
 export type Done = (
   made: Promise<Got<Login>>,
-  says: (now: Now) => string,
+  says: (now: State) => string,
   of?: { app?: App; old?: Key },
 ) => Promise<void>;
 
@@ -71,6 +72,9 @@ const Rows = ({
   const changed = new Set(
     since.flatMap(({ details }) => ("app" in details ? [(details.app as { id: string }).id] : [])),
   );
+  /** The API refuses to have an app go over to one that is past its end. */
+  const canGo = (to: Key): to is Key & { certificate: NonNullable<Key["certificate"]> } =>
+    to.certificate !== null && !isOver(to);
   const wentOver = (app: App) =>
     since.find(
       ({ details, at }) =>
@@ -145,7 +149,7 @@ const Rows = ({
             {may && !isOld && !hadOld(app, login, changed) && (
               <p className="soft">{words.neverOld}</p>
             )}
-            {may && !isOld && before?.certificate != null && hadOld(app, login, changed) && (
+            {may && !isOld && before && canGo(before) && hadOld(app, login, changed) && (
               <>
                 <details className="quiet-details">
                   <summary>{words.needsOld(app.title)}</summary>

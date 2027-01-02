@@ -705,6 +705,20 @@ async fn a_lost_key_that_signs_is_not_told_as_if_it_kept_everybody_out() {
     }
     let notes = api.get(&format!("{APPS}/notes"), &admin).await.good();
     assert_eq!(closed(&notes), Vec::<Value>::new());
+    // Nor does any other note send an app to the lost one.
+    for (of, code) in [(&login, "saml_apps_staying"), (&notes, "saml_app_stays")] {
+        let mut all = of["notes"].as_array().unwrap().iter();
+        let note = all.find(|note| note["code"] == code).unwrap();
+        assert!(!note["fix"].as_str().unwrap().contains(&two), "{note}");
+        assert!(
+            note["fix"].as_str().unwrap().contains("Do not put"),
+            "{note}"
+        );
+        assert!(
+            !note["detail"].as_str().unwrap().contains("the last here"),
+            "{note}"
+        );
+    }
 
     let app = json!({ "app": "other" });
     api.post(&sign(&one), app, &admin).await.good();

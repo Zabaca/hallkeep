@@ -263,7 +263,11 @@ fn login<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> SamlLogin {
                     before.ends_at.date(),
                     staying(keys)
                 ),
-                format!("Give each the certificate of the key that signs, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". The key from before can be ended when none is left.", keys.active().id),
+                if open.contains(&keys.active().id) {
+                    format!("Give each the certificate of the key that signs, and then say so of it: \"POST /api/v1/organizations/{organization}/saml/keys/{}/sign\" with \"app\". The key from before can be ended when none is left.", keys.active().id)
+                } else {
+                    "Do not put them on the key that signs, which does not open. The note on that key says what to do.".to_owned()
+                },
             ));
         }
         if keys.ends_soon(call.now) {
