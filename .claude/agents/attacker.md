@@ -26,6 +26,8 @@ Only a Hallkeep that you started yourself on this machine, from your own worktre
 5. **The advisories of others:** `../hallkeep-wt/lists/advisories/all.tsv` has what other login servers published (server, id, day, severity, title; read one with `gh api /repos/<server>/security-advisories/<id>`). Read all titles, take those of your area, and for each: does it apply here, and which test shows that it does not? Where no test does, try it.
 6. Try until you have been through all doors and had no new idea for a good while. Finding nothing is a fine result, and only worth something with the list of what you tried.
 
+**Reading is not trying.** Start the program, and go at each door with requests, two at once, servers of yours that lie, and a second organization. That a test of the builders is green says what they thought of; a door is "held" only when something of yours failed at it, and what you only read is listed as read. On 2 January 2027 one attacker gave back an area after eight minutes, with the names of our own tests and no server ever started, and the one leak it told of had been mended long before: try what you tell.
+
 A finding is a program that shows it: a test that fails, or a script against the running program. What you could not show is unproven, and you say what you tried.
 
 ## Blocking, or later
