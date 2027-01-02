@@ -130,16 +130,27 @@ fn worked_out(
             not_theirs: one.map_or_else(Vec::new, |one| one.known.not_theirs.clone()),
         });
     }
-    for one in people.iter().filter(|one| told(one).is_none()) {
+    // An account that is known as theirs stays as it was, and it is theirs still.
+    let not_told = || people.iter().filter(|one| told(one).is_none());
+    let theirs: HashSet<&str> = not_told()
+        .filter_map(|one| one.known.id.as_deref())
+        .collect();
+    let (own, not_known): (Vec<_>, Vec<_>) = preview
+        .not_known
+        .iter()
+        .partition(|account| theirs.contains(account.id.as_str()));
+    let own: HashMap<_, _> = own.into_iter().map(|one| (one.id.as_str(), one)).collect();
+    for one in not_told() {
+        let own = one.known.id.as_deref().and_then(|id| own.get(id));
         lines.push(Line {
             member: Some((one.known.member, one.side)),
             kind: Kind::NotTold,
-            step: None,
+            step: own.map(|account| json!({ "account": account }).to_string()),
             used: StillUsed::No,
             not_theirs: one.known.not_theirs.clone(),
         });
     }
-    for account in &preview.not_known {
+    for account in not_known {
         let of = App::of_whom(account, everybody);
         lines.push(Line {
             member: None,

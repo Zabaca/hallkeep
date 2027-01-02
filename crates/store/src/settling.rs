@@ -15,8 +15,8 @@ use hallkeep_core::provisioning::{
     Settled, ShouldBe, Side, State, StillUsed, ToSettle, compared, is_one_place,
 };
 use hallkeep_core::{
-    AccountDid, Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Named, OrganizationId,
-    PersonId, Role,
+    AccountDid, Actor, AppId, Event, GIVEN_UP_AFTER, Job, MembershipId, Mention, Named,
+    OrganizationId, PersonId, Role,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -568,13 +568,12 @@ impl Tx<InOrganization> {
         Ok((self, Some(found)))
     }
 
-    /// Writes down that the app has taken what was sent about somebody's account.
-    async fn say_what_was_written(
+    /// Somebody's account in an app, as the log names both. None when either is gone.
+    async fn whose_there(
         &mut self,
         app: AppId,
         member: MembershipId,
-        did: AccountDid,
-    ) -> Result<()> {
+    ) -> Result<Option<(Mention<AppId>, Named<MembershipId>)>> {
         let name = sqlx::query_scalar(
             "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2",
         )
@@ -582,16 +581,29 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        if let (Some(is), Some(name)) = (self.provisioned(app).await?, name) {
-            let member = Named { id: member, name };
-            let event = Event::AccountWritten {
-                app: is.app,
-                member,
-                did,
-            };
-            self.record(Actor::System, &event).await?;
-        }
-        Ok(())
+        let is = self.provisioned(app).await?;
+        Ok(is
+            .zip(name)
+            .map(|(is, name)| (is.app, Named { id: member, name })))
+    }
+
+    /// Whether the last that the log has of somebody's account in the last day is that the app was asked for the same.
+    async fn is_sent(&mut self, app: AppId, member: MembershipId, did: AccountDid) -> Result<bool> {
+        let last: Option<bool> = sqlx::query_scalar(
+            "SELECT e.kind = 'account_write_sent' AND e.details -> 'did' = $4
+            FROM audit_log_about b JOIN audit_log e ON e.organization_id = $1 AND e.id = b.entry_id
+            WHERE b.organization_id = $1 AND b.about = $3 AND b.at > now() - interval '1 day'
+                AND e.kind IN ('account_write_sent', 'account_written')
+                AND e.details #>> '{app,id}' = $2::uuid::text
+            ORDER BY b.at DESC, b.entry_id DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(member.as_uuid())
+        .bind(Json(did))
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(last == Some(true))
     }
 
     /// Writes down that nothing is done with somebody's account, once for as long as that is so.
@@ -962,11 +974,28 @@ impl Store {
         .await
     }
 
-    /// Keeps which account was found to be somebody's, by whoever asks nobody. The answer is no, and nothing is
-    /// kept, when a person has said otherwise since `was` was read: of theirs, or of the one who has this account.
-    ///
-    /// It need not be the one that the app was asked for at first. As long as that one can still come, it stays known
-    /// that it can.
+    /// Writes down what an app is asked for about somebody's account, before it is asked. What is asked again in a day,
+    /// since it was not taken, is there already.
+    pub async fn log_account_write(
+        &self,
+        owner: OrganizationId,
+        app: AppId,
+        member: MembershipId,
+        did: AccountDid,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            if !tx.is_sent(app, member, did).await?
+                && let Some((app, member)) = tx.whose_there(app, member).await?
+            {
+                let event = Event::AccountWriteSent { app, member, did };
+                tx.record(Actor::System, &event).await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// Writes down that the app has taken what was sent about somebody's account.
     pub async fn log_account_written(
         &self,
         owner: OrganizationId,
@@ -975,12 +1004,20 @@ impl Store {
         did: AccountDid,
     ) -> Result<()> {
         self.in_organization(owner, |mut tx| async move {
-            tx.say_what_was_written(app, member, did).await?;
+            if let Some((app, member)) = tx.whose_there(app, member).await? {
+                let event = Event::AccountWritten { app, member, did };
+                tx.record(Actor::System, &event).await?;
+            }
             Ok((tx, ()))
         })
         .await
     }
 
+    /// Keeps which account was found to be somebody's, by whoever asks nobody. The answer is no, and nothing is
+    /// kept, when a person has said otherwise since `was` was read: of theirs, or of the one who has this account.
+    ///
+    /// It need not be the one that the app was asked for at first. As long as that one can still come, it stays known
+    /// that it can.
     pub async fn keep_found(
         &self,
         owner: OrganizationId,

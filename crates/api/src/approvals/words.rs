@@ -1287,6 +1287,21 @@ fn to_take(event: &Event, asked: &Asked) -> Option<String> {
     }
 }
 
+/// Of whom in a yes somebody had said that the account is not theirs: whoever gives it has to know, since nothing brings
+/// back what is deleted.
+fn said_not_theirs(many: u32, mut named: Vec<String>) -> String {
+    let more = usize::try_from(many).unwrap_or(usize::MAX);
+    let more = more.saturating_sub(named.len());
+    if more > 0 {
+        named.push(format!("{more} more"));
+    }
+    if named.is_empty() {
+        return String::new();
+    }
+    let named = listed(&named);
+    format!(" Somebody had said of {named} that the account is not theirs.")
+}
+
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
     // Whoever signs up can open the app, and no owner has to say so first.
@@ -1507,18 +1522,24 @@ fn will(event: &Event, known: &[Known]) -> String {
             }
         },
         Event::AccountsAgreed {
-            app, part, counts, ..
+            app,
+            part,
+            counts,
+            not_theirs,
+            ..
         } => {
             let app = of(app);
             let accounts = log::accounts(counts);
-            match part {
+            let will = match part {
                 Part::Usual => format!(
                     "Look after the accounts that people have in the app {app}, from now on: {accounts}. Whose each account is that is there already, only what the app has shown says. Look at it there first."
                 ),
                 Part::Deletions => format!(
                     "Delete accounts in the app {app}, with whatever the app deletes along with them: {accounts}. Nothing brings them back."
                 ),
-            }
+            };
+            let first = not_theirs.first.iter().map(person).collect();
+            format!("{will}{}", said_not_theirs(not_theirs.many, first))
         }
         Event::AccountAnswered {
             app,
@@ -1526,6 +1547,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             answer,
             had_by,
             beside,
+            was_not_theirs,
         } => {
             let (app, whose) = (of(app), person(one));
             let had = had_by.as_ref().map(person);
@@ -1550,6 +1572,11 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::NotTheirs => format!(
                     "Say that an account in the app {app} is not that of {whose}. It stays there as it is, also when {whose} leaves."
                 ),
+            };
+            let will = if *was_not_theirs {
+                format!("{will} Somebody had said that it is not that of {whose}.")
+            } else {
+                will
             };
             if beside.is_empty() {
                 return will;
@@ -3135,6 +3162,7 @@ mod tests {
             preview: hallkeep_core::PreviewId::new(),
             part,
             counts,
+            not_theirs: hallkeep_core::SaidNotTheirs::default(),
         };
         let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
         assert_eq!(
@@ -3146,6 +3174,26 @@ mod tests {
             will(&deletions, &[]),
             "Delete accounts in the app \"Wiki\" (wiki), with whatever the app deletes along with them: 2 are deleted for good. Nothing brings them back."
         );
+        // Whom it was said of is named before they are deleted, and whoever is not named is counted.
+        for (many, named, words) in [
+            (1, 1, "\"P0\""),
+            (2, 2, "\"P0\" and \"P1\""),
+            (13, 2, "\"P0\", \"P1\" and 11 more"),
+        ] {
+            let first = (0..named).map(|at| Named {
+                id: MembershipId::new(),
+                name: format!("P{at}"),
+            });
+            let first = first.collect();
+            let mut said = agreed(Part::Deletions, [(Kind::Delete, 20)].into());
+            if let Event::AccountsAgreed { not_theirs, .. } = &mut said {
+                *not_theirs = hallkeep_core::SaidNotTheirs { many, first };
+            }
+            let words = format!(
+                "Nothing brings them back. Somebody had said of {words} that the account is not theirs."
+            );
+            assert!(will(&said, &[]).ends_with(&words), "{}", will(&said, &[]));
+        }
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {
                 field: field.to_owned(),
@@ -4081,6 +4129,7 @@ mod tests {
                 answer,
                 had_by: had_by.cloned(),
                 beside: beside.to_vec(),
+                was_not_theirs: false,
             }])
         };
         let said = |asked: &Asked| without_marks(&says(asked, &ops()).join(" "));
@@ -4105,6 +4154,16 @@ mod tests {
         ] {
             assert_eq!(said(&asked), format!("{words} {shown}"));
         }
+        let mut denied = answered(YesTo::Delete, None, &[]);
+        if let [Event::AccountAnswered { was_not_theirs, .. }] = &mut denied.events[..] {
+            *was_not_theirs = true;
+        }
+        assert_eq!(
+            said(&denied),
+            format!(
+                "Delete the account of \"Robin\" in the app \"Wiki\" (wiki), with whatever the app deletes along with it. Nothing brings it back. Somebody had said that it is not that of \"Robin\". {shown}"
+            )
+        );
         // One that says little is told by its id.
         let mut bare = answered(YesTo::Delete, None, &[]);
         for account in &mut bare.accounts {

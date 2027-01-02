@@ -253,6 +253,10 @@ export const kinds: Record<string, Kind> = {
     "provisioning scim left removed",
   ),
   account_stays: told("Someone's account in an app was left as it is", "provisioning scim closed"),
+  account_write_sent: told(
+    "An app was asked to make or change someone's account",
+    "provisioning scim created changed turned off closed",
+  ),
   account_written: told(
     "Someone's account in an app was made or changed",
     "provisioning scim created changed turned off deleted closed",

@@ -127,6 +127,14 @@ macro_rules! question {
     };
 }
 
+/// Whether somebody had said of an account in this person's question that it is not theirs.
+macro_rules! is_denied {
+    () => {
+        "jsonb_path_exists(k.waits, '$.**.id ? (@ == $ids[*])', jsonb_build_object('ids',
+            jsonb_path_query_array(k.not_theirs, '$[*].id'))) AS is_denied"
+    };
+}
+
 /// Our id for somebody, where the account at this place of `waits` has one, and no id from elsewhere.
 macro_rules! id_of_ours {
     ($account:literal) => {
@@ -403,7 +411,9 @@ impl AsksPeople for Store {
                 question!(),
                 ", ",
                 named_in!("waits, '$.**.member'"),
-                " AS others,
+                " AS others, ",
+                is_denied!(),
+                ",
                     CASE WHEN NOT $3 THEN k.waits::text END AS waits ",
                 whose!(),
                 "                     AND NOT k.waits ? 'agreed'
@@ -453,6 +463,7 @@ impl AsksPeople for Store {
                     answer: question.answer,
                     comes_after: row.try_get("comes_after")?,
                     is_alone: question.is_alone,
+                    is_denied: row.try_get("is_denied")?,
                     needs: Role::ALL.into_iter().find(can).unwrap_or(Role::Owner),
                     had_by: question.had_by,
                     lost: lost.remove(&row.try_get("membership_id")?),
@@ -536,6 +547,8 @@ impl Store {
             .await?;
             let rows = sqlx::query(concat!(
                 "SELECT k.membership_id, m.name::text AS name, ",
+                is_denied!(),
+                ", ",
                 question!(),
                 " ",
                 whose!(),
@@ -573,6 +586,7 @@ impl Store {
                     answer,
                     had_by: asked.had_by,
                     beside: asked.beside,
+                    was_not_theirs: said == Said::Yes && row.try_get("is_denied")?,
                 };
                 all.push((answer, asked.is_alone, event, account(row, id)?));
             }
