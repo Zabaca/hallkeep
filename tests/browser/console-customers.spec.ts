@@ -103,7 +103,8 @@ test("the admin of a customer has three places, and sees who can open the app", 
   await sam.getByRole("link", { name: "Download the log" }).click();
   await taken;
   await expect(sam.getByText("ask Northwind Dental about that.")).toBeVisible();
-  await expect(sam.getByText("it can still be brought back: ask Northwind Dental for that.")).toBeVisible();
+  const back = "it can still be brought back: ask Northwind Dental, who can ask whoever runs Hallkeep.";
+  await expect(sam.getByText(back)).toBeVisible();
   await sam.getByRole("button", { name: "End Lakeside Breads" }).click();
   await expect(sam.getByText("whoever is in it now stays in until it ends that itself.")).toBeVisible();
   await sam.getByRole("button", { name: "Yes, end Lakeside Breads" }).click();
@@ -157,7 +158,8 @@ test("a role in the app is taken only after a question", async ({
   const take = beside(sam).getByRole("button", { name: "Take Wiki away" });
   await take.click();
   const asked = sam.getByRole("alertdialog");
-  await expect(asked).toContainText("Their role in Wiki, Editor, goes with it. Letting them open Wiki again here gives no role.");
+  await expect(asked).toContainText("Their role in Wiki, Editor, goes with it.");
+  await expect(asked).toContainText("Letting them open Wiki again here gives no role.");
   await expect(asked).toContainText("whoever is in it now stays in until it ends that itself.");
   await expect(asked.getByRole("button", { name: "Leave it" })).toBeFocused();
   for (const [width, colorScheme] of [
@@ -176,6 +178,45 @@ test("a role in the app is taken only after a question", async ({
   await yes.click();
   await expect(asked).toHaveCount(0);
   await expect(beside(sam).getByRole("button", { name: "Let them open Wiki" })).toBeFocused();
+});
+
+/** What a group gives stays, so the question says only what goes, and what stays. */
+test("a role that a group gives too is not said to go", async ({ hallkeep, device: _, page, browser }) => {
+  const { apps } = await northwind(hallkeep, page);
+  const wiki = apps.get("wiki") ?? "";
+  const role = async (name: string, title: string) =>
+    (await ask(page, hallkeep, "POST", `/apps/${wiki}/roles`, { name, title })).id;
+  const [editor, author] = [await role("editor", "Editor"), await role("author", "Author")];
+  const { sam, id, home } = await lakeside(browser, hallkeep, page, wiki);
+  const api = `${hallkeep.address}/api/v1/organizations/${id}`;
+  const headers = { origin: hallkeep.address };
+  const post = async (path: string, data: object) => {
+    const answer = await sam.request.post(`${api}${path}`, { headers, data });
+    expect(answer.ok(), `${path}: ${await answer.text()}`).toBe(true);
+    return (await answer.json()) as { id: string };
+  };
+  const { items } = (await (await sam.request.get(`${api}/people`)).json()) as { items: { id: string }[] };
+  const person = items[0]?.id ?? "";
+  const group = await post("/groups", { name: "editors", title: "Editors" });
+  await post(`/groups/${group.id}/members`, { person });
+  await post("/access", { app: wiki, group: group.id, role: editor });
+  await post("/access", { app: wiki, person, role: editor });
+
+  await sam.goto(`${home}/people?open=person.${person}`);
+  await expect(beside(sam).getByText("which stays, with the role Editor.")).toBeVisible();
+  // No role goes, so nothing is asked.
+  await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
+  await expect(beside(sam).getByText("They have Wiki through a group, so it is changed there")).toBeVisible();
+  await expect(sam.getByRole("alertdialog")).toHaveCount(0);
+
+  await post("/access", { app: wiki, person, role: author });
+  await sam.reload();
+  await beside(sam).getByRole("button", { name: "Take Wiki away" }).click();
+  const asked = sam.getByRole("alertdialog");
+  await expect(asked).toContainText("Their role in Wiki, Author, goes with it.");
+  await expect(asked).toContainText("They also have it through a group, which stays, with the role Editor.");
+  await expect(asked).not.toContainText("gives no role");
+  await expect(asked).not.toContainText("sign-ins to Wiki end");
 });
 
 /** They have no Home, so the first page says it. */
@@ -262,4 +303,31 @@ test("an app's own key is let make customers, and the words about a key for it s
   await beside(page).locator("details.advanced summary").click();
   await beside(page).getByRole("button", { name: "Ask a person again" }).click();
   await expect(beside(page).getByText("a person here is asked.")).toBeVisible();
+});
+
+test("an admin is not told to answer what only an owner may", async ({ hallkeep, device: _, page, browser }) => {
+  const { apps } = await northwind(hallkeep, page);
+  const { sam, id, home } = await lakeside(browser, hallkeep, page, apps.get("wiki") ?? "");
+  const api = `${hallkeep.address}/api/v1/organizations/${id}`;
+  const headers = { origin: hallkeep.address };
+  await sam.request.post(`${api}/invitations`, { headers, data: { address: "kim@example.com", role: "admin" } });
+  const context = await browser.newContext();
+  const kim = await context.newPage();
+  await Device.in(context, kim);
+  await kim.goto(await hallkeep.mailbox.invitation("kim@example.com"));
+  await kim.getByLabel("Your name").fill("Kim Adler");
+  await kim.getByLabel("Your name").press("Enter");
+  await expect(kim).toHaveURL(/\/(apps|console\/customer-[0-9a-f]+)$/);
+  const made = await sam.request.post(`${api}/keys`, { headers, data: { agent: "owner-bot", role: "owner" } });
+  const { secret } = (await made.json()) as { secret: string };
+  const asked = await fetch(`${api}/invitations`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ address: "lee@example.com", role: "owner" }),
+  });
+  expect(asked.status).toBe(202);
+  await kim.goto(home);
+  await expect(kim.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toBeVisible();
+  await kim.waitForLoadState("networkidle");
+  await expect(kim.getByRole("link", { name: "Read and answer" })).toHaveCount(0);
 });

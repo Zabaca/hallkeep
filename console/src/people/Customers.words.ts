@@ -21,13 +21,16 @@ export const words = {
     `Taking it ends their sign-ins to ${app}, and the server of ${app} cannot give it back to them. ${staysIn(app)}`,
   staysIn,
   takeAsk: (app: string) => `Take ${app} away?`,
-  roleGoes: (role: string, app: string) =>
-    `Their role in ${app}, ${role}, goes with it. Letting them open ${app} again here gives no role.`,
+  roleGoes: (role: string, app: string) => `Their role in ${app}, ${role}, goes with it.`,
+  noRoleBack: (app: string) => `Letting them open ${app} again here gives no role.`,
   signedOut: (app: string) =>
     `Their sign-ins to ${app} end, and the server of ${app} cannot give it back to them.`,
   takeYes: (app: string) => `Yes, take ${app} away`,
   takeNo: "Leave it",
-  groupToo: "They also have it through a group, which stays.",
+  groupToo: (roles: string[]) =>
+    roles.length === 0
+      ? "They also have it through a group, which stays."
+      : `They also have it through a group, which stays, with the ${roles.length === 1 ? "role" : "roles"} ${roles.join(", ")}.`,
   byGroup: (app: string) =>
     `They have ${app} through a group, so it is changed there: take them out of the group.`,
   busy: "Inviting…",
@@ -37,6 +40,6 @@ export const words = {
   link: "the link",
   agent: "The agent",
   waits: "waits for a yes.",
-  asksMany: (n: number, more: boolean) => `${more ? "More than " : ""}${n} things wait for a yes.`,
+  asksMany: (n: number) => `${n} things wait for a yes.`,
   answer: "Read and answer",
 } as const;

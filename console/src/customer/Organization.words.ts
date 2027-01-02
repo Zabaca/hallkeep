@@ -12,7 +12,7 @@ export const words = {
   end: {
     title: "Ending it",
     what: (organization: string, from: string) =>
-      `Once ${organization} has ended, nobody signs in to it. For 30 days it can still be brought back: ask ${from || "whoever runs Hallkeep"} for that. After those days all that Hallkeep has of it is removed, its log included. Take the log with you first.`,
+      `Once ${organization} has ended, nobody signs in to it. For 30 days it can still be brought back: ask ${from ? `${from}, who can ask whoever runs Hallkeep` : "whoever runs Hallkeep"}. After those days all that Hallkeep has of it is removed, its log included. Take the log with you first.`,
     stays: (organization: string, app: string, from: string) =>
       `What ${app} keeps of ${organization}, and the accounts there, stay: ask ${from} about that. The people themselves stay too. Each keeps how they sign in, and whatever else they belong to.`,
     download: "Download the log",

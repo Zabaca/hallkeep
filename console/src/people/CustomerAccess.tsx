@@ -11,7 +11,7 @@ import { words } from "./Customers.words.ts";
 /**
  * The app that the organization is a customer of, given to this person or taken from them where they are open. It
  * stands in no list of apps there, so this is where it is looked for. Where a group alone gives it, that is said
- * instead. Where they have a role in it, taking it asks first: the role goes with it.
+ * instead. Where a role would go with it, one that no group gives them too, taking it asks first.
  */
 export const CustomerAccess = ({
   person,
@@ -22,22 +22,26 @@ export const CustomerAccess = ({
 }) => {
   const api = useApi();
   const access = useList("/access", {}, { app: app.app, person });
-  const opens = useList("/people/{person}/apps", { person }, { opens: true });
+  // Also where it does not open, such as while it is off: what a group gives them stays then too.
+  const opens = useList("/people/{person}/apps", { person });
   const roles = useRoles(app.app);
   /** The question goes with its button, so the focus goes to the one that gives it back. */
   const asked = useRef(false);
   if (access.load.state !== "ready" || opens.load.state !== "ready") return null;
   const given = access.load.value.filter((one) => one.group === null);
   const has = given.length > 0;
-  const byGroup = opens.load.value.some(
-    (one) => one.app.id === app.app && one.access.some((way) => way.group !== null),
-  );
+  const ofGroups = opens.load.value
+    .filter((one) => one.app.id === app.app)
+    .flatMap((one) => one.access.filter((way) => way.group !== null));
+  const byGroup = ofGroups.length > 0;
   if (!has && byGroup) return <p className="soft">{words.byGroup(app.title)}</p>;
-  const called = given.flatMap(({ role }) => {
-    if (role === null) return [];
-    const known = roles.state === "ready" ? roles.value.find((one) => one.name === role) : null;
-    return [known?.title ?? role];
-  });
+  const titles = (of: { role: string | null }[]) =>
+    [...new Set(of.flatMap(({ role }) => (role === null ? [] : [role])))].map((role) => {
+      const known = roles.state === "ready" ? roles.value.find((one) => one.name === role) : null;
+      return known?.title ?? role;
+    });
+  const stays = titles(ofGroups);
+  const goes = titles(given).filter((title) => !stays.includes(title));
   const change = async () => {
     if (!has) await api.post("/access", {}, { app: app.app, person });
     for (const one of given) await api.remove("/access/{access}", { access: one.id });
@@ -54,19 +58,19 @@ export const CustomerAccess = ({
     >
       <p className="soft">
         {has ? words.takeWhat(app.title) : words.letWhat(app.title)}
-        {has && byGroup && ` ${words.groupToo}`}
+        {has && byGroup && ` ${words.groupToo(stays)}`}
       </p>
       <div className="buttons">
-        {called.length > 0 ? (
+        {goes.length > 0 ? (
           <Confirm
             trigger={words.take(app.title)}
             tone="plain"
             title={words.takeAsk(app.title)}
             lost={[
-              words.roleGoes(called.join(", "), app.title),
-              ...(byGroup ? [] : [words.signedOut(app.title)]),
+              words.roleGoes(goes.join(", "), app.title),
+              ...(byGroup ? [] : [words.noRoleBack(app.title), words.signedOut(app.title)]),
             ]}
-            note={byGroup ? words.groupToo : words.staysIn(app.title)}
+            note={byGroup ? words.groupToo(stays) : words.staysIn(app.title)}
             yes={{
               label: words.takeYes(app.title),
               busyLabel: words.taking,
