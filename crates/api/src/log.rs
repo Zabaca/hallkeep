@@ -369,6 +369,13 @@ pub struct Details {
     /// organization.
     #[schema(nullable = false, example = "wiki.example.com")]
     host: Option<String>,
+    /// That the front check which was put lets through a request that brings one of Hallkeep's own headers. Not there
+    /// when it refuses one.
+    #[schema(nullable = false)]
+    takes_sent_headers: Option<bool>,
+    /// From where the proxy of the front check which was ended had to ask. Not there when from anywhere.
+    #[schema(nullable = false, example = json!(["192.0.2.0/24"]))]
+    proxy_networks: Option<Vec<String>>,
     // 16
     /// The id of the plan, and the name of its file.
     #[schema(nullable = false)]
@@ -986,9 +993,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             let agent = agent.as_ref();
             agent.map(|agent| format!("give the agent {} a key", agent.name))
         }
-        ("changes_sign_in_rules", _, _, Some(app)) => Some(format!(
-            "let people in to {app} who do not sign in as it asks"
-        )),
+        ("changes_sign_in_rules", _, _, Some(app)) => {
+            Some(format!("have less asked of whoever signs in to {app}"))
+        }
         ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
         ("opens_to_others", _, _, app) => {
             let app = app.unwrap_or_else(|| "an app".to_owned());
@@ -2019,7 +2026,7 @@ pub fn did(event: &Event) -> String {
             "made a new key for the proxy of {}, in place of the one before",
             app(one)
         ),
-        Event::FrontCheckEnded { app: one } => format!("ended the front check of {}", app(one)),
+        Event::FrontCheckEnded { app: one, .. } => format!("ended the front check of {}", app(one)),
         Event::HostFreed { app: one, host } => format!(
             "freed the host {host} for others, which ended the front check of {}",
             app(one)

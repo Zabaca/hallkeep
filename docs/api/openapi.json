@@ -2701,6 +2701,16 @@
             "format": "uuid",
             "type": "string"
           },
+          "proxy_networks": {
+            "description": "From where the proxy of the front check which was ended had to ask. Not there when from anywhere.",
+            "example": [
+              "192.0.2.0/24"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "reason": {
             "description": "Why the app was refused. Of a no to an agent, why, in the words of whoever said it.",
             "type": "string"
@@ -2767,6 +2777,10 @@
             "description": "Since when that key had stood beside the one that signed.",
             "format": "date-time",
             "type": "string"
+          },
+          "takes_sent_headers": {
+            "description": "That the front check which was put lets through a request that brings one of Hallkeep's own headers. Not there\nwhen it refuses one.",
+            "type": "boolean"
           },
           "their_id": {
             "description": "The app's own id for that customer. Left out when it has none any more.",

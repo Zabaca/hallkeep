@@ -144,6 +144,8 @@ words!(
     /// app: what goes wrong for one person stops nobody else.
     Stopped {
         TokenRefused = "token_refused",
+        /// Hallkeep's own key ring does not open the token any more, so the app was not asked.
+        TokenLost = "token_lost",
         /// The token is good and may not look after accounts.
         NotAllowed = "not_allowed",
         /// Hallkeep does not send to the address.
