@@ -5542,6 +5542,7 @@ export interface components {
          *       "host": "smtp.example.com",
          *       "login": "hallkeep",
          *       "password": "...",
+         *       "port": 465,
          *       "sender": "login@example.com",
          *       "sender_name": "Northwind Dental"
          *     }
@@ -22245,6 +22246,7 @@ export interface operations {
                  *       "host": "smtp.example.com",
                  *       "login": "hallkeep",
                  *       "password": "...",
+                 *       "port": 465,
                  *       "sender": "login@example.com",
                  *       "sender_name": "Northwind Dental"
                  *     }

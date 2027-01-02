@@ -152,6 +152,7 @@ pub enum MailSecurityShown {
 #[derive(ToSchema)]
 #[schema(example = json!({
     "host": "smtp.example.com",
+    "port": 465,
     "login": "hallkeep",
     "password": "...",
     "sender": "login@example.com",
