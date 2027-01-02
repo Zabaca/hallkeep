@@ -291,13 +291,15 @@ impl Store {
         let lane = |connections| Lane {
             pool: pool(options.clone(), role, patience, connections),
             open: Arc::default(),
+            most: Arc::default(),
         };
-        let Lane { pool, open } = lane(signing_in);
+        let Lane { pool, open, most } = lane(signing_in);
         Self {
             pool,
             role,
             patience,
             open,
+            most,
             heard: Arc::default(),
             limits: Limits::USUAL,
             judging: lane(judging),
