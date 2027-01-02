@@ -464,7 +464,11 @@ async fn prepare<E: From<SetupError>>(
     if !may_use(&mut tx, role).await.map_err(refused)? {
         give_rights(&mut tx, role).await.map_err(refused)?;
     }
-    close_to_others(&mut tx).await.map_err(refused)?;
+    if !close_to_others(&mut tx).await.map_err(refused)? {
+        tracing::warn!(
+            "some functions in the schema hallkeep are open to every role of this Postgres, and this login does not own them: run \"hallkeep migrate\" once as the login that owns the schema"
+        );
+    }
     if guarded && !may_use(&mut tx, role).await.map_err(refused)? {
         return Err(login.no_rights().into());
     }
@@ -486,8 +490,9 @@ async fn give_rights(connection: &mut PgConnection, role: Role) -> Result<(), sq
 }
 
 /// Postgres lets everybody on the server run a new function. One that works with the rights of its owner would let a
-/// role write that can only read, as the one that makes backups. Whoever owns none of them can do nothing about it.
-async fn close_to_others(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+/// role write that can only read, as the one that makes backups. Gives whether all
+/// are closed now: whoever does not own them can do nothing about it.
+async fn close_to_others(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
     connection
         .execute(
             "DO $$ DECLARE one regprocedure; BEGIN
@@ -500,7 +505,12 @@ async fn close_to_others(connection: &mut PgConnection) -> Result<(), sqlx::Erro
             END $$",
         )
         .await?;
-    Ok(())
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
+            WHERE p.pronamespace = 'hallkeep'::regnamespace AND p.prosecdef AND grantee = 0)",
+    )
+    .fetch_one(connection)
+    .await
 }
 
 /// Which role to work as: `hallkeep_app` if this login can switch to it, made if it is missing.
@@ -1423,6 +1433,20 @@ mod tests {
         assert_eq!(database.value(&open_to_all).await, "0");
         let ours = count("AND NOT has_function_privilege('hallkeep_app', p.oid, 'EXECUTE')");
         assert_eq!(database.value(ours).await, "0");
+
+        // A login that serves and does not own them says so, and serves. The owner's `migrate` closes them.
+        let login = TestLogin::create("").await;
+        let open_again = format!(
+            "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA hallkeep TO PUBLIC; GRANT hallkeep_app TO {}",
+            login.name
+        );
+        superuser(&database, open_again).await;
+        let url = database.url_as(&login);
+        let mut other = connect(&options(&url).unwrap(), PATIENCE).await.unwrap();
+        assert!(!close_to_others(&mut other).await.unwrap());
+        open(&url).await.unwrap();
+        migrate(&database.url()).await.unwrap();
+        assert!(close_to_others(&mut other).await.unwrap());
     }
 
     /// Brings an empty database to where it was before one of the migrations.

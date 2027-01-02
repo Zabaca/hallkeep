@@ -10,7 +10,7 @@ A restored database is as it was when the backup was made. It knows nothing of w
 
 Hallkeep's own login cannot make a backup. Every table lets it see one organization at a time, so `pg_dump` stops with `query would be affected by row-level security policy`. **Do not give it `--enable-row-security`** to get past that: it then ends well, and the file has all tables and none of the rows.
 
-Make a role that only reads, and sees everything. Start Hallkeep once in this version before, which takes from everybody else the functions that write with its own rights. Then, as a superuser of Postgres:
+Make a role that only reads, and sees everything. Start Hallkeep once in this version before, or run `hallkeep migrate` as the owner of the schema if Hallkeep's login is another: that takes from everybody else the functions that write with its own rights. Then, as a superuser of Postgres:
 
 ```sql
 CREATE ROLE hallkeep_backup LOGIN BYPASSRLS;
