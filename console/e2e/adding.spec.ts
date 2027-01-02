@@ -88,7 +88,6 @@ test.describe("a key made beside the list", () => {
       await expect(asked(page), way).toBeVisible();
       await expect(page, way).toHaveURL(here);
       await expect(page.getByRole("button", { name: "Back to the key" })).toBeFocused();
-      await expect(page.getByRole("button", { name: "Back to the key" })).toBeEnabled();
       await page.keyboard.press("Enter");
       await expect(asked(page), way).toBeHidden();
       await expect(secret, way).toBeVisible();

@@ -84,7 +84,6 @@ test("an offer is refused, with what else goes said before", async ({ hallkeep, 
   await expect(dialog).toContainText('Also offered under the name "Lakeside Software": "Rota".');
   await expect(dialog).toContainText("For a day it can offer you nothing more.");
   await expect(dialog.getByRole("button", { name: "Keep the offer" })).toBeFocused();
-  await expect(dialog.getByRole("button", { name: "Keep the offer" })).toBeEnabled();
   await page.keyboard.press("Enter");
   await expect(trigger).toBeFocused();
   await expect(waiting(page).getByRole("listitem")).toHaveCount(2);

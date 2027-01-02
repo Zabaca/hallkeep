@@ -98,7 +98,7 @@ export const SessionOver = () => {
                 {words.signIn}
               </MeantButton>
             )}
-            <MeantButton seen={asked} onClick={close}>
+            <MeantButton seen={asked} isWayOut onClick={close}>
               {words.later}
             </MeantButton>
           </div>

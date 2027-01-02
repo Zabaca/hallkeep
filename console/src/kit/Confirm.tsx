@@ -162,6 +162,7 @@ export const Confirm = ({
               {/* Nor does the way out take the second click of the double click that opened this. */}
               <MeantButton
                 seen={asked}
+                isWayOut
                 tone="main"
                 autoFocus
                 aria-disabled={busy}

@@ -335,6 +335,53 @@ test("kept once and then removed by mouse, the focus is on the page", async ({ h
   await expect(focused(page)).toHaveAttribute("id", "main");
 });
 
+test("the way out of a dialog takes a fresh key at once, and one that is held down does nothing", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  // Nothing is ever seen long enough here: what a dialog does now, it does before the moment has passed.
+  await page.addInitScript(() => {
+    window.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
+  });
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`, { waitUntil: "networkidle" });
+  const trigger = page.getByRole("button", { name: "Remove this group" });
+  const way = dialog(page).getByRole("button", { name: "Keep Front desk" });
+  const opened = async () => {
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await expect(way).toBeFocused();
+  };
+  for (const key of ["Enter", "Space"]) {
+    await opened();
+    await expect(dialog(page).getByRole("button", { name: "Yes, remove Front desk" })).toBeDisabled();
+    await expect(way).not.toHaveAttribute("aria-disabled");
+    await page.keyboard.press(key);
+    await expect(dialog(page)).toHaveCount(0);
+  }
+
+  // A pointer that comes down before the moment is not meant for it.
+  await opened();
+  await way.click({ force: true });
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+
+  // Nor is an Enter that was already down when it came: what follows of it says that it is held.
+  await page.locator("body").focus();
+  await page.keyboard.down("Enter");
+  await trigger.click();
+  await expect(way).toBeFocused();
+  for (let times = 0; times < 5; times++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(dialog(page)).toBeVisible();
+});
+
 test("after an agent is ended, the focus is on what was said of it", async ({ hallkeep, device: _, page }) => {
   const { home } = await northwind(hallkeep, page);
   await ask(page, hallkeep, "POST", "/keys", { agent: "deploy-agent", role: "admin" });

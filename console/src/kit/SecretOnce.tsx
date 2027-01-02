@@ -119,7 +119,13 @@ export const SecretOnce = ({
               >
                 {words.leaving.go}
               </MeantButton>
-              <MeantButton seen={asked} tone="main" autoFocus onClick={() => setGoing(undefined)}>
+              <MeantButton
+                seen={asked}
+                isWayOut
+                tone="main"
+                autoFocus
+                onClick={() => setGoing(undefined)}
+              >
                 {words.leaving.stay(label)}
               </MeantButton>
             </div>
