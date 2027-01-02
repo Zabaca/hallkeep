@@ -369,6 +369,13 @@ pub struct Details {
     /// organization.
     #[schema(nullable = false, example = "wiki.example.com")]
     host: Option<String>,
+    /// That the front check which was put lets through a request that brings one of Hallkeep's own headers. Not there
+    /// when it refuses one.
+    #[schema(nullable = false)]
+    takes_sent_headers: Option<bool>,
+    /// From where the proxy of the front check which was ended had to ask. Not there when from anywhere.
+    #[schema(nullable = false, example = json!(["192.0.2.0/24"]))]
+    proxy_networks: Option<Vec<String>>,
     // 16
     /// The id of the plan, and the name of its file.
     #[schema(nullable = false)]
@@ -2019,7 +2026,7 @@ pub fn did(event: &Event) -> String {
             "made a new key for the proxy of {}, in place of the one before",
             app(one)
         ),
-        Event::FrontCheckEnded { app: one } => format!("ended the front check of {}", app(one)),
+        Event::FrontCheckEnded { app: one, .. } => format!("ended the front check of {}", app(one)),
         Event::HostFreed { app: one, host } => format!(
             "freed the host {host} for others, which ended the front check of {}",
             app(one)

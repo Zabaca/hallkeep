@@ -327,11 +327,24 @@ impl App {
             change.profile_in_id_token,
         );
         let offline = &mut oidc.offline_access;
+        let refreshed = *offline;
         set.switch("oidc.offline_access", offline, change.offline_access);
+        let refreshes = *offline;
         let outlasts = &mut oidc.outlasts_sign_out;
+        let was_set = *outlasts;
         set.switch(OUTLASTS, outlasts, change.outlasts_sign_out);
+        // Without refresh tokens nothing outlasts a sign-out, whatever is set. With them it begins to, which is a
+        // change of its own although the setting stays.
+        let begins = !refreshed && refreshes && was_set && *outlasts;
         let address = &mut oidc.tell_sign_out_address;
         set.maybe(TOLD_OF_SIGN_OUT, address, &change.tell_sign_out_address);
+        if begins {
+            changes.push(Change {
+                field: OUTLASTS.to_owned(),
+                from: false.to_string(),
+                to: true.to_string(),
+            });
+        }
         (becomes, changes)
     }
 }
@@ -947,6 +960,33 @@ mod tests {
                 tell_sign_out_address: Some("https://a.example.com/out".to_owned()),
             }),
         }
+    }
+
+    /// Refusal R75. Refresh tokens that are turned on where access is set to outlast a sign-out make it begin to, which
+    /// is written down and judged as any change of that setting is.
+    #[test]
+    fn refresh_tokens_that_bring_back_outlasting_are_said_to() {
+        let mut app = app();
+        app.oidc_mut().unwrap().outlasts_sign_out = true;
+        let turned = |on| AppChange {
+            offline_access: Some(on),
+            ..AppChange::default()
+        };
+        let fields = |changes: Vec<Change>| -> Vec<String> {
+            changes.into_iter().map(|one| one.field).collect()
+        };
+        let (with, changes) = app.changed(&turned(true));
+        let both = ["oidc.offline_access", "oidc.outlasts_sign_out"];
+        assert_eq!(fields(changes), both);
+        assert_eq!(
+            fields(with.changed(&turned(false)).1),
+            ["oidc.offline_access"]
+        );
+        app.oidc_mut().unwrap().outlasts_sign_out = false;
+        assert_eq!(
+            fields(app.changed(&turned(true)).1),
+            ["oidc.offline_access"]
+        );
     }
 
     #[test]

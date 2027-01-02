@@ -228,7 +228,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::ProxyKeyMade { app } => {
             format!("Give the proxy of {} another key", short(&app.title))
         }
-        Event::FrontCheckEnded { app } => {
+        Event::FrontCheckEnded { app, .. } => {
             format!("End the front check of {}", short(&app.title))
         }
         // By these the app finds its customer, so the list of what waits says them.
@@ -2019,7 +2019,20 @@ fn will(event: &Event, known: &[Known]) -> String {
             "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one. The agent that asked has that already.",
             of(app)
         ),
-        Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
+        Event::FrontCheckEnded {
+            app,
+            proxy_networks,
+        } => {
+            let networks = if proxy_networks.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Its proxy is believed only from {}, and one that is put there again is believed from anywhere unless it names them.",
+                    proxy_networks.join(", ")
+                )
+            };
+            format!("End the front check of the app {}.{networks}", of(app))
+        }
         Event::SamlKeyActivated {
             fingerprint,
             expires_at,

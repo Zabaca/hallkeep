@@ -572,17 +572,20 @@ impl Event {
             saml::ANSWERS_ANYWAY | OUTLASTS => one.to == "true",
             PKCE | saml::CHECKS_REQUESTS | REFUSES_HEADERS => one.to == "false",
             NETWORKS => reaches_further(&one.from, &one.to),
-            TOLD_OF_SIGN_OUT => one.to.is_empty(),
+            // Where it was told until now, it is told no more, whether or not another address stands there.
+            TOLD_OF_SIGN_OUT => !one.from.is_empty(),
             _ => false,
         };
         match self {
             Self::AppChanged { changes, .. } | Self::FrontCheckChanged { changes, .. } => {
                 changes.iter().any(less)
             }
-            // One that was ended can be put back, and asks then what it is told to.
+            // One that was ended can be put back, and asks then what it is told to: headers can be let through from the
+            // start, and no networks are named unless somebody names them again.
             Self::FrontCheckAdded {
                 takes_sent_headers, ..
             } => *takes_sent_headers,
+            Self::FrontCheckEnded { proxy_networks, .. } => !proxy_networks.is_empty(),
             _ => false,
         }
     }
@@ -995,7 +998,7 @@ impl Event {
             | Self::OutsideLoginClosed { app, .. }
             | Self::CustomerChanged { app, .. }
             | Self::CustomerInvited { app, .. }
-            | Self::FrontCheckEnded { app } => Some(app),
+            | Self::FrontCheckEnded { app, .. } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
         }
@@ -1104,7 +1107,9 @@ impl Did {
         if risk == Risk::ChangesAppAccounts
             || !matches!(
                 event,
-                Event::AppChanged { .. } | Event::FrontCheckChanged { .. }
+                Event::AppChanged { .. }
+                    | Event::FrontCheckChanged { .. }
+                    | Event::FrontCheckEnded { .. }
             ) && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
         {
             return Some(risk);
@@ -2582,7 +2587,11 @@ mod tests {
             (moved(REDIRECTS, elsewhere, back), stops),
             (moved(REDIRECTS, back, elsewhere), sends),
             (moved("oidc.logout_addresses", back, elsewhere), None),
-            (moved("oidc.tell_sign_out_address", back, elsewhere), None),
+            // Where the app was told of a sign-out until now, it is told no more.
+            (
+                moved("oidc.tell_sign_out_address", back, elsewhere),
+                Some(Risk::ChangesSignInRules),
+            ),
         ] {
             assert_eq!(many.risk_of(&event), risk, "{event:?}");
             let asked = Asked {
@@ -2666,6 +2675,30 @@ mod tests {
         assert_eq!(did(false).risk_of(&added(true)), None);
     }
 
+    /// Refusal R75. A front check that names networks is ended only by a person's yes, once somebody was given the app.
+    #[test]
+    fn the_end_of_a_front_check_that_names_networks_waits() {
+        let app = at(AppId::new());
+        let did = |was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    was_given,
+                    ..Reach::default()
+                },
+            )]),
+            ..Did::default()
+        };
+        let ended = |networks: &[&str]| Event::FrontCheckEnded {
+            app: app.clone(),
+            proxy_networks: networks.iter().map(|&one| one.to_owned()).collect(),
+        };
+        let named = ended(&["192.0.2.0/24"]);
+        assert_eq!(did(true).risk_of(&named), Some(Risk::ChangesSignInRules));
+        assert_eq!(did(false).risk_of(&named), None);
+        assert_eq!(did(true).risk_of(&ended(&[])), None);
+    }
+
     /// Refusal R75. A proxy is believed from no more places, and an app is told of sign-outs, without a person's yes.
     #[test]
     fn what_reaches_further_and_what_is_told_no_more_ask_less() {
@@ -2687,6 +2720,7 @@ mod tests {
             changes: vec![change("oidc.tell_sign_out_address", from, to)],
         };
         assert!(changed(told, "").asks_less());
+        assert!(changed(told, "https://door.example.com/nowhere").asks_less());
         assert!(!changed("", told).asks_less());
     }
 

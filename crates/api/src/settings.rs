@@ -269,10 +269,18 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("Its proxy is believed from more places than before: from {now}.");
             return (now, None);
         }
-        "tell_sign_out_address" if to.is_empty() => {
+        "tell_sign_out_address" if to.is_empty() && !from.is_empty() => {
             return alone(
                 "It is not told any more when somebody signs out, so they can stay signed in to it.",
             );
+        }
+        "tell_sign_out_address" if !from.is_empty() => {
+            let now = format!(
+                "It is told at {} that somebody signed out, and no longer at {}. If nothing there ends their sign-in, they can stay signed in to it.",
+                quoted(to),
+                quoted(from)
+            );
+            return (now, None);
         }
         "refuse_sent_headers" if to == "false" => {
             return alone(SENT_HEADERS_TAKEN);

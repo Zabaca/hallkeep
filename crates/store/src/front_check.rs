@@ -311,6 +311,7 @@ impl Tx<InOrganization> {
         self.delete_front_check(id).await?;
         let event = Event::FrontCheckEnded {
             app: was.app.clone(),
+            proxy_networks: was.proxy_networks.clone(),
         };
         self.record(by.actor(), &event).await?;
         Ok(was)

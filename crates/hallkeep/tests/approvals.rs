@@ -1726,15 +1726,83 @@ async fn an_agent_does_not_widen_the_door_of_an_app_by_another_way() {
     let told = json!({ "oidc": { "tell_sign_out_address": format!("https://{host}/ended") } });
     let said = place.ask(Method::PATCH, &at, Some(told), &agent).await;
     assert_eq!(said.status, 200, "{}", said.body);
+    let moved = json!({ "oidc": { "tell_sign_out_address": format!("https://{host}/nowhere") } });
+    let words = "and no longer at";
+    waits(Method::PATCH, &at, moved, words).await;
     let not_told = json!({ "oidc": { "tell_sign_out_address": null } });
     let words = "not told any more when somebody signs out";
     waits(Method::PATCH, &at, not_told, words).await;
 
-    let ended = place.ask(Method::DELETE, &check, None, &agent).await;
-    assert!(ended.status < 300, "{}", ended.body);
+    // The front check names a network, so its end waits too. After a person's yes it is put back.
+    let asked = place.ask(Method::DELETE, &check, None, &agent).await;
+    let page = browser.get(&asked.page()).await;
+    let said = browser.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
     let again = json!({ "host": host, "refuse_sent_headers": false });
     let words = "one of Hallkeep's own headers is let through";
     waits(Method::POST, &check, again, words).await;
+}
+
+/// Refusal R75. A front check that asks from named networks is not ended without a person's yes: the one that is put
+/// there again can be asked from anywhere.
+#[tokio::test]
+async fn an_agent_does_not_end_a_front_check_that_names_networks() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.server.database.run("TRUNCATE managed").await;
+    place.server.database.run("DELETE FROM front_checks").await;
+    let app = place.get("/apps", &agent).await["items"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let check = format!("/apps/{app}/front-check");
+    let mut browser = place.signed_in(place.a.admin.person).await;
+    let body = json!({ "host": "door.example.com", "proxy_networks": ["192.0.2.0/24"] });
+    let asked = place.ask(Method::POST, &check, Some(body), &agent).await;
+    let page = browser.get(&asked.page()).await;
+    let said = browser.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
+
+    let asked = place.ask(Method::DELETE, &check, None, &agent).await;
+    let page = browser.get(&asked.page()).await;
+    assert!(page.body.contains("192.0.2.0/24"), "{}", page.body);
+    assert_eq!(
+        asked.body["approval"]["risks"],
+        json!(["changes_sign_in_rules"])
+    );
+    assert_eq!(
+        place.get(&check, &agent).await["proxy_networks"],
+        json!(["192.0.2.0/24"])
+    );
+}
+
+/// Refusal R75. An app that a person let outlast a sign-out does so again only by a person's yes, also where nothing
+/// but its refresh tokens are turned on again.
+#[tokio::test]
+async fn an_agent_does_not_bring_back_outlasting_by_refresh_tokens_alone() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.server.database.run("TRUNCATE managed").await;
+    let app = place.get("/apps", &agent).await["items"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let at = format!("/apps/{app}");
+    let mut browser = place.signed_in(place.a.admin.person).await;
+    let both = json!({ "oidc": { "offline_access": true, "outlasts_sign_out": true } });
+    let asked = place.ask(Method::PATCH, &at, Some(both), &agent).await;
+    let page = browser.get(&asked.page()).await;
+    let said = browser.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
+    let off = json!({ "oidc": { "offline_access": false } });
+    let said = place.ask(Method::PATCH, &at, Some(off), &agent).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+
+    let on = json!({ "oidc": { "offline_access": true } });
+    let asked = place.ask(Method::PATCH, &at, Some(on), &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let says = asked.body["approval"]["says"].to_string();
+    assert!(says.contains("stays signed in to it"), "{says}");
 }
 
 /// Refusal: whoever a change is about answers it. They read that somebody else does, and nothing waits for

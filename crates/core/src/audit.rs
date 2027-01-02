@@ -710,6 +710,9 @@ pub enum Event {
     },
     FrontCheckEnded {
         app: Mention<AppId>,
+        /// From where its proxy had to ask, where it had to. One that is put there again starts without this.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        proxy_networks: Vec<String>,
     },
     /// Whoever runs the installation took the host from the app, so that another organization can have
     /// it, and the front check ended with that.
@@ -2347,7 +2350,10 @@ mod tests {
                 json!({ "kind": "proxy_key_made", "app": wiki }),
             ),
             (
-                Event::FrontCheckEnded { app: app.clone() },
+                Event::FrontCheckEnded {
+                    app: app.clone(),
+                    proxy_networks: Vec::new(),
+                },
                 json!({ "kind": "front_check_ended", "app": wiki }),
             ),
             (
