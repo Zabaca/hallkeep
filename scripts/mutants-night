@@ -5,7 +5,7 @@
 #                                        many machines, at most so many. It changes nothing, and runs here too
 #   scripts/mutants-night share <i> <n>  judges the i-th of n parts of it, for $MINUTES from now
 #   scripts/mutants-night end            puts the parts together. It fails for a survivor that nobody has told yet,
-#                                        and when nothing could be judged
+#                                        and when something could not be judged
 #
 # target/night/state is what one night leaves to the next:
 #
@@ -24,10 +24,9 @@ export LC_ALL=C
 
 night=target/night
 state="$night/state"
-later=docs/later.md
 # Until here every pull request had its mutants judged.
 beginning=b218835eb13e87fe320de7679c1e61d0bb7da627
-# Minutes of each machine's for the end: the tests that noticed something are asked about the code as it is.
+# Minutes of each machine's for the end, when what was cut off is tried on the code as it is.
 reserve=20
 
 # Which mutants come first, and why. The order of the lines is that of the night. A line is the tier, the crate, its
@@ -54,15 +53,15 @@ tiers() {
 2 console signing_in : where somebody is sent after signing in
 2 hallkeep * : key rings, and when Hallkeep can be used
 3 api access caller route limits keys rules organization groups : who may do what by the API
-3 store roles approvals organization people : the same, as it is kept
-3 core approvals : what waits for a person's word
+3 store roles approvals organization people manage asking : the same, as it is kept, with who is given what
+3 core approvals asking manage : what waits for a person's word
 3 api approvals : the same by the API
 3 store outside_people outside_new outside_switch outside_settings only_outside outside_accounts customer_logins domains invitations customers sign_ups : who comes in from elsewhere, as it is kept
 3 * * : whatever has no place here, so that a new file is judged whole
 4 signin pages home moves assets picture site : pages and their words
 4 api approvals/words approvals/pictured : words
-4 core plans move_list move_held moving title audit explain explain_saml jobs departure provisioning not_come json mail look looks_like marks printed touches manage : lists, plans and words
-4 store moving plans previews provisioning settling answers departures deletions ending explain audit jobs leave_dates looks not_come touches called asking at_customer manage forgetting home mail error lib testing : what is done once somebody is in
+4 core plans move_list move_held moving title audit explain explain_saml jobs departure provisioning not_come json mail look looks_like marks printed touches : lists, plans and words
+4 store moving plans previews provisioning settling answers departures deletions ending explain audit jobs leave_dates looks not_come touches called at_customer forgetting home mail error lib testing : what is done once somebody is in
 4 scim * : accounts in other programs
 4 authentik * : the importer
 4 cli * : the importer
@@ -191,7 +190,9 @@ judge() {
       ;;
     *) failed="$code" ;;
   esac
+  # 4 as well when the code as it is failed too: `end` tells of that.
   scripts/mutants --verdicts >>"$night/verdicts.$4" || failed="$?"
+  cat target/mutants.first/refused >>"$night/refused.$4" 2>/dev/null || true
   # Only for how long it took: a file that was cut off in the middle is no harm.
   for file in target/mutants.first/*/*/mutants.out/outcomes.json; do
     [ ! -e "$file" ] || jq -r --arg turn "$(basename "$(dirname "$(dirname "$file")")")" '.outcomes[]
@@ -208,14 +209,14 @@ share() {
   }
   # From now, and to no time of the clock: GitHub starts a night hours late, and each machine when one is free.
   over=$((SECONDS + (MINUTES - reserve) * 60))
-  rm -f "$night/verdicts.$1" "$night/seconds.$1"
+  rm -f "$night/verdicts.$1" "$night/seconds.$1" "$night/refused.$1"
   # In turn, since survivors are neighbours, and so that each machine has some of the first tier.
   awk -v i="$1" -v n="$2" 'NR % n == i' "$night/todo" >"$night/mine"
   awk -v i="$1" -v n="$2" 'NR % n == i' "$night/far" >"$night/mine.far"
   [ ! -s "$night/mine" ] || judge "$night/mine" --near "$((over - SECONDS))" "$1"
   left=$((over - SECONDS))
   # One of these alone can take most of an hour.
-  if [ "$failed" -eq 0 ] && [ -s "$night/mine.far" ] && [ "$left" -gt 3600 ]; then
+  if [ -s "$night/mine.far" ] && [ "$left" -gt 3600 ]; then
     judge "$night/mine.far" --far "$left" "$1"
   fi
   return "$failed"
@@ -229,24 +230,6 @@ told() {
 
 # keys: a survivor's name without its line.
 keys() { sed -E 's/^([^:]+):[0-9]+:/\1:/' | sort -u; }
-
-# in_later <names>: those that a row of docs/later.md names, by the crate and, after the file, the line, as in
-# "in `crates/one`: at the end (`list.rs` 12, 40), ...". Only its first column is read: others have dates.
-in_later() {
-  awk -F '|' '
-    !second {
-      if (!match($2, /crates\/[a-z-]+/)) next
-      crate = substr($2, RSTART, RLENGTH); file = ""
-      count = split($2, word, /[^A-Za-z0-9_.\/-]+/)
-      for (i = 1; i <= count; i++) {
-        if (word[i] ~ /\.rs$/) { file = word[i]; sub(/.*\//, "", file) }
-        else if (file && word[i] ~ /^[0-9]+$/) known[crate, file, word[i]]
-      }
-      next
-    }
-    { split($0, part, ":"); count = split(part[1], path, "/") }
-    (path[1] "/" path[2], path[count], part[2]) in known' "$later" second=1 "$1"
-}
 
 end() {
   local base head
@@ -263,18 +246,21 @@ end() {
   awk '!second { found[$0]; next } { name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } !(name in found)' \
     "$night/found.names" second=1 "$night/still" | cat - "$night/new" >"$night/judged"
 
-  # Known is what an earlier night has told, also when its file has changed since, and what docs/later.md names.
+  # Known is what an earlier night has told, also when its file has changed since.
   sed -nE 's/^(missed|timeout|near) //p' "$night/found" >"$night/standing"
   sed -nE 's/^(missed|timeout|near) [^ ]+ //p' "$state/judged" | keys | sort -u - "$state/told" >"$night/known"
-  in_later "$night/standing" | keys | sort -u - "$night/known" >"$night/known.all"
-  for word in missed timeout near; do
-    sed -n "s/^$word //p" "$night/found" | while read -r name; do
-      grep -qxF -- "$(keys <<<"$name")" "$night/known.all" || echo "$name"
-    done >"$night/new.$word"
-    sed -nE "s/^$word [^ ]+ //p" "$night/judged" | sort | comm -23 - <(sort "$night/new.$word") >"$night/known.$word"
+  # Of the last tier no others are ever asked.
+  awk -F '\t' '!second { tier[$3] = $1; next }
+    { word = $0; sub(/ .*/, "", word); sub(/^[^ ]+ [^ ]+ /, "")
+      print (word == "near" && tier[$0] % 4 == 0 ? "last" : word), $0 }' "$night/placed" second=1 "$night/judged" >"$night/shown"
+  for word in missed timeout near last; do
+    : >"$night/new.$word"
+    : >"$night/known.$word"
+    sed -n "s/^$word //p" "$night/shown" | while read -r name; do
+      if grep -qxF -- "$(keys <<<"$name")" "$night/known"; then echo "$name" >>"$night/known.$word"; else echo "$name" >>"$night/new.$word"; fi
+    done
   done
-  # These were told, and a test elsewhere notices them after all.
-  sed -n 's/^caught //p' "$night/found" | sort | comm -12 - <(sort "$night/far") >"$night/after.all"
+  { cat "$night"/refused.* 2>/dev/null || true; } >"$night/refused"
 
   cat "$night/todo" "$night/far" | sort | comm -23 - <(sort "$night/found.names") >"$night/left"
   # What the tests nearby did not notice tonight goes to all others in another one.
@@ -289,6 +275,7 @@ end() {
     } | tee "$night/told"
     # What earlier nights judged still counts.
     cat "$night/still" >"$state/judged"
+    told "The code as it is fails too" "$night/refused" | tee -a "$night/told"
     return 1
   fi
 
@@ -300,12 +287,14 @@ end() {
       echo "## Finished: mutants from ${base:0:8} to ${head:0:8}"
       printf '\nAll that were chosen are judged. The next night begins at %s.\n' "${head:0:8}"
     fi
+    told "Broken: the code as it is fails too, so what these turns found does not count" "$night/refused"
     told "New: no test notices them" "$night/new.missed"
     told "New: no test nearby notices them (its own crate's and those named after it), and the others are not asked yet" "$night/new.near"
+    told "New, in the last tier: no test nearby notices them, and the others are never asked" "$night/new.last"
     told "New: a test never ended or the time ran out, so none has judged them" "$night/new.timeout"
-    told "Told before as not noticed nearby, and a test elsewhere does" "$night/after.all"
     told "Known: no test notices them" "$night/known.missed"
-    told "Known: no test nearby notices them" "$night/known.near"
+    told "Known: no test nearby notices them, and the others are not asked yet" "$night/known.near"
+    told "Known, in the last tier: no test nearby notices them, and the others are never asked" "$night/known.last"
     told "Known: a test never ended" "$night/known.timeout"
     printf '\n| Tier | Mutants | Judged | Left for the next nights | Left out by the sample, judged by nobody |\n|---|---|---|---|---|\n'
     awk -F '\t' '
@@ -349,7 +338,8 @@ end() {
     : >"$state/judged"
   fi
   # Red is for what somebody has to look at. That there is more to do is no fault.
-  [ ! -s "$night/new.missed" ] && [ ! -s "$night/new.near" ] && [ ! -s "$night/new.timeout" ]
+  [ ! -s "$night/new.missed" ] && [ ! -s "$night/new.near" ] && [ ! -s "$night/new.last" ] && [ ! -s "$night/new.timeout" ] &&
+    [ ! -s "$night/refused" ]
 }
 
 case "${1:-}" in

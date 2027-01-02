@@ -123,6 +123,7 @@ jobs:
           path: |
             target/night/verdicts.*
             target/night/seconds.*
+            target/night/refused.*
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true

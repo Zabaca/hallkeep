@@ -53,57 +53,70 @@ found() {
   done
 }
 
-# noticed: the first test that failed for each mutant, twice, by the logs: the name, a tab, the program, the test.
-noticed() {
-  find "$first" -path '*/mutants.out/log/*.log' -exec awk '
-    FNR == 1 { name = ""; told = 0 }
-    !name && /^\*\*\* crates\// { name = substr($0, 5) }
-    name && !told && /^ *TRY 2 (FAIL|ABORT|LEAK-FAIL|SIG[A-Z0-9]+) \[/ {
-      sub(/^[^]]*\] *(\([^)]*\) *)?/, ""); print name "\t" $0; told = 1 }
-    name && !told && /^test crates\/.* \.\.\. FAILED$/ { print name "\tdoc"; told = 1 }' {} +
+# packages <turn> <names>: what is built for the tests of that turn.
+packages() {
+  case "$1" in
+    own) cut -d/ -f2 "$2" | sort -u | sed 's/^/hallkeep-/; s/^hallkeep-hallkeep$/hallkeep/' ;;
+    beside)
+      echo hallkeep
+      ! grep -q '^crates/core/' "$2" || echo hallkeep-store
+      ;;
+  esac | sed 's/^/--package=/'
 }
 
-# trusted: a test that fails on the code as it is would make every mutant look caught. So each that noticed one is
-# asked about that code too, afterwards, which are a few and not all there are. What fails there is no witness.
-trusted() {
-  [ ! -e "$first/witnesses" ] || return 0
-  local tests part code=0
-  noticed | LC_ALL=C sort -u >"$first/noticed"
-  : >"$first/fails"
-  tests="$(cut -f2 "$first/noticed" | sort -u)"
-  if grep -qx doc <<<"$tests"; then
-    cargo test --quiet --workspace --doc >&2 || echo doc >>"$first/fails"
-  fi
-  sed -nE 's/^([^ ]+) ([^ ]+)$/(binary_id(=\1)\&test(=\2))/p' <<<"$tests" >"$first/ask"
-  rm -f "$first"/ask.*
-  # One argument has an end.
-  split -l 400 "$first/ask" "$first/ask."
-  for part in "$first"/ask.*; do
-    [ -s "$part" ] || continue
-    echo "== The code as it is, by $(wc -l <"$part" | tr -d ' ') tests that noticed a mutant" >&2
-    code=0
-    NEXTEST_PROFILE=mutants cargo nextest run --workspace --no-fail-fast \
-      --filterset="$(paste -sd '|' "$part")" >"$part.log" 2>&1 || code=$?
-    sed -nE 's/^ *TRY 2 (FAIL|ABORT|LEAK-FAIL|SIG[A-Z0-9]+) \[[^]]*\] *(\([^)]*\) *)?//p' "$part.log" | sort -u >"$part.fails"
-    tail -n 3 "$part.log" >&2
-    if [ "$code" -ne 0 ] && [ ! -s "$part.fails" ]; then
-      echo "scripts/mutants: these tests could not be run, so no mutant counts as caught." >&2
-      cat "$part.log" >&2
-      exit 4
+# any <sed script> <names>: what it makes of each, all joined by "or".
+any() {
+  sed -nE "$1" "$2" | sort -u | paste -sd '|' -
+}
+
+# trial <part> <turn>: where the code as it is does not build, no mutant does, and where its tests fail, every mutant
+# looks caught. So after each turn that code is built as the mutants were, and is asked by the tests that had begun
+# when one of them was caught, in the same order and together: a test can fail only for what runs beside it. If
+# anything fails, nothing that the turn says is caught or does not compile counts, since with two that are in each
+# other's way it is chance which one fails.
+trial() {
+  local part="$1" turn="$2" code=0 run
+  found "$part/$turn.names" "$part/$turn/mutants.out" caught | cut -d' ' -f2- >"$part/$turn.caught"
+  found "$part/$turn.names" "$part/$turn/mutants.out" unviable >"$part/$turn.unviable"
+  if [ -s "$part/$turn.caught" ] || [ -s "$part/$turn.unviable" ]; then
+    find "$part/$turn/mutants.out/log" -name '*.log' -exec awk '
+      !second { caught[$0]; next }
+      FNR == 1 { counts = 0 }
+      /^\*\*\* crates\// { counts = substr($0, 5) in caught }
+      counts && /^ *START \[/ { sub(/^[^]]*\] *(\([^)]*\) *)?/, ""); if (!seen[$0]++) print }' \
+      "$part/$turn.caught" second=1 {} + | sort -u | awk '
+      { tests[$1] = tests[$1] (tests[$1] ? "|" : "") $2 }
+      END { for (one in tests) { printf "%s(binary_id(=%s)&test(/^(%s)$/))", or, one, tests[one]; or = "|" } }' >"$part/$turn.began"
+    # In the file, since an argument has an end. Without any all tests of the turn are asked.
+    awk -v began="$part/$turn.began" '{ print } $0 == "[profile.mutants]" && (getline line <began) > 0 {
+      printf "default-filter = \047%s\047\n", line }' "$part.toml" >"$part/$turn.toml"
+    run=(nextest run --config-file="$PWD/$part/$turn.toml" --no-fail-fast --no-tests=pass
+      --filterset="$(tests_of "$turn" "$part.txt")")
+    if [ "$turn" = rest ]; then run+=(--workspace); else
+      while read -r package; do run+=("$package"); done < <(packages "$turn" "$part.txt")
     fi
-    cat "$part.fails" >>"$first/fails"
-  done
-  if [ -s "$first/fails" ]; then
-    printf 'scripts/mutants: these fail on the code as it is, so what they caught is not judged:\n%s\n' "$(cat "$first/fails")" >&2
+    [ "$turn" != doc ] || run=(test --workspace --doc)
+    [ -s "$part/$turn.caught" ] || run+=(--no-run)
+    echo "== ${part##*/}, $turn, the code as it is" >&2
+    NEXTEST_PROFILE=mutants cargo "${run[@]}" >"$part/$turn.trial" 2>&1 || code=$?
+    grep -E '^ *(Summary|Finished)' "$part/$turn.trial" >&2 || true
   fi
-  awk -F '\t' '!second { fails[$1]; next } !($2 in fails) { print $1 }' "$first/fails" second=1 "$first/noticed" |
-    LC_ALL=C sort >"$first/witnesses"
+  if [ "$code" -eq 0 ]; then
+    touch "$part/$turn.trusted"
+  else
+    tail -n 60 "$part/$turn.trial" >&2
+    {
+      echo "${part##*/}, $turn: $(cat "$part/$turn".{caught,unviable} | wc -l | tr -d ' ') do not count"
+      grep -E '^error|^ *TRY 2 (FAIL|ABORT|LEAK-FAIL|SIG[A-Z0-9]+) \[' "$part/$turn.trial" | sort -u | head -n 5 | sed 's/^ */  /'
+    } >"$part/$turn.refused"
+    cat "$part/$turn.refused" >>"$first/refused"
+    printf 'scripts/mutants: the code as it is fails too, so this turn judged nothing:\n%s\n' "$(cat "$part/$turn.refused")" >&2
+  fi
 }
 
 # Where nextest stopped a test that never ended, the log names the mutant, and no test has judged that one.
 verdicts() {
-  local list part log last=missed
-  trusted
+  local list part log turn last=missed
   [ ! -e "$first/near" ] || last=near
   { grep -l TIMEOUT-PASS "$first"/*/*/mutants.out/log/*.log 2>/dev/null || true; } | while read -r log; do
     sed -n 's#^\*\*\* \(crates/.*\)#\1#p' "$log"
@@ -112,16 +125,15 @@ verdicts() {
     part="${list%.txt}"
     for turn in $turns; do
       [ -e "$part/$turn.names" ] || continue
-      found "$part/$turn.names" "$part/$turn/mutants.out" caught unviable timeout
+      # A run that was cut off has one turn without.
+      [ -e "$part/$turn.trusted" ] || [ -e "$part/$turn.refused" ] || trial "$part" "$turn"
+      [ ! -e "$part/$turn.trusted" ] || found "$part/$turn.names" "$part/$turn/mutants.out" caught unviable
+      found "$part/$turn.names" "$part/$turn/mutants.out" timeout
       [ "$turn" != "${turns##* }" ] || found "$part/$turn.names" "$part/$turn/mutants.out" missed
     done
-  done | awk -v last="$last" -v endless="$first/endless" -v witnesses="$first/witnesses" '
-    BEGIN {
-      while ((getline line <endless) > 0) stopped[line]
-      while ((getline line <witnesses) > 0) seen[line]
-    }
+  done | awk -v last="$last" -v endless="$first/endless" '
+    BEGIN { while ((getline line <endless) > 0) stopped[line] }
     { name = $0; sub(/^[^ ]+ /, "", name) }
-    $1 == "caught" && !(name in seen) { next }
     $1 == "missed" { print (name in stopped ? "timeout" : last), name; next }
     { print }'
 }
@@ -134,6 +146,64 @@ turns_of() {
   esac
 }
 
+# tests_of <turn> <names>: which tests are asked then, as a filterset. Only what is built on a crate can notice
+# a change in it. Those that read the source of other crates are in crates/hallkeep, which is built on all.
+tests_of() {
+  local own few names programs beside
+  names="$(named "$2")"
+  own="$(any '/^crates\/(store|hallkeep)\//! s#^crates/([^/]+)/.*#package(=hallkeep-\1)#p' "$2")"
+  few="$(any 's#^crates/store/.*#package(=hallkeep-store)#p; s#^crates/hallkeep/.*#package(=hallkeep)#p' "$2")"
+  [ -z "$few" ] || own="${own:+$own|}(($few)&(${names:-none()}))"
+  programs="$(programs "$2")"
+  beside="((package(=hallkeep)$(! grep -q '^crates/core/' "$2" || echo '|package(=hallkeep-store)'))&(${names:-none()}|${programs:-none()}))-($own)"
+  case "$1" in
+    own) echo "$own" ;;
+    beside) echo "$beside" ;;
+    rest) echo "($(any 's#^crates/hallkeep/.*#rdeps(=hallkeep)#p; s#^crates/([^/]+)/.*#rdeps(=hallkeep-\1)#p' "$2"))-($own)-($beside)" ;;
+  esac
+}
+
+# The tests of crates/store/src/plans/setup.rs have `plans` and `setup` in their names, and so have
+# many elsewhere that are about the same.
+named() {
+  sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' "$1" |
+    tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -
+}
+
+# Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their own
+# names do not say so.
+programs() {
+  {
+    sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$1" | tr '/-' '\n_'
+    # What crates/signin shows is looked at in all those that are not named after another crate.
+    ! grep -q '^crates/signin/' "$1" ||
+      for file in crates/hallkeep/tests/*.rs; do
+        name="$(basename "$file" .rs)"
+        [ -d "crates/${name//_/-}" ] || echo "$name"
+      done
+  } | sort -u | while read -r name; do
+    [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
+  done | paste -sd '|' -
+}
+
+# A mutant can take the end from a loop that keeps what it reads, and fill the machine within seconds, long before a
+# time limit. By scripts/limited a test gets no more than 4 GiB here and fails, which counts as caught. macOS has no
+# such limit: there it is scripts/memory-guard.
+if [ "$(uname)" = Linux ]; then
+  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$PWD/scripts/limited"
+  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="$PWD/scripts/limited"
+fi
+
+# Each mutant is a build in which one line changed. The cache action in CI turns this off, and then
+# that build takes three times as long.
+export CARGO_INCREMENTAL=1
+
+# proptest writes an input that failed into the source, which all mutants of a run share, and tries it
+# first from then on. When it is the code itself that fails for it, once in thousands of inputs, every later
+# mutant fails too and counts as caught. So nothing is written, and the inputs are the same each time,
+# also for the code as it is. A test that fails then also fails again when nextest tries it once more.
+export PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 PROPTEST_RNG_SEED=1
+
 case "${1:-}" in
   --left | --verdicts)
     if [ ! -e "$first/listed" ]; then
@@ -145,6 +215,7 @@ case "${1:-}" in
     turns="$(cat "$first/turns")"
     if [ "$1" = --verdicts ]; then
       verdicts
+      [ ! -s "$first/refused" ] || exit 4
       exit 0
     fi
     verdicts | cut -d' ' -f2- | LC_ALL=C sort >"$first/judged"
@@ -173,25 +244,6 @@ command -v cargo-mutants >/dev/null || {
   echo "scripts/mutants: install it first: cargo install --locked cargo-mutants" >&2
   exit 1
 }
-
-# A mutant can take the end from a loop that keeps what it reads, and fill the machine within seconds, long before a
-# time limit. By scripts/limited a test gets no more than 4 GiB here and fails, which counts as caught. macOS has no
-# such limit: there it is scripts/memory-guard.
-if [ "$(uname)" = Linux ]; then
-  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$PWD/scripts/limited"
-  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="$PWD/scripts/limited"
-fi
-
-# Each mutant is a build in which one line changed. The cache action in CI turns this off, and then
-# that build takes three times as long.
-export CARGO_INCREMENTAL=1
-
-# proptest writes an input that failed into the source, which all mutants of a run share, and tries it
-# first from then on. When it is the code itself that fails for it, once in thousands of inputs, every later
-# mutant fails too and counts as caught. So nothing is written, and the inputs are the same each time: those
-# that the code as it is has passed before the first mutant. A test that fails then also fails again when
-# nextest tries it once more.
-export PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 PROPTEST_RNG_SEED=1
 
 code=0
 passes=2
@@ -238,51 +290,6 @@ git diff --merge-base "$base" >target/mutants.diff
 only() {
   mkdir -p "$2/mutants.out"
   LC_ALL=C comm -23 "$first/all" "$1" >"$2/mutants.out/caught.txt"
-}
-
-# any <sed script> <names>: what it makes of each, all joined by "or".
-any() {
-  sed -nE "$1" "$2" | sort -u | paste -sd '|' -
-}
-
-# tests_of <turn> <names>: which tests are asked then, as a filterset. Only what is built on a crate can notice
-# a change in it. Those that read the source of other crates are in crates/hallkeep, which is built on all.
-tests_of() {
-  local own few names programs beside
-  names="$(named "$2")"
-  own="$(any '/^crates\/(store|hallkeep)\//! s#^crates/([^/]+)/.*#package(=hallkeep-\1)#p' "$2")"
-  few="$(any 's#^crates/store/.*#package(=hallkeep-store)#p; s#^crates/hallkeep/.*#package(=hallkeep)#p' "$2")"
-  [ -z "$few" ] || own="${own:+$own|}(($few)&(${names:-none()}))"
-  programs="$(programs "$2")"
-  beside="((package(=hallkeep)$(! grep -q '^crates/core/' "$2" || echo '|package(=hallkeep-store)'))&(${names:-none()}|${programs:-none()}))-($own)"
-  case "$1" in
-    own) echo "$own" ;;
-    beside) echo "$beside" ;;
-    rest) echo "($(any 's#^crates/hallkeep/.*#rdeps(=hallkeep)#p; s#^crates/([^/]+)/.*#rdeps(=hallkeep-\1)#p' "$2"))-($own)-($beside)" ;;
-  esac
-}
-
-# The tests of crates/store/src/plans/setup.rs have `plans` and `setup` in their names, and so have
-# many elsewhere that are about the same.
-named() {
-  sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' "$1" |
-    tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -
-}
-
-# Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their own
-# names do not say so.
-programs() {
-  {
-    sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$1" | tr '/-' '\n_'
-    # What crates/signin shows is looked at in all those that are not named after another crate.
-    ! grep -q '^crates/signin/' "$1" ||
-      for file in crates/hallkeep/tests/*.rs; do
-        name="$(basename "$file" .rs)"
-        [ -d "crates/${name//_/-}" ] || echo "$name"
-      done
-  } | sort -u | while read -r name; do
-    [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
-  done | paste -sd '|' -
 }
 
 if [ "$passes" -eq 2 ]; then
@@ -370,13 +377,7 @@ if [ "$passes" -eq 2 ]; then
       esac
       all_judged "$part/$turn.names" "$part/$turn/mutants.out"
       left="$part/$turn/mutants.out/missed.txt"
-      # What cannot run at all looks like caught, for every mutant.
-      noticed | cut -f1 | LC_ALL=C sort >"$first/noticed.names"
-      if in_order "$part/$turn/mutants.out/caught.txt" | LC_ALL=C comm -12 - "$part/$turn.names" |
-        LC_ALL=C comm -23 - "$first/noticed.names" | grep .; then
-        echo "scripts/mutants: these count as caught, and no test that failed is in target/mutants.first/${part##*/}/$turn/mutants.out/log. So nothing is judged from here." >&2
-        exit 4
-      fi
+      trial "$part" "$turn"
     done
   done
   verdicts >"$first/verdicts"
