@@ -86,7 +86,7 @@ trial() {
       counts && /^ *START \[/ { sub(/^[^]]*\] *(\([^)]*\) *)?/, ""); if (!seen[$0]++) print }' \
       "$part/$turn.caught" second=1 {} + | sort -u | awk '
       { tests[$1] = tests[$1] (tests[$1] ? "|" : "") $2 }
-      END { for (one in tests) { printf "%s(binary_id(=%s)&test(/^(%s)$/))", or, one, tests[one]; or = "|" } }' >"$part/$turn.began"
+      END { for (one in tests) { printf "%s(binary_id(=%s)&test(/^(%s)$/))", between, one, tests[one]; between = "|" } }' >"$part/$turn.began"
     # In the file, since an argument has an end. Without any all tests of the turn are asked.
     awk -v began="$part/$turn.began" '{ print } $0 == "[profile.mutants]" && (getline line <began) > 0 {
       printf "default-filter = \047%s\047\n", line }' "$part.toml" >"$part/$turn.toml"
