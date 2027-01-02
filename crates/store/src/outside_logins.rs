@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 
 use crate::approvals::{to_ask, waits};
 use crate::manage::tests::agent;
-use crate::testing::{Fixture, Member, nobodys_login};
+use crate::testing::{Fixture, Member, nobodys_login, patient};
 
 const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
 
@@ -233,7 +233,9 @@ async fn a_login_that_changes_at_that_very_moment_leaves_no_proof() {
     for (how, what) in TAKES_IT_ALONG {
         let fixture = Fixture::create().await;
         take_both(&fixture).await;
-        let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
+        // It waits for the lock for as long as the test takes to see it wait.
+        let store = &patient(&fixture.store);
+        let (a, now) = (&fixture.a, OffsetDateTime::now_utc());
         let person = a.member.person;
         let mut holds = fixture.database.superuser().await;
         let lock = "BEGIN; LOCK TABLE sessions IN SHARE MODE";

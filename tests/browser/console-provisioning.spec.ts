@@ -960,7 +960,11 @@ test("another address of a stopped app says first what is forgotten, and that st
   await lookedAfter(page, hallkeep, path, app);
   await expect.poll(async () => (await nowOf(page, hallkeep, path)).known, { timeout: 20_000 }).toBe(3);
   app.token = "a-later-token";
-  await ask(page, hallkeep, "POST", `${path}/preview`);
+  // A job of ours can ask the app before this does: then it has stopped by itself, rightly, and this is refused.
+  const asked = await page.request.post(`${hallkeep.address}/api/v1/organizations/northwind-dental${path}/preview`, {
+    headers: { origin: hallkeep.address },
+  });
+  if (!asked.ok()) expect(await asked.json()).toMatchObject({ code: "app_provisioning_stopped" });
   await expect.poll(async () => (await nowOf(page, hallkeep, path)).state, { timeout: 30_000 }).toBe("stopped");
   await page.goto(at);
   const here = section(page);
