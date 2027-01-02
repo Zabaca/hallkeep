@@ -1255,18 +1255,33 @@ const NAMED_IN: &str = "SELECT file, NULL::timestamptz AS planned_at FROM named_
             SELECT FROM named_in_files n WHERE n.organization_id = $1
                 AND n.membership_id = $2 AND n.file = p.file)";
 
-/// The logins that are on and believe somebody by what a member put there by `until`, or an agent on their word (`$1`
-/// the organization, `$2` the member). One that is off lets nobody in, and whoever turns it on is told who left.
+/// The logins that are on and believe somebody by what a member put there by `until`, or an agent of theirs or on their
+/// word (`$1` the organization, `$2` the member). One that is off lets nobody in, and whoever turns it on is told who
+/// left.
+///
+/// Beside what an agent did stands who said yes, and not with which key it came. So it counts for everybody who had
+/// made a key for that agent by then: one too many is looked at, and none is left out.
 fn logins_sql(until: &str) -> String {
+    let agents = |agent: &str, at: &str| {
+        format!(
+            "EXISTS (SELECT FROM keys k WHERE k.organization_id = l.organization_id AND k.agent_id = {agent}
+                AND coalesce(k.made_by_membership, k.goes_back_to) = $2 AND k.created_at <= {at})"
+        )
+    };
+    let (sets, adds) = (
+        agents("l.sign_in_set_by_agent", "l.sign_in_set_at"),
+        agents("c.added_by_agent", "c.added_at"),
+    );
     format!(
         "SELECT coalesce(jsonb_agg(one ORDER BY lower(one.title), one.id), '[]') FROM (
             SELECT l.id, l.title::text AS title,
-                CASE WHEN coalesce(l.sign_in_set_by_membership, l.sign_in_set_on_word_of) = $2
+                CASE WHEN (coalesce(l.sign_in_set_by_membership, l.sign_in_set_on_word_of) = $2 OR {sets})
                     AND l.sign_in_set_at <= {until} THEN l.sign_in END AS sign_in,
                 ARRAY(SELECT rtrim(regexp_replace(upper(encode(c.fingerprint, 'hex')), '(..)', '\\1:', 'g'), ':')
                     FROM outside_certificates c
                     WHERE c.organization_id = l.organization_id AND c.login_id = l.id
-                        AND coalesce(c.added_by_membership, c.added_on_word_of) = $2 AND c.added_at <= {until}
+                        AND (coalesce(c.added_by_membership, c.added_on_word_of) = $2 OR {adds})
+                        AND c.added_at <= {until}
                     ORDER BY c.added_at, c.fingerprint) AS certificates
             FROM outside_logins l
             WHERE l.organization_id = $1 AND l.by_saml AND l.disabled_at IS NULL) one
