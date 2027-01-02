@@ -1126,6 +1126,74 @@ async fn an_export_with_a_line_from_before_a_rule_can_be_applied() {
         assert_eq!(said.status, 422, "{elsewhere}: {}", said.body);
         assert_eq!(said.json()["code"], "file_wrong", "{}", said.body);
     }
+
+    // Beside what is wrong in any case, in the order of the file, and nothing of what is there already: also
+    // not of a login of which the kind is missing.
+    let wrong = format!(
+        "[outside_logins.\"{piled}\"]\nclient_id = \"x.example.com\"\n\
+         [groups.desk]\ntitle = \"{piled}\"\nsize = 3\n\
+         [groups.people]\nrenamed_from = \"staff\"\ntitle = \"{piled}\"\n\
+         [organization]\ntitle = \"New {piled}\"\n"
+    );
+    // The same where the secret that the file refers to was not sent.
+    let secret = format!(
+        "[groups.desk]\ntitle = \"{piled}\"\n\
+         [apps.wiki]\ntitle = \"{piled}\"\nsecret = {{ variable = \"NOT_SET_HERE\" }}\n\
+         [groups.more]\ntitle = \"{piled}\"\n"
+    );
+    for (text, lines) in [(&wrong, vec![1, 4, 5, 10]), (&secret, vec![2, 5, 7])] {
+        let said = plan(&mut owner, text).await;
+        assert_eq!(said.status, 422, "{}", said.body);
+        let said = said.json();
+        let told = said["faults"].as_array().unwrap();
+        let told: Vec<_> = told.iter().map(|one| one["line"].clone()).collect();
+        assert_eq!(told, lines, "{said}");
+        let detail = said["detail"].as_str().unwrap();
+        assert!(detail.starts_with(&lines.len().to_string()), "{said}");
+    }
+    // So is what only the server judges, of SAML and of a login, whichever of them stands first. Of a
+    // certificate that is none, nothing is said twice.
+    let saml = "[apps.s.saml]\nid = \"https://s.example.com\"\naddresses = [{ address = \"javascript:alert(1)\" }]\n";
+    let login = "[outside_logins.\"Z\"]\nkind = \"open_id\"\nissuer = \"http://a.example.com\"\nclient_id = \"c\"\n";
+    let theirs = "[outside_logins.\"Y\"]\nkind = \"saml\"\nissuer = \"https://y.example.com\"\n\
+                  [outside_logins.\"Y\".saml]\ncertificates = [\"-----BEGIN CERTIFICATE-----\\nbm9uZQ==\\n-----END CERTIFICATE-----\"]\n";
+    let ours = theirs.replace("outside_logins.\"Y\"", "apps.y").replace(
+        "kind = \"saml\"\nissuer = \"https://y.example.com\"",
+        "title = \"Y\"\nenabled = true",
+    );
+    let ours = ours.replace(
+        "certificates",
+        "id = \"https://y.example.com\"\ncertificates",
+    );
+    let new = format!("[groups.desk]\ntitle = \"{piled}\"\n");
+    let secret = "[apps.wiki]\nsecret = { variable = \"NOT_SET_HERE\" }\n";
+    for (text, lines) in [
+        (format!("{new}{login}"), vec![2, 5]),
+        (format!("{new}{saml}"), vec![2, 5]),
+        (format!("{saml}{login}"), vec![3, 6]),
+        (format!("{saml}{new}{login}"), vec![3, 5, 8]),
+        (format!("{saml}{secret}{login}"), vec![3, 5, 8]),
+        (format!("{theirs}{new}{saml}"), vec![5, 7, 10]),
+        (format!("{ours}{new}{login}"), vec![6, 8, 11]),
+    ] {
+        let said = plan(&mut owner, &text).await.json();
+        let told = said["faults"].as_array().unwrap().iter();
+        let told: Vec<_> = told.map(|one| one["line"].as_u64().unwrap()).collect();
+        assert_eq!(told, lines, "{said}");
+    }
+    // The command sends nothing that is wrong, so it says which places it cannot judge.
+    let path = std::env::temp_dir().join(format!("{}.toml", AppId::new()));
+    let person = format!("[people.\"p@example.com\"]\ngiven_name = \"{piled}\"\n");
+    std::fs::write(&path, format!("{person}{wrong}")).unwrap();
+    let (went_well, said) = run(&server.database, &["check", path.to_str().unwrap()]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!went_well && said.contains("2 things are wrong"), "{said}");
+    let places = said.split_once("refused when it is new:").unwrap().1;
+    let places = places
+        .lines()
+        .filter_map(|one| one.trim().strip_prefix("line "));
+    let places: Vec<_> = places.filter_map(|one| one.split(',').next()).collect();
+    assert_eq!(places, ["2", "3", "6", "10", "12"], "{said}");
 }
 
 /// A picture on the page where people sign in can say anything, so a person sees it and says yes.

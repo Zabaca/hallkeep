@@ -17,6 +17,10 @@ pub enum Fault {
     )]
     UnfitIssuer,
     #[error(
+        "The issuer has capitals in the name of its server. Write everything up to the first / after https:// small, and the rest letter for letter."
+    )]
+    HostInCapitals,
+    #[error(
         "The client id or the secret is empty, too long, or has a space or a letter that nobody sees. Copy it again."
     )]
     UnfitClient,
@@ -36,6 +40,15 @@ pub enum Fault {
         "The other server does not take the client id or the secret. Make a new secret there and save it here."
     )]
     ClientRefused,
+    /// What keeps it is another one than it was locked with. Whoever uses this crate finds that out.
+    #[error(
+        "Hallkeep cannot open the secret that it keeps for this login: it was locked with a key that is not here any more. Save the secret here again."
+    )]
+    SecretLost,
+    #[error(
+        "GitHub does not let Hallkeep read the email addresses of whoever signs in. A GitHub App needs the account permission \"Email addresses\" for that, to read them. Set it there, then try again."
+    )]
+    AddressesRefused,
     #[error(
         "The other server does not know the address that people come back to. Enter it there, letter for letter."
     )]
@@ -170,11 +183,14 @@ impl Fault {
     pub fn whose(self) -> Whose {
         match self {
             Self::UnfitIssuer
+            | Self::HostInCapitals
             | Self::UnfitClient
             | Self::UnfitClaim
             | Self::SharedAddress
             | Self::KnownByName
             | Self::ClientRefused
+            | Self::SecretLost
+            | Self::AddressesRefused
             | Self::ReturnAddressRefused
             | Self::AddressNotAllowed
             | Self::NotOpenId

@@ -206,7 +206,12 @@ impl Login {
                     return Err(Fault::SharedAddress);
                 }
                 if read.host_str() != written {
-                    return Err(Fault::UnfitIssuer);
+                    let is_it =
+                        |host: &str| written.is_some_and(|at| at.eq_ignore_ascii_case(host));
+                    return Err(match read.host_str() {
+                        Some(host) if is_it(host) => Fault::HostInCapitals,
+                        _ => Fault::UnfitIssuer,
+                    });
                 }
                 // Theirs are other steps, and who somebody is there would be known in two ways.
                 if [GOOGLE, GITHUB].contains(&issuer.trim_end_matches('/')) {

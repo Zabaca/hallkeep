@@ -10,7 +10,7 @@ use hallkeep_core::{
     OutsideLoginSettings, Permission, SamlHistory, SamlSetup, SealedOutsideSecret, Spot,
     TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, Thing, ToCustomers, TurnOnOutside,
     WantedOutsideLogin, WhoSet, host_in, outside_returns_to, outside_saml_answers_at,
-    outside_saml_id, outside_tried_at, shown_fingerprint,
+    outside_saml_id, outside_tried_at, shown_fingerprint, turns_writing,
 };
 use hallkeep_keys::outside_secret_place;
 use hallkeep_outside::{
@@ -110,7 +110,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OutsideLoginShown>(),
             remove,
         )
-        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in.")
+        .more("The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An account is known by the login that it was connected by last: whoever had connected theirs by another login at the same server before is not known there either, and connects it again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in.")
         .versioned(),
         Route::inside(
             Method::POST,
@@ -1140,14 +1140,20 @@ fn judge(kind: &OutsideKind, sent: &Sent, returns_to: &str) -> Vec<Fault> {
     if let Some(why) = whole(None, FITS, FITS) {
         return vec![unfit("issuer", why)];
     }
-    [
-        (of_only, whole(only, FITS, FITS)),
+    // Whoever reads who could come would read it the other way around.
+    let narrowed = if only.is_some_and(|only| turns_writing(&only.is)) {
+        let turned = "What the claim has to say has a mark in it that turns the direction of writing. Type it by hand, without what came along when it was copied.";
+        Some(in_two(of_only, turned))
+    } else {
+        whole(only, FITS, FITS).map(|why| unfit(of_only, why))
+    };
+    let of_client = [
         ("client_id", whole(None, id, FITS)),
         ("client_secret", whole(None, FITS, secret)),
-    ]
-    .into_iter()
-    .filter_map(|(field, why)| why.map(|why| unfit(field, why)))
-    .collect()
+    ];
+    let of_client = of_client.into_iter();
+    let of_client = of_client.filter_map(|(field, why)| Some(unfit(field, why?)));
+    narrowed.into_iter().chain(of_client).collect()
 }
 
 /// What a configuration file says of a login and nobody could use, each where the file has it. The file alone says
@@ -1817,6 +1823,11 @@ mod tests {
                 ["issuer"],
                 "{bad}"
             );
+        }
+        for mark in ['\u{202e}', '\u{2066}'] {
+            let is = format!("sales{mark}");
+            let sent = json!({ "only_with": { "claim": "department", "is": is } });
+            assert_eq!(faults(at(good), sent), ["only_with"]);
         }
         let sent = json!({
             "client_id": "a b",

@@ -387,9 +387,21 @@ impl All {
         body: Value,
         version: Option<&Value>,
     ) -> (u16, Value) {
+        let by = if body.is_null() { "GET" } else { "POST" };
+        self.asks_by(by, key, path, body, version).await
+    }
+
+    async fn asks_by(
+        &self,
+        method: &str,
+        key: &RandomToken,
+        path: &str,
+        body: Value,
+        version: Option<&Value>,
+    ) -> (u16, Value) {
         let from = CameFrom([192, 0, 2, 1].into());
         let asked = Request::builder()
-            .method(if body.is_null() { "GET" } else { "POST" })
+            .method(method)
             .uri(format!(
                 "/api/v1/organizations/{}/{path}",
                 self.by.organization()
@@ -1045,6 +1057,56 @@ async fn a_login_that_the_api_made_is_tried_on_its_page() {
     let page = all.returns(&admin, &query).await;
     assert!(page.body.contains("People works"), "{}", page.body);
     assert!(all.was_tried().await);
+}
+
+/// A secret that was locked with a key that is gone is said to be that, and the same secret mends it.
+#[tokio::test]
+async fn a_secret_that_does_not_open_is_saved_again() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let lost = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+    let login = add(&all.fixture, &lost, &all.by, THEIRS).await;
+    let at = all.page_of(&all.fixture.a, login.id);
+    let page = all.asks(&admin, &at, None).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for says in ["Save the secret here again", "You can mend this"] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    assert!(!page.body.contains("<form"), "{}", page.body);
+    let (key, path) = (all.key().await, format!("outside-logins/{}", login.id));
+    let again = json!({ "client_secret": OUR_SECRET });
+    let (status, said) = all.asks_by("PATCH", &key, &path, again, None).await;
+    assert_eq!(status, 200, "{said}");
+    let page = all.asks(&admin, &at, None).await;
+    assert!(page.body.contains("Go on to People"), "{}", page.body);
+}
+
+/// A client secret that is sent alone is for the server that the login was made for. Whatever somebody else changed
+/// meanwhile, it cannot be another one.
+#[tokio::test]
+async fn a_client_secret_that_is_sent_alone_goes_to_the_server_of_its_login() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let key = all.key().await;
+    let path = format!("outside-logins/{}", all.login.id);
+    let changes = async |body: Value| all.asks_by("PATCH", &key, &path, body, None).await;
+    let elsewhere = "https://login.elsewhere.example";
+    for body in [
+        json!({ "issuer": elsewhere }),
+        json!({ "issuer": elsewhere, "client_id": US, "client_secret": OUR_SECRET }),
+        json!({ "kind": "google" }),
+        json!({ "saml": { "sign_in_address": elsewhere } }),
+    ] {
+        let (status, said) = changes(body.clone()).await;
+        assert_eq!(status, 422, "{body}: {said}");
+    }
+    let (status, said) = changes(json!({ "title": "Others", "client_secret": "other" })).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, said) = changes(json!({ "client_secret": OUR_SECRET })).await;
+    assert_eq!((status, &said["issuer"]), (200, &json!(THEIRS)), "{said}");
+    let query = all.goes(&admin).await;
+    let page = all.returns(&admin, &query).await;
+    assert!(page.body.contains("Others works"), "{}", page.body);
 }
 
 /// A server that gives no address is found right all the same: whoever is connected gets in without one.

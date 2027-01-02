@@ -1,7 +1,7 @@
 //! What an admin has to know of an outside login before anything of it is saved. The API, the page of a try and
 //! later the console say it alike.
 
-use hallkeep_core::{LetsIn, OnlyIf, OutsideKind};
+use hallkeep_core::{LetsIn, OnlyIf, OutsideKind, as_seen};
 
 /// Nothing in Hallkeep can stop this, so it is said and not hidden.
 pub const WHOEVER_RUNS_IT: &str =
@@ -30,7 +30,9 @@ pub fn who_could_come(kind: &OutsideKind, only: Option<&OnlyIf>) -> String {
         (OutsideKind::OpenId { .. }, None) | (OutsideKind::Saml(_), _) => "Everybody with an account at that server.".to_owned(),
         (OutsideKind::OpenId { .. }, Some(only)) => format!(
             "Whoever has an account at that server of which it says {} = {}.",
-            only.claim, only.is
+            only.claim,
+            // One from before such marks were refused could turn the sentence around.
+            as_seen(&only.is)
         ),
     }
 }
@@ -83,6 +85,15 @@ mod tests {
         }
         let narrowed = who_could_come(&OutsideKind::Google, Some(&only));
         assert!(narrowed.contains("northwind.example") && !narrowed.contains("Everybody"));
+        let turned = OnlyIf {
+            claim: "department".to_owned(),
+            is: "sales\u{202e}".to_owned(),
+        };
+        let of_people = OutsideKind::OpenId {
+            issuer: "https://login.northwind.example".to_owned(),
+        };
+        let told = who_could_come(&of_people, Some(&turned));
+        assert!(told.ends_with("department = sales."), "{told:?}");
         let narrowed = who_joins("everybody", Some("\"hd: northwind.example\""));
         assert!(
             narrowed.contains("there of which that server says \"hd: northwind.example\" joins")

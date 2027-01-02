@@ -704,6 +704,31 @@ async fn whoever_is_turned_away_reads_of_what_the_invitation_has() {
     }
 }
 
+/// Where nothing but the login is taken, whoever does not come back by their account joins by another one, as the page
+/// says.
+#[tokio::test]
+async fn where_only_the_login_is_taken_another_account_joins_as_somebody_new() {
+    let all = start().await;
+    let kim = ended(&all, false).await;
+    let only = r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'"#;
+    change(&all, only).await;
+    let link = invited(&all, "kim.new@example.com", true).await;
+    let browser = stranger();
+    let (_, page) = goes_invited(&all, &browser, &link, "kims").await;
+    let page = all.asks(&browser, location(&page), None).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    for says in [
+        "use another People account",
+        "an admin there can change that",
+    ] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    let (_, page) = goes_invited(&all, &browser, &link, "kims-other").await;
+    let to = location(&page).to_owned();
+    let is = who(&all, &joins(&all, &browser, &to).await).await;
+    assert!(is.is_some() && is != kim, "{is:?}");
+}
+
 /// Refusal R60: an invitation counts at its own organization's login, once, and not after it was taken back.
 #[tokio::test]
 async fn an_invitation_that_is_over_brings_nobody_in() {

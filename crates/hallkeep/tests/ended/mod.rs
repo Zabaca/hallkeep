@@ -653,9 +653,12 @@ async fn an_app_signs_someone_out_and_has_them_back() {
         assert!(!browser.cookies.contains_key(SESSION));
         assert!(!is_open(&server, &tokens).await);
         assert!(!is_open(&server, &other).await);
-        // Once more, with nobody signed in.
+        // Once more, with nobody signed in. What somebody typed there before goes too: the next one would read it.
+        let typed = || "__Host-hk_typed".to_owned();
+        browser.cookies.insert(typed(), "a.b".to_owned());
         let page = browser.get(&path).await;
         assert_eq!((page.status, page.header("location")), (303, back.as_str()));
+        assert!(!browser.cookies.contains_key(&typed()));
         // Without an address the last page is ours.
         let path = app.signing_out(&tokens, &[("post_logout_redirect_uri", ""), ("state", "")]);
         let page = browser.get(&path).await;

@@ -270,6 +270,9 @@ pub struct MailChange {
     pub sender_name: Option<String>,
 }
 
+/// What a log says of a password before the server that it is for.
+pub const PASSWORD_FOR: &str = "given for ";
+
 impl MailChange {
     /// The server as it becomes, and each setting that differs from what it `was`. The password goes with
     /// the server that it was given for: with another host or port, or with less to keep it from
@@ -330,11 +333,12 @@ impl MailChange {
             return Err(MailFailure::PasswordOpen);
         }
         if let Some(Some(_)) = self.login {
-            // What it is does not go into a log, only that it was given.
+            // What it is does not go into a log, only that it was given, and to which server it goes. Nothing else
+            // says that where the server stays as it is.
             changes.push(Change {
                 field: "password".to_owned(),
                 from: String::new(),
-                to: "given".to_owned(),
+                to: format!("{PASSWORD_FOR}{}:{}", becomes.host, becomes.port),
             });
         }
         Ok((becomes, changes))
@@ -635,7 +639,10 @@ mod tests {
         };
         let (made, changes) = same.apply(None).unwrap();
         assert_eq!(made.port, 2525);
-        assert_eq!(changes.last().unwrap().field, "password");
+        assert_eq!(
+            said(&changes).last().unwrap(),
+            "password:  -> given for mail.example.com:2525"
+        );
         // Nothing else that listens somewhere is talked to.
         for port in [0, 22, 80, 5432, 6379] {
             let other = MailChange {

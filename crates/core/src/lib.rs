@@ -219,7 +219,7 @@ pub use saml_setup::*;
 pub use sign_ups::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, name_part, name_part_shown, one_line,
-    title, title_shown,
+    title, title_shown, turns_writing,
 };
 pub use tokens::*;
 pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};

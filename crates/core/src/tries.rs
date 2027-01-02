@@ -33,6 +33,10 @@ pub enum Try {
     Link,
     /// Beginning a sign-in to an app or the console, which leaves a row until it is over.
     SignInBegun,
+    /// An app with SAML asking, without a page, about somebody who is not signed in. It is answered with a signature and
+    /// leaves no row. It is apart from [`Try::SignInBegun`]: an app that asks so before each sign-in would else use up
+    /// what the people there have to sign in.
+    AskedQuietly,
     /// Looking at the page that says why someone was not let in.
     NoAccessPage,
     /// A key that the API does not know.
@@ -105,6 +109,7 @@ impl Try {
             Self::PasskeyAnswered => "passkey_answered",
             Self::Link => "link",
             Self::SignInBegun => "sign_in_begun",
+            Self::AskedQuietly => "asked_quietly",
             Self::NoAccessPage => "no_access_page",
             Self::UnknownKey => "unknown_key",
             Self::AppSecret => "app_secret",
@@ -241,7 +246,9 @@ impl Try {
             ..network(500, Duration::seconds(20))
         };
         match self {
-            Self::PasskeyAsked | Self::SignInBegun => network(1000, Duration::milliseconds(200)),
+            Self::PasskeyAsked | Self::SignInBegun | Self::AskedQuietly => {
+                network(1000, Duration::milliseconds(200))
+            }
             Self::NoAccessPage | Self::AccessAsked => network(500, Duration::seconds(2)),
             // Each that does not work is an entry in the audit log.
             Self::PasskeyAnswered => network(500, Duration::seconds(10)),
@@ -435,6 +442,7 @@ mod tests {
             Try::PasskeyAnswered,
             Try::Link,
             Try::SignInBegun,
+            Try::AskedQuietly,
             Try::NoAccessPage,
             Try::UnknownKey,
             Try::AppSecret,
