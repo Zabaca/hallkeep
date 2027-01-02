@@ -64,6 +64,12 @@ export const words = {
   busy: "Saving…",
   cannot: "Only an admin changes this.",
   preview: "The sign-in page as it looks, on a phone",
+  previewOn: {
+    light: "The sign-in page as it looks, on a phone with a light screen",
+    dark: "The sign-in page as it looks, on a phone with a dark screen",
+  },
+  shownOn: "Show the view in",
+  shades: { light: "Light", dark: "Dark" },
   previewOfApps: (what: string) =>
     `What apps without a look of their own show: the sign-in page ${what}.`,
   previewOfApp: (what: string) => `The sign-in page of this app ${what}.`,
