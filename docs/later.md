@@ -780,3 +780,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Provisioning: where an app turns an account off though a yes was to delete it, a person is asked again, and that second question no longer says that somebody had said the account is not theirs | Keep it for the second question | PR 303 |
 | Outside logins: opening and closing one to customers is over the API alone | In the console, with its question | PR 305 |
 | Moving in: an owner's answer that two apps are one stays after that owner has left, though their yes to the move ends then; and `import authentik check` takes the word of whoever types it, and does not say whether an owner has answered | Say both | PR 300 |
+| A pasted private key is refused in the page for a customer's SAML login since PR 305 | The same guard (`useNoKey`) in the fields of an app's SAML page and of the OpenID Connect settings | PR 305 |

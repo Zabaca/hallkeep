@@ -25,7 +25,7 @@
 | A small one after PR 300 (letter `later-21-last.md`) | hk-piece-21 | branch `after-300`; hk-r300-b reads it |
 | Piece 23 (and half of 670) | hk-piece-9 | PR 303: hk-r303-a says yes, hk-r303-b no; one fix round (letter `later-23-round.md`), then both again |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
-| Piece 22 | hk-piece-20: done | PR 305 at e8c3b9132, with hk-r305-a and hk-r305-b |
+| Piece 22 | hk-piece-20: done | PR 305 at e8c3b9132: hk-r305-b says yes, with points for one round (letter `later-22-round.md`), sent when hk-r305-a has reported |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
 | Piece 18 | hk-piece-17: done | PR 306 at c9b7f244c, with hk-r306-a and hk-r306-b |
 | Next, as builders are free: 24 (with 54), 26; 2 and 19 once PR 279 is decided | nobody | |
