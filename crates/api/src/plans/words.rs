@@ -572,7 +572,8 @@ pub fn of_saml(tells: &Tells, is_done: bool) -> Vec<Note> {
     about.chain(anyway).collect()
 }
 
-/// Which apps have accounts deleted from then on, since "delete" alone does not say how much that is.
+/// Which apps have accounts deleted from then on, since "delete" alone does not say how much that is. Whose the
+/// workspace is can be said at any time, so it is a condition here and not what is so now.
 pub fn of_accounts(tells: &Tells) -> Option<Note> {
     let deletes = tells.changes.iter().filter(|entry| {
         let mut changes = entry.changes.iter();
@@ -586,7 +587,7 @@ pub fn of_accounts(tells: &Tells) -> Option<Note> {
         Note::new(
             "accounts_deleted",
             format!(
-                "Whoever is to have no account any more in {} has theirs deleted there from then on, with whatever the app deletes along with it. Nothing brings it back.",
+                "Whoever is to have no account any more in {} has theirs deleted there from then on, with whatever the app deletes along with it. Nothing brings it back. Where nobody has said that an app's workspace is this organization's alone, somebody is asked about each account first.",
                 first_of(&apps)
             ),
             "To have them turned off, which can be undone, write closing = \"deactivate\".",

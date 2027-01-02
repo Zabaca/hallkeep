@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import type { Waiting } from "./looked.ts";
+import type { Line, Preview, Waiting } from "./looked.ts";
 import {
   alikeTo,
   askedOf,
   byName,
+  deletedBy,
   hasTheirAddress,
   isAboveTheirRole,
   isNotTold,
@@ -23,6 +24,7 @@ const one = (name: string, more: Partial<Waiting> = {}): Waiting => ({
   answer: "theirs",
   alone: false,
   may_answer: true,
+  said_not_theirs: false,
   may_say_not_theirs: true,
   needs_role: "admin",
   had_by: null,
@@ -80,6 +82,43 @@ test("a list to tick holds only what is alike, and never what closes or deletes"
   }
   const many = Array.from({ length: 130 }, (_, at) => one(`P${at}`));
   expect(alikeTo(kim, many)).toHaveLength(100);
+  // What somebody had said is read first, and stands in its row.
+  const denied = one("Zoe", { said_not_theirs: true });
+  const names = alikeTo(kim, [kim, one("Ana"), denied, one("Tom")]);
+  expect(names.map((other) => other.person.name)).toEqual(["Zoe", "Ana", "Tom"]);
+  expect(rowOf(denied, "Notion")).toContain("Somebody had said that this account is not theirs");
+  expect(rowOf(one("Ana"), "Notion")).not.toContain("not theirs");
+});
+
+test("the dialog that deletes counts what it does not name by the API's numbers", () => {
+  const line = (at: number, said_not_theirs: boolean): Line => ({
+    ...{ person: who(`P${at}`), address: null, kind: "delete", said_not_theirs },
+    ...{ others: [], step: null },
+  });
+  const last = (all: number, denied: number) => {
+    const counts = (n: number) => ({ delete: n, make: 90 }) as unknown as Preview["counts"];
+    return { counts: counts(all), said_not_theirs: counts(denied) };
+  };
+  const lines = (denied: number) => Array.from({ length: 50 }, (_, at) => line(at, at < denied));
+  const said = "Somebody had said that this account is not theirs";
+  expect(deletedBy(last(2, 1), lines(1).slice(0, 2))).toEqual([`P0. ${said}`, "P1"]);
+  const some = deletedBy(last(300, 2), lines(2));
+  expect(some.slice(0, 3)).toEqual([`P0. ${said}`, `P1. ${said}`, "P2"]);
+  expect(some.slice(10)).toEqual(["290 more, who stand in the list behind this"]);
+  // More than were read at all.
+  expect(deletedBy(last(300, 72), lines(50)).slice(10)).toEqual([
+    "290 more, who stand in the list behind this",
+    "Of 62 of those that are not named here, somebody had said that the account is not theirs",
+  ]);
+  expect(deletedBy(last(300, 11), lines(11)).at(-1)).toStartWith("Of 1 of those");
+  // One from before these came first: whoever is not among the named is counted, also where their line was read.
+  const unsorted = Array.from({ length: 50 }, (_, at) => line(at, at === 3 || at > 40));
+  expect(deletedBy(last(300, 10), unsorted).slice(10)).toEqual([
+    "290 more, who stand in the list behind this",
+    "Of 9 of those that are not named here, somebody had said that the account is not theirs",
+  ]);
+  // Where no name came, nothing is counted beside it.
+  expect(deletedBy(last(3, 1), [])).toEqual([]);
 });
 
 test("another question about the same person is another one", () => {

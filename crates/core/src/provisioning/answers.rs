@@ -66,6 +66,8 @@ pub struct Waiting {
     pub names_one: bool,
     /// Whether it names somebody else here. Then it is answered by itself, by whoever has read both names.
     pub is_alone: bool,
+    /// Whether somebody had said of an account in it that it is not theirs. A yes takes that back.
+    pub is_denied: bool,
     /// The lowest role that can say the yes: it reaches everybody whom the question names, also as they were when they left.
     pub needs: Role,
     /// Of somebody who should have none. None where the log does not say.

@@ -1459,6 +1459,10 @@ async fn an_admins_word_on_a_workspace_goes_for_no_owner() {
         assert_eq!(used().await, [StillUsed::No; 2]);
         assert_eq!(setup.value(log).await, "2");
     }
+    // Each says whose word it was on top of.
+    let befores = "SELECT string_agg(one ->> 'from', ' ' ORDER BY l.at, l.id) FROM audit_log l,
+        jsonb_array_elements(l.details -> 'changes') one WHERE one ->> 'field' = 'provisioning.own_workspace'";
+    assert_eq!(setup.value(befores).await, "false true");
     // An admin's word on top of that takes nothing from it.
     assert_eq!(says(&setup.by, Some(0)).await, Ok(true));
     assert_eq!(used().await, [StillUsed::No; 2]);
