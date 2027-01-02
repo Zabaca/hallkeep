@@ -24,7 +24,7 @@
 | The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9: done | PR 299 at c3b20fd40, with hk-r299 |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at b449170dc: hk-r297-a says no, hk-r297-b yes; one fix round with hk-piece-10 (letter `later-10-common-parts.md`), then both again |
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
-| Piece 17 | hk-piece-17: done | PR 298 at 3027583d1, with hk-r298-a and hk-r298-b |
+| Piece 17 | hk-piece-17: done | PR 298 at 3027583d1: hk-r298-a says yes, hk-r298-b still reads |
 | Piece 21 | hk-piece-21 | branch `later-21-moving`; two readers |
 | Next, as builders are free: 22, 23; 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
