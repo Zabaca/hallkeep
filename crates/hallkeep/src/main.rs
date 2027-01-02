@@ -46,6 +46,7 @@ mod provisioning;
 mod proxies;
 mod ready;
 mod records;
+mod restored;
 mod serve;
 mod server;
 mod sign_ups;
@@ -118,6 +119,20 @@ enum Command {
         /// showed it, and sign them out everywhere
         #[arg(long, conflicts_with_all = ["yes", "organization"])]
         take_back: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
+    /// Say that the database was restored from a backup, before Hallkeep serves again. All that could let somebody in with
+    /// what they had when the backup was made ends: sign-ins, codes, links, keys, open invitations, signing keys. It lists
+    /// what the backup cannot know, such as who has left since. Without --yes it says what would end, and changes nothing.
+    /// It is refused while Hallkeep runs on this database.
+    Restored {
+        /// Hallkeep is stopped, the database is the restored one, and all of this is to end
+        #[arg(long)]
+        yes: bool,
         /// Answer in JSON, for programs. An error is JSON too, on standard error
         #[arg(long)]
         json: bool,
@@ -292,6 +307,7 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::Vouch { json: true, .. }
             | Command::EndOrganization { json: true, .. }
             | Command::RemoveName { json: true, .. }
+            | Command::Restored { json: true, .. }
             | Command::TestMail { json: true, .. }
             | Command::KeyRing(KeyRingCommand::Lost { json: true, .. })
             | Command::SigningKey(SigningKeyCommand::New { json: true, .. })
@@ -335,6 +351,7 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
             database,
             ..
         } => links::vouch(&database, &address, organization.as_deref(), yes, json).await,
+        Command::Restored { yes, database, .. } => restored::say(&database, yes, json).await,
         Command::EndOrganization {
             name,
             yes,
@@ -433,12 +450,15 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         | "name_taken"
         | "address_taken"
         | "address_only_shown"
-        | "hallkeep_serves"
         | "changed_meanwhile"
+        | "database_in_use"
         | "ended_too_long_ago" => Exit::Conflict,
         _ => Exit::Failed,
     };
-    if json {
+    // One that has more to say than that is JSON already.
+    if json && detail.starts_with('{') {
+        (detail.to_owned(), exit)
+    } else if json {
         // The first sentence says what is wrong, and the rest what to do.
         let (detail, fix) = match detail.split_once(". ") {
             Some((detail, fix)) => (format!("{detail}."), fix),

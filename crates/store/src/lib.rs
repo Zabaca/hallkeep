@@ -29,6 +29,7 @@ mod called;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod connected;
 mod customer_logins;
 mod customers;
 mod deletions;
@@ -75,6 +76,7 @@ mod people;
 mod plans;
 mod previews;
 mod provisioning;
+mod restored;
 mod roles;
 mod saml;
 mod saml_keys;
@@ -98,12 +100,14 @@ mod waiting;
 #[cfg(test)]
 mod walls;
 
+pub use connected::Connected;
 pub use domains::{DOMAINS_DUE_AT_A_TIME, Due as DueDomain};
 pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
-pub use lost_keys::{Judged, LostSaml, LostSealed, SealedValue, SealedWhat, TakeOut};
+pub use lost_keys::{Judged, LostSaml, LostSealed, LostThing, SealedValue, SealedWhat, TakeOut};
 pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Standing, Vouched};
+pub use restored::{CameBack, Restored, ToLookAt};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};

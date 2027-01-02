@@ -204,6 +204,11 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     let constraint = error.constraint().unwrap_or_default();
     match state.as_str() {
         "23503" => return Error::Reference,
+        // Nothing was done, and it goes on as soon as there is room. Only whoever runs Postgres can make some.
+        "53100" => {
+            tracing::error!("the disk of the database is full, so nothing can be saved");
+            return Error::Unavailable;
+        }
         // It ran into the limit on a statement. Another try would take as long.
         "57014" => return Error::TooLong,
         "23001" if constraint == "organization_ended" => return Error::Ended,

@@ -47,7 +47,9 @@ This is for when the whole key ring is gone, and for when one line of it is. Wha
 - Letters that were waiting, codes that were just sent, and requests of agents that waited for a yes. They are begun again.
 - The keys for SAML, one for each organization with such apps. Nobody signs in to those apps until each has the new certificate.
 
-1. Stop every copy of Hallkeep (`docker compose stop hallkeep`). With one at work the command refuses: that one has the right key ring still. Make a backup of the database.
+1. **If a copy of Hallkeep still runs, do not stop it yet.** It has the right key ring, or it would not have started. Get it out of there first: see "The key ring of a copy that runs" below. With it nothing is lost.
+
+   Only when it is in no copy, stop them all (`docker compose stop hallkeep`), and whatever keeps connections to the database open for them, such as a connection pooler. While anything but a `psql` is connected the command refuses, and says what it is, from which address and since when. Make a backup of the database.
 
 2. If the whole key ring is gone, make a new one. If you have part of it, use that.
 
@@ -69,15 +71,30 @@ This is for when the whole key ring is gone, and for when one line of it is. Wha
    hallkeep key-ring lost <ring key> --yes --key-ring-file <file>
    ```
 
-   All of it is done at once or nothing is. If it is interrupted, give it again.
+   The look ends with this command as it has to be given. All of it is done at once or nothing is. If it is interrupted, give it again.
 
 5. Copy the key ring to a safe place that is not the database or its backups. Give it to every copy of Hallkeep, and start them.
 
 6. Give each app that uses SAML its new certificate. The command named the organizations and the apps. The certificate is in the console under Settings, "The certificate that apps trust", and `hallkeep saml show` prints it.
 
+Codes that are over and letters that were sent are not touched: Hallkeep never opens them again.
+
+With `--json` both commands give what they found as fields, also when they only looked. Without `--yes` they then end with the exit code 2.
+
 The audit log says which ring keys were given up and how much of what was lost. The log of each organization says what was lost there.
 
 If a ring key turns up later, what was sealed with it is gone from the database all the same. Only the backup from step 1 has it.
+
+## The key ring of a copy that runs
+
+How to get it depends on how the copy was given it. What these print is the key ring itself, so do it where nobody looks on, and write it to a file that only you can read.
+
+- **With `HALLKEEP_KEY_RING_FILE`:** copy the file that this names, on the machine where the copy runs. From a container: `docker compose cp hallkeep:/var/lib/hallkeep/key-ring <file>`.
+- **With `HALLKEEP_KEY_RING`:** it is in the environment that the copy was started with. Of a container, `docker inspect --format '{{json .Config.Env}}' <container>` prints that, with `\n` between the lines of the key ring. On a Linux machine, `tr '\0' '\n' </proc/<process id>/environ` does, for root and for whoever the copy runs as. The settings that it was started from may have it too, such as a secret of Kubernetes or a file of systemd.
+
+Then look with it: `hallkeep key-ring lost --key-ring-file <file>` says "No ring key is missing" when it is the right one.
+
+If the file is gone from a copy that still runs, Hallkeep has no way to give the key ring out. People can still sign in there, so there is time to search the backups of that machine before you stop it.
 
 ## A key for SAML that does not open
 

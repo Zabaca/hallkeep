@@ -392,6 +392,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationBroughtBack { .. }
+            | Self::DatabaseRestored { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::JoinedByOutsideLogin { .. }

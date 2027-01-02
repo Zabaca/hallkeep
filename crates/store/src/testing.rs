@@ -201,9 +201,21 @@ impl TestDatabase {
         created.expect("a test database can be created")
     }
 
+    /// One that is called just this, for what is typed as it stands in a guide. Only on a server of its own.
+    pub async fn create_called(name: &str, options: &str) -> Self {
+        let created = Self::try_create_called(name.to_owned(), options).await;
+        created.expect("a test database can be created")
+    }
+
     async fn try_create(options: &str) -> std::result::Result<Self, sqlx::Error> {
+        Self::try_create_called(new_name(), options).await
+    }
+
+    async fn try_create_called(
+        name: String,
+        options: &str,
+    ) -> std::result::Result<Self, sqlx::Error> {
         let server = server();
-        let name = new_name();
         execute(&server, format!("CREATE DATABASE {name} {options}")).await?;
         // Most tests never ask it, so it connects when one does.
         let pool = PgPool::connect_lazy_with(server.clone().database(&name));

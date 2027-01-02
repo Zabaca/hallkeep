@@ -44,6 +44,7 @@ crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/moving.rs: --authentik-database {}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing} --yes --key-ring-file {file}
 
 # A host of a front check: letters, digits, dots, hyphens and a port (`values::host`).
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
@@ -57,7 +58,8 @@ crates/cli/src/import/look.rs: --let-past {}
 crates/signin/src/moves/words.rs: --let-past {flow}
 
 # Names of ring keys: letters and digits, written from the bytes that a sealed value begins with.
-crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing}
 
 # What whoever reads it has typed in the same command.
 crates/cli/src/problem.rs: --blank {}
@@ -229,6 +231,7 @@ crates/signin/templates/trial.html: hallkeep app show {{ name }}
 crates/signin/templates/trial.html: hallkeep explain --person YOUR-ADDRESS --app {{ name }}
 crates/signin/templates/trial.html: hallkeep try {{ name }}
 crates/hallkeep/src/forgetting.rs: hallkeep saml take-id {} --person {}
+crates/hallkeep/src/restored.rs: hallkeep end-organization {name}
 "#;
 
 /// The files that say something, without tests and what is made of the API's description.

@@ -37,13 +37,38 @@ The lead adds a line here for each thing that somebody notices while an older co
 - Sign-in can take about a second longer once, while the columns for a first and a last name come (0036, PR 123).
 - An older copy cannot send a sign-out letter to an app that kept its old id for somebody, and gives it up; move no app before all copies are new (0046, PR 148).
 
+## Result of 53a (2 January 2027)
+
+**Built.** `docs/backups.md`, `hallkeep restored`, `scripts/rehearse-loss` (the judge `loss` in CI), refusal R76. No migration: all of it goes through walls that are there. What Home says after a restore, until an owner says that it is done, is a second pull request.
+
+**Found.** `pg_dump` by Hallkeep's own login stops with an error. With `--enable-row-security` it ends well and the file has no rows, so the guide warns of that. The role that copies has `BYPASSRLS` and `pg_read_all_data`; it cannot write, and Hallkeep refuses to run as it. A full disk was called a fault in Hallkeep (500, `failed`); it is `database_unavailable` (503) now, and the log names the disk.
+
+**Decided.**
+
+- The command is refused while anything but a `psql` is connected to the database, and a Hallkeep that starts meanwhile waits for it. It is not made safe beside a running one: what such a one has under way could outlast it.
+- All agents' keys end, not only those that somebody names: a copy cannot tell a key that was ended since from one that was not. So do Hallkeep's signing keys, since one that was stolen and replaced would be published again.
+- Work in the accounts of apps stops until somebody has read a new preview and agreed. Otherwise whoever left since would get their accounts back.
+- Passkeys, passwords, second steps, roles and memberships stay, and so do the keys for SAML: without them nobody could get in, or apps would stop, and nobody knows which are wrong. The command says so, and the guide says how to look.
+- Every table has a line that says what becomes of it after a restore, and a new one is red without.
+- Each organization's log has only its own numbers.
+
+**Seen by the rehearsal** (Postgres 18.7): a used code, a used refresh token, sessions from before and after the backup and an ended key are all refused after the command; whoever had left is a member again, as the command says, until they are ended once more. A copy killed by SIGKILL after 60 changes: each that was answered is there with its entry in the log. A clock that is five minutes wrong lets people into Hallkeep, and apps refuse its tokens, as run out or as from the future.
+
+**Left.**
+
+- Hallkeep does not send its audit log anywhere by itself. The guide says to take it out with `hallkeep audit --export`.
+- An organization that was brought back since, and whose 30 days are over in the backup, is saved by a statement for a superuser in the guide, which a test runs. There is no command for it.
+- The fresh agent that restores from the docs alone ("Done when") has not been done.
+
 ## Result of 53b, the first half: a lost key ring or signing key
 
 `hallkeep key-ring lost` and `hallkeep signing-key new` do what the SQL in `docs/signing-key.md` did, and the guide leads through them. Changing ring keys and signing keys under load is a pull request of its own.
 
 - **What is sealed** is in eleven columns, and `store`'s `lost_keys` goes through all of them. A test holds its list against the columns of the database, so a new one cannot be forgotten.
-- **A wrong key ring** cannot be told from a lost one by the program. So a look names the ring keys that the database was used with, and a yes has to name exactly those. A script that was made for one key ring costs another nothing.
-- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. It is known by the name of its connections, also under another login of the database. `signing-key new` takes out only what does not open, so it may run beside one.
+- **A wrong key ring** cannot be told from a lost one by the program. So a look names the ring keys that the database was used with, and a yes has to name exactly those. A script that was made for one key ring costs another nothing. The warning stands beside the command to be given, and a yes that names others is not told the right ones.
+- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. What is connected is judged by the rule of 53a, in `store`'s `connected`: anything but a `psql`. A name for copies that serve, as it was first, missed one behind a pooler and one of an older version.
+- **A copy that starts at that moment** had no connection for some milliseconds after its last look at the key ring. It looks again now, over the connections that it keeps. The names of the missing ring keys are compared inside the transaction, and what was sealed since the look gives all of it up.
+- `signing-key new` takes out only what does not open, so it may run beside one.
 - **An authenticator app that is lost** keeps its place with a secret that nobody has. Without that row somebody would get in with a password alone.
 - **The marks of ring keys** go with them, and the new one gets its mark in the same change: from then on the old key ring is the wrong one.
 - **No migration:** the walls that were there reach everything. The commands do not bring a database up to date either, since it may be the wrong one. They say so and stop.

@@ -274,9 +274,13 @@ impl AddressSetting {
 impl KeyRingSetting {
     /// `content` is that of [`KeyRing::VARIABLE`], which is no flag: other people on the machine can read those.
     fn read(&self, content: Option<&str>) -> Result<(KeyRing, Option<RingWarning>), RingError> {
+        KeyRing::load(self.file(), content.filter(|content| !content.is_empty()))
+    }
+
+    /// The file that was named, for a command that is to be given again.
+    pub fn file(&self) -> Option<&Path> {
         let file = self.key_ring_file.as_deref();
-        let file = file.filter(|file| !file.as_os_str().is_empty());
-        KeyRing::load(file, content.filter(|content| !content.is_empty()))
+        file.filter(|file| !file.as_os_str().is_empty())
     }
 
     pub fn for_a_command(&self) -> Result<KeyRing, String> {
