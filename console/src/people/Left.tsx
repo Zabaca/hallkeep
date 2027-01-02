@@ -242,7 +242,8 @@ const Report = ({
                     blind && <p>{words.hand.signedUnread}</p>
                   )}
                   <p>
-                    <b>{(app.account === "by_hand" ? byHand : undefined) ?? todoFor(app, when)}</b> {noticeOf(app, when)}
+                    <b>{(app.account === "by_hand" ? byHand : undefined) ?? todoFor(app, when)}</b>{" "}
+                    {noticeOf(app, when)}
                   </p>
                   <Account app={app} />
                   <OpenApp app={app} />
@@ -346,7 +347,9 @@ const Report = ({
             ))}
           </Lines>
         )}
-        {theirs.length > 0 && !removed && !isBack && <p>{words.hand.next(report.person.address)}</p>}
+        {theirs.length > 0 && !removed && !isBack && (
+          <p>{words.hand.next(report.person.address)}</p>
+        )}
         {open.length > 0 && !isBack && <p>{words.hand.openToAll(shared.list(open))}</p>}
         {now < until && <p>{words.until(clockUntil(until, onPaper))}</p>}
         {onPaper && (
