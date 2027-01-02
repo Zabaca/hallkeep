@@ -25,7 +25,7 @@
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25: done | PR 296 at f20cb7504, with hk-r296; rows 347, 372, 373, 374, 551, 595, 607, 608, 620, 814 mended, 561 was gone |
 | Piece 9, and two rows of `later.md` marked with it | hk-piece-9: done | PR 293 at 70a6c903e, cleared; merge when green; **then a small one of its own by hk-piece-9:** the page and `what_is_here` go on saying that nobody knows a proxy's key after it was made, and a second one stops the proxy |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at b449170dc: hk-r297-a says no, hk-r297-b still reads; then one fix round with hk-piece-10 (letter `later-10-common-parts.md`) |
-| Piece 15 | hk-piece-15: done | PR 294 at 949a4808e: mended, with hk-r294 again |
+| Piece 15 | hk-piece-15: done | PR 294 at 949a4808e, cleared; merge when green; then its first two rows of `later.md` with the small one after PR 293 |
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
 | Piece 17 | hk-piece-17 | branch `later-17-saml-many`; two readers |
 | Next, as builders are free: 21; 18 after piece 10; 2 once PR 279 is decided | nobody | |
