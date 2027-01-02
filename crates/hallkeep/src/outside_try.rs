@@ -22,7 +22,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind, outside_secret_place};
 use hallkeep_outside::{Answer, NotSent, Request as Question, Sends};
-use hallkeep_store::testing::{Fixture, Side};
+use hallkeep_store::testing::{Fixture, Side, until};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
@@ -77,6 +77,10 @@ pub struct Theirs {
     /// How many are asked for at this moment, and how many were at most.
     now: AtomicUsize,
     pub most: AtomicUsize,
+    /// A code is not answered while a test holds this.
+    holds: tokio::sync::RwLock<()>,
+    /// So many codes were brought.
+    codes: AtomicUsize,
 }
 
 fn in_base64(bytes: impl AsRef<[u8]>) -> String {
@@ -97,6 +101,8 @@ impl Theirs {
             takes: AtomicU64::default(),
             now: AtomicUsize::default(),
             most: AtomicUsize::default(),
+            holds: Default::default(),
+            codes: AtomicUsize::default(),
         }
     }
 
@@ -218,6 +224,10 @@ impl Sends for Asks {
             // As long as `outgoing` waits.
             sleep(Duration::from_secs(10)).await;
             return Err(NotSent::NoAnswer);
+        }
+        if question.address.path() == "/token" {
+            self.0.codes.fetch_add(1, Ordering::SeqCst);
+            drop(self.0.holds.read().await);
         }
         let takes = self.0.takes.load(Ordering::Relaxed);
         if takes > 0 {
@@ -768,6 +778,32 @@ async fn a_try_counts_for_the_login_as_it_was() {
     removed.unwrap();
     let page = all.returns(&admin, &query).await;
     assert_eq!(page.status, 400, "{}", page.body);
+}
+
+/// Refusal R60: the login is looked at once more after its server was asked, which can take a while.
+#[tokio::test]
+async fn a_login_that_is_changed_while_its_server_is_asked_was_not_tried() {
+    let all = Arc::new(All::start().await);
+    let admin = all.admin().await;
+    let query = all.goes(&admin).await;
+    let held = all.theirs.holds.write().await;
+    let (other, browser) = (all.clone(), admin.clone());
+    let comes = tokio::spawn(async move { other.returns(&browser, &query).await });
+    let asked = async || all.theirs.codes.load(Ordering::SeqCst) == 1;
+    until("the code is brought to the other server", asked).await;
+    let change = OutsideLoginChange {
+        lets_in: Some(LetsIn::Everybody),
+        ..OutsideLoginChange::default()
+    };
+    let changed = all
+        .fixture
+        .store
+        .change_outside_login(&all.by, all.login.id, None, &change)
+        .await;
+    changed.unwrap();
+    drop(held);
+    all.is_refused(&comes.await.unwrap(), "This sign-in is over")
+        .await;
 }
 
 /// Refusals R53 and R60: an organization that ended while somebody was on the way is shut to them too, the other server

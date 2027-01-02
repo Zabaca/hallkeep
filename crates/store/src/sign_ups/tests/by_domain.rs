@@ -374,6 +374,37 @@ async fn where_each_makes_their_own_a_domain_holds_back_whom_it_does_elsewhere()
     assert_eq!(came, SignedUp::NotOpen);
 }
 
+/// Refusal R73: the page looked before. Whom the app was made for, and where it takes people, is looked at again
+/// with the press.
+#[tokio::test]
+async fn nobody_joins_by_a_domain_where_the_app_was_not_made_for_both_or_takes_people_nowhere() {
+    let open = open().await;
+    let lakeside = open.lets_in(5).await;
+    let made = |organization: OrganizationId, made: bool| {
+        format!(
+            "SET session_replication_role = replica; UPDATE app_organizations
+            SET made_for_app = {made} WHERE served_organization_id = '{}'",
+            organization.as_uuid()
+        )
+    };
+    let ends = format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{}', now())",
+        open.into.as_uuid()
+    );
+    for (undo, back) in [
+        (made(lakeside, false), made(lakeside, true)),
+        (made(open.into, false), made(open.into, true)),
+        (ends, "DELETE FROM organization_ends".to_owned()),
+    ] {
+        open.run(&undo).await;
+        let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
+        assert_eq!(came, SignedUp::NotOpen, "{undo}");
+        open.run(&back).await;
+    }
+    let came = open.comes_by_domain(lakeside, ROBIN_AT).await;
+    assert_eq!(came, SignedUp::Joined(lakeside));
+}
+
 /// Refusals R58 and R73: an address that they had there before counts as the one that they had last, also with
 /// something behind a `+`.
 #[tokio::test]

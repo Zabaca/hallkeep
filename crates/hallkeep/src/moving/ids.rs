@@ -26,7 +26,6 @@ pub struct Ids<'a> {
     pub to: OrganizationId,
     pub by: (MoveId, [u8; 32]),
     pub agreed: &'a MoveList,
-    pub now: &'a MoveList,
     /// So many are here with a sign-in name that is not what they sign in with there. Some are gone from there.
     pub other_logins: usize,
     /// So many have one there that they wrote themselves.
@@ -56,14 +55,16 @@ pub struct AtApp<'a> {
     perhaps_another: Option<&'a PerhapsAnother>,
 }
 
-struct WhyNone {
+pub struct WhyNone {
     code: &'static str,
     why: String,
     fix: String,
 }
 
+pub type Tries = BTreeMap<String, Option<Tried>>;
+
 /// What came of it at one app.
-enum Tried {
+pub enum Tried {
     NotHere,
     None(WhyNone),
     /// So many are new. And of whom none can be kept.
@@ -71,8 +72,9 @@ enum Tried {
 }
 
 impl<'a> Ids<'a> {
-    pub async fn keep(&self, kept: &'a mut Vec<KeptId>) -> Result<Vec<AtApp<'a>>, Problem> {
-        let mut tried = Vec::new();
+    /// What came of it at each app, by its short name there.
+    pub async fn keep(&self, now: &MoveList) -> Result<Tries, Problem> {
+        let mut tried = Tries::new();
         for app in &self.agreed.apps {
             let Some(name) = app.name.as_deref() else {
                 continue;
@@ -80,7 +82,7 @@ impl<'a> Ids<'a> {
             let came_to = if self.agreed.ids_of(app).is_empty() {
                 none_was_to_come(app)
             } else {
-                let kept = self.at(app, name).await;
+                let kept = self.at(app, name, now).await;
                 let kept = kept.map_err(|problem| {
                     problem.and(&format!(
                         "It stopped at the ids of {name}. Those that were kept stay. Give the same command again before anybody opens an app from here."
@@ -88,15 +90,23 @@ impl<'a> Ids<'a> {
                 })?;
                 Some(kept)
             };
-            tried.push((app, name, came_to));
+            tried.insert(app.app.clone(), came_to);
         }
-        // What is there by now says who is known, whoever kept it.
-        *kept = self.store.ids_kept(self.to).await.map_err(stored)?;
-        let kept = &*kept;
-        let apps = tried.into_iter();
-        Ok(apps
-            .filter_map(|(app, name, tried)| self.come_to(app, name, tried, kept))
-            .collect())
+        Ok(tried)
+    }
+
+    /// What is there by now says who is known, whoever kept it. So `now` and `kept` are read after [`Self::keep`].
+    pub fn came_to(
+        &self,
+        mut tried: Tries,
+        now: &'a MoveList,
+        kept: &'a [KeptId],
+    ) -> Vec<AtApp<'a>> {
+        let apps = self.agreed.apps.iter().filter_map(|app| {
+            let (name, tried) = (app.name.as_deref()?, tried.remove(&app.app)?);
+            self.come_to(app, name, tried, (now, kept))
+        });
+        apps.collect()
     }
 
     /// None where there is nothing to say.
@@ -105,14 +115,14 @@ impl<'a> Ids<'a> {
         app: &'a AppComes,
         name: &'a str,
         tried: Option<Tried>,
-        kept: &'a [KeptId],
+        (now, kept): (&'a MoveList, &'a [KeptId]),
     ) -> Option<AtApp<'a>> {
         let has: BTreeMap<&str, &str> = kept
             .iter()
             .filter(|one| one.app == name)
             .filter_map(|one| Some((one.id_there.as_deref()?, one.called.as_str())))
             .collect();
-        let otherwise = self.now.kept_otherwise(app, kept);
+        let otherwise = now.kept_otherwise(app, kept);
         if tried.is_none() && has.is_empty() {
             return None;
         }
@@ -150,7 +160,7 @@ impl<'a> Ids<'a> {
                 not.extend(why_not.remove(*person).or_else(as_read));
             }
         }
-        let perhaps_another = self.now.apps.iter().find(|one| one.app == app.app);
+        let perhaps_another = now.apps.iter().find(|one| one.app == app.app);
         let perhaps_another = perhaps_another
             .filter(|_| is_here)
             .and_then(|one| one.perhaps_another.as_ref());
@@ -158,7 +168,7 @@ impl<'a> Ids<'a> {
             not.iter_mut().for_each(Named::of_perhaps_another);
         }
         not.sort_by(Named::in_order);
-        let mut told = self.now.told_logins().map(|one| &one.app);
+        let mut told = now.told_logins().map(|one| &one.app);
         let is_told = app.tells_login || told.any(|one| *one == app.app);
         let mut compare: Vec<_> = Vec::new();
         let others: BTreeSet<&str> = otherwise.iter().map(|one| one.person.as_str()).collect();
@@ -192,9 +202,9 @@ impl<'a> Ids<'a> {
         })
     }
 
-    async fn at(&self, app: &AppComes, name: &str) -> Result<Tried, Problem> {
+    async fn at(&self, app: &AppComes, name: &str, now: &MoveList) -> Result<Tried, Problem> {
         let named = Ref::Name(name.to_owned());
-        let held = match self.agreed.held_ids(self.now, app) {
+        let held = match self.agreed.held_ids(now, app) {
             Ok(held) => held,
             Err(why) => {
                 return Ok(Tried::None(WhyNone {

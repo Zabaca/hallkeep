@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use hallkeep_authentik::{DigitsKey, Password, Reading};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, Source, no_file, write_the_rest};
 use hallkeep_core::{
-    Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, LoginHere, Meets,
-    Mention, MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes, PersonId,
-    WhyLoginStays,
+    Beside, Brought, CameBefore, Comes, ComesIn, ComesPassword, HereAlready, KeptId, LoginHere,
+    Meets, Mention, MoveId, MoveList, MoveRefused, OrganizationId, PasswordHeld, PersonComes,
+    PersonId, WhyLoginStays,
 };
 use hallkeep_keys::{KeyRing, Place, RingWarning};
 use hallkeep_store::Store;
@@ -263,27 +263,26 @@ pub async fn bring(
         None => None,
     };
     // Once more, since an app can have been added while the people came.
-    let kept_by_now = store.ids_kept(to.id).await.map_err(stored);
-    let held = match kept_by_now {
-        Ok(kept) => held_against_those_here(&mut now, &reading, store, to, &kept).await,
-        Err(problem) => Err(problem),
-    };
+    let held = read_again(&mut now, &reading, store, to).await;
     held.map_err(|problem| warned(problem, &now))?;
-    let apps = Ids {
+    let ids = Ids {
         store,
         to: to.id,
         by: (id, print),
         agreed: &agreed,
-        now: &now,
         other_logins: done.other_login.len() + done.gone.len(),
         wrote_logins: done.wrote_login.len(),
     };
-    let mut kept = Vec::new();
-    let apps = apps.keep(&mut kept).await.map_err(|problem| {
+    let tried = ids.keep(&now).await;
+    // And once they are kept, since one that was added since the last look got them as well.
+    let kept = read_again(&mut now, &reading, store, to).await;
+    let tried = tried.map_err(|problem| {
         let came = many(done.brought(), "person is", "people are");
         let problem = problem.and(&format!("{came} here, of {}.", agreed.people.len()));
         warned(problem, &now)
     })?;
+    let kept = kept.map_err(|problem| warned(problem, &now))?;
+    let apps = ids.came_to(tried, &now, &kept);
     let not_read_of = not_read_of(&agreed, &now);
     let reminder = source.has_database().then(|| reminder(&reading));
     let warning = warning.map(|warning| warning.to_string());
@@ -325,6 +324,18 @@ pub async fn bring(
     said.extend(reminder);
     said.extend(warning);
     Ok(said.join("\n\n"))
+}
+
+/// The ids that are kept by now, and whether an app here may be another.
+async fn read_again(
+    now: &mut MoveList,
+    reading: &Reading,
+    store: &Store,
+    to: &Mention<OrganizationId>,
+) -> Result<Vec<KeptId>, Problem> {
+    let kept = store.ids_kept(to.id).await.map_err(stored)?;
+    held_against_those_here(now, reading, store, to, &kept).await?;
+    Ok(kept)
 }
 
 /// What the owner of this move read and said yes to.

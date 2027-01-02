@@ -718,6 +718,60 @@ fn an_app_that_is_not_here_is_a_difference() {
     assert!(words(&answer).contains("Not here yet, or under another short name: wiki."));
 }
 
+/// Each of these alone keeps the two from being called the same, and nothing else is different beside it.
+#[test]
+fn one_difference_alone_is_a_difference() {
+    // At an app, when that one alone was asked for, so that nothing is said of the installation as a whole.
+    let one_app = |there: &(Moving, TheySay), here: &Here| {
+        let (moving, said) = there;
+        let names = moving.app_names();
+        compared(moving, &names, said, here, &a_link(), &[], false)
+    };
+    let all = &[1, 2, 3, 4];
+    assert_eq!(one_app(&there(), &here(all, &[1, 2]))["same"], true);
+    for (ours, at) in [
+        (here(all, &[1, 2, 3]), "/only_here"),
+        (here(all, &[1]), "/only_there"),
+        (here(&[1, 3, 4], &[1]), "/not_members_yet"),
+    ] {
+        let answer = one_app(&there(), &ours);
+        assert_eq!(items(&answer["apps"][0], at).len(), 1, "{at}: {answer:#}");
+        assert_eq!(answer["same"], false, "{at}");
+    }
+    // Who can open it there has no address, and that is said at the app.
+    let mut nobody = there();
+    let second = nobody.0.people.get_mut(&TheirPerson(2)).unwrap();
+    second.address = None;
+    second.known_as.login = "nobody2".to_owned();
+    let said = words(&one_app(&nobody, &here(&[1, 3, 4], &[1])));
+    assert!(said.contains("\n  Not compared. "), "{said}");
+
+    // And in the installation as a whole, where the app is the same in both.
+    let mut fewer = here(all, &[1, 2]);
+    fewer.groups[0].members = addresses(&[1]);
+    let mut unseen = there();
+    let fourth = unseen.0.people.get_mut(&TheirPerson(4)).unwrap();
+    fourth.address = None;
+    fourth.known_as.login = "nobody4".to_owned();
+    for (there, ours, at) in [
+        (there(), here(&[1, 2, 3, 4, 5], &[1, 2]), "/disabled_there"),
+        (there(), here(&[1, 2, 3], &[1, 2]), "/not_members_yet"),
+        (there(), fewer, "/groups"),
+        (unseen, here(all, &[1, 2]), "/not_compared"),
+    ] {
+        let answer = answer(&there, &ours);
+        assert_eq!(items(&answer, at).len(), 1, "{at}: {answer:#}");
+        assert_eq!(answer["same"], false, "{at}");
+    }
+
+    // And somebody whom nobody looked at, where the app is ready to be switched for the others.
+    let again = known(&[(1, "same")]);
+    let (answer, _) = asked(&there(), &here(all, &[1, 2]), &again);
+    assert_eq!(answer["apps"][0]["switch"], "yes", "{answer:#}");
+    assert_eq!(items(&answer["apps"][0], "/not_looked_at").len(), 1);
+    assert_eq!(answer["same"], false);
+}
+
 /// Nobody can find these here by their address, so "no difference" would be a guess.
 #[test]
 fn whoever_cannot_be_compared_is_no_proof_that_there_is_no_difference() {
@@ -830,25 +884,73 @@ fn what_authentiks_answer_leaves_out_is_said() {
     assert!(said.contains("No difference was found, but not all could be compared"));
 }
 
+const BACK: &str = "https://wiki.example.com/back";
+
+/// The app there goes by [`BACK`], and the one here, which is called Desk, by this.
+fn wiki_sends_back_to(address: &str) -> (Moving, TheySay, Here) {
+    let (mut moving, said) = there();
+    let app = moving.apps.get_mut(&wiki()).unwrap();
+    app.connection = by_oidc();
+    if let Connection::Oidc(oidc) = &mut app.connection {
+        oidc.redirect_addresses = vec![BACK.to_owned()];
+    }
+    let mut ours = here(&[1, 2, 3, 4], &[1, 2]);
+    let app = json!({ "oidc": { "redirect_addresses": [address], "front_check_address": null } });
+    let by = ("Desk".to_owned(), signs_in_by(&app));
+    ours.by.insert("wiki".to_owned(), by);
+    (moving, said, ours)
+}
+
+/// Refusal R41: no line to copy says for whoever runs it that it is one app. It is asked beside that.
+#[test]
+fn a_line_to_copy_says_for_nobody_that_it_is_one_app() {
+    let may_be = "It may be another app than Wiki there";
+    let other = "https://desk.example.com/back";
+    let (mut moving, said, ours) = wiki_sends_back_to(other);
+    let group = moving.groups.values_mut().next().unwrap();
+    group.title = "Clinic Admins".to_owned();
+    let same = known(&[(1, "same"), (2, "same")]);
+    let named = moving.app_names();
+    let is = |noted: &[Noted]| {
+        let answer = compared(&moving, &named, &said, &ours, &same, noted, false);
+        (text(&answer, "/apps/0/switch"), words(&answer))
+    };
+    let (switch, said) = is(&[]);
+    assert_eq!(switch, "needs_more");
+    for part in [
+        may_be,
+        "check again with --noted groups.",
+        "Only if you know that it is one app, give --noted same-app too.",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // What they have said themselves stays in the line.
+    let (switch, said) = is(&[Noted::SameApp]);
+    assert_eq!(switch, "needs_more");
+    assert!(!said.contains(may_be) && said.contains("You said that it is the same app"));
+    assert!(
+        said.contains("check again with --noted same-app --noted groups."),
+        "{said}"
+    );
+    let (switch, said) = is(&[Noted::Groups]);
+    assert_eq!(switch, "needs_more");
+    assert!(
+        said.contains("check again with --noted groups.\n"),
+        "{said}"
+    );
+    let (switch, said) = is(&[Noted::SameApp, Noted::Groups]);
+    assert_eq!(switch, "yes");
+    assert!(
+        said.contains("You noted this for the day of the switch:\n    An app is told"),
+        "{said}"
+    );
+}
+
 /// Refusal R41: an app that may be another than the one there is no yes, whatever else is right, until somebody says
 /// that it is the same one.
 #[test]
 fn an_app_that_may_be_another_is_no_yes() {
-    let back = "https://wiki.example.com/back";
-    let with = |address: &str| {
-        let (mut moving, said) = there();
-        let app = moving.apps.get_mut(&wiki()).unwrap();
-        app.connection = by_oidc();
-        if let Connection::Oidc(oidc) = &mut app.connection {
-            oidc.redirect_addresses = vec![back.to_owned()];
-        }
-        let mut ours = here(&[1, 2, 3, 4], &[1, 2]);
-        let app =
-            json!({ "oidc": { "redirect_addresses": [address], "front_check_address": null } });
-        let by = ("Desk".to_owned(), signs_in_by(&app));
-        ours.by.insert("wiki".to_owned(), by);
-        (moving, said, ours)
-    };
+    let (back, with) = (BACK, wiki_sends_back_to);
     let may_be = "It may be another app than Wiki there";
     for (address, noted, switch) in [
         (back, &[][..], "yes"),
@@ -868,7 +970,13 @@ fn an_app_that_may_be_another_is_no_yes() {
         );
         let said = words(&answer);
         assert_eq!(answer["apps"][0]["switch"], switch, "{said}");
-        assert_eq!(said.contains(may_be), address != back, "{said}");
+        assert_eq!(said.contains(may_be), switch == "needs_more", "{said}");
+        // Whoever said that it is one app reads that they did, and not that nobody may open it.
+        let told = said.contains("You said that it is the same app as Wiki there");
+        assert_eq!(told, !noted.is_empty(), "{said}");
+        for untrue in ["let nobody open it", "You noted this"] {
+            assert!(noted.is_empty() || !said.contains(untrue), "{said}");
+        }
         let asks = said.contains("check again with --noted same-app");
         assert_eq!(asks, switch == "needs_more", "{said}");
     }

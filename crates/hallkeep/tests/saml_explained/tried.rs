@@ -765,3 +765,37 @@ async fn an_app_with_saml_is_tried_by_those_who_look_after_it() {
     let long = format!("{link}?SAMLRequest={}", "a".repeat(9000));
     assert_eq!(world.server.browser().get(&long).await.onward(), "/sign-in");
 }
+
+/// Refusal R49: what is kept for somebody who tries an app is not opened where a sign-in is kept, nor the other way
+/// round.
+#[tokio::test]
+async fn a_request_kept_for_a_trial_is_no_sign_in_and_a_sign_in_is_no_trial() {
+    let mut world = World::new().await;
+    let asks = world.wiki.asking("", "");
+    let number = |to: &str| to.split_once("request=").unwrap().1.to_owned();
+    let trial_of = world.try_sent(&asks);
+
+    // A trial, by somebody who signs in for it.
+    let mut new = world.server.browser();
+    let sign_in = new.get(&trial_of).await.onward();
+    let trial = number(&sign_in);
+    let done = new.sign_in(&sign_in, &mut world.passkey).await.onward();
+    assert_eq!(done, format!("/saml/tried?request={trial}"));
+    let page = new.get(&format!("/saml/continue?request={trial}")).await;
+    assert_eq!(page.status, 410, "{}", page.body);
+    has_no_answer(&page);
+
+    // A sign-in, by somebody who signs in for it.
+    let mut new = world.server.browser();
+    let sign_in = new.get(&asks).await.onward();
+    let real = number(&sign_in);
+    let done = new.sign_in(&sign_in, &mut world.passkey).await.onward();
+    assert_eq!(done, format!("/saml/continue?request={real}"));
+    let page = new.get(&format!("/saml/tried?request={real}")).await;
+    assert_eq!(page.status, 410, "{}", page.body);
+    has_no_answer(&page);
+    assert!(!page.body.contains("opens for you"), "{}", page.body);
+    // It is still good where it was kept for.
+    let page = new.get(&done).await;
+    world.wiki.answer(&page);
+}
