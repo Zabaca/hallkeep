@@ -281,7 +281,8 @@ async fn an_update_while_people_sign_in() {
             }
         });
     }
-    let done = "SELECT max(version) FROM _sqlx_migrations";
+    // A later one can have a lower number.
+    let done = "SELECT string_agg(version::text, ', ' ORDER BY version) FROM _sqlx_migrations";
     let before = running.value(done).await;
     let files: BTreeMap<String, String> =
         serde_json::from_str(&running.value(FILES).await).unwrap();
@@ -304,7 +305,7 @@ async fn an_update_while_people_sign_in() {
     // Whoever starts the old one anew by now is told that it is too late for that, and nothing is changed.
     let new = std::mem::replace(&mut running.server.program, old);
     let said = tokio::task::block_in_place(|| running.server.try_to_start());
-    let is_newer = running.value(&format!("({done}) > {before}")).await == "true";
+    let is_newer = running.value(done).await != before;
     assert_eq!(said.contains("[database_schema_newer]"), is_newer, "{said}");
     running.server.program = new;
 
@@ -320,8 +321,7 @@ async fn an_update_while_people_sign_in() {
     println!("\nThe new one had started after {} ms.", took.as_millis());
     let each = format!(
         "SELECT coalesce(string_agg(format('  %s ms  %s %s', lpad((execution_time / 1000000)::text, 6), lpad(version::text, 4, '0'),
-            description), E'\\n' ORDER BY version), '  none') FROM _sqlx_migrations WHERE version > {before} OR installed_on >
-            (SELECT max(installed_on) FROM _sqlx_migrations WHERE version = {before})"
+            description), E'\\n' ORDER BY version), '  none') FROM _sqlx_migrations WHERE version NOT IN ({before})"
     );
     println!(
         "Every table was held for all of these together:\n{}",

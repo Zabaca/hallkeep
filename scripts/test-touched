@@ -111,7 +111,12 @@ touched crates/core/src/saml.rs 'no:saml  '
 touched crates/front-check/src/lib.rs containers
 touched docs/backups.md 'loss '
 touched crates/store/src/restored.rs 'loss '
-touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik loss
+for one in crates/store/migrations/0001_first.sql crates/store/src/setup.rs crates/store/src/rights.sql \
+  crates/hallkeep/tests/rehearse_upgrade.rs scripts/rehearse-upgrade; do
+  touched "$one" 'upgrade  '
+done
+touched crates/store/src/jobs.rs 'no:upgrade  '
+touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik loss upgrade
 
 # A judge of the crate that it changes: what only another program sees. Tests of a crate change nothing that a
 # judge of the image sees. The two spaces are those of the judge's own line.

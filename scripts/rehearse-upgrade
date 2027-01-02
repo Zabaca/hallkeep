@@ -7,6 +7,11 @@
 #   scripts/rehearse-upgrade                from the last commit of main that has other migrations to what is here
 #   scripts/rehearse-upgrade <old>          from that commit to what is here, also what is not committed yet
 #   scripts/rehearse-upgrade <old> <new>    from one commit to another
+#   scripts/rehearse-upgrade --tests <old> [<filterset>]
+#                                           the tests of that commit itself, on the tables as they are here: whatever it
+#                                           does goes on beside the newer one, or a test fails. By hand, since it takes
+#                                           as long as all tests do, and those fail as well that look at the tables
+#                                           themselves, such as the one that lists them
 #   scripts/rehearse-upgrade --old          says which commit the first is, and runs nothing
 #
 # HALLKEEP_REHEARSE_ENTRIES is how many entries the audit log has before, 100,000 when it is not said. Needs Docker and
@@ -38,6 +43,20 @@ case "${1:-}" in
   --old)
     before
     exit
+    ;;
+  --tests)
+    commit="$(git rev-parse --quiet --verify "${2:-}^{commit}")" || fail "there is no commit '${2:-}'"
+    source="$PWD/target/upgrade/tests"
+    rm -rf "$source"
+    mkdir -p "$source"
+    git archive "$commit" | tar -x -C "$source"
+    rm -r "${source:?}/$migrations"
+    cp -R "$migrations" "$source/$migrations"
+    cp crates/store/src/rights.sql "$source/crates/store/src/rights.sql"
+    HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+    export HALLKEEP_TEST_DATABASE_URL CARGO_TARGET_DIR="$PWD/target"
+    cd "$source"
+    exec cargo nextest run --locked --no-fail-fast --package hallkeep-store --package hallkeep --filterset "${3:-all()}"
     ;;
   -*) fail "there is no $1. It takes one commit, or two." ;;
 esac
