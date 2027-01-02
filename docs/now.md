@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Tests that are red by chance | hk-piece-25: done | PR 311 at 35f6658e6: cleared; goes in when its checks are green. Closes two rows of `later.md`: the signing rounds' "three breaks", and the `to` part of the R60 question |
-| 53a, second half: Home after a restore | hk-53a: done | PR 318 at 7bb5097a5 after its round, `main` joined; with hk-r303-a (the function that both commands share) and hk-r316-b (Home) |
+| 53a, second half: Home after a restore | hk-53a: done | PR 318 at 7bb5097a5 after its round, `main` joined; hk-r316-b says yes to Home; hk-r303-a reads the function that both commands share |
 | 53c: upgrades, the old version beside the new one | hk-53c (new) | branch `53c-upgrades`; `scripts/rehearse-upgrade`, a judge for each migration, `docs/updating.md`; one reader |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
