@@ -94,8 +94,11 @@ struct Line {
     of_organization: HashMap<OrganizationId, usize>,
     of_asker: HashMap<Asker, usize>,
     /// Who waits, in the order of their turns.
-    waiting: VecDeque<(OrganizationId, VecDeque<(Asker, VecDeque<Waiting>)>)>,
+    waiting: VecDeque<(OrganizationId, Askers)>,
 }
+
+/// Those who wait in one organization, each with all that they wait for.
+type Askers = VecDeque<(Asker, VecDeque<Waiting>)>;
 
 struct Waiting {
     number: u64,
@@ -355,6 +358,7 @@ mod tests {
     use super::*;
 
     type Order = Arc<Mutex<Vec<String>>>;
+    type Nth = fn(usize) -> Asker;
 
     fn person() -> Asker {
         Asker::Person(PersonId::new())
@@ -428,7 +432,7 @@ mod tests {
     /// are signed in or not.
     #[tokio::test]
     async fn one_that_asks_for_much_leaves_the_others_their_turn() {
-        let askers: [fn(usize) -> Asker; 2] = [|_| person(), |n| at(&format!("192.0.2.{n}"))];
+        let askers: [Nth; 2] = [|_| person(), |n| at(&format!("192.0.2.{n}"))];
         for asker in askers {
             let (loud, quiet) = (OrganizationId::new(), OrganizationId::new());
             let mut all = Vec::new();
@@ -507,7 +511,7 @@ mod tests {
     /// has all. There is an end to them all.
     #[test]
     fn one_organization_does_not_have_every_place() {
-        let all: [(usize, fn(usize) -> Asker); 2] = [
+        let all: [(usize, Nth); 2] = [
             (PLACES, |_| person()),
             (STRANGERS, |n| at(&format!("10.0.{}.{}", n / 250, n % 250))),
         ];
