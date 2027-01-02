@@ -12,9 +12,9 @@ use crate::Store;
 use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
 
-/// What is so now: whether anything signs for SAML, an outside login is on, an agent has no key, and an app waits for a
+/// What is so now: whether anything signs for SAML, an app has SAML, an outside login is on, an agent has no key, and an app waits for a
 /// yes to work in its accounts.
-type There = (bool, bool, bool, bool);
+type There = (bool, bool, bool, bool, bool);
 
 impl AfterRestore for Store {
     async fn to_look_through(&self, by: &Acting) -> Result<Option<ToLookThrough>> {
@@ -22,8 +22,9 @@ impl AfterRestore for Store {
             let Some((restored_at, known_until)) = tx.restored_and_not_done().await? else {
                 return Ok((tx, None));
             };
-            let (signs, outside, agents, accounts): There = sqlx::query_as(
+            let (signs, saml, outside, agents, accounts): There = sqlx::query_as(
                 "SELECT EXISTS (SELECT FROM saml_keys WHERE organization_id = $1 AND signs),
+                    EXISTS (SELECT FROM saml_connections WHERE organization_id = $1),
                     EXISTS (SELECT FROM outside_logins WHERE organization_id = $1 AND disabled_at IS NULL),
                     EXISTS (SELECT FROM agents a WHERE a.organization_id = $1 AND a.ended_at IS NULL
                         AND NOT EXISTS (SELECT FROM keys k WHERE k.organization_id = $1 AND k.agent_id = a.id
@@ -35,6 +36,7 @@ impl AfterRestore for Store {
             .await?;
             let is_there = |one: &CameAlong| match one {
                 CameAlong::SamlCertificate => signs,
+                CameAlong::SamlNames => saml,
                 CameAlong::OutsideLogins => outside,
                 CameAlong::Agents => agents,
                 CameAlong::Accounts => accounts,

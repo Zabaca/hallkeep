@@ -108,6 +108,11 @@ async fn what_was_alive_in_a_copy_lets_nobody_in() {
         assert_eq!(with.get(HERE).await.status, 401, "a key or a token");
         assert_eq!(with.get("/oauth/userinfo").await.status, 401);
     }
+    // An app that signs somebody out with a token from before is still known to.
+    let hint = tokens["id_token"].as_str().unwrap();
+    let out = format!("/oauth/sign-out?id_token_hint={hint}");
+    let out = server.browser().get(&out).await;
+    assert!(out.status < 400, "{} {}", out.status, out.body);
     for link in [&invitation, &recovery] {
         let page = server.browser().get(link).await;
         assert!(page.status >= 400, "{} {}", page.status, page.body);
@@ -141,6 +146,12 @@ async fn what_was_alive_in_a_copy_lets_nobody_in() {
     let said = again.post(&done, &json!({})).await;
     assert_eq!(said.status, 200, "{}", said.body);
     assert!(agent.get(&restore).await.json()["restored_at"].is_null());
+
+    // It was in use since, so a second run would end that too, and says so before it does.
+    server.stop();
+    let (good, said) = restored(&server, &[]).await;
+    assert!(!good && said.contains("[not_sure]"), "{said}");
+    assert!(said.contains(" 1  sessions of people"), "{said}");
 }
 
 /// An organization was brought back after the copy was made, in which its 30 days are over. Hallkeep would remove it

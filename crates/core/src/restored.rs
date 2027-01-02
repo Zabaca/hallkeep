@@ -24,6 +24,7 @@ pub enum CameAlong {
     Apps,
     OutsideLogins,
     SamlCertificate,
+    SamlNames,
     Names,
     Invitations,
     Agents,
@@ -50,13 +51,14 @@ impl WhoSeesToIt {
 
 impl CameAlong {
     /// In the order in which to look at them: whoever should not be here goes first.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::People,
         Self::WaysIn,
         Self::Access,
         Self::Rules,
         Self::Apps,
         Self::SamlCertificate,
+        Self::SamlNames,
         Self::OutsideLogins,
         Self::Accounts,
         Self::Agents,
@@ -74,6 +76,7 @@ impl CameAlong {
             Self::Apps => "apps",
             Self::OutsideLogins => "outside_logins",
             Self::SamlCertificate => "saml_certificate",
+            Self::SamlNames => "saml_names",
             Self::Names => "names",
             Self::Invitations => "invitations",
             Self::Agents => "agents",
@@ -81,9 +84,13 @@ impl CameAlong {
         }
     }
 
-    /// Whether it works again as it did in the backup. The others ended, or wait, and are to be made anew.
+    /// Whether it works again as it did in the backup. The others ended, or wait,
+    /// or `hallkeep restored` says more of them than this.
     pub fn is_back(self) -> bool {
-        !matches!(self, Self::Invitations | Self::Agents | Self::Accounts)
+        !matches!(
+            self,
+            Self::SamlNames | Self::Invitations | Self::Agents | Self::Accounts
+        )
     }
 
     /// What is so now.
@@ -107,6 +114,9 @@ impl CameAlong {
             }
             Self::SamlCertificate => {
                 "If the certificate that signs for apps with SAML was replaced since, the old one signs again."
+            }
+            Self::SamlNames => {
+                "Apps with SAML know each person by a name or an address, and which Hallkeep told them since is forgotten. Whoever gets one that was somebody else's gets into that account, so look in the app first."
             }
             Self::Names => "A name or an address that was removed since is there again.",
             Self::Invitations => {
@@ -135,7 +145,7 @@ impl CameAlong {
             Self::WaysIn => return format!("{issuer}/ways-in"),
             Self::People | Self::Names | Self::Invitations => "people",
             Self::Access => "groups",
-            Self::Apps | Self::Accounts => "apps",
+            Self::Apps | Self::SamlNames | Self::Accounts => "apps",
             Self::Rules => "settings?open=setting.signin",
             Self::OutsideLogins => "settings",
             Self::SamlCertificate => "settings?open=setting.certificate",

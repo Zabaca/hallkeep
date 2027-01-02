@@ -23,17 +23,38 @@ const LONG = /(?:^|[\s:"',>])[A-Za-z0-9+/]{40,}={0,2}(?=$|[\s"',<])/;
 /** Whatever the lines of dashes call it, a key can be between them. */
 const DASHES = /-----(?:BEGIN|END)/;
 
-/** What some servers call themselves. No key is written in these letters alone. */
+/**
+ * What some servers call themselves. The number that is an elliptic curve's key is 64 such letters too, and nothing
+ * tells it from a hash: written so, it gets in. No file that holds a key has it in that form.
+ */
 const HASH = /^\s*[0-9a-f]{32,128}\s*$/i;
 
 /** The path of a link can be as long, and its slashes are letters of base64 too. */
 const withoutLink = (pasted: string) => pasted.replace(/^\s*https?:\/\/[^\s?#]*/i, "");
+
+/** Letters that stand in an address one after another, for as long as no word, dot or dash of an address ends them. */
+const RUN = /[A-Za-z0-9+/]{100,}/g;
+
+/**
+ * Whether a key stands in an address, such as right behind "https://" or after its path. Anywhere in it a key is told
+ * by how it begins. Without its beginning it is a long run, in which something is no word between two slashes.
+ */
+const isInLink = (pasted: string): boolean => {
+  const link = pasted.replace(/%2b/gi, "+").replace(/%2f/gi, "/");
+  const starts = link.matchAll(/M(?=([A-Za-z0-9+/]{39}))/g);
+  if ([...starts].some(([first, more = ""]) => beginsAsKey(first + more))) return true;
+  const [path = ""] = link.split(/[?#]/);
+  const isNoWord = (one: string) =>
+    one.includes("+") || (one.length >= 32 && /[a-z]/.test(one) && /[A-Z]/.test(one));
+  return (path.match(RUN) ?? []).some((run) => run.split("/").some(isNoWord));
+};
 
 /** Whether what stands in a field for a link or a name may be a private key, in whole or in part. */
 export const mayBeKey = (pasted: string): boolean =>
   KEY.test(pasted) ||
   DASHES.test(pasted) ||
   BARE.test(pasted) ||
+  isInLink(pasted) ||
   (!HASH.test(pasted) && LONG.test(withoutLink(pasted)));
 
 const wrong = (title: string, fix: string) =>
@@ -75,11 +96,15 @@ const isCertificate = (letters: string): boolean => {
   return first.rest.charCodeAt(0) === 0x30 && [0xa0, 0x02].includes(secondIn(first.rest));
 };
 
-/** Whether letters begin as a private key does, whatever comes after them. */
+/**
+ * Whether letters begin as a private key does, whatever comes after them: with a version in one byte, or under a
+ * password with the name of how it is sealed.
+ */
 const beginsAsKey = (letters: string): boolean => {
   const first = inside(bytesOf(letters.slice(0, 24)) ?? "");
   if (first === undefined) return false;
-  return first.rest.charCodeAt(0) === 0x02 || secondIn(first.rest) === 0x06;
+  const isSealed = first.rest.charCodeAt(0) === 0x30 && secondIn(first.rest) === 0x06;
+  return first.rest.startsWith("\x02\x01") || isSealed;
 };
 
 const STARTS = /(?<![A-Za-z0-9+/])M[A-Za-z0-9+/]{23,}/g;
@@ -126,6 +151,7 @@ export const metadataIn = (pasted: string): { text: string } | { address: string
   if (!/^https?:\/\/\S+$/i.test(asked.address)) {
     throw wrong(words.noMetadata, words.noMetadataFix);
   }
+  if (mayBeKey(asked.address)) throw isKey();
   return asked;
 };
 

@@ -20,6 +20,7 @@ export const words = {
     rules: "See how people sign in",
     apps: "See the apps",
     saml_certificate: "See the certificate",
+    saml_names: "See the apps with SAML",
     outside_logins: "See the outside logins",
     accounts: "See the apps with accounts",
     agents: "See the agents",

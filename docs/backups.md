@@ -2,7 +2,7 @@
 
 Hallkeep keeps everything in one Postgres database, and the secret that opens what is encrypted there in a file, the key ring. This page is for whoever runs it: how to make a backup, how to see that it is whole, and what to do on the day that you need it. All of it is done with Postgres's own commands, and one of Hallkeep's.
 
-A restored database is as it was when the backup was made. It knows nothing of what happened since: who left, which key was ended, which link was used. So **never start Hallkeep on a restored database before you have run `hallkeep restored`**.
+A restored database is as it was when the backup was made. It knows nothing of what happened since: who left, which key was ended, which link was used. So **never start Hallkeep on a restored database before you have run `hallkeep restored`**. Nothing else says that it was forgotten: old sessions and keys work again, also those of whoever has left since, and the audit log is silent. If Hallkeep was started too early, stop it and run the command now. It still ends all of it.
 
 `scripts/rehearse-loss` in Hallkeep's repository does all that is below against a real Postgres, with the commands of this page.
 
@@ -10,7 +10,7 @@ A restored database is as it was when the backup was made. It knows nothing of w
 
 Hallkeep's own login cannot make a backup. Every table lets it see one organization at a time, so `pg_dump` stops with `query would be affected by row-level security policy`. **Do not give it `--enable-row-security`** to get past that: it then ends well, and the file has all tables and none of the rows.
 
-Make a role that only reads, and sees everything. As a superuser of Postgres:
+Make a role that only reads, and sees everything. Start Hallkeep once in this version before, which takes from everybody else the functions that write with its own rights. Then, as a superuser of Postgres:
 
 ```sql
 CREATE ROLE hallkeep_backup LOGIN BYPASSRLS;
@@ -19,7 +19,7 @@ GRANT pg_read_all_data TO hallkeep_backup;
 
 Give it a password of its own with `\password hallkeep_backup` in `psql`, and keep that where the backup is made and nowhere near Hallkeep. Whoever has it can read every organization. Hallkeep refuses to start with it: `database_role_skips_walls`.
 
-If other databases are on the same server, `pg_read_all_data` reads those too. `REVOKE CONNECT ON DATABASE other FROM PUBLIC;` keeps it out of one.
+It reads the passwords of Postgres itself as well, as hashes: those of every login on the server (`pg_authid`). If other databases are on the same server, it reads those too. `REVOKE CONNECT ON DATABASE other FROM PUBLIC;` keeps it out of one.
 
 ## Make a backup
 
@@ -50,7 +50,7 @@ psql --username=postgres --dbname=hallkeep_check --command="SELECT (SELECT count
 dropdb --username=postgres hallkeep_check
 ```
 
-The numbers have to be those that you know, and `newest` shortly before the backup was made. Do this on a fixed day, and not for the first time when you need it.
+`organizations` has to be the number that you know. `people` is at least as many as there are members, since whoever has left is counted too. `newest` is the last thing that happened before the backup was made, which can be a while ago where little happens. **If they are 0 and `newest` is empty, the file has the tables and none of the rows,** though every command ended well: it was made by the wrong role, with `--enable-row-security`. Do this on a fixed day, and not for the first time when you need it.
 
 ## Restore
 
@@ -61,7 +61,7 @@ The numbers have to be those that you know, and `newest` shortly before the back
    psql --username=postgres --dbname=postgres --command="ALTER DATABASE hallkeep RENAME TO hallkeep_lost"
    ```
 
-3. On a new server, make Hallkeep's login first, as you did the first time. Then restore as that login, so that all of it is Hallkeep's own:
+3. On a new server, make Hallkeep's login first: `psql --username=postgres --command="CREATE ROLE hallkeep LOGIN CREATEROLE"`, and then `\password hallkeep` in `psql`, with the password from your `HALLKEEP_DATABASE_URL`. With `compose.yaml` there is nothing to make. Then restore as that login, so that all of it is Hallkeep's own:
 
    ```sh
    createdb --username=postgres --owner=hallkeep hallkeep
@@ -95,7 +95,11 @@ Now this has ended, all of it or nothing, and the audit log of each organization
 - plans and previews that nobody had applied, letters that waited, and all that Hallkeep was about to do in the accounts of apps,
 - Hallkeep's signing keys. It makes a new one as it starts. An app that keeps the old one for long may have to be started again.
 
-The command is refused with `database_in_use` while anything else is connected to the database. If you restore once more, run it once more. A second run on the same database changes nothing.
+The command is refused with `database_in_use` while a Hallkeep may still run on the database, and says who is connected: the role, the program, from where and since when. What counts is a role that may change Hallkeep's tables. A monitor or a backup that can only read is in the way only while it reads, and your own `psql` only while it has a transaction open. Whoever connects while the command works waits until all has ended. Whoever holds a table that the command writes is named as well, also a `psql`.
+
+**Still stop every Hallkeep first.** One that runs on without a connection is not seen by the command, and has the old signing key in its memory. When it finds the database again, its old sessions and keys are refused, but it signs new tokens with the old key and publishes that, until it reads the keys again: up to an hour. If one was forgotten, stop it now and start it anew.
+
+If you restore once more, run the command once more. A second run changes nothing as long as Hallkeep was not started in between. After that it ends all that came since, new sign-ins and new keys too: look without `--yes` first.
 
 With `compose.yaml`: `docker compose stop hallkeep`, and then `docker compose run --rm hallkeep restored`.
 
@@ -119,11 +123,17 @@ Then `hallkeep end-organization SHORT-NAME --take-back` brings it back.
 
 ## After a restore
 
-Start Hallkeep where only you reach it: leave the proxy in front closed to everybody else. `hallkeep key create --owner` makes a key for what is below. Then go through this list, and only then let people in.
+Start Hallkeep where only you reach it: leave the proxy in front closed to everybody else. `hallkeep key create --owner` makes a key for what is below. Where there are several organizations, make one for each, with `--organization` and its short name. Then go through this list, and only then let people in.
 
 Home in the console has this list too, in short and with links, for whoever may read the audit log. So has the API: `GET /api/v1/organizations/{organization}/restore`. It stays there until an owner says that all of it was looked at.
 
 Hallkeep cannot know what happened after the backup was made, and does not guess. What does know: people; the database that was lost, if you still have it; letters that were sent; and a copy of the audit log, if you keep one.
+
+The lost database says what happened since in its audit log. Put the time that `hallkeep restored` said in the place of `TIME`:
+
+```sh
+psql --username=postgres --dbname=hallkeep_lost --command="SELECT l.at, o.name AS organization, l.kind, l.actor_name, l.details FROM hallkeep.audit_log l LEFT JOIN hallkeep.organizations o ON o.id = l.organization_id WHERE l.at > 'TIME' AND l.kind NOT IN ('session_started', 'session_ended', 'app_opened') ORDER BY l.at"
+```
 
 | What can be back | How to look, and what to do |
 |---|---|
@@ -133,6 +143,7 @@ Hallkeep cannot know what happened after the backup was made, and does not guess
 | A passkey, a second step or a password that was removed or changed since, as after a theft | Hallkeep cannot tell which. Whoever lost a device or changed a password since takes it off again, on the page about how they sign in. Ask everybody, and owners first. |
 | Sign-in rules from before | `hallkeep rules show`. |
 | The certificate and the key that sign for apps with SAML | The command says the fingerprint. If it was replaced since, apps let nobody in, and a stolen key is good again: [the key for SAML](signing-key.md#after-a-backup-was-restored-the-key-for-saml). |
+| Who has which name or address at an app with SAML | The app knows a person by it, and Hallkeep has forgotten what it told the app since. A name or an address that went to somebody else is the first person's again, and one that was new is free. Before anybody gets one that is not theirs already, look in the app whose account it is: whoever comes under it gets into that. The command names the apps. |
 | An app's secret, a proxy's key, a token for provisioning that was replaced since | The app has the new one and Hallkeep the old one, so it does not get in. Make a new one, above all where the old one was stolen. |
 | An outside login, its secret or its certificate that was changed or turned off since | `hallkeep outside-login list`. |
 | An address or a name that was taken out since | `hallkeep remove-name` again, for whoever asked for it. The backup itself has it until you delete that. |
@@ -150,8 +161,10 @@ What was counted to hold back whoever tries too often is as it was in the backup
 Hallkeep does not send its audit log anywhere by itself today. An auditor, or an agent with that role, can take it out as a file:
 
 ```sh
-hallkeep audit --export audit-log.jsonl
+hallkeep audit --export "audit-log-$(date +%Y-%m-%d-%H%M).jsonl"
 ```
+
+It writes over no file that is there, so the time is in the name. A key reads the log of its own organization: where there are several, take it out with a key for each.
 
 Do that more often than the backup, and keep the files where whoever runs the database cannot change them. After a restore, the entries in them that are newer than the backup are the list of what was lost: who left, which role was taken, which key was ended. Without them nobody can say what is missing.
 

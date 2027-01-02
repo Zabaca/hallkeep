@@ -104,7 +104,7 @@ pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
 pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Standing, Vouched};
-pub use restored::{CameBack, Restored, ToLookAt};
+pub use restored::{CameBack, Connected, Restored, ToLookAt};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
@@ -237,7 +237,7 @@ impl hallkeep_core::Storage for Store {
 
     fn outage(error: &Error) -> Option<Outage> {
         match error {
-            Error::Unavailable | Error::Interrupted => Some(Outage::Away),
+            Error::Unavailable | Error::Full | Error::Interrupted => Some(Outage::Away),
             // It ended at this moment. Whoever comes again is told what everybody is told who finds nothing there.
             Error::Ended => Some(Outage::Busy),
             Error::Busy | Error::TooLong => Some(Outage::Busy),

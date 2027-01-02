@@ -274,6 +274,15 @@ impl Mode {
             Self::OneMoment => "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY",
         }
     }
+
+    /// The moment is that of the first question, also when that has to wait. So it would be from before
+    /// `hallkeep restored`, which ends every key and lets nobody read one meanwhile: this waits first, for that alone.
+    fn waits(self) -> &'static str {
+        match self {
+            Self::Changes => "",
+            Self::OneMoment => "LOCK TABLE hallkeep.keys IN ACCESS SHARE MODE; ",
+        }
+    }
 }
 
 /// What the walls read. All of it is set each time, so nothing is left of a scope before.
@@ -1227,10 +1236,11 @@ impl Store {
         let limits = self.limits_for(&settings);
         let unknown = settings.system.filter(|_| limits == Limits::STRANGER);
         let statement = format!(
-            "{}; {}; {}; {}",
+            "{}; {}; {}; {}{}",
             mode.begin(),
             self.role.set_local(),
             limits.sql(deadline),
+            mode.waits(),
             settings.enter_sql()
         );
         let since = Instant::now();

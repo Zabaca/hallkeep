@@ -61,8 +61,8 @@ pub struct Restore {
 /// One thing that came along with the backup.
 #[derive(Serialize, ToSchema)]
 pub struct LeftToLookAt {
-    /// One of `people`, `ways_in`, `access`, `rules`, `apps`, `saml_certificate`, `outside_logins`, `accounts`,
-    /// `agents`, `invitations` and `names`. None of them ever changes, and others can come.
+    /// One of `people`, `ways_in`, `access`, `rules`, `apps`, `saml_certificate`, `saml_names`, `outside_logins`,
+    /// `accounts`, `agents`, `invitations` and `names`. None of them ever changes, and others can come.
     #[schema(value_type = String, example = "people")]
     code: &'static str,
     /// What is so now.
