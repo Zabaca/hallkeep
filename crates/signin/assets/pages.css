@@ -1185,10 +1185,12 @@ noscript .trouble {
 .coming .mark {
   display: block;
   margin-top: var(--space-1);
+  width: fit-content;
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-m);
   font-size: var(--text-small);
-  font-weight: 400;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+  font-weight: 700;
 }
 /* Beside the yes, before the question. */
 .marked {
@@ -1203,6 +1205,10 @@ noscript .trouble {
 .looks a {
   display: block;
   padding: var(--space-1) 0;
+}
+.looked summary {
+  margin-bottom: var(--space-3);
+  cursor: pointer;
 }
 .coming p,
 .coming .one {
@@ -1237,6 +1243,10 @@ noscript .trouble {
   .answer.stays > div {
     position: sticky;
     top: var(--space-7);
+  }
+  /* The yes is beside it. */
+  .coming .back {
+    display: none;
   }
 }
 /* With much to look at it is higher than a screen, and the yes would not be in sight before the end of the page. */

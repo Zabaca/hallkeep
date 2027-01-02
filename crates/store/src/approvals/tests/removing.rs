@@ -468,7 +468,7 @@ enum Side {
     Stay,
 }
 
-const SIDES: [(&str, Side); 51] = [
+const SIDES: [(&str, Side); 52] = [
     ("access", Side::Again),
     ("access_lost", Side::Stay),
     ("access_requests", Side::Again),
@@ -520,6 +520,8 @@ const SIDES: [(&str, Side); 51] = [
     ("refresh_tokens", Side::Stay),
     ("removed_apps", Side::Stay),
     ("roles", Side::Again),
+    // The next page asks an owner anew.
+    ("said_to_be_one", Side::Again),
     ("saml_addresses", Side::ForGood),
     // To the app, one that is added again is the same, and it is held to what the first was told.
     ("saml_app_ids", Side::Stay),

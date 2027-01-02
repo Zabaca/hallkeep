@@ -56,6 +56,7 @@ const app = (title: string, count: number) => ({
   lose_nothing: [] as string[],
   kept_otherwise: [] as unknown[],
   nobody_knows: [] as string[],
+  perhaps_another: null as unknown,
 });
 
 /** So many with a password each, and three apps. Nothing is odd. */
@@ -63,7 +64,7 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 4,
+    page: 5,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
@@ -129,6 +130,14 @@ function odd() {
     ReturnType<typeof app>,
   ];
   wiki.without = { [id(6)]: "alike", [id(7)]: "alike" };
+  wiki.perhaps_another = {
+    title: "Staff handbook",
+    here: { oidc: ["https://handbook.example.com/oauth/callback"] },
+    there: { oidc: ["https://wiki.example.com/auth/openid-connect/callback"] },
+    id: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+    get_ids: 10,
+    kept: 0,
+  };
   grafana.ids = { nobody: "login_can_change" };
   nextcloud.open_here = 11;
   nextcloud.only_there = [id(6)];
@@ -230,20 +239,28 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 9 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 10 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
       const wrong = "What was copied for Nextcloud is not right any more for 1 person";
       await expect(page.getByText(wrong).first()).toBeVisible();
       // Each thing to look at is one step from the yes, and the yes is in reach from there.
+      // With so many the links are closed, and the yes is on the first screen where it stands beside the page.
+      const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
+      if (width > 360) await expect(yes).toBeInViewport({ ratio: 1 });
+      for (const show of await page.locator(".looked > summary").all()) await show.click();
       const leads = page.getByRole("link", { name: "2 people keep another sign-in name here" });
       await leads.click();
       await expect(page.locator("summary", { hasText: "2 people keep another sign-in name here" })).toBeInViewport();
       if (width > 360) {
-        const yes = page.getByRole("button", { name: "Yes, copy 12 people" });
         const before = await page.evaluate(() => scrollY);
         await yes.focus();
         await expect(yes).toBeInViewport();
         expect(await page.evaluate(() => scrollY)).toBe(before);
+      } else {
+        // On a phone it is far below, and each thing leads back to it.
+        const there = page.locator("details", { hasText: "2 people keep another sign-in name here" });
+        await there.getByRole("link", { name: "Back to your answer" }).click();
+        await expect(yes).toBeInViewport();
       }
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");

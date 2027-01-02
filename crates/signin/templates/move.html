@@ -21,7 +21,7 @@
 <p>This part is technical, and you need not understand it. Have them read it before you say yes.</p>
 {% let items = &read.helper %}{% include "move_items.html" %}{% endif %}<h2>What cannot be undone</h2>
 <p>Each app knows a person by a name or a number that the login tells it, and what belongs to them in the app hangs on that. The new login takes these over from the old one and tells each app the same as now. If one is wrong here, only a later page like this one can put it right, and only until the app was told it. From then on it never changes. If one is wrong for somebody, they find another person's things in that app once it is switched, or none of their own.</p>
-<p><b>You cannot check these, and you need not.</b> Whoever runs the move answers for them. They come from the old login itself: it was asked, for each app, what it tells that app of each person. The apps themselves were not asked, so ask whoever runs the move with whom they tried it before an app is switched.</p>
+<p><b>Look only at what this page asks you about.</b> You cannot check the other names and numbers, and you need not: whoever runs the move answers for them. They come from the old login itself: it was asked, for each app, what it tells that app of each person. The apps themselves were not asked, so ask whoever runs the move with whom they tried it before an app is switched.</p>
 <h2>What can be undone, and until when</h2>
 <ul>
 <li><b>Before you say yes:</b> nothing has happened.</li>
@@ -35,11 +35,11 @@
 {% block note %}Read from authentik {{ list.release }} at {{ list.from }} on {{ self.read_at()|safe }}.{% endblock %}
 {% block answer %}
 {% if let Some((who, at)) = &shown.agreed %}
-<p class="big">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs the move can copy them now, for {{ self.left() }} more.</p>
+<p class="big" id="answer">{{ who.name }} said yes {{ self::ago(now - *at) }}. Whoever runs the move can copy them now, for {{ self.left() }} more.</p>
 {% else %}
 {% for one in read.marked() %}<p class="marked">{{ one.says }}</p>
-<ul class="looks">{% for (anchor, says) in &one.leads_to %}<li><a href="#{{ anchor }}">{{ says }}</a></li>{% endfor %}</ul>
-{% endfor %}<p class="big">{% if lately.is_ok() %}Are these your people, and are the addresses theirs?{% else if self.takes_own() %}{% include "own_means.html" %}{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
+{% if self.has_many_to_look_at() %}<details class="looked"><summary>Show {% if one.leads_to.len() == 1 %}it{% else %}all {{ one.leads_to.len() }}{% endif %}</summary>{% endif %}<ul class="looks">{% for (anchor, says) in &one.leads_to %}<li><a href="#{{ anchor }}">{{ says }}</a></li>{% endfor %}</ul>{% if self.has_many_to_look_at() %}</details>{% endif %}
+{% endfor %}<p class="big" id="answer">{% if lately.is_ok() %}Are these your people, and are the addresses theirs?{% else if self.takes_own() %}{% include "own_means.html" %}{% else %}To say yes, sign in again first, so that it is surely you. You come back to this page.{% endif %}</p>
 <p class="hint">By what name or number an app knows somebody never changes again once the app was told it. What can be undone, and until when, is on this page too.</p>
 <div class="stack">
 {% if lately.is_ok() %}<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="seen" value="{{ print }}"><button class="b yes">{{ self.yes() }}</button></form>

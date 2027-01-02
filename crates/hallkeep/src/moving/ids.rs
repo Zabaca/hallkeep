@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_cli::{Exit, Problem};
 use hallkeep_core::{
     AppComes, IdAtApp, KeptId, KeptOtherwise, MoveId, MoveList, MoveRefused, OrganizationId,
-    PersonComes, Ref, WhyNoId, day_and_time,
+    PerhapsAnother, PersonComes, Ref, WhyNoId, day_and_time,
 };
 use hallkeep_store::Store;
 use serde_json::{Value, json};
@@ -52,6 +52,8 @@ pub struct AtApp<'a> {
     /// Those of whom one is kept that is not, or not surely, the one that authentik tells today.
     otherwise: Vec<KeptOtherwise>,
     compare: Vec<(&'a PersonComes, &'a str)>,
+    /// What is here may be another app than the one there.
+    perhaps_another: Option<&'a PerhapsAnother>,
 }
 
 struct WhyNone {
@@ -148,6 +150,13 @@ impl<'a> Ids<'a> {
                 not.extend(why_not.remove(*person).or_else(as_read));
             }
         }
+        let perhaps_another = self.now.apps.iter().find(|one| one.app == app.app);
+        let perhaps_another = perhaps_another
+            .filter(|_| is_here)
+            .and_then(|one| one.perhaps_another.as_ref());
+        if perhaps_another.is_some() {
+            not.iter_mut().for_each(Named::of_perhaps_another);
+        }
         not.sort_by(Named::in_order);
         let mut told = self.now.told_logins().map(|one| &one.app);
         let is_told = app.tells_login || told.any(|one| *one == app.app);
@@ -179,6 +188,7 @@ impl<'a> Ids<'a> {
             wrote_logins: if is_told { self.wrote_logins } else { 0 },
             otherwise,
             compare,
+            perhaps_another,
         })
     }
 
@@ -283,9 +293,41 @@ fn none_was_to_come(app: &AppComes) -> Option<Tried> {
     }))
 }
 
+/// It is said at each run, since nobody can see here whether an owner has read it.
+const ANOTHER_APP: &str = "If it is the same app at another address, this is right. If they are two, whoever opens the one here could be taken for somebody else in it: let nobody open it from here, and do what docs/moving says under \"Two apps with one short name\".";
+
+/// The way out for somebody whom such an app knows already. To add it anew under its name would be the wrong one, if
+/// it is another: it would get the ids of the one there.
+pub const SETTLE_FIRST: &str = "First settle what is said above. Only if it is the same app, add it anew: docs/moving says how, under \"An app that was told of somebody too early\".";
+
+fn may_be_another(app: &AppComes, one: &PerhapsAnother) -> String {
+    format!(
+        "It may be another app than {} at authentik: both have this short name, and nothing shows that they are one. The one there {}. The one here, {}, {}. {ANOTHER_APP}",
+        app.title,
+        one.there.says(),
+        one.title,
+        one.here.says()
+    )
+}
+
+/// The same of every app, for a run that ends before it comes to them.
+pub fn perhaps_others(now: &MoveList) -> Vec<String> {
+    let all = now.apps.iter().filter_map(|app| {
+        let (one, name) = (app.perhaps_another.as_ref()?, app.name.as_deref()?);
+        Some(format!(
+            "{} ({name}): {}",
+            app.title,
+            may_be_another(app, one)
+        ))
+    });
+    all.collect()
+}
+
 /// What to do about an id that is another by now.
-fn put_right(one: &KeptOtherwise) -> &'static str {
-    if one.told {
+fn put_right(one: &KeptOtherwise, perhaps_another: bool) -> &'static str {
+    if one.told && perhaps_another {
+        SETTLE_FIRST
+    } else if one.told {
         "The app was told of them by it already, or can have been, so it stays. Change it back there, or add the app anew: docs/moving says how, under \"An app that was told of somebody too early\"."
     } else {
         "No app was told of them by it. If the one there is right, ask an owner anew, with the same command without --move: the next yes puts it right, where nobody else keeps it."
@@ -302,7 +344,7 @@ impl AtApp<'_> {
                 "name": one.name, "address": one.address, "id": one.id_here,
                 "id_there": one.id_there, "now_of": one.now_of, "told": one.told,
                 "code": if one.is_wrong() { "kept_otherwise" } else { "kept_not_compared" },
-                "fix": one.is_wrong().then(|| put_right(one)),
+                "fix": one.is_wrong().then(|| put_right(one, self.perhaps_another.is_some())),
             })
         });
         let mut said = json!({
@@ -316,6 +358,9 @@ impl AtApp<'_> {
             "told_sign_in_name_they_wrote": self.wrote_logins,
             "not_kept": self.not.iter().map(Named::json).collect::<Vec<_>>(),
             "compare": compare.collect::<Vec<_>>(),
+            "perhaps_another": self.perhaps_another.map(|one| json!({
+                "title": one.title, "here": one.here, "there": one.there, "fix": ANOTHER_APP,
+            })),
         });
         let none = self.none.as_ref();
         let none = none.map(|one| json!({ "code": one.code, "detail": one.why, "fix": one.fix }));
@@ -336,11 +381,17 @@ impl AtApp<'_> {
                 "{called}: no more ids are kept than the {} from before, of {}. {why} {fix}\n  Whoever has none it takes for somebody new.",
                 self.kept, self.of
             ),
-            None if self.otherwise.is_empty() && self.other_logins + self.wrote_logins == 0 => {
+            None if self.otherwise.is_empty()
+                && self.other_logins + self.wrote_logins == 0
+                && self.perhaps_another.is_none() =>
+            {
                 format!("{called}: it knows {} of {} again.", self.kept, self.of)
             }
             None => format!("{called}: an id is kept of {} of {}.", self.kept, self.of),
         };
+        if let Some(one) = self.perhaps_another {
+            said += &format!("\n{}", may_be_another(self.app, one));
+        }
         if self.wrote_logins > 0 {
             said += &format!(
                 "\nIt is also told a sign-in name, and {} theirs themselves, as said above. Before you switch this app, look whether it is their own.",
@@ -366,7 +417,7 @@ impl AtApp<'_> {
                 if let Some(now) = &one.now_of {
                     said += &format!(". There {} is {now} by now", one.id_here);
                 }
-                said += &format!(". {}", put_right(one));
+                said += &format!(". {}", put_right(one, self.perhaps_another.is_some()));
             }
         }
         if !open.is_empty() {

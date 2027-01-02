@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use hallkeep_core::{Holder, IdsOf};
+use hallkeep_core::{Holder, IdsOf, SignsInBy};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -130,6 +130,18 @@ pub enum Connection {
     Saml(Saml),
     /// It is a mere link there, or is connected in a way that Hallkeep has not. `left` says which.
     None,
+}
+
+impl Connection {
+    /// To hold it against an app here. None of one that is not connected.
+    pub fn signs_in_by(&self) -> Option<SignsInBy> {
+        match self {
+            Self::Oidc(oidc) => Some(SignsInBy::Oidc(oidc.redirect_addresses.clone())),
+            Self::FrontCheck { host } => Some(SignsInBy::FrontCheck(host.clone())),
+            Self::Saml(_) => Some(SignsInBy::Saml),
+            Self::None => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
