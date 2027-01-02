@@ -271,3 +271,85 @@ test("what another admin saved meanwhile is shown, and is not undone", async ({
   await expect(page.getByText("Keep letting in everybody")).toHaveCount(0);
   await expect.poll(async () => (await now()).lets_in).toBe("here_or_invited");
 });
+
+// What nobody was told: that it is not on yet, whom else it is open to, and what could not be read.
+test("what a login does not do yet, and whom else it lets in, is said", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  const panel = beside(page);
+  const { id } = await ask(page, hallkeep, "POST", "/outside-logins", {
+    kind: "google",
+    only_domain: "example.com",
+    client_id: "one",
+    client_secret: "their-secret",
+  });
+  await page.goto(`${home}/settings?open=outside-logins`);
+  await expect(panel).toContainText("Nobody can sign in by these yet");
+  await shown(page, "outside-none-on");
+  await page.goto(`${home}/settings?open=new-outside.google`);
+  await expect(panel).toContainText("Nobody can sign in by it until somebody has tried it");
+  await expect(panel).toContainText('The login "Google" leads to the same server.');
+  await shown(page, "outside-add-second");
+
+  // The domain that stood there comes back with the tick.
+  await page.goto(`${home}/settings?open=outside.${id}`);
+  const domain = page.getByLabel("Your company's domain at Google");
+  const everybody = page.getByRole("checkbox", { name: "Everybody with a Google account" });
+  await everybody.check();
+  await expect(domain).toHaveValue("");
+  await everybody.uncheck();
+  await expect(domain).toHaveValue("example.com");
+
+  // Whom it let in cannot be read: that is said of one that is off too, and read again.
+  await page.route("**/let-in", (route) => route.abort());
+  await page.reload();
+  await expect(panel).toContainText("Whom it let in");
+  const again = panel.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await page.unroute("**/let-in");
+  await again.click();
+  await expect(again).toHaveCount(0);
+  await expect(panel).not.toContainText("Whom it let in");
+
+  // Open to the customers of an app, which the answer says and nothing here counts.
+  const told = async (on: boolean) => {
+    await page.unroute(`**/outside-logins/${id}`);
+    await page.route(`**/outside-logins/${id}`, async (route) => {
+      const answer = await route.fetch();
+      const body = await answer.json();
+      const notes = { id: crypto.randomUUID(), name: "notes", title: "Notes" };
+      await route.fulfill({ response: answer, json: { ...body, customers_of: [notes], enabled: on } });
+    });
+    await page.reload();
+  };
+  await hallkeep.database`UPDATE outside_logins SET tried_at = now()`;
+  await hallkeep.database`UPDATE organizations
+    SET rules = '{"methods": ["passkey"], "second_step": false}'`;
+  await told(false);
+  await expect(panel).toContainText("It is open to the customers of Notes, so their people come in");
+  await shown(page, "outside-customers-on");
+  await page.getByRole("button", { name: "Remove Google" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("It is open to the customers of Notes. Close Google to them");
+  await expect(dialog).toContainText("every account that their people connected goes for good");
+  await told(true);
+  await expect(panel).toContainText("The customers of Notes come in by it too");
+  // While it is on, what can change is there without opening anything.
+  await expect(page.getByLabel("What it is called")).toBeVisible();
+  await expect(panel.getByText("Advanced")).toHaveCount(0);
+  await shown(page, "outside-customers-off");
+
+  // Accounts that cannot be read are not left out without a word.
+  const [{ sam }] = await hallkeep.database`
+    SELECT id::text AS sam FROM memberships WHERE name = 'Sam Whitlock'`;
+  await page.route("**/outside-accounts", (route) => route.abort());
+  await page.goto(`${home}/people?open=person.${sam}`);
+  await expect(panel).toContainText("Accounts at outside logins");
+  await page.unroute("**/outside-accounts");
+  await panel.getByRole("button", { name: "Try again" }).click();
+  await expect(panel).not.toContainText("Accounts at outside logins");
+});

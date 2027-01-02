@@ -8,7 +8,7 @@ import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Outside.words.ts";
-import { commandOf, type Login, notCounted } from "./outside.ts";
+import { commandOf, customersOf, type Login, notCounted } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
 
 type LetIn = components["schemas"]["OutsideLoginLetIn"];
@@ -38,6 +38,12 @@ export const Buttons = ({
           title={words.one.removeTitle(login.title)}
           lost={[
             login.kind === "saml" ? saml.removeLost : words.one.removeLost,
+            ...(login.customers_of.length > 0
+              ? [words.customers.remove(customersOf(login), login.title)]
+              : []),
+            ...(login.kind === "google" || login.kind === "github"
+              ? [words.customers.removeGone]
+              : []),
             ...(counts?.people.connected
               ? [words.one.removePeople(counts.people.connected), words.one.removeConnected]
               : []),
@@ -53,7 +59,14 @@ export const Buttons = ({
             busyLabel: words.one.removing,
             action: async () => {
               const at = { outside_login: login.id };
-              await api.remove("/outside-logins/{outside_login}", at, { version: read.version });
+              const sent = api.remove("/outside-logins/{outside_login}", at, {
+                version: read.version,
+              });
+              await sent.catch(async (thrown) => {
+                // It may have been changed meanwhile. The next press is on what stands there now.
+                await readAgain();
+                throw thrown;
+              });
               say(words.one.removed(login.title));
               close();
               await readAgain();

@@ -21,6 +21,9 @@ const listed = (names: readonly string[]) =>
     ? (names[0] ?? "")
     : `${names.slice(0, -1).join(", ")}${words.and}${names.at(-1)}`;
 
+/** The apps to whose customers it is open, in a sentence. */
+export const customersOf = (login: Login) => listed(login.customers_of.map((one) => one.title));
+
 export const titlesOn = (logins: readonly Login[]) =>
   listed(logins.filter((one) => one.enabled).map((one) => one.title));
 
@@ -59,6 +62,25 @@ export const commandOf = (login: Login): string => {
     said.push("--certificate", certificates.length === 1 ? "FILE" : `FILE${at + 1}`);
   });
   return said.join(" ");
+};
+
+/**
+ * Another login that leads to the same server. An account there is connected once, so whoever connects it by the one is
+ * known by the other no more.
+ */
+export const sameServer = (
+  one: { id?: string; kind: Kind },
+  logins: readonly Login[],
+  issuer: string | null,
+): Login | undefined => {
+  const named = (said: string | null) => (said ?? "").trim().replace(/\/+$/, "");
+  const isKnown = one.kind === "google" || one.kind === "github";
+  return logins.find(
+    (other) =>
+      other.id !== one.id &&
+      other.kind === one.kind &&
+      (isKnown || (named(issuer) !== "" && named(other.issuer) === named(issuer))),
+  );
 };
 
 const byName = (who: Login["set_up_by"]): string => {

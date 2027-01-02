@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, useRead } from "../api/read.ts";
 import { Section } from "../app/Page.tsx";
@@ -22,16 +23,22 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
   const stage = stageOf(login);
   const came = useRead("/outside-logins/{outside_login}/let-in", { outside_login: login.id });
   const connected = came.load.state === "ready" ? came.load.value.people.connected : 0;
+  const [wasMeanwhile, setWasMeanwhile] = useState(false);
   const isInUse = login.enabled || connected > 0;
   return (
     <>
+      {wasMeanwhile && stage !== "missing" && (
+        <p role="alert">
+          <b>{saml.theirs.meanwhile(login.issuer ?? "", login.saml?.sign_in_address ?? "")}</b>
+        </p>
+      )}
       {may && stage === "missing" && (
         <>
           <Section title={saml.ours.title}>
             <Ours login={login} />
           </Section>
           <Section title={saml.theirs.title}>
-            <Theirs login={login} read={read} />
+            <Theirs login={login} read={read} onMeanwhile={setWasMeanwhile} />
           </Section>
         </>
       )}

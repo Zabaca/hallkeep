@@ -7876,6 +7876,13 @@
             "description": "Of a change of one by `saml` that was off: true when somebody was connected to it, or an agent went on that it\nlet in.",
             "type": "boolean"
           },
+          "customers_of": {
+            "description": "The titles of the apps to whose customers it was open. Absent when there were none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "issuer": {
             "description": "Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.",
             "example": "https://login.northwind.example",

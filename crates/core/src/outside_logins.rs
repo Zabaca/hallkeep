@@ -619,6 +619,9 @@ pub struct OutsideLoginNoted {
     /// Whether none of the certificates that stayed when others went had ever signed anything.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub none_signed: bool,
+    /// The apps to whose customers it was open, as they were called.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub customers_of: Vec<String>,
 }
 
 impl OutsideLoginNoted {
@@ -650,6 +653,11 @@ impl From<&OutsideLoginSettings> for OutsideLoginNoted {
             on: login.on,
             connected: false,
             none_signed: false,
+            customers_of: login
+                .customers_of
+                .iter()
+                .map(|app| app.title.clone())
+                .collect(),
         }
     }
 }

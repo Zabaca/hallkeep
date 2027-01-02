@@ -1,10 +1,13 @@
 import type { Body } from "../api/client.ts";
-import { theDate } from "../apps/when.ts";
+import { inASentence, theDate } from "../apps/when.ts";
+import { words as time } from "../lib/time.words.ts";
 import { words } from "./Outside.words.ts";
 import type { Login } from "./outside.ts";
+import { certificateIn } from "./pasted.ts";
 import { words as saml } from "./Saml.words.ts";
 
 const { leads } = words;
+const { certificates } = saml;
 
 export type Server = NonNullable<Login["saml"]>;
 export type Certificate = Server["certificates"][number];
@@ -22,7 +25,7 @@ export const isComplete = (login: Login): boolean =>
 const keptOf = (server: Server) => server.certificates.map((one) => one.fingerprint);
 
 export const withOneMore = (server: Server, pem: string): Change => ({
-  saml: { certificates: [...keptOf(server), pem.trim()] },
+  saml: { certificates: [...keptOf(server), certificateIn(pem)] },
 });
 
 export const without = (
@@ -131,11 +134,19 @@ export const isOfWhoLeft = (
 /** A name for the key of a certificate, the same for two that have one key. */
 const keyOf = (one: Certificate) => [one.fingerprint, ...one.same_key_as].sort()[0];
 
-/** When it last signed, and before every time when it never did. */
-const signedAt = (one: Certificate) =>
-  one.last_signed_at === null ? Number.NEGATIVE_INFINITY : Date.parse(one.last_signed_at);
+const isAfter = (one: string, other: string) => Date.parse(one) > Date.parse(other);
 
-const latest = (all: readonly Certificate[]) => Math.max(...all.map(signedAt));
+/** When any of them last signed. */
+const latest = (all: readonly Certificate[]): string | undefined =>
+  all
+    .flatMap((one) => one.last_signed_at ?? [])
+    .reduce<string | undefined>(
+      (last, at) => (last === undefined || isAfter(at, last) ? at : last),
+      undefined,
+    );
+
+/** Why a certificate goes, and nothing while that is not said. */
+export type Why = "" | "replaced" | "key_may_be_known";
 
 /**
  * What is left once this certificate is taken away, by the rule that the API has for the owners' way in. A key that may
@@ -144,29 +155,68 @@ const latest = (all: readonly Certificate[]) => Math.max(...all.map(signedAt));
  * the server can still be signing with one of them. That is told of a key that may be known too, though the API takes
  * it away all the same: nobody else is there to say it.
  *
- * `isUnsigned` says that nothing that stays has ever signed, `isOlder` that what goes signed after all that stays last
- * did, and `isUnshown` that it signed since, but not so that it shows anything.
+ * `unsigned` says that nothing that stays has ever signed, `older` that what goes signed after all that stays last did,
+ * and `unshown` that it signed since, but not so that it shows anything. `gone` and `stays` are when each last signed.
  */
 export const afterTaking = (
   login: Login,
   one: Certificate,
-  because: "replaced" | "key_may_be_known" | "",
-): { isEmpty: boolean; isUnsigned: boolean; isOlder: boolean; isUnshown: boolean } => {
+  because: Why,
+): {
+  is: "fine" | "empty" | "unsigned" | "older" | "unshown";
+  gone?: string | undefined;
+  stays?: string | undefined;
+} => {
   const all = login.saml?.certificates ?? [];
   const isKnown = because === "key_may_be_known";
   const goes = (other: Certificate) =>
     other.fingerprint === one.fingerprint || (isKnown && keyOf(other) === keyOf(one));
   const keys = new Set(all.filter((other) => !goes(other)).map(keyOf));
-  const fine = { isEmpty: false, isUnsigned: false, isOlder: false, isUnshown: false };
-  if (keys.size === 0) return { ...fine, isEmpty: true };
-  const stays = all.filter((other) => keys.has(keyOf(other)));
+  if (keys.size === 0) return { is: "empty" };
+  const stays = latest(all.filter((other) => keys.has(keyOf(other))));
   const gone = latest(all.filter((other) => !keys.has(keyOf(other))));
-  if (stays.some((other) => other.signs_people_in && signedAt(other) > gone)) return fine;
-  if (latest(stays) === Number.NEGATIVE_INFINITY) {
+  const shown = latest(all.filter((other) => keys.has(keyOf(other)) && other.signs_people_in));
+  if (shown !== undefined && (gone === undefined || isAfter(shown, gone))) return { is: "fine" };
+  if (stays === undefined) {
     // Of a login that is off, to which nothing was ever signed, there is nothing to tell yet.
-    const hasSigned = latest(all) !== Number.NEGATIVE_INFINITY;
-    return { ...fine, isUnsigned: login.enabled || hasSigned };
+    return { is: login.enabled || gone !== undefined ? "unsigned" : "fine" };
   }
-  const isOlder = gone >= latest(stays);
-  return { ...fine, isOlder, isUnshown: !isOlder };
+  const isUnshown = gone === undefined || isAfter(stays, gone);
+  return { is: isUnshown ? "unshown" : "older", gone, stays };
+};
+
+/**
+ * What is to be known before a certificate goes, by why it goes. Of a key that somebody else may have, no sentence may
+ * keep anybody from taking it away, so each begins with that.
+ */
+export const warningOf = (
+  login: Login,
+  one: Certificate,
+  because: Why,
+  ownerAdds: boolean,
+): string | undefined => {
+  const isKnown = because === "key_may_be_known";
+  const { is, gone, stays } = afterTaking(login, one, because);
+  if (is === "empty" && login.enabled) return certificates.offFirst;
+  const last = (at: string | undefined) => (at === undefined ? undefined : inASentence(at));
+  const said = {
+    fine: undefined,
+    empty: ownerAdds ? certificates.onlyOwnerAdds : undefined,
+    unsigned: certificates.staysUnsigned,
+    older: certificates.staysOlder(last(gone) ?? "", last(stays) ?? ""),
+    unshown: `${certificates.staysUnshown(last(gone), last(stays) ?? "")} ${isKnown ? certificates.tryAfter : certificates.tryBefore}`,
+  }[is];
+  return said !== undefined && isKnown ? `${certificates.allTheSame} ${said}` : said;
+};
+
+/** A certificate's last day, by the clock that the API and the sign-in pages go by. */
+export const lastDay = (at: string, now = new Date()): string => {
+  const [moment, zone] = [new Date(at), { timeZone: "UTC" }];
+  const isThisYear = moment.getUTCFullYear() === now.getUTCFullYear();
+  return new Intl.DateTimeFormat(time.locale, {
+    ...zone,
+    day: "numeric",
+    month: "long",
+    ...(isThisYear ? {} : { year: "numeric" }),
+  }).format(moment);
 };

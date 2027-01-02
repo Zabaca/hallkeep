@@ -6434,6 +6434,8 @@ export interface components {
              *     let in.
              */
             connected?: boolean;
+            /** @description The titles of the apps to whose customers it was open. Absent when there were none. */
+            customers_of?: string[];
             /**
              * @description Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.
              * @example https://login.northwind.example

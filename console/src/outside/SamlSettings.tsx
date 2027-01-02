@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Choice } from "../apps/Choice.tsx";
@@ -7,6 +8,7 @@ import { SavingForm } from "../save/SavingForm.tsx";
 import { useSaving } from "../save/use-saving.ts";
 import { words } from "./Outside.words.ts";
 import type { Login } from "./outside.ts";
+import { mayBeKey } from "./pasted.ts";
 import { words as saml } from "./Saml.words.ts";
 import type { Change } from "./saml.ts";
 
@@ -65,7 +67,18 @@ export const SamlSettings = ({
   // Whoever changes it sends people somewhere else to type their password.
   const maySignIn = !isInUse || organization.role === "owner";
   const letsIn = saving.field("lets_in");
-  const signIn = saving.field("sign_in");
+  const [wasKey, setWasKey] = useState(false);
+  // What is typed here is kept in the browser until it is saved, and a private key is kept nowhere.
+  const noKey = (name: "title" | "sign_in" | "address" | "name") => {
+    const field = saving.field(name);
+    const onChange = (value: string) => {
+      const isKey = mayBeKey(value);
+      setWasKey(isKey);
+      if (!isKey) field.onChange(value);
+    };
+    return { ...field, onChange };
+  };
+  const signIn = noKey("sign_in");
   const moves = login.enabled && signIn.value.trim() !== (login.saml?.sign_in_address ?? "");
   return (
     <SavingForm
@@ -81,7 +94,7 @@ export const SamlSettings = ({
         lets_in: words.one.letsIn,
       }}
     >
-      <Field {...saving.field("title")} label={words.one.title} help={words.one.titleHelp} />
+      <Field {...noKey("title")} label={words.one.title} help={words.one.titleHelp} />
       {login.saml?.sign_in_address === null ? null : maySignIn ? (
         <div className="stack-tight">
           <Field
@@ -103,19 +116,20 @@ export const SamlSettings = ({
         <p className="soft">{saml.settings.ownerSignIn}</p>
       )}
       <Field
-        {...saving.field("address")}
+        {...noKey("address")}
         name="saml.address_attribute"
         label={saml.settings.address}
         help={saml.settings.addressHelp}
         mono
       />
       <Field
-        {...saving.field("name")}
+        {...noKey("name")}
         name="saml.name_attribute"
         label={saml.settings.name}
         help={saml.settings.addressHelp}
         mono
       />
+      {wasKey && <p role="alert">{saml.pasted.key}</p>}
       {!login.enabled && (
         <Choice
           {...letsIn}

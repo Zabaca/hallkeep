@@ -532,6 +532,9 @@ pub struct OutsideLoginSetUp {
     /// Of a change that took certificates away: true when none of those that stayed had ever signed anything.
     #[schema(nullable = false)]
     none_signed: Option<bool>,
+    /// The titles of the apps to whose customers it was open. Absent when there were none.
+    #[schema(nullable = false)]
+    customers_of: Option<Vec<String>>,
 }
 
 /// Apps that somebody has, or ever had.
