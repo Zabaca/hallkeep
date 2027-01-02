@@ -26,7 +26,7 @@
 | Piece 9, and two rows of `later.md` marked with it | hk-piece-9: done | PR 293: the reader says yes; one round with hk-piece-9, since "done" is still said where something is left; then hk-r293 |
 | Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14: done | PR 292 at 239dea0e5: hk-r292-b held it for one clause ("nothing to sign up for"), hk-r292-a says yes; the lead took the clause out, with the reader's test, at bd056ff64; merge when green |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
-| Piece 15 | hk-piece-15: done | PR 294 at 1081586ee, with hk-r294 |
+| Piece 15 | hk-piece-15: done | PR 294: the reader said no; one fix round with hk-piece-15, then hk-r294 looks again |
 | Piece 16 | hk-piece-16: done | PR 295 at e463ab51c, with hk-r295; 545 and 546 mended, 589 was gone |
 | Next, as builders are free: 17 after PR 292 (both have `tries.rs`), 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
