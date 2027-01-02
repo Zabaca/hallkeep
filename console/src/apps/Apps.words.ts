@@ -8,7 +8,8 @@ export const words = {
   },
   off: "Turned off",
   broken: "Does not work",
-  nobody: "Nobody can use it",
+  /** Of one's own alone: another organization that it is open to gives it to its own people. */
+  nobody: (organization: string) => `Nobody of ${organization} can use it`,
   others: {
     title: "From other organizations",
     /** What it was called when it opened the app. */

@@ -9,15 +9,18 @@ import { moveFocus } from "../../lib/focus.ts";
 import { ready } from "../../lib/load.ts";
 import { AppLookLine } from "../../look/AppLook.tsx";
 import { words as appWords } from "../App.words.ts";
+import { useAfterTurningOn } from "../after-turning-on.ts";
 import { Ends } from "../Ends.tsx";
 import { heldTo } from "../held-to.ts";
 import { Lately } from "../Lately.tsx";
 import { fresh } from "../made.ts";
+import { PutFirst } from "../PutInto.tsx";
 import { Accounts } from "../provisioning/Accounts.tsx";
 import { GeneralSettings } from "../Settings.tsx";
 import { SignUpLine } from "../SignUp.tsx";
 import { words as top } from "../Top.words.ts";
 import { keepTold, type Told, toldOf } from "../told.ts";
+import { useIsHere } from "../use-is-here.ts";
 import { useUsers } from "../use-users.ts";
 import { Who } from "../Who.tsx";
 import { words } from "./BySaml.words.ts";
@@ -54,16 +57,26 @@ export const BySaml = ({
   const may = organization.may("manage_apps");
   // What the app's template said, when it was added by one on this visit.
   const told = toldOf(app);
+  const standing = useRef<HTMLDivElement>(null);
+  const turnedOn = useAfterTurningOn(app.enabled, standing);
+  const [isWhoHere, whoIsHere] = useIsHere();
   return (
     <>
       {app.set_by_file !== null && <p>{appWords.file(app.set_by_file)}</p>}
-      {app.enabled ? <Standing app={app} /> : <Off read={read} app={app} may={may} />}
+      <div ref={standing} tabIndex={-1}>
+        {app.enabled ? (
+          <Standing app={app} />
+        ) : (
+          <Off read={read} app={app} may={may} onTurnedOn={turnedOn} />
+        )}
+      </div>
       {told?.sharedId !== undefined && (
         <SharedId read={read} app={app} told={told} shared={told.sharedId} may={may} />
       )}
       {told !== undefined && (
         <Section title={words.connect(app.title)}>
           <p>{words.added(app.title)}</p>
+          <PutFirst told={told} />
           <EnterThere told={told} />
         </Section>
       )}
@@ -82,31 +95,37 @@ export const BySaml = ({
         notLookedUp={app.lacking_names_not_looked_up}
         step={undefined}
         calm={false}
+        onHere={whoIsHere}
       />
-      <CalledBefore app={app} />
-      <SignUpLine app={app.id} />
-      {may && <Accounts app={app} />}
-      {may && <AppLookLine app={app.id} />}
-      {organization.may("read_audit_log") && (
-        <Section title={appWords.lately}>
-          <Lately app={app.id} />
-        </Section>
-      )}
-      <GeneralSettings
-        read={read}
-        app={app}
-        more={{ count: SETTINGS, unusual: unusualIn(saml), draft: `saml.${app.id}` }}
-        end={may && <Ends read={read} app={app} users={users} />}
-      >
-        <Section title={words.title}>
-          {told?.sharedId === undefined && <SameIds read={read} app={app} may={may} />}
-          {may ? (
-            <Change key={app.id} read={read} app={app} saml={saml} />
-          ) : (
-            <Values label={words.label} of={ready(connectionOf(saml))} />
+      {/* As on the page of any app: what stands under it comes once it is all here. */}
+      {isWhoHere && (
+        <>
+          <CalledBefore app={app} />
+          <SignUpLine app={app.id} />
+          {may && <Accounts app={app} />}
+          {may && <AppLookLine app={app.id} />}
+          {organization.may("read_audit_log") && (
+            <Section title={appWords.lately}>
+              <Lately app={app.id} />
+            </Section>
           )}
-        </Section>
-      </GeneralSettings>
+          <GeneralSettings
+            read={read}
+            app={app}
+            more={{ count: SETTINGS, unusual: unusualIn(saml), draft: `saml.${app.id}` }}
+            end={may && <Ends read={read} app={app} users={users} />}
+          >
+            <Section title={words.title}>
+              {told?.sharedId === undefined && <SameIds read={read} app={app} may={may} />}
+              {may ? (
+                <Change key={app.id} read={read} app={app} saml={saml} />
+              ) : (
+                <Values label={words.label} of={ready(connectionOf(saml))} />
+              )}
+            </Section>
+          </GeneralSettings>
+        </>
+      )}
     </>
   );
 };
@@ -199,11 +218,23 @@ const SharedId = ({
   );
 };
 
-const Off = ({ read, app, may }: { read: Read<AppInFull>; app: AppInFull; may: boolean }) => {
+const Off = ({
+  read,
+  app,
+  may,
+  onTurnedOn,
+}: {
+  read: Read<AppInFull>;
+  app: AppInFull;
+  may: boolean;
+  onTurnedOn: () => void;
+}) => {
   const api = useApi();
   const turnOn = () =>
     heldTo(read, async (version) => {
-      read.put(await api.patch("/apps/{app}", { app: app.id }, { enabled: true }, { version }));
+      const made = await api.patch("/apps/{app}", { app: app.id }, { enabled: true }, { version });
+      onTurnedOn();
+      read.put(made);
       readAgain();
     });
   return (
