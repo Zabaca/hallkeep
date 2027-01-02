@@ -115,9 +115,9 @@ pub struct Copy {
     pub said: String,
 }
 
-/// Whether it ended since the database had not answered in time.
+/// Whether it ended since the database had not answered in time, or others had its tables for longer than an update waits.
 fn is_late(said: &str) -> bool {
-    let late = ["unavailable", "connection_failed", "interrupted"];
+    let late = ["unavailable", "connection_failed", "interrupted", "locked"];
     late.iter()
         .any(|why| said.contains(&format!("[database_{why}]")))
 }

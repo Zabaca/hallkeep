@@ -27,6 +27,8 @@ use two_copies::{APP, Load, Running};
 const HERE: &str = "/api/v1/organizations/northwind-dental";
 /// So many sign in while nothing is changed, in each part.
 const MEANWHILE: usize = 50;
+/// So many are in the app all the time.
+const AT_WORK: usize = 4;
 /// What an agent looks through.
 const LISTS: [&str; 11] = [
     "people",
@@ -128,6 +130,21 @@ impl Admin {
         assert_eq!(found.status, 200, "{}", found.body);
         let id = &found.json()["items"][0]["id"];
         id.as_str().unwrap().to_owned()
+    }
+}
+
+/// Somebody works in the app, which asks for new tokens without a pause. So however short a time nobody is answered,
+/// it is seen.
+async fn works_in_the_app(load: &Load, mut browser: Browser) {
+    let mut token = load.signs_in(&browser).await.refresh;
+    while !load.is_over.load(Ordering::Relaxed) {
+        let again = load.refreshes(&mut browser, &token).await;
+        assert_eq!(again.status, 200, "{}", again.body);
+        again.json()["refresh_token"]
+            .as_str()
+            .unwrap()
+            .clone_into(&mut token);
+        sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -235,6 +252,19 @@ async fn an_update_while_people_sign_in() {
             sleep(Duration::from_secs(1)).await;
         }
     });
+    for _ in 0..AT_WORK {
+        let (load, browser) = (running.load.clone(), running.server.browser());
+        running.work.spawn(async move {
+            while !load.is_over.load(Ordering::Relaxed) {
+                let (load_now, browser) = (load.clone(), browser.clone());
+                let works = async move { works_in_the_app(&load_now, browser).await };
+                if let Err(error) = tokio::spawn(works).await {
+                    load.fails(error);
+                    sleep(Duration::from_secs(1)).await;
+                }
+            }
+        });
+    }
     let done = "SELECT max(version) FROM _sqlx_migrations";
     let before = running.value(done).await;
 
