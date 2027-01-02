@@ -97,6 +97,8 @@ Now this has ended, all of it or nothing, and the audit log of each organization
 
 The command is refused with `database_in_use` while a Hallkeep may still run on the database, and says who is connected: the role, the program, from where and since when. What counts is a role that may change Hallkeep's tables. A monitor or a backup that can only read is in the way only while it reads, and your own `psql` only while it has a transaction open. Whoever connects while the command works waits until all has ended. Whoever holds a table that the command writes is named as well, also a `psql`.
 
+Give the command the database's own address, not that of a connection pooler. One that gives its connections a name of its own hides who is connected, and the command is refused with `database_through_pooler`.
+
 **Still stop every Hallkeep first.** One that runs on without a connection is not seen by the command, and has the old signing key in its memory. When it finds the database again, its old sessions and keys are refused, but it signs new tokens with the old key and publishes that, until it reads the keys again: up to an hour. If one was forgotten, stop it now and start it anew.
 
 If you restore once more, run the command once more. A second run changes nothing as long as Hallkeep was not started in between. After that it ends all that came since, new sign-ins and new keys too: look without `--yes` first.

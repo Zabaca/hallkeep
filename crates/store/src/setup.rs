@@ -346,7 +346,9 @@ pub(crate) fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
     // Each copy has a name of its own among those who are connected, so that [`Store::restored`] tells its own
     // connections from those of another.
     let called = options.get_application_name().unwrap_or("hallkeep");
-    let called: String = called.chars().take(30).collect();
+    // Postgres writes every other character as several, and cuts what is long.
+    let plain = called.chars().filter(|one| matches!(one, ' '..='~'));
+    let called: String = plain.take(30).collect();
     let copy = Uuid::now_v7().simple();
     Ok(options.application_name(&format!("{called} {copy}")))
 }

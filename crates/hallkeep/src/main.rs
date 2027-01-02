@@ -392,6 +392,7 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         | "address_taken"
         | "address_only_shown"
         | "database_in_use"
+        | "database_through_pooler"
         | "ended_too_long_ago" => Exit::Conflict,
         _ => Exit::Failed,
     };
