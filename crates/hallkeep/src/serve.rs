@@ -178,9 +178,22 @@ struct Started {
     open_connections: Option<u32>,
 }
 
+/// A database that takes longer than this to be open is said to: on a slow machine the first start, which sets
+/// it up, takes over 20 seconds.
+const QUIET_FOR: Duration = Duration::from_secs(2);
+
 /// Everything that can keep Hallkeep from starting.
 async fn start(config: ServeConfig) -> Result<Started, String> {
-    let opened = Opened::open(&config.database_url, config.ring).await;
+    let mut opening = std::pin::pin!(Opened::open(&config.database_url, config.ring));
+    let opened = tokio::select! {
+        opened = &mut opening => opened,
+        () = sleep(QUIET_FOR) => {
+            tracing::info!(
+                "Setting up the database, or waiting for it to answer. The first start can take a minute."
+            );
+            opening.await
+        }
+    };
     let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
     let opened = opened
         .with_connections(config.connections)
