@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | 53c: upgrades, the old version beside the new one | hk-53c (new) | branch `53c-upgrades`; `scripts/rehearse-upgrade`, a judge for each migration, `docs/updating.md`; one reader |
 | 52a: numbers beside authentik | hk-piece-10: done | PR 320 at 89b94fb9d, with hk-r306-b, who runs it once more |
-| 52b: what stands out (a sign-in costs Postgres 55 ms, 20 MB for each idle connection, a front check 10 ms) | hk-piece-10 | PR 321 (the wall on codes and tokens asks about one sign-in, 0102) with hk-r303-a and hk-r305-a; the rest on branch `52b-what-stands-out` |
+| 52b: what stands out (a sign-in costs Postgres 55 ms, 20 MB for each idle connection, a front check 10 ms) | hk-piece-10 | PR 321 (the wall on codes and tokens asks about one sign-in, 0102) at d7d240570: hk-r303-a says yes, hk-r305-a reads; the rest on branch `52b-what-stands-out` |
 | Piece 2: what an agent asks for, and what the yes and the log say | hk-piece-20 | branch `later-2-asked`; two readers |
 | Piece 19: the report on leaving, the rest | hk-53a | PR 323: held by hk-r316-b at 75ed1b90c for one point in the agents' tool; one fix round, then the same reader. Closes the rows on an agent that tells what is left, the command and somebody who is back, straight after an owner's end, "the line of an app", paper's time zone; "Leaving on a date" in part (two times within one minute, and the last owner's held date, stay) |
 | Next: 24 (with 54); the second wave of attacks (4, 5, 7) | nobody | |
