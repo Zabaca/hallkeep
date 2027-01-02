@@ -220,7 +220,7 @@ const Joining = ({ isInPlace, children }: { isInPlace: boolean; children: ReactN
 const asDns = (typed: string): string | undefined => {
   const domain = typed.trim();
   const plain = [...domain].every((letter) => letter.charCodeAt(0) < 128);
-  if (plain || /[\s/\\@:?#]/.test(domain)) return undefined;
+  if (plain || !domain.includes(".") || /[\s/\\@:?#]/.test(domain)) return undefined;
   try {
     return new URL(`https://${domain}`).hostname;
   } catch {
