@@ -18,14 +18,18 @@
 | 50, area 2: OpenID Connect (done; not driven: what an app insists on by `claims`, `packages/js`, `examples/app`) | hk-attack-2: resting | `attack/2-*.md` |
 | 50, area 3: walls, API, keys, agents, MCP (one pass; its claims not checked yet) | hk-attack-3: resting | `attack/3-*.md` |
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
-| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at b300a13b4: mended, with hk-r281 again; one short run by hand, 53254829442 |
+| 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286: the reader said no; one fix round with hk-piece-8, then hk-r286 looks again |
+| Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286 at 4b06f5810: mended, with hk-r286 again |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
-| Piece 11 (178, 186, 204, 209, 221, 317, 457, 584 at f8e2696b, 792 for the command) | hk-piece-11: done | PR 287 at 1d0739948, with hk-r287; piece 9 after it; piece 2 once PR 279 is decided |
-| Pieces 12 (without 659) and 13 | hk-piece-12, hk-piece-13 | branches `later-12-people-and-customers`, `later-13-api` |
-| Piece 7, and `later.md`'s row on earlier addresses | hk-piece-7 | branch `later-7-invitations`; migration 0095; two readers |
+| Piece 11 (178, 186, 204, 209, 221, 317, 457, 584 at f8e2696b, 792 for the command) | hk-piece-11: done | PR 287 at 1d0739948, cleared; `store 1 of 2` was red by chance and runs again; merge when green; piece 9 after it; piece 2 once PR 279 is decided |
+| Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
+| Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at 70eb3638c, with hk-r288 |
+| Piece 13 | hk-piece-13 | branch `later-13-api` |
+| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
+| Next, as builders are free: 9 after PR 287, 14 | nobody | |
+| Piece 7 (138, 139, 293, 479, 701 at f8e2696b, and two rows of `later.md`: "app turned off" of PR 214, earlier addresses; 57, 66, 616, 665 were gone, says the builder) | hk-piece-7: done | PR 289 at 8333d5897, with hk-r289-a and hk-r289-b; R33 and its test are changed |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
@@ -35,7 +39,7 @@
 
 **Beside it**
 1. Nothing on `main`: its sweep is green in all there is (52880210151 at ce7a275, 31 December, 25 of 25), after PR 278 mended two browser tests that pressed too late.
-2. The nights of mutants judge since 30 December, and are far too slow for what has come together (some 230 of 11,023 in the first two; ticket [51](tickets/51-long-runs.md) says what to do). Each is red until all is judged, which tells nothing: only a survivor in its summary does, and it gets a test or a row, in stage 6.
+2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
 **Waits on the owner**
@@ -44,7 +48,7 @@
 
 **The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
 
-**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0093 (0013, 0035 and 0075 stay empty). **Next free: 0096** (0094 is `leaver-openid-logins`', 0095 `later-7-invitations`', each if it needs one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
+**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0093 (0013, 0035 and 0075 stay empty). **Next free: 0095** (0094 is `leaver-openid-logins`', if it needs one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
 
 **What a login by a customer's SAML rests on (45).** A change to `crates/saml`, `fuzz`, `Cargo.toml` or the lock files makes these hours count for the state before it: `saml_answer` 58.5 million inputs, `saml_signed` 10 million, `saml_their_metadata` 208 million (fuzz 52679018551 and 52763829744), none with a find, and `xmlsec1` hashed the very bytes that were read in all 704 answers that were taken. Before the first release with it: an older copy that still serves does not know the rules of the switch, so none is turned on until every copy is new.
 
