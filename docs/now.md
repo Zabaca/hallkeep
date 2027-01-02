@@ -25,7 +25,9 @@
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
 | Piece 11 (178, 186, 204, 209, 221, 317, 457, 584 at f8e2696b, 792 for the command) | hk-piece-11: done | PR 287 at 1d0739948, cleared; `store 1 of 2` was red by chance and runs again; merge when green; piece 9 after it; piece 2 once PR 279 is decided |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
-| Pieces 12 (without 659) and 13 | hk-piece-12, hk-piece-13 | branches `later-12-people-and-customers`, `later-13-api` |
+| Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at 70eb3638c, with hk-r288 |
+| Piece 13 | hk-piece-13 | branch `later-13-api` |
+| Next, as builders are free: 10 (begins with the row "Of these first, with piece 10"), 9 after PR 287, 14 | nobody | |
 | Piece 7, and `later.md`'s row on earlier addresses | hk-piece-7 | branch `later-7-invitations`; migration 0095; two readers |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).

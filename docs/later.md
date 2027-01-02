@@ -819,3 +819,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `saml read` for an app that is here already no longer says that the command it prints leaves out the certificates, so whoever reads again because a certificate changed gets addresses alone. **With piece 9** | The sentence again | PR 287 |
 | `hallkeep app remove --for-good` counts what went by a look just before, so in between it can say a number that was not (never leave out a kind) | The removal answers with `for_good` | PR 287 |
 | `vouch`: another owner counts also when they leave tomorrow or have no way in, so "owner" can mean that nobody gets in; and its name for the person stands without quotes (`links.rs`, `called`) | `another_gets_in`, the stricter rule; `quoted` | PR 287 |
+| A person's page in the console says "given to them, given to them as editor" (`people/Opens.tsx`), as the command did before PR 287 | Once, with the roles | PR 288 |
+| `/console/<an ordinary organization>/organization`, reached only by typing it, shows a page for customers with the names missing | Lead to the first page | PR 288 |
