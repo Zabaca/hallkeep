@@ -21,7 +21,7 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 23 | hk-piece-9: done; a small one follows on branch `after-303` | PR 303 at 193853065: cleared by both; goes in when its checks are green |
+| A small one after PR 303 | hk-piece-9 | branch `after-303`; hk-r303-b reads it |
 | Tests that are red by chance | hk-piece-25: done | PR 311 (branch `tests-by-chance`), with hk-r297-b |
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
 | Piece 22 | hk-piece-20: done; seven small things follow on branch `after-305` | PR 305 at 188eade8f: cleared by both; goes in when its checks are green |
