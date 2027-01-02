@@ -397,7 +397,10 @@ async fn a_try_by_saml_shows_who_came_and_gives_nothing() {
         PERSISTENT,
         "Nobody yet.",
         "Nobody was signed in, connected or let in by it.",
-        &format!("This one</dt><dd><code>{}</code>", shown(&saml.key)),
+        &format!(
+            "This one</dt><dd><code>{}</code><br>Its last day is <time",
+            shown(&saml.key)
+        ),
         &format!(
             "This one did not</dt><dd><code>{}</code><br>It has never signed anything.",
             shown(&saml.unused)
@@ -508,7 +511,10 @@ async fn the_page_after_a_try_names_every_certificate_that_did_not_sign_it() {
         let start = format!("{start}</dt><dd><code>{shown}</code><br>");
         let found = page.split_once(&start);
         let (_, says) = found.unwrap_or_else(|| panic!("{start}: {page}"));
-        says.split("</dd>").next().unwrap().to_owned()
+        says.split("<br>Its last day is <time")
+            .next()
+            .unwrap()
+            .to_owned()
     };
     let who = format!(
         "SELECT name FROM memberships WHERE id = '{}'",
@@ -523,6 +529,21 @@ async fn the_page_after_a_try_names_every_certificate_that_did_not_sign_it() {
     );
     let same = of("This one has the same key as the one that signed", &again);
     assert_eq!(same, "It has never signed anything.");
+    assert!(!page.contains("Its last day was"), "{page}");
+
+    // Answers by one that is over are taken all the same, and then the page alone says that it is.
+    let over = "SET session_replication_role = replica;
+        UPDATE outside_certificates SET ends_at = '2026-03-04 05:06Z'";
+    all.fixture.database.run(over).await;
+    let asked = saml.goes(&owner).await;
+    let to = saml.posted(&saml.says(&asked)).await;
+    let page = all.asks(&owner, &to, None).await.body;
+    let day = "Its last day was <time datetime=\"2026-03-04T05:06Z\">4 March 2026</time>.";
+    let signed = format!("{day} Sign-ins go on all the same.");
+    let others = format!("{day} Answers by it are still taken.");
+    assert!(page.contains("Northwind works"), "{page}");
+    let times = |what: &str| page.matches(what).count();
+    assert_eq!((times(&signed), times(&others)), (1, 2), "{page}");
 }
 
 /// Refusal R69: whoever read where people sign in is sent nowhere else, though somebody changed it meanwhile.

@@ -1506,6 +1506,8 @@ pub fn did(event: &Event) -> String {
                 Some(why) => hallkeep_saml::outside::Fault::named(why).map(|fault| fault.to_string()),
                 None => hallkeep_outside::Fault::named(why).map(|fault| fault.to_string()),
             };
+            // The sentence that it stands in has its own full stop.
+            let says = says.map(|says| says.trim_end_matches('.').to_owned());
             let why = says.unwrap_or_else(|| why.clone());
             let login = &login.name;
             if *brought_by_browser {
@@ -2320,7 +2322,9 @@ mod tests {
             ("saml_too_old-437", "The answer counted until 7 minutes ago"),
             (
                 "not_signed",
-                &hallkeep_outside::Fault::NotSigned.to_string(),
+                hallkeep_outside::Fault::NotSigned
+                    .to_string()
+                    .trim_end_matches('.'),
             ),
             // Of a later version.
             ("saml_of_a_later_version", "saml_of_a_later_version"),
@@ -2329,6 +2333,7 @@ mod tests {
             let told = told(why);
             let begins = format!("could not come in by the outside login Northwind. {says}");
             assert!(told.starts_with(&begins), "{told}");
+            assert!(!told.ends_with('.'), "{told}");
         }
     }
 

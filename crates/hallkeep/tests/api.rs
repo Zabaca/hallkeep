@@ -1417,8 +1417,12 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
         a.admin.membership.to_string(),
         a.member.membership.to_string(),
     );
+    let owner = api.console(a.admin.person).await;
     // A key that somebody made who had signed in by something else goes on, and the rule says so.
-    let agent = api.admin(a).await;
+    let new = json!({ "agent": "watcher", "role": "admin" });
+    let keys = "/api/v1/organizations/org-a/keys";
+    let made = api.post(keys, new, &owner).await.good();
+    let agent = As::Key(made["secret"].as_str().unwrap().to_owned());
     let sets = async |by: &As, owners: Value| {
         let body = json!({ "methods": ["outside_login"], "owners_with_passkey": owners });
         let asked = Asked {
@@ -1428,7 +1432,6 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
         };
         api.ask(&Method::PATCH, &asked, by).await
     };
-    let owner = api.console(a.admin.person).await;
     for (by, owners, status, code) in [
         (
             &api.admin(a).await,

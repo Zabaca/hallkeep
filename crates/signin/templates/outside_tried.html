@@ -24,9 +24,9 @@
 {% if let Some(saml) = &came.by_saml %}{% if saml.is_address %}<p role="alert">Your server tells people apart by their email address. If somebody leaves and somebody else gets the address, they come in here as the person before them. Set the name ID to something that never changes, then try again.</p>
 {% else %}<p>Hallkeep knows somebody again by that id alone.</p>
 {% endif %}<h2>Which certificate signed it</h2>
-<dl><dt>This one</dt><dd><code>{{ saml.signed }}</code></dd></dl>
+<dl><dt>This one</dt><dd><code>{{ saml.signed }}</code>{% if let Some(until) = &saml.signed_until %}<br>{% if until.is_over %}Its last day was {{ until.day|safe }}. Sign-ins go on all the same. Your server will need a new one: add that here before it signs with it.{% else %}Its last day is {{ until.day|safe }}.{% endif %}{% endif %}</dd></dl>
 {% if !saml.others.is_empty() %}<h2>What did not sign it</h2>
-<dl>{% for one in &saml.others %}<dt>{% if one.has_the_key %}This one has the same key as the one that signed{% else %}This one did not{% endif %}</dt><dd><code>{{ one.fingerprint }}</code><br>{% if let Some(last) = &one.last %}It last signed on {{ last|safe }}, {% if let Some(who) = &one.tried_by %}when <bdi>{{ who }}</bdi> tried the login.{% else %}for somebody who signed in.{% endif %}{% else %}It has never signed anything.{% endif %}</dd>{% endfor %}</dl>
+<dl>{% for one in &saml.others %}<dt>{% if one.has_the_key %}This one has the same key as the one that signed{% else %}This one did not{% endif %}</dt><dd><code>{{ one.fingerprint }}</code><br>{% if let Some(last) = &one.last %}It last signed on {{ last|safe }}, {% if let Some(who) = &one.tried_by %}when <bdi>{{ who }}</bdi> tried the login.{% else %}for somebody who signed in.{% endif %}{% else %}It has never signed anything.{% endif %}<br>{% if one.until.is_over %}Its last day was {{ one.until.day|safe }}. Answers by it are still taken.{% else %}Its last day is {{ one.until.day|safe }}.{% endif %}</dd>{% endfor %}</dl>
 <p>Whoever has the key of one of them can come in as anybody here who uses this login. Take out what is not your server's, or is not about to be. With the same key one goes as the other does.</p>
 {% endif %}{% else %}<p>Hallkeep knows somebody again by that id alone, and never by an address that came from there.</p>
 {% endif %}<h2>Who that would be here</h2>

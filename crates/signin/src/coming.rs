@@ -88,7 +88,6 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/outside/account/{id}", get(account::<S>))
         .route("/outside/account/{id}/sign-in", post(sign_in::<S>))
         .route("/outside/account/{id}/connect", post(connect::<S>))
-        .route("/outside/account/{id}/instead", post(instead::<S>))
         .route("/outside/account/{id}/stay", post(stay::<S>))
         .merge(new::routes())
 }
@@ -1383,7 +1382,7 @@ pub fn account_at(id: Uuid) -> String {
 }
 
 #[derive(Deserialize)]
-struct Pressed {
+pub struct Pressed {
     form: String,
     #[serde(default)]
     session: String,
@@ -1471,9 +1470,10 @@ async fn connect<S: Storage>(
 }
 
 /// The yes: whoever is signed in is signed out, and the one who came is in.
-async fn instead<S: Storage>(
+pub async fn instead<S: Storage, O: Sends + Send + 'static>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
+    Extension(others): Extension<std::sync::Arc<Others<O>>>,
     Part(id): Part<String>,
     sent: Result<Form<Pressed>, FormRejection>,
 ) -> Result<Response, Problem> {
@@ -1501,7 +1501,12 @@ async fn instead<S: Storage>(
     let (going, to) = (came.going.clone(), came.to.clone());
     let browsers = (&is.here, &there);
     let came_in = came_in(&app, browsers, &is.way, &going, to, who, || Ok(came));
-    Ok(came_in.await?.0)
+    let (page, is_in) = came_in.await?;
+    // A server by SAML has no turns.
+    if is_in && is.way.login.settings.kind.saml().is_none() {
+        others.let_in(of_way(&is.here, &is.way));
+    }
+    Ok(page)
 }
 
 /// The no: whoever is signed in goes on as they are, to where they were going.
