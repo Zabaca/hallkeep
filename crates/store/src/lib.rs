@@ -18,6 +18,7 @@ use together::Together;
 use turns::Turns;
 
 mod access;
+mod after_restore;
 mod agent_sign_ins;
 mod answers;
 mod approvals;
@@ -48,6 +49,7 @@ mod keys;
 mod large;
 mod leave_dates;
 mod looks;
+mod lost_keys;
 mod mail;
 mod manage;
 mod means;
@@ -74,6 +76,7 @@ mod people;
 mod plans;
 mod previews;
 mod provisioning;
+mod restored;
 mod roles;
 mod saml;
 mod saml_keys;
@@ -100,8 +103,10 @@ mod walls;
 pub use domains::{DOMAINS_DUE_AT_A_TIME, Due as DueDomain};
 pub use ending::MaybeTwoPeople;
 pub use error::{Error, Result, Taken};
+pub use lost_keys::{Judged, LostSaml, LostSealed, LostThing, SealedValue, SealedWhat, TakeOut};
 pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Standing, Vouched};
+pub use restored::{CameBack, Connected, Restored, ToLookAt};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
@@ -234,7 +239,7 @@ impl hallkeep_core::Storage for Store {
 
     fn outage(error: &Error) -> Option<Outage> {
         match error {
-            Error::Unavailable | Error::Interrupted => Some(Outage::Away),
+            Error::Unavailable | Error::Full | Error::Interrupted => Some(Outage::Away),
             // It ended at this moment. Whoever comes again is told what everybody is told who finds nothing there.
             Error::Ended => Some(Outage::Busy),
             Error::Busy | Error::TooLong => Some(Outage::Busy),

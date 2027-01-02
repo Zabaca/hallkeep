@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `departure_line_not_found` | 404 | The report has no such line |\n| `no_leave_date` | 404 | No date is set on which they leave |\n| `leave_date_passed` | 409 | The time has come |\n| `leave_date_decided` | 403 | Somebody else set your date |\n| `own_among_others` | 409 | You are among them |\n| `some_refused` | 409 | Some of them are refused |\n| `domain_not_found` | 404 | There is no such domain here |\n| `domain_for_anybody` | 422 | Nobody has this domain to themselves |\n| `domain_added_before` | 409 | The organization has this domain already |\n| `too_many_domains` | 409 | There are too many domains |\n| `domain_looked_just_now` | 429 | It was looked at just now |\n| `domain_looked_often` | 429 | It was looked at too often |\n| `domain_not_proven` | 409 | The domain is not proven |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `picture_refused` | 422 | The picture is not taken |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `goes_for_good` | 409 | Something goes with it that nobody can make again |\n| `ids_not_kept` | 409 | The app would know nobody again |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `customer_not_found` | 404 | The app has no such customer |\n| `key_not_of_app` | 403 | Only a key of the app does this |\n| `customer_app_off` | 403 | The app is turned off |\n| `their_admin_decides` | 409 | An admin there has to let them in |\n| `access_through_group` | 409 | The access comes through a group |\n| `their_id_taken` | 409 | The app's id for a customer is in use |\n| `their_id_is_another` | 409 | The app calls the customer something else by now |\n| `their_id_was_anothers` | 409 | The app called another customer by this id before |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `ended_by_owner` | 403 | Only an owner ends an organization |\n| `name_removed_by_owner` | 403 | Only an owner takes out a name |\n| `not_left_long_enough` | 409 | They have not been gone 30 days |\n| `account_still_open` | 409 | An account of theirs is not closed |\n| `invited_again` | 409 | They have an invitation |\n| `not_its_name` | 422 | This is not its short name |\n| `organization_ended` | 409 | The organization has ended |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `not_the_customers_app` | 409 | The invitation cannot give this app |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `has_to_keep_apart` | 409 | The app has to keep its customers apart |\n| `nobody_says_yes` | 409 | There would be nobody to say yes |\n| `sign_up_by_hand` | 409 | People signing up is turned on by hand here |\n| `made_by_signing_up` | 409 | The organization was made by signing up |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `saml_key_not_begun` | 409 | The key for SAML has signed nothing yet |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |\n| `address_connected` | 409 | Another app is connected at this address |\n| `app_does_not_answer` | 409 | The app does not answer as it should |\n| `app_provisioning_stopped` | 409 | Nothing more is asked of the app |\n| `preview_outdated` | 409 | What was shown is not how it is any more |\n| `question_outdated` | 409 | What was asked about an App account is something else by now |\n| `answered_one_by_one` | 422 | These App accounts take a yes each |\n| `account_stays` | 409 | This App account is still in use |\n| `outside_login_not_found` | 404 | There is no such outside login here |\n| `outside_account_not_found` | 404 | This person has no such account |\n| `outside_account_is_yours` | 409 | It is your own account |\n| `outside_login_is_on` | 409 | People sign in by this outside login |\n| `outside_login_renamed` | 409 | The outside login has another title by now |\n| `outside_login_is_open` | 409 | This outside login is open to customers |\n| `outside_login_is_off` | 409 | This outside login is off |\n| `outside_login_not_for_customers` | 422 | This outside login is not opened to customers |\n| `outside_login_kind_not_tried` | 422 | This kind of outside login is not opened to customers yet |\n| `outside_login_by_owner` | 403 | Only an owner turns an outside login on |\n| `outside_login_not_tried` | 409 | Nobody has tried this outside login as it is now |\n| `outside_login_tried_by_another` | 409 | Whoever turns this outside login on has to have tried it last |\n| `outside_login_names_are_addresses` | 409 | This outside login tells people apart by their email address |\n| `outside_login_certificate_doubted` | 409 | A certificate of this outside login did not sign the last try |\n| `outside_login_second_step` | 409 | An outside login and a second step do not go together yet |\n| `no_owner_left` | 409 | No owner could sign in any more |\n| `only_outside_by_owner` | 403 | Only an owner has everybody come through the outside login |\n| `only_outside_not_ready` | 409 | Not everybody can come through the outside login yet |\n| `too_many_outside_logins` | 409 | The organization has too many outside logins |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `entry_not_found` | 404 | There is no such entry here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `access_request_not_found` | 404 | There is no such request for access here |\n| `departure_not_found` | 404 | There is no report on them |\n| `departure_not_written` | 404 | The report on them was not written |\n| `departure_line_not_found` | 404 | The report has no such line |\n| `no_leave_date` | 404 | No date is set on which they leave |\n| `leave_date_passed` | 409 | The time has come |\n| `leave_date_decided` | 403 | Somebody else set your date |\n| `own_among_others` | 409 | You are among them |\n| `some_refused` | 409 | Some of them are refused |\n| `domain_not_found` | 404 | There is no such domain here |\n| `domain_for_anybody` | 422 | Nobody has this domain to themselves |\n| `domain_added_before` | 409 | The organization has this domain already |\n| `too_many_domains` | 409 | There are too many domains |\n| `domain_looked_just_now` | 429 | It was looked at just now |\n| `domain_looked_often` | 429 | It was looked at too often |\n| `domain_not_proven` | 409 | The domain is not proven |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `picture_refused` | 422 | The picture is not taken |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `goes_for_good` | 409 | Something goes with it that nobody can make again |\n| `ids_not_kept` | 409 | The app would know nobody again |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `customer_not_found` | 404 | The app has no such customer |\n| `key_not_of_app` | 403 | Only a key of the app does this |\n| `customer_app_off` | 403 | The app is turned off |\n| `their_admin_decides` | 409 | An admin there has to let them in |\n| `access_through_group` | 409 | The access comes through a group |\n| `their_id_taken` | 409 | The app's id for a customer is in use |\n| `their_id_is_another` | 409 | The app calls the customer something else by now |\n| `their_id_was_anothers` | 409 | The app called another customer by this id before |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `ended_by_owner` | 403 | Only an owner ends an organization |\n| `restore_done_by_owner` | 403 | Only an owner says that a restore is done |\n| `name_removed_by_owner` | 403 | Only an owner takes out a name |\n| `not_left_long_enough` | 409 | They have not been gone 30 days |\n| `account_still_open` | 409 | An account of theirs is not closed |\n| `invited_again` | 409 | They have an invitation |\n| `not_its_name` | 422 | This is not its short name |\n| `organization_ended` | 409 | The organization has ended |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `not_the_customers_app` | 409 | The invitation cannot give this app |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `too_many_app_roles` | 409 | The app has too many roles |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `owner_by_address` | 422 | A new owner has to be named by their id |\n| `owner_came_back` | 422 | Whoever came back is made an owner by hand |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |\n| `plan_too_large` | 422 | The file is too much for one plan |\n| `plans_busy` | 503 | Other files are being worked on |\n| `waits_for_approval` | 409 | The change waits for a person |\n| `too_many_wait` | 409 | Too many changes wait for a person |\n| `no_longer_waits` | 409 | It does not wait any more |\n| `changed_meanwhile` | 409 | It would do something else by now |\n| `sign_in_again` | 403 | This takes a sign-in from the last minutes |\n| `for_people` | 403 | Only a person can do this |\n| `other_apps` | 403 | The key is for other apps |\n| `has_to_keep_apart` | 409 | The app has to keep its customers apart |\n| `nobody_says_yes` | 409 | There would be nobody to say yes |\n| `sign_up_by_hand` | 409 | People signing up is turned on by hand here |\n| `made_by_signing_up` | 409 | The organization was made by signing up |\n| `own_request` | 403 | Nobody answers what they asked for themselves |\n| `saml_key_not_found` | 404 | There is no such key for SAML here |\n| `saml_key_exists` | 409 | There is a second key for SAML already |\n| `saml_key_signs` | 409 | The key for SAML is in use |\n| `saml_key_over` | 409 | The certificate has ended |\n| `saml_key_closed` | 409 | The key for SAML does not open |\n| `saml_key_not_begun` | 409 | The key for SAML has signed nothing yet |\n| `app_not_saml` | 409 | The app does not use SAML |\n| `app_not_oidc` | 409 | The app does not use OpenID Connect |\n| `saml_address_taken` | 409 | The address belongs to another app |\n| `saml_person_id_taken` | 409 | Somebody else has this id at the app |\n| `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |\n| `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |\n| `saml_id_fixed` | 409 | The app keeps its id |\n| `saml_person_id_unfit` | 422 | This cannot be an id |\n| `app_not_provisioned` | 409 | Hallkeep does not look after the accounts in the app |\n| `token_needed_again` | 422 | The app's token is needed again |\n| `address_connected` | 409 | Another app is connected at this address |\n| `app_does_not_answer` | 409 | The app does not answer as it should |\n| `app_provisioning_stopped` | 409 | Nothing more is asked of the app |\n| `preview_outdated` | 409 | What was shown is not how it is any more |\n| `question_outdated` | 409 | What was asked about an App account is something else by now |\n| `answered_one_by_one` | 422 | These App accounts take a yes each |\n| `account_stays` | 409 | This App account is still in use |\n| `outside_login_not_found` | 404 | There is no such outside login here |\n| `outside_account_not_found` | 404 | This person has no such account |\n| `outside_account_is_yours` | 409 | It is your own account |\n| `outside_login_is_on` | 409 | People sign in by this outside login |\n| `outside_login_renamed` | 409 | The outside login has another title by now |\n| `outside_login_is_open` | 409 | This outside login is open to customers |\n| `outside_login_is_off` | 409 | This outside login is off |\n| `outside_login_not_for_customers` | 422 | This outside login is not opened to customers |\n| `outside_login_kind_not_tried` | 422 | This kind of outside login is not opened to customers yet |\n| `outside_login_by_owner` | 403 | Only an owner turns an outside login on |\n| `outside_login_not_tried` | 409 | Nobody has tried this outside login as it is now |\n| `outside_login_tried_by_another` | 409 | Whoever turns this outside login on has to have tried it last |\n| `outside_login_names_are_addresses` | 409 | This outside login tells people apart by their email address |\n| `outside_login_certificate_doubted` | 409 | A certificate of this outside login did not sign the last try |\n| `outside_login_second_step` | 409 | An outside login and a second step do not go together yet |\n| `no_owner_left` | 409 | No owner could sign in any more |\n| `only_outside_by_owner` | 403 | Only an owner has everybody come through the outside login |\n| `only_outside_not_ready` | 409 | Not everybody can come through the outside login yet |\n| `too_many_outside_logins` | 409 | The organization has too many outside logins |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -2442,6 +2442,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "approvals": {
+            "description": "How many approvals that waited.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "approved": {
             "type": "boolean"
           },
@@ -2613,6 +2619,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "invitations": {
+            "description": "How many open invitations.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "joins": {
             "description": "Whether people with an address at that domain can join without being invited.",
             "type": "boolean"
@@ -2620,6 +2632,17 @@
           "key": {
             "description": "The id of the key.",
             "format": "uuid",
+            "type": "string"
+          },
+          "keys": {
+            "description": "How many keys of agents.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "known_until": {
+            "description": "The newest thing that the backup knew of, when the database was restored from one. What came after the backup\nis missing here.",
+            "format": "date-time",
             "type": "string"
           },
           "line": {
@@ -2733,6 +2756,12 @@
               "string",
               "null"
             ]
+          },
+          "sign_ins": {
+            "description": "How many sign-ins to apps of this organization ended with that, as the next three.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "since": {
             "description": "Since when that key had stood beside the one that signed.",
@@ -2909,6 +2938,7 @@
               "key_made",
               "key_ended",
               "ring_key_added",
+              "ring_key_lost",
               "signing_key_added",
               "signing_key_activated",
               "signing_key_retired",
@@ -2981,6 +3011,8 @@
               "look_changed",
               "organization_ended",
               "organization_brought_back",
+              "database_restored",
+              "restore_looked_through",
               "outside_login_added",
               "outside_login_changed",
               "outside_login_tried",
@@ -3266,6 +3298,7 @@
           "role_not_held",
           "too_many_exports",
           "ended_by_owner",
+          "restore_done_by_owner",
           "name_removed_by_owner",
           "not_left_long_enough",
           "account_still_open",
@@ -5722,6 +5755,38 @@
         ],
         "type": "object"
       },
+      "LeftToLookAt": {
+        "description": "One thing that came along with the backup.",
+        "properties": {
+          "code": {
+            "description": "One of `people`, `ways_in`, `access`, `rules`, `apps`, `saml_certificate`, `saml_names`, `outside_logins`,\n`accounts`, `agents`, `invitations` and `names`. None of them ever changes, and others can come.",
+            "example": "people",
+            "type": "string"
+          },
+          "page": {
+            "description": "The page of Hallkeep on which it is looked at.",
+            "example": "https://login.example.com/console/northwind-dental/people",
+            "type": "string"
+          },
+          "what": {
+            "description": "What is so now.",
+            "example": "Whoever has left since the backup is a member again, with their roles and apps.",
+            "type": "string"
+          },
+          "who": {
+            "description": "Who can see to it.",
+            "example": "An admin or an owner can change it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "what",
+          "who",
+          "page"
+        ],
+        "type": "object"
+      },
       "Letter": {
         "description": "A letter on its way.",
         "properties": {
@@ -7444,6 +7509,11 @@
             "example": false,
             "type": "boolean"
           },
+          "key_may_be_known": {
+            "description": "Somebody said here that others may have its key, when one with that key was taken away at another login. This\nlogin goes on taking answers by it, so take it away too, with `key_may_be_known`.",
+            "example": false,
+            "type": "boolean"
+          },
           "last_signed_at": {
             "description": "When an answer was last taken by it, in anybody's try too. That shows nothing for a certificate. Null when none ever was.",
             "example": null,
@@ -7478,7 +7548,8 @@
           "same_key_as",
           "is_authority",
           "last_signed_at",
-          "signs_people_in"
+          "signs_people_in",
+          "key_may_be_known"
         ],
         "type": "object"
       },
@@ -7529,6 +7600,16 @@
       "OutsideLoginKeyStillAt": {
         "description": "Another login that has a certificate with a key that others may have.",
         "properties": {
+          "certificates": {
+            "description": "The fingerprints of its certificates with that key. They can be others than the one that went elsewhere.",
+            "example": [
+              "AB:CD:EF"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "enabled": {
             "description": "Whether people sign in by it, so that whoever has the key can too.",
             "example": true,
@@ -7547,7 +7628,8 @@
         "required": [
           "id",
           "title",
-          "enabled"
+          "enabled",
+          "certificates"
         ],
         "type": "object"
       },
@@ -9887,6 +9969,52 @@
           "path",
           "body",
           "fill_in"
+        ],
+        "type": "object"
+      },
+      "Restore": {
+        "description": "The database that was restored, as far as it has to be looked at.",
+        "properties": {
+          "known_until": {
+            "description": "The newest thing that the backup knew of. The backup can have been made later than that. Null when it knew of\nnothing, and where there is nothing to look at.",
+            "example": "2027-04-10T08:12:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restored_at": {
+            "description": "When whoever runs Hallkeep said that the database was restored. Null when it never was, or when an owner has\nsaid that all was looked at.",
+            "example": "2027-04-10T09:30:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "said_until": {
+            "description": "From when on this is no longer said, done or not: the audit log does not keep the restore for longer. It follows\n`audit_kept_days` of the organization. Null where there is nothing to look at.",
+            "example": "2028-04-09T09:30:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to_look_at": {
+            "description": "In the order in which to look at them.",
+            "items": {
+              "$ref": "#/components/schemas/LeftToLookAt"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "restored_at",
+          "known_until",
+          "said_until",
+          "to_look_at"
         ],
         "type": "object"
       },
@@ -12328,6 +12456,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -12669,6 +12800,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -12994,6 +13128,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -13145,6 +13282,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -13284,6 +13424,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -13571,6 +13714,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -13795,6 +13941,9 @@
                       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                       "key_still_at": [
                         {
+                          "certificates": [
+                            "AB:CD:EF"
+                          ],
                           "enabled": true,
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                           "title": "Dentists"
@@ -13901,6 +14050,9 @@
                   "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -14451,6 +14603,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -14647,6 +14802,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -14838,6 +14996,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -15330,6 +15491,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -15457,6 +15621,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -15631,6 +15798,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -15913,6 +16083,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -16116,6 +16289,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -16576,6 +16752,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -16835,6 +17014,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -17083,6 +17265,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -17250,6 +17435,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -17550,6 +17738,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -17737,6 +17928,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -17953,6 +18147,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -18140,6 +18337,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -18356,6 +18556,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -18597,6 +18800,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -18809,6 +19015,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -19094,6 +19303,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -19270,6 +19482,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -19547,6 +19762,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -19713,6 +19931,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -19973,6 +20194,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -20320,6 +20544,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -20639,6 +20866,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -20779,6 +21009,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -20969,6 +21202,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -21258,6 +21494,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -21404,6 +21643,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -21644,6 +21886,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -21818,6 +22063,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -22033,6 +22281,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -22165,6 +22416,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -22430,6 +22684,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -22594,6 +22851,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -22869,6 +23129,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -22986,6 +23249,7 @@
                 "key_made",
                 "key_ended",
                 "ring_key_added",
+                "ring_key_lost",
                 "signing_key_added",
                 "signing_key_activated",
                 "signing_key_retired",
@@ -23058,6 +23322,8 @@
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
+                "database_restored",
+                "restore_looked_through",
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
@@ -23277,6 +23543,7 @@
                 "key_made",
                 "key_ended",
                 "ring_key_added",
+                "ring_key_lost",
                 "signing_key_added",
                 "signing_key_activated",
                 "signing_key_retired",
@@ -23349,6 +23616,8 @@
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
+                "database_restored",
+                "restore_looked_through",
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
@@ -23798,6 +24067,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -23983,6 +24255,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -24115,6 +24390,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -24247,6 +24525,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -24379,6 +24660,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -24509,6 +24793,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -24639,6 +24926,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -25084,6 +25374,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -25211,6 +25504,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -25428,6 +25724,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -25709,6 +26008,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -25877,6 +26179,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -26253,6 +26558,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -26410,6 +26718,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -26665,6 +26976,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -26961,6 +27275,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -27101,6 +27418,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -27311,6 +27631,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -27510,6 +27833,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -27792,6 +28118,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -27970,6 +28299,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -28177,6 +28509,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -28355,6 +28690,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -28562,6 +28900,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -28757,6 +29098,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -28981,6 +29325,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -29184,6 +29531,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -29628,6 +29978,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -29755,6 +30108,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -29857,6 +30213,9 @@
                       "issuer": null,
                       "key_still_at": [
                         {
+                          "certificates": [
+                            "AB:CD:EF"
+                          ],
                           "enabled": true,
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                           "title": "Dentists"
@@ -29896,6 +30255,7 @@
                             "in_last_try": "signed",
                             "is_authority": false,
                             "is_new": false,
+                            "key_may_be_known": false,
                             "last_signed_at": null,
                             "same_key_as": [],
                             "signs_people_in": false
@@ -30026,6 +30386,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -30065,6 +30428,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -30168,6 +30532,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -30207,6 +30574,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -30307,6 +30675,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -30443,6 +30814,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -30553,6 +30927,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -30592,6 +30969,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -30683,6 +31061,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -30781,6 +31162,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -30820,6 +31204,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -30966,6 +31351,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -31005,6 +31393,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -31105,6 +31494,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -31214,6 +31606,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -31253,6 +31648,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -31344,6 +31740,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -31451,6 +31850,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -31490,6 +31892,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -31581,6 +31984,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -31805,6 +32211,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -31844,6 +32253,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -31935,6 +32345,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -32056,6 +32469,9 @@
                   "issuer": null,
                   "key_still_at": [
                     {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
                       "enabled": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "title": "Dentists"
@@ -32095,6 +32511,7 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
                         "same_key_as": [],
                         "signs_people_in": false
@@ -32195,6 +32612,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -32657,6 +33077,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -32954,6 +33377,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -33439,6 +33865,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -33580,6 +34009,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -33709,6 +34141,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -33849,6 +34284,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -34008,6 +34446,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -34262,6 +34703,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -34384,6 +34828,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -34509,6 +34956,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -34681,6 +35131,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -34859,6 +35312,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -35414,6 +35870,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -35521,6 +35980,100 @@
           }
         },
         "summary": "Lists the apps in which accounts wait for a person, or of which Hallkeep asks nothing any more."
+      }
+    },
+    "/api/v1/organizations/{organization}/restore": {
+      "get": {
+        "description": "What happened after the backup was made is lost, and Hallkeep cannot know what it was. So each thing on the list is for somebody who does. It is said until an owner says that all was looked at, or until `said_until`, when the audit log no longer keeps the restore. Needs the permission `read_audit_log`.",
+        "operationId": "show_restore",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "known_until": "2027-04-10T08:12:00Z",
+                  "restored_at": "2027-04-10T09:30:00Z",
+                  "said_until": "2028-04-09T09:30:00Z",
+                  "to_look_at": [
+                    {
+                      "code": "people",
+                      "page": "https://login.example.com/console/northwind-dental/people",
+                      "what": "Whoever has left since the backup is a member again, with their roles and apps.",
+                      "who": "An admin or an owner can change it."
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Restore"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says whether the database was restored from a backup, and what is left to look at since."
+      }
+    },
+    "/api/v1/organizations/{organization}/restore/done": {
+      "post": {
+        "description": "Only an owner does this, signed in, and no agent, whatever its role. It changes nothing else, and is written in the audit log. Where nothing is left to look at, nothing is changed. Needs the permission `change_organization`.",
+        "operationId": "end_restore",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "known_until": "2027-04-10T08:12:00Z",
+                  "restored_at": "2027-04-10T09:30:00Z",
+                  "said_until": "2028-04-09T09:30:00Z",
+                  "to_look_at": [
+                    {
+                      "code": "people",
+                      "page": "https://login.example.com/console/northwind-dental/people",
+                      "what": "Whoever has left since the backup is a member again, with their roles and apps.",
+                      "who": "An admin or an owner can change it."
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Restore"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says that all was looked at after the database was restored."
       }
     },
     "/api/v1/organizations/{organization}/rules": {
@@ -35688,6 +36241,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -35846,6 +36402,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -36052,6 +36611,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -36202,6 +36764,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -36365,6 +36930,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"
@@ -36526,6 +37094,9 @@
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                     "key_still_at": [
                       {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
                         "enabled": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "title": "Dentists"

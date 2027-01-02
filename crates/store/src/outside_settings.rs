@@ -402,6 +402,7 @@ fn certificate(row: &PgRow) -> Result<TheirCertificate> {
         last_signed_at: row.try_get("last_signed_at")?,
         last_tried_by: None,
         signs_people_in: false,
+        key_may_be_known: false,
     })
 }
 
@@ -796,8 +797,10 @@ impl Tx<InOrganization> {
                 c.last_signed_at, c.last_tried_by, t.name::text AS tried_name,
                 c.added_by_membership AS set_by_membership, c.added_by_agent AS set_by_agent,
                 coalesce(m.name::text, a.name::text) AS set_by_name,
-                c.added_on_word_of AS on_word_of, w.name::text AS on_word_of_name
+                c.added_on_word_of AS on_word_of, w.name::text AS on_word_of_name,
+                k.key_hash IS NOT NULL AS key_may_be_known
             FROM outside_certificates c
+            LEFT JOIN outside_known_keys k ON k.organization_id = c.organization_id AND k.key_hash = c.key_hash
             LEFT JOIN memberships t ON t.organization_id = c.organization_id AND t.id = c.last_tried_by
             LEFT JOIN memberships m ON m.organization_id = c.organization_id AND m.id = c.added_by_membership
             LEFT JOIN agents a ON a.organization_id = c.organization_id AND a.id = c.added_by_agent
@@ -826,6 +829,7 @@ impl Tx<InOrganization> {
                     signs_people_in: one.last_signed_at.is_some()
                         && tried_by.is_none_or(|by| owners.contains(&by)),
                     last_tried_by: member(&row, "last_tried_by", "tried_name")?,
+                    key_may_be_known: row.try_get("key_may_be_known")?,
                     ..one
                 });
             }
@@ -1191,6 +1195,7 @@ mod tests {
             last_signed_at: None,
             last_tried_by: None,
             signs_people_in: false,
+            key_may_be_known: false,
             added_by: None,
         }
     }

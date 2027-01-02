@@ -392,6 +392,9 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationBroughtBack { .. }
+            | Self::DatabaseRestored { .. }
+            // No agent asks for it: only an owner who is there knows it.
+            | Self::RestoreLookedThrough
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::JoinedByOutsideLogin { .. }
@@ -424,6 +427,7 @@ impl Event {
             | Self::AgentAdded { .. }
             | Self::KeyEnded { .. }
             | Self::RingKeyAdded
+            | Self::RingKeyLost { .. }
             | Self::SigningKeyAdded { .. }
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }

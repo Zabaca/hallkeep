@@ -15,6 +15,11 @@ pub enum Error {
         "The database cannot be reached, and nothing was changed. Try again in a moment. If this goes on, check that Postgres is running and that Hallkeep can reach it."
     )]
     Unavailable,
+    /// Nothing was done. It is not tried again by itself: room comes only when somebody makes some.
+    #[error(
+        "The disk of the database is full, and nothing was changed. Whoever runs Hallkeep has to make room for Postgres. Then try again."
+    )]
+    Full,
     /// Every connection was in use for as long as one was waited for, or too many wait already. Nothing
     /// was done.
     #[error(
@@ -26,6 +31,12 @@ pub enum Error {
         "This takes too long to find, and nothing was changed. Ask for less at once: in the audit log a shorter time, elsewhere a smaller limit."
     )]
     TooLong,
+    /// The connection has another name in Postgres than the one that was given to it. Whoever has to know that no other
+    /// copy is connected cannot tell. Nothing was done.
+    #[error(
+        "Something between this command and Postgres, such as a connection pooler, gives connections another name, so a Hallkeep that still runs cannot be told from this command. Nothing was changed. Run this again with the database's own address in HALLKEEP_DATABASE_URL, past the pooler."
+    )]
+    Renamed,
     /// The connection was lost while the change was being saved.
     #[error(
         "The database went away while this was being saved, so it may or may not have been done. Look before you try again."
@@ -123,9 +134,10 @@ impl Error {
     /// A name for programs, which never changes.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Unavailable => "database_unavailable",
+            Self::Unavailable | Self::Full => "database_unavailable",
             Self::Busy | Self::TooLong => "database_busy",
             Self::Interrupted => "database_interrupted",
+            Self::Renamed => "database_through_pooler",
             Self::Taken(Taken::Name) => "name_taken",
             Self::Taken(Taken::ExternalId) => "external_id_taken",
             Self::Taken(Taken::Address) => "address_taken",
@@ -204,6 +216,11 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     let constraint = error.constraint().unwrap_or_default();
     match state.as_str() {
         "23503" => return Error::Reference,
+        // Nothing was done, and it goes on as soon as there is room. Only whoever runs Postgres can make some.
+        "53100" => {
+            tracing::error!("the disk of the database is full, so nothing can be saved");
+            return Error::Full;
+        }
         // It ran into the limit on a statement. Another try would take as long.
         "57014" => return Error::TooLong,
         "23001" if constraint == "organization_ended" => return Error::Ended,
@@ -258,7 +275,7 @@ mod tests {
 
     use super::*;
     use crate::Store;
-    use crate::scope::InOrganization;
+    use crate::scope::{InOrganization, Mode};
     use crate::testing::Fixture;
 
     /// Counts what is logged.
@@ -391,6 +408,7 @@ mod tests {
             Error::Unavailable,
             Error::Busy,
             Error::Interrupted,
+            Error::Renamed,
             Error::Reference,
             Error::Ended,
             Error::Management(Failure::Gone),
@@ -402,7 +420,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 19);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 20);
     }
 
     #[test]
@@ -429,10 +447,28 @@ mod tests {
         assert_eq!(odd.clone().while_saving(), odd);
     }
 
+    /// A disk that is full does not become less so within seconds, and each try writes a line.
+    #[tokio::test]
+    async fn a_full_disk_is_not_tried_again() {
+        let fixture = Fixture::create().await;
+        let runs = &AtomicUsize::new(0);
+        let own = InOrganization::from(fixture.a.organization);
+        let said = fixture.store.run(Mode::Changes, own, |mut tx| async move {
+            runs.fetch_add(1, Ordering::SeqCst);
+            let full = "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = 'disk_full'; END $$";
+            tx.connection().execute(full).await?;
+            Ok((tx, ()))
+        });
+        assert_eq!(said.await, Err(Error::Full));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert_eq!(Error::Full.while_saving(), Error::Full);
+    }
+
     #[test]
     fn what_passes_is_told_from_a_fault() {
         for (error, outage) in [
             (Error::Unavailable, Some(Outage::Away)),
+            (Error::Full, Some(Outage::Away)),
             (Error::Interrupted, Some(Outage::Away)),
             (Error::Busy, Some(Outage::Busy)),
             (Error::Reference, None),

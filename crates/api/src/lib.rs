@@ -22,10 +22,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::provisioning::{AppSetup, AsksPeople, Previews, Provisioning};
 use hallkeep_core::{
-    AccessStorage, Answers, Approvals, Arrivals, Asking, CustomerLogins, Customers, Departures,
-    Domains, DrawsPreview, Explains, FrontChecks, Installation, Invitations, KeyStorage,
-    LeaveDates, Looks, Mailing, Management, Means, Organizations, OutsideLogins, Plans, Postbox,
-    ReadsRecords, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
+    AccessStorage, AfterRestore, Answers, Approvals, Arrivals, Asking, CustomerLogins, Customers,
+    Departures, Domains, DrawsPreview, Explains, FrontChecks, Installation, Invitations,
+    KeyStorage, LeaveDates, Looks, Mailing, Management, Means, Organizations, OutsideLogins, Plans,
+    Postbox, ReadsRecords, SamlApps, SamlLogins, SamlSetup, Sessions, SignIns, SignUps, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -63,6 +63,7 @@ mod plans;
 mod problem;
 mod provisioning;
 mod recovery;
+mod restored;
 mod route;
 mod rules;
 mod saml;
@@ -102,6 +103,7 @@ pub trait Storage:
     + Plans
     + Approvals
     + Arrivals
+    + AfterRestore
     + Explains
     + Answers
     + SamlApps
@@ -138,6 +140,7 @@ impl<S> Storage for S where
         + Plans
         + Approvals
         + Arrivals
+        + AfterRestore
         + Explains
         + Answers
         + SamlApps
@@ -215,6 +218,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         approvals::routes(),
         explain::routes(),
         not_come::routes(),
+        restored::routes(),
         recovery::routes(),
         asking::routes(),
         saml_keys::routes(),

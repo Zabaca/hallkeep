@@ -488,6 +488,23 @@ pub struct Details {
     /// The date on which they were to leave, when Hallkeep ended their membership by it.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     on_date: Option<OffsetDateTime>,
+    // 53
+    /// The newest thing that the backup knew of, when the database was restored from one. What came after the backup
+    /// is missing here.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    known_until: Option<OffsetDateTime>,
+    /// How many sign-ins to apps of this organization ended with that, as the next three.
+    #[schema(nullable = false)]
+    sign_ins: Option<u64>,
+    /// How many keys of agents.
+    #[schema(nullable = false)]
+    keys: Option<u64>,
+    /// How many open invitations.
+    #[schema(nullable = false)]
+    invitations: Option<u64>,
+    /// How many approvals that waited.
+    #[schema(nullable = false)]
+    approvals: Option<u64>,
     // 44
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
@@ -1241,6 +1258,16 @@ pub fn did(event: &Event) -> String {
         Event::OrganizationBroughtBack { organization } => {
             format!("brought the organization {} back", organization.title)
         }
+        Event::DatabaseRestored { known_until, .. } => match known_until {
+            Some(at) => format!(
+                "restored the database from a backup that knows of nothing after {}",
+                day_and_time(*at)
+            ),
+            None => "restored the database from a backup".to_owned(),
+        },
+        Event::RestoreLookedThrough => {
+            "said that all was looked at after the database was restored".to_owned()
+        }
         // Whoever did it is who joined.
         Event::SignedUp {
             app: one, domain, ..
@@ -1409,6 +1436,13 @@ pub fn did(event: &Event) -> String {
         Event::KeyMade { agent, .. } => format!("made a key for the agent {}", agent.name),
         Event::KeyEnded { agent, .. } => format!("ended a key of the agent {}", agent.name),
         Event::RingKeyAdded => "began to use a new ring key".to_owned(),
+        Event::RingKeyLost { lost, .. } => {
+            let lost: Vec<_> = lost.iter().map(|(what, count)| secret(what, *count)).collect();
+            format!(
+                "took out what was encrypted with a ring key that is lost: {}",
+                lost.join(", ")
+            )
+        }
         Event::SigningKeyAdded { .. } => "added a signing key".to_owned(),
         Event::SigningKeyActivated { .. } => "began to sign with another signing key".to_owned(),
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
@@ -2313,6 +2347,42 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let entries = entries.map_err(failed)?;
     let entries = List::of(entries, |one| one.id.as_uuid(), EntryShown::from);
     Ok(Answer::of(&entries))
+}
+
+/// What a ring key was lost for, as whoever has to enter it again knows it.
+fn secret(what: &str, count: u32) -> String {
+    let (one, more) = match what {
+        "mail_password" => (
+            "the password of the mail server",
+            "passwords of mail servers",
+        ),
+        "app_token" => (
+            "the token of an app for accounts",
+            "tokens of apps for accounts",
+        ),
+        "outside_secret" => (
+            "the secret of an outside login",
+            "secrets of outside logins",
+        ),
+        "saml_key" => ("a key for SAML", "keys for SAML"),
+        "approval" => (
+            "a request that waited for a yes",
+            "requests that waited for a yes",
+        ),
+        "second_step" => ("an authenticator app", "authenticator apps"),
+        "letter" => ("a letter that waited", "letters that waited"),
+        "signing_key" => ("a signing key", "signing keys"),
+        "ring_check" => ("the mark of the ring key", "marks of ring keys"),
+        _ => (
+            "something that somebody was in the middle of",
+            "things that people were in the middle of",
+        ),
+    };
+    if count == 1 {
+        one.to_owned()
+    } else {
+        format!("{count} {more}")
+    }
 }
 
 #[cfg(test)]

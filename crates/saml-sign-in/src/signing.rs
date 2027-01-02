@@ -464,6 +464,7 @@ mod tests {
                 && line.of_asker.is_empty()
                 && line.now.0.is_empty()
                 && line.later.0.is_empty()
+                && line.had.is_empty()
         };
         lines.working == 0 && is_empty(&lines.signed_in) && is_empty(&lines.strangers)
     }
@@ -761,6 +762,78 @@ mod tests {
         stays.await.unwrap();
         assert_eq!(*order.lock().unwrap(), ["stays"]);
         assert!(is_empty(&signing));
+    }
+
+    /// Who waits, with nobody to hear when their turn comes.
+    fn waiting(number: u64) -> Waiting {
+        let (give, _) = oneshot::channel();
+        Waiting { number, give }
+    }
+
+    #[tokio::test]
+    async fn a_place_and_a_turn_are_held_until_the_work_is_done() {
+        let (signing, order) = (Signing::with(1), Order::default());
+        let owner = OrganizationId::new();
+        let (begins, began) = oneshot::channel();
+        let (tell, told) = std::sync::mpsc::channel::<()>();
+        let (place, first) = (signing.place(owner, PersonId::new()), order.clone());
+        let asked = tokio::spawn(place.unwrap().sign(move || {
+            begins.send(()).unwrap();
+            // It has an end, also where nobody says to go on.
+            let _ = told.recv_timeout(Duration::from_secs(20));
+            first.lock().unwrap().push("first".to_owned());
+        }));
+        began.await.unwrap();
+        assert_eq!(signing.0.lock().signed_in.places, 1);
+        // Also when whoever asked has left.
+        asked.abort();
+        assert!(asked.await.is_err());
+        let next = waits(&signing, &order, "next", who(owner, person())).await;
+        assert_eq!(signing.0.lock().signed_in.places, 2);
+        tell.send(()).unwrap();
+        next.await.unwrap();
+        assert_eq!(*order.lock().unwrap(), ["first", "next"]);
+        assert!(is_empty(&signing));
+    }
+
+    #[test]
+    fn whoever_leaves_takes_their_whole_entry_along() {
+        let (mut line, me, you) = (Line::default(), person(), person());
+        let mine = who(OrganizationId::new(), me);
+        line.join(mine, waiting(1));
+        line.join(who(OrganizationId::new(), you), waiting(2));
+        line.leave(me, 1);
+        // An empty entry that stayed would be given the next turn, and nobody would have it.
+        assert_eq!(line.next().map(|next| next.number), Some(2));
+
+        // And in the next round, where whoever had their turns of this one waits.
+        line.had.insert(me, OF_A_ROUND);
+        line.join(mine, waiting(3));
+        line.join(mine, waiting(4));
+        assert_eq!(line.later.0[0].1.len(), 1, "they stand there once");
+        line.leave(me, 3);
+        line.leave(me, 4);
+        assert!(line.later.0.is_empty());
+    }
+
+    /// Whoever stopped waiting in the very moment of their turn is passed over, and no second turn is made of it.
+    #[test]
+    fn a_turn_that_nobody_takes_stays_one() {
+        let signing = Signing::with(2);
+        {
+            let mut lines = signing.0.lock();
+            lines.working = 2;
+            let gone = who(OrganizationId::new(), person());
+            lines.signed_in.join(gone, waiting(1));
+        }
+        drop(Turn(Some(signing.0.clone())));
+        assert_eq!(signing.0.lock().working, 1);
+    }
+
+    #[test]
+    fn an_address_of_ipv4_that_is_written_as_ipv6_is_its_own() {
+        assert_ne!(at("::ffff:192.0.2.1"), at("::ffff:192.0.2.2"));
+        assert_eq!(at("::ffff:192.0.2.1"), at("192.0.2.1"));
     }
 
     /// Refusal: what is answered although there was no room has an end, however often it is asked.

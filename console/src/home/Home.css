@@ -17,3 +17,9 @@
   /* It can name what others wrote. */
   overflow-wrap: anywhere;
 }
+/* On a phone the way on stands under what it is about, and not beside it. */
+@media (max-width: 40rem) {
+  .home-restored .lines > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

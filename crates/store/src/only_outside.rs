@@ -549,6 +549,40 @@ pub(crate) mod tests {
         assert!(rules.owners_with_passkey.is_empty() && !rules.take_only_outside());
     }
 
+    /// Only the one passkey by which the last named owner gets in stays. Whatever else they change, and a
+    /// passkey beside another, goes as anybody's does.
+    #[tokio::test]
+    async fn the_last_named_owner_changes_what_does_not_keep_them_in() {
+        let fixture = begin().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let both = [SignedInBy::OutsideLogin(a.outside), SignedInBy::Passkey];
+        let owner = inside(&fixture, a, &a.admin, &both).await;
+        sets(&fixture, &owner, &only(&[&a.admin])).await.unwrap();
+        let person = a.admin.person;
+        let changes = async |change: &MeansChange| {
+            let session = shows(&fixture, &a.admin, &[SignedInBy::Passkey]).await;
+            let full = decide_fully_signed_in(store, person, session, now()).await;
+            let full = full.unwrap().unwrap();
+            store.change_means(&full, change, now()).await.unwrap()
+        };
+        let first = format!(
+            "SELECT id FROM passkeys WHERE person_id = '{}'",
+            person.as_uuid()
+        );
+        let first = fixture.database.value(first).await.parse().unwrap();
+        let name = "Laptop".to_owned();
+        let renamed = changes(&MeansChange::RenamePasskey { id: first, name }).await;
+        assert!(matches!(renamed, Changed::Done(_)), "{renamed:?}");
+        let second = format!(
+            "INSERT INTO passkeys (id, person_id, credential_id, credential, passkey_domain, name)
+                SELECT gen_random_uuid(), person_id, '\\x0a0b', credential, passkey_domain, name
+                FROM passkeys WHERE id = '{first}'"
+        );
+        fixture.database.run(second).await;
+        let removed = changes(&MeansChange::RemovePasskey { id: first }).await;
+        assert!(matches!(removed, Changed::Done(_)), "{removed:?}");
+    }
+
     /// Refusal R19: nor does the last one go by a date, a file or an agent, by two ends at one moment, or by a change of
     /// the names.
     #[tokio::test]

@@ -3098,10 +3098,12 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
     );
     assert!(!taken.contains('{'), "{taken}");
     assert!(
-        taken.contains("is still at \"Dentists\", where nobody"),
+        taken.contains(&format!(
+            "is still at \"Dentists\" ({leaked}), where nobody"
+        )),
         "{taken}"
     );
-    let there = format!("remove-certificate {other} FINGERPRINT --because key-may-be-known");
+    let there = format!("remove-certificate {other} {leaked} --because key-may-be-known");
     assert!(taken.contains(&there), "{taken}");
     // There it stays when the metadata that names it is read, and that is said. It goes only when somebody takes it.
     let its = std::fs::read_to_string(&both).unwrap();
@@ -3109,10 +3111,18 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
     let its = file("dentists.xml", &its);
     let set_other = ["outside-login", "set", &other, "--metadata-file", &its];
     let said = owner.types_words(&set_other).good();
-    assert!(said.contains(&format!("Still there: {leaked}.")), "{said}");
+    assert_eq!(
+        said.matches(&format!("Still there: {leaked}.")).count(),
+        1,
+        "{said}"
+    );
     let take = format!("remove-certificate {other} {leaked} --because key-may-be-known\"");
     assert!(said.contains(&take), "{said}");
     assert!(!said.contains("Left out: "), "{said}");
+    let shown = owner.types(&format!("outside-login show {other}")).good();
+    let marks = "somebody said here that others may have its key";
+    assert_eq!(shown.matches(marks).count(), 1, "{shown}");
+    assert!(shown.contains(&take), "{shown}");
     let shown = owner
         .types(&format!("outside-login show {other} --json"))
         .good();

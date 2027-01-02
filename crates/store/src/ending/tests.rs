@@ -1114,9 +1114,13 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "jobs::end_sign_ins_to_app",
             "jobs::job_failed",
             "jobs::note_given_up",
+            // What no key ring opens any more, since it can be brought back.
+            "lost_keys::go",
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
+            // What a copy of the database brought back, which can be brought back with it.
+            "restored::end_what_came_back",
             // Whether somebody still has an app, so that their account in it stays: a yes or no, and never through whom.
             "settling::still_have",
             "signin::turned_away",

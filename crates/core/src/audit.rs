@@ -244,6 +244,23 @@ pub enum Event {
     OrganizationBroughtBack {
         organization: Mention<OrganizationId>,
     },
+    /// Whoever runs Hallkeep said that the database was restored from a copy (53). What the log said after that copy is
+    /// lost. The numbers are of what ended with it in this organization, and none tells of another.
+    DatabaseRestored {
+        /// The newest thing that the copy knew of, in the whole installation. None when it knew of nothing.
+        #[serde(
+            default,
+            with = "time::serde::rfc3339::option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        known_until: Option<OffsetDateTime>,
+        sign_ins: u64,
+        keys: u64,
+        invitations: u64,
+        approvals: u64,
+    },
+    /// An owner said that all was looked at which came back with the backup.
+    RestoreLookedThrough,
     /// Somebody signed up to an app, and belongs here since.
     SignedUp {
         member: Named<MembershipId>,
@@ -482,6 +499,12 @@ pub enum Event {
 
     /// The database was used with a ring key for the first time.
     RingKeyAdded,
+    /// What was sealed with these ring keys was taken out, since whoever runs Hallkeep has them no more. `lost` has
+    /// how many of each kind there were, such as `mail_password`. In the log of an organization they are its own.
+    RingKeyLost {
+        ring_keys: Vec<String>,
+        lost: BTreeMap<String, u32>,
+    },
     SigningKeyAdded {
         key: Uuid,
     },
@@ -1287,6 +1310,9 @@ impl Event {
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
             | Self::OrganizationBroughtBack { .. }
+            // It takes nearly all away, while nothing else runs that it could go before.
+            | Self::DatabaseRestored { .. }
+            | Self::RestoreLookedThrough
             | Self::SignedUp { .. }
             | Self::JoinedByOutsideLogin { .. }
             | Self::LookChanged { .. }
@@ -1304,6 +1330,7 @@ impl Event {
             | Self::AgentAdded { .. }
             | Self::KeyMade { .. }
             | Self::RingKeyAdded
+            | Self::RingKeyLost { .. }
             | Self::SigningKeyAdded { .. }
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
@@ -1418,6 +1445,7 @@ impl Event {
         "key_made",
         "key_ended",
         "ring_key_added",
+        "ring_key_lost",
         "signing_key_added",
         "signing_key_activated",
         "signing_key_retired",
@@ -1504,6 +1532,8 @@ impl Event {
         "look_changed",
         "organization_ended",
         "organization_brought_back",
+        "database_restored",
+        "restore_looked_through",
         // 44
         "outside_login_added",
         "outside_login_changed",
@@ -2059,6 +2089,14 @@ mod tests {
                 json!({ "kind": "key_ended", "agent": ops, "key": id }),
             ),
             (Event::RingKeyAdded, json!({ "kind": "ring_key_added" })),
+            (
+                Event::RingKeyLost {
+                    ring_keys: vec!["0123456789abcdef".to_owned()],
+                    lost: [("app_token".to_owned(), 2)].into(),
+                },
+                json!({ "kind": "ring_key_lost", "ring_keys": ["0123456789abcdef"],
+                    "lost": { "app_token": 2 } }),
+            ),
             (
                 Event::SigningKeyAdded { key: id },
                 json!({ "kind": "signing_key_added", "key": id }),
@@ -2691,6 +2729,21 @@ mod tests {
                     organization: organization(),
                 },
                 json!({ "kind": "organization_brought_back", "organization": northwind }),
+            ),
+            (
+                Event::DatabaseRestored {
+                    known_until: Some(OffsetDateTime::UNIX_EPOCH),
+                    sign_ins: 4,
+                    keys: 3,
+                    invitations: 2,
+                    approvals: 1,
+                },
+                json!({ "kind": "database_restored", "known_until": "1970-01-01T00:00:00Z", "sign_ins": 4,
+                    "keys": 3, "invitations": 2, "approvals": 1 }),
+            ),
+            (
+                Event::RestoreLookedThrough,
+                json!({ "kind": "restore_looked_through" }),
             ),
             (
                 Event::OutsideLoginAdded {

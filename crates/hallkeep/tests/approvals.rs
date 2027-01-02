@@ -4119,7 +4119,15 @@ async fn a_yes_to_a_known_key_says_at_which_other_logins_it_still_is() {
     assert!(waits.get("key_still_at").is_none(), "{waits}");
 
     answers(&mut admin, &page, "yes").await;
-    let said = "A certificate with a key that others may have is still at \"Dentists\", where nobody comes in while it is off.";
+    let there = place
+        .get(&format!("/outside-logins/{}", ids[1]), &agent)
+        .await;
+    let which = there["saml"]["certificates"][0]["fingerprint"]
+        .as_str()
+        .unwrap();
+    let said = &format!(
+        "A certificate with a key that others may have is still at \"Dentists\" ({which}), where nobody comes in while it is off."
+    );
     let shown = admin.get(&page).await;
     let body = shown.body.replace("&#34;", "\"").replace("&quot;", "\"");
     assert!(body.contains(said), "{body}");
@@ -4128,7 +4136,8 @@ async fn a_yes_to_a_known_key_says_at_which_other_logins_it_still_is() {
         let page = place.signed_in(other).await.get(&page).await;
         assert!(page.status == 404 && !page.body.contains("Dentists"));
     }
-    let still = json!([{ "id": ids[1], "title": "Dentists", "enabled": false }]);
+    let still =
+        json!([{ "id": ids[1], "title": "Dentists", "enabled": false, "certificates": [which] }]);
     let listed = place.get("/approvals", &agent).await;
     for done in [&place.get(&one, &agent).await, &listed["items"][0]] {
         assert_eq!(done["state"], "approved", "{done}");

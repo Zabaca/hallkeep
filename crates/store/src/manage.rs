@@ -44,7 +44,7 @@ impl From<Error> for Failure {
         match error {
             Error::Management(failure) => failure,
             Error::NotAllowed(why) => Self::NotAllowed(why),
-            Error::Unavailable => Self::Unavailable,
+            Error::Unavailable | Error::Full => Self::Unavailable,
             Error::Busy | Error::TooLong => Self::Busy,
             Error::Interrupted => Self::Interrupted,
             Error::Reference => Self::Gone,
@@ -54,8 +54,8 @@ impl From<Error> for Failure {
             Error::Taken(Taken::GroupMember) => Self::AlreadyInGroup,
             Error::Taken(Taken::Access) => Self::AlreadyHasAccess,
             Error::Taken(Taken::TheirId) => Self::TheirIdTaken,
-            // The API writes none of the rows that the others are about.
-            Error::Taken(_) | Error::Refused { .. } => Self::Fault,
+            // The API writes none of the rows that the others are about, and never asks who is connected.
+            Error::Taken(_) | Error::Renamed | Error::Refused { .. } => Self::Fault,
         }
     }
 }

@@ -224,6 +224,11 @@ impl SigningKey {
         })
     }
 
+    /// Whether it is of use, in whatever state it is. This gives nobody anything to sign with.
+    pub fn opens(&self, ring: &KeyRing) -> Result<(), SigningKeyError> {
+        self.private_key(ring).map(drop)
+    }
+
     /// The private half, when the public half stored beside it is its own. The public half is not
     /// encrypted, so this is what shows that nobody replaced it in the database.
     fn private_key(&self, ring: &KeyRing) -> Result<EncodingKey, SigningKeyError> {

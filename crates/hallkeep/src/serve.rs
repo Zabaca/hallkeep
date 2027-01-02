@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
 use crate::connections::most_open;
 use crate::jobs::{self, Others, Places, beat::Letters};
-use crate::keys::Opened;
+use crate::keys::{Opened, StartError};
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
@@ -105,6 +105,11 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if !work.mailer.has_server() {
         tracing::info!("Hallkeep has no mail server, so links are shown to be passed on.");
     }
+    // So that it can be seen which copy has a newer one already, before that is the one that seals.
+    tracing::info!(
+        ring_keys = opened.ring().names().join(" "),
+        "These ring keys are in the key ring, and the last one seals."
+    );
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -194,9 +199,11 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
             opening.await
         }
     };
-    let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
+    let said = |error: StartError| format!("{error} [{}]", error.code());
+    let opened = opened.map_err(said)?.with_connections(config.connections);
     let opened = opened
-        .with_connections(config.connections)
+        .await
+        .map_err(said)?
         .with_letters_a_day(config.letters_a_day)
         .with_sign_up_letters(config.sign_ups.letters_a_day);
     let store = opened.store();
