@@ -20,11 +20,10 @@
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
-| Mending 687, 755 (first half) | a session of its own, at the owner's word (2 January) | PR 279, held until then: reviewed from scratch there, `main` joined, two readers of its own; the lead merges. If that session is stopped too it stays held |
 | 53c: upgrades, the old version beside the new one | hk-53c (new) | branch `53c-upgrades`; `scripts/rehearse-upgrade`, a judge for each migration, `docs/updating.md`; one reader |
 | 52a: numbers beside authentik | hk-piece-10: done | PR 320 at 89b94fb9d, with hk-r306-b, who runs it once more |
 | 52b: what stands out (a sign-in costs Postgres 55 ms, 20 MB for each idle connection, a front check 10 ms) | hk-piece-10 | branch `52b-what-stands-out`; what touches who gets in gets two readers |
-| Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
+| Next, as builders are free: 2 and 19 (PR 279 is in); 24 (with 54) | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
