@@ -23,7 +23,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::ids::{self, Ids};
-use super::{at_the_machine, many, not_opened, reminder, stored, written};
+use super::{at_the_machine, held_against_those_here, many, not_opened, reminder, stored, written};
 use crate::config::DatabaseSetting;
 use crate::keys::Opened;
 
@@ -52,6 +52,14 @@ impl Named {
     pub fn refused(person: &PersonComes, why: MoveRefused) -> Self {
         let (says, fix) = Self::why_of(why);
         Self::of(person, why.code(), says, fix)
+    }
+
+    /// What to do about somebody who opened an app that may be another than the one there.
+    pub fn of_perhaps_another(&mut self) {
+        let told = [MoveRefused::OpenedAlready, MoveRefused::HasAnother];
+        if told.iter().any(|why| why.code() == self.code) {
+            self.fix = ids::SETTLE_FIRST.to_owned();
+        }
     }
 
     /// What is so, and what to do.
@@ -208,6 +216,8 @@ pub async fn bring(
     let meets = store.who_meets(to.id, &reading.asks_about()).await;
     let mut now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
     now.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
+    let kept_before = store.ids_kept(to.id).await.map_err(stored)?;
+    held_against_those_here(&mut now, &reading, store, to, &kept_before).await?;
     let move_in = MoveIn {
         store,
         ring: &opened.ring(),
@@ -216,7 +226,14 @@ pub async fn bring(
         agreed: &agreed,
         now: &now,
     };
-    let done = move_in.all(&reading).await?;
+    // Whatever ends the run, nobody is left without having read which app may be another.
+    let warned = |problem: Problem, now: &MoveList| {
+        ids::perhaps_others(now)
+            .iter()
+            .fold(problem, |problem, one| problem.and(one))
+    };
+    let done = move_in.all(&reading).await;
+    let done = done.map_err(|problem| warned(problem, &now))?;
     if done.brought() == 0 {
         let problem = Problem::new(
             Exit::Refused,
@@ -236,12 +253,22 @@ pub async fn bring(
         for more in other_logins(&done) {
             words += &format!("\n\n{more}");
         }
-        return Err(problem.naming("not_brought", named, words));
+        return Err(warned(problem, &now).naming("not_brought", named, words));
     }
     let files = match &asked.into {
-        Some(folder) => Some(files(store, &reading, to, &agreed, folder.clone()).await?),
+        Some(folder) => {
+            let files = files(store, &reading, to, &agreed, folder.clone()).await;
+            Some(files.map_err(|problem| warned(problem, &now))?)
+        }
         None => None,
     };
+    // Once more, since an app can have been added while the people came.
+    let kept_by_now = store.ids_kept(to.id).await.map_err(stored);
+    let held = match kept_by_now {
+        Ok(kept) => held_against_those_here(&mut now, &reading, store, to, &kept).await,
+        Err(problem) => Err(problem),
+    };
+    held.map_err(|problem| warned(problem, &now))?;
     let apps = Ids {
         store,
         to: to.id,
@@ -254,7 +281,8 @@ pub async fn bring(
     let mut kept = Vec::new();
     let apps = apps.keep(&mut kept).await.map_err(|problem| {
         let came = many(done.brought(), "person is", "people are");
-        problem.and(&format!("{came} here, of {}.", agreed.people.len()))
+        let problem = problem.and(&format!("{came} here, of {}.", agreed.people.len()));
+        warned(problem, &now)
     })?;
     let not_read_of = not_read_of(&agreed, &now);
     let reminder = source.has_database().then(|| reminder(&reading));

@@ -45,6 +45,10 @@ export const nowSignedIn = (is: All, isRefused = false): void => {
 
 export const useSomebodyElse = (): All | undefined => useSyncExternalStore(subscribe, () => other);
 
+/** Whether somebody else is, or may be, at the browser. `onWhoIsThere` is told each time that is said anew. */
+export const isSomebodyElseThere = (): boolean => other !== undefined;
+export const onWhoIsThere = subscribe;
+
 /** What the pages are to be drawn for: what was read last, unless that may be somebody else's. */
 export const useDrawnFor = (read: All): All => {
   const held = useRef(read);

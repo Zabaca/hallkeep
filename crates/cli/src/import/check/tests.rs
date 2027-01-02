@@ -97,6 +97,7 @@ fn here(people: &[i64], opens: &[i64]) -> Here {
         groups: vec![clinic],
         apps: BTreeMap::from([("wiki".to_owned(), ids(opens))]),
         others: BTreeMap::new(),
+        by: BTreeMap::new(),
     }
 }
 
@@ -881,4 +882,64 @@ fn what_authentiks_answer_leaves_out_is_said() {
     assert!(said.contains("does not count this: the flow staff-only"));
     assert_eq!(answer["same"], false);
     assert!(said.contains("No difference was found, but not all could be compared"));
+}
+
+/// Refusal R41: an app that may be another than the one there is no yes, whatever else is right, until somebody says
+/// that it is the same one.
+#[test]
+fn an_app_that_may_be_another_is_no_yes() {
+    let back = "https://wiki.example.com/back";
+    let with = |address: &str| {
+        let (mut moving, said) = there();
+        let app = moving.apps.get_mut(&wiki()).unwrap();
+        app.connection = by_oidc();
+        if let Connection::Oidc(oidc) = &mut app.connection {
+            oidc.redirect_addresses = vec![back.to_owned()];
+        }
+        let mut ours = here(&[1, 2, 3, 4], &[1, 2]);
+        let app =
+            json!({ "oidc": { "redirect_addresses": [address], "front_check_address": null } });
+        let by = ("Desk".to_owned(), signs_in_by(&app));
+        ours.by.insert("wiki".to_owned(), by);
+        (moving, said, ours)
+    };
+    let may_be = "It may be another app than Wiki there";
+    for (address, noted, switch) in [
+        (back, &[][..], "yes"),
+        ("https://desk.example.com/back", &[], "needs_more"),
+        ("https://desk.example.com/back", &[Noted::SameApp], "yes"),
+    ] {
+        let (moving, said, ours) = with(address);
+        let same = known(&[(1, "same"), (2, "same")]);
+        let answer = compared(
+            &moving,
+            &moving.app_names(),
+            &said,
+            &ours,
+            &same,
+            noted,
+            false,
+        );
+        let said = words(&answer);
+        assert_eq!(answer["apps"][0]["switch"], switch, "{said}");
+        assert_eq!(said.contains(may_be), address != back, "{said}");
+        let asks = said.contains("check again with --noted same-app");
+        assert_eq!(asks, switch == "needs_more", "{said}");
+    }
+    for (front_check, redirect, by) in [
+        (
+            json!("https://wiki.example.com:8443/_hallkeep/back"),
+            json!([]),
+            SignsInBy::FrontCheck("wiki.example.com:8443".to_owned()),
+        ),
+        (
+            json!("https://wiki.example.com/_hallkeep/back"),
+            json!([back]),
+            SignsInBy::Oidc(vec![back.to_owned()]),
+        ),
+    ] {
+        let app = json!({ "oidc": { "redirect_addresses": redirect, "front_check_address": front_check } });
+        assert_eq!(signs_in_by(&app), by);
+    }
+    assert_eq!(signs_in_by(&json!({ "oidc": null })), SignsInBy::Saml);
 }
