@@ -5,6 +5,9 @@ name: numbers
 
 on:
   workflow_dispatch:
+  # For one run on this branch, and gone again before it is merged.
+  push:
+    branches: [52b-what-stands-out]
 
 permissions:
   contents: read
@@ -30,7 +33,7 @@ jobs:
           load: true
           tags: hallkeep-numbers:here
           cache-from: type=gha,scope=image-${{ runner.arch }}
-      - run: scripts/numbers
+      - run: scripts/numbers hallkeep
         env:
           HALLKEEP_IMAGE: hallkeep-numbers:here
       - run: cat target/numbers/table.md >> "$GITHUB_STEP_SUMMARY"
