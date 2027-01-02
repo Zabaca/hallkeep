@@ -14,4 +14,6 @@
 }
 .home-owed {
   margin-block-start: var(--space-5);
+  /* It can name what others wrote. */
+  overflow-wrap: anywhere;
 }

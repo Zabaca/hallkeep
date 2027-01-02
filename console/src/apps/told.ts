@@ -24,6 +24,8 @@ export interface Told {
     optional: boolean;
     note: string | null;
   }[];
+  /** What was to be read before anything is done in the app. */
+  first?: string[];
   notes: string[];
   /** What is done in the app once it is added, and no earlier. */
   onceAdded: string | null;
@@ -47,6 +49,7 @@ export const toldFrom = (told: InTheApp, secret: string | null): Told => ({
     }
     return { field, parts, secret: holds, optional, note };
   }),
+  first: told.first,
   notes: told.notes,
   onceAdded: told.once_added,
   tried: told.tried,

@@ -50,6 +50,7 @@ export const words = {
   seeCertificates: "See its certificates",
   writeToThem: "See who, and send them a letter",
   seeNotCome: "See who",
+  answerOffer: "Accept or refuse it",
   /** What waits in the apps where Hallkeep looks after the accounts. */
   accounts: {
     stopped: (app: string) => `Hallkeep asks nothing of ${app} any more.`,
