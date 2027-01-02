@@ -13,7 +13,7 @@ use hallkeep_core::{
     NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
     OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
     ProofRow, Ref, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing,
-    Through, ToJoin, WhoInvited, highest, may_invite, still_invites, within_makers,
+    Through, ToJoin, WhoInvited, highest, mailbox, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -1516,6 +1516,37 @@ impl Tx<InOrganization> {
     ) -> Result<bool> {
         let (_, left) = self.had_here(address).await?;
         Ok(left.is_some_and(|left| !invited.is_some_and(|used| used.brings_back(left))))
+    }
+
+    /// The open invitations to whatever leads to the mailbox of a member, by the address that they have here or one that
+    /// they had: what stands behind a `+` makes nobody else of them.
+    pub(crate) async fn open_to_the_mailbox_of(
+        &mut self,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<InvitationId>> {
+        let theirs: Vec<String> = sqlx::query_scalar(
+            "SELECT unnest(earlier_addresses || address_key) FROM memberships
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let theirs: BTreeSet<_> = theirs.iter().map(|one| mailbox(one)).collect();
+        // There are never many: `OPEN_INVITATIONS` at most.
+        let open: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, address::text FROM invitations
+            WHERE organization_id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2",
+        )
+        .bind(self.organization())
+        .bind(now)
+        .fetch_all(self.connection())
+        .await?;
+        let to_them = open
+            .into_iter()
+            .filter(|(_, to)| theirs.contains(&mailbox(to)));
+        Ok(to_them.map(|(id, _)| InvitationId::from_uuid(id)).collect())
     }
 
     /// The app that whoever invites names, which they can then open once they join. Naming it gives it, so it takes

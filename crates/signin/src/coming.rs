@@ -832,7 +832,7 @@ fn without_the_account<S: Storage>(app: &App<S>, here: &Here) -> String {
         ""
     };
     format!(
-        "If that is wrong, ask an admin there to invite you at the address that you had there, and open the link of that invitation. If you had anything else, such as a passkey, sign in there with that{or_by_code}. If you cannot, you can join there as somebody new. Apps do not know you from before then, and this account does not sign you in."
+        "If that is wrong, ask an admin there to invite you at the address that you had there, and open the link of that invitation. If you had anything else, such as a passkey, sign in there with that{or_by_code}. If you cannot, you can join there as somebody new. An app may not know you from before then, and this account does not sign you in."
     )
 }
 

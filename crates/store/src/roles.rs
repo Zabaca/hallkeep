@@ -5,10 +5,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, Departure, Event, InvitationFilter, InvitationKind, KeyId, KeyLowered,
-    MembershipId, Named, NotAllowed, OrganizationFailure, OrganizationId, Page, Permission,
-    PersonId, Role, RoleChange, SessionId, Standing, Through, highest, within_key, within_makers,
-    would_let_in,
+    Acting, Actor, AgentId, Departure, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
+    OrganizationFailure, OrganizationId, Permission, PersonId, Role, RoleChange, SessionId,
+    Standing, Through, highest, within_key, within_makers, would_let_in,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -227,16 +226,9 @@ impl Tx<InOrganization> {
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(organization, now).await?;
         let mut tx = tx.in_organization(organization).await?;
-        // They could come back at once by an invitation that waited for them under this address.
-        let open = InvitationFilter {
-            state: Some(InvitationKind::Open),
-            address: Some(departure.address.clone()),
-        };
-        let first = Page {
-            after: None,
-            limit: 100,
-        };
-        for one in tx.invitations(&open, &first, now).await?.items {
+        // They could come back at once by an invitation that waited for them in their mailbox.
+        for one in tx.open_to_the_mailbox_of(id, now).await? {
+            let one = tx.invitation(one, now).await?;
             tx.end_one(of.actor, &one, now).await?;
         }
         Ok((tx, departure, Ended::by_the_database()))

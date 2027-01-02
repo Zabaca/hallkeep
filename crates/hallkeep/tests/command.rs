@@ -1934,6 +1934,30 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     assert!(said.contains("They had the groups staff."), "{said}");
     let again = owner.types("person departure samira@example.com").good();
     assert_eq!(again, said);
+    // What they put into a login that is on stays there, and is ticked once somebody has looked.
+    let theirs = "WITH who AS (SELECT organization_id, id FROM memberships WHERE address = 'samira@example.com'),
+            login AS (INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in)
+                SELECT gen_random_uuid(), organization_id, 'saml', 'Northwind account',
+                    'https://sso.example.com/metadata', 'https://sso.example.com/in' FROM who RETURNING id, organization_id)
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+            SELECT organization_id, login.id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', who.id
+            FROM login JOIN who USING (organization_id);
+        SET session_replication_role = replica;
+        UPDATE outside_certificates SET added_at = now() - interval '1 day';
+        SET session_replication_role = DEFAULT";
+    server.database.run(theirs).await;
+    let again = owner.types("person departure samira@example.com").good();
+    assert!(
+        again.contains("Northwind account  the certificate 4B:F5:12"),
+        "{again}"
+    );
+    let line = again
+        .split_whitespace()
+        .find(|one| one.starts_with("login:"));
+    let tick = format!("person tick samira@example.com {}", line.unwrap());
+    owner.types(&tick).good();
+    let again = owner.types("person departure samira@example.com").good();
+    assert!(!again.contains("not yet"), "{again}");
 
     owner.types("person invite kim@example.com").good();
     owner.types("invitation end kim@example.com").good();
