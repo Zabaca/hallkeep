@@ -11,20 +11,20 @@ use hallkeep_core::provisioning::{
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, Job, MembershipId, Named, NotAllowed, OrganizationId, Permission,
-    PreviewId, Ref, pause_for_new_after,
+    PreviewId, Ref, SaidNotTheirs, pause_for_new_after,
 };
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
-use time::{Duration, OffsetDateTime};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::answers::{named, named_in};
 use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::{Error, Result};
-use crate::jobs::{TAKEN_FOR, attempts};
+use crate::jobs::attempts;
 use crate::manage::each;
 use crate::provisioning::names_there;
 use crate::scope::{InOrganization, ROWS_AT_ONCE, System, Tx};
@@ -314,6 +314,36 @@ impl Tx<InOrganization> {
 
     /// Whether somebody has said of an account since the preview was worked out that it is not theirs for whom one of these
     /// lines is, or has taken that back. Whoever holds the connection finds the last word on it.
+    /// The first people by name of whom somebody had said that an account in their line is not theirs.
+    async fn first_denied(
+        &mut self,
+        id: PreviewId,
+        covered: &[&str],
+    ) -> Result<Vec<Named<MembershipId>>> {
+        let rows = sqlx::query(concat!(
+            "SELECT s.membership_id, m.name::text AS name FROM provisioning_steps s
+            JOIN memberships m ON m.organization_id = $1 AND m.id = s.membership_id
+            WHERE s.organization_id = $1 AND s.preview_id = $2 AND s.step ->> 'kind' = ANY ($3)
+                AND s.step -> 'not_theirs' <> '[]' AND ",
+            is_denied!(),
+            " ORDER BY s.place LIMIT $4"
+        ))
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(covered)
+        .bind(i64::from(SaidNotTheirs::NAMED))
+        .fetch_all(self.connection())
+        .await?;
+        let named = |row: &PgRow| {
+            let id = MembershipId::from_uuid(row.try_get("membership_id")?);
+            Ok(Named {
+                id,
+                name: name_in(row, "name")?,
+            })
+        };
+        rows.iter().map(named).collect()
+    }
+
     async fn is_denied_since(
         &mut self,
         app: AppId,
@@ -460,26 +490,27 @@ impl Previews for Store {
                 State::Stopped(why) => return Err(ProvisioningFailure::HasStopped(why).into()),
                 State::SettingUp | State::On | State::NewToken => {}
             }
-            // One that waits to be tried again goes now, as if it was never tried: then it waits for a silent app only as
-            // long as a new one. Where the app answers and its list is at fault, nothing else holds it back, so it is
-            // kept when somebody had it go. One whose time is near can be under way, and is left alone.
-            sqlx::query(
-                "INSERT INTO jobs (id, organization_id, kind, app_id, data, key)
-                VALUES (gen_random_uuid(), $1, 'read_accounts', $2, jsonb_build_object('asked_by', $3::uuid),
-                    concat_ws(' ', 'read_accounts', $2::uuid))
-                ON CONFLICT (organization_id, person_id, key) WHERE done_at IS NULL DO UPDATE SET
-                    attempts = 0, next_at = now(), last_error = NULL,
-                    data = jobs.data || jsonb_build_object('asked_again', extract(epoch FROM now()))
-                WHERE jobs.last_error IS NOT NULL AND jobs.next_at > now() + $4
-                    AND coalesce((jobs.data ->> 'asked_again')::float8 <= extract(epoch FROM now() - $5), true)",
+            // After one that was given up within a minute, the new one waits for what is left of it.
+            let queued = sqlx::query(
+                "INSERT INTO jobs (id, organization_id, kind, app_id, data, key, next_at)
+                SELECT gen_random_uuid(), $1, 'read_accounts', $2, jsonb_build_object('asked_by', $3::uuid),
+                    concat_ws(' ', 'read_accounts', $2::uuid), greatest(now(), max(j.done_at) + $4)
+                FROM jobs j WHERE j.organization_id = $1 AND j.app_id = $2 AND j.kind = 'read_accounts'
+                    AND j.last_error IS NOT NULL AND j.done_at > now() - $4
+                ON CONFLICT DO NOTHING",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(asker(by.actor()))
-            .bind(TAKEN_FOR + Duration::MINUTE)
             .bind(pause_for_new_after(u32::MAX))
             .execute(tx.connection())
             .await?;
+            if queued.rows_affected() == 0 {
+                let own = tx.organization();
+                let mut all = tx.enter(System::Jobs).await?;
+                all.try_look_soon(app).await?;
+                tx = all.in_organization(OrganizationId::from_uuid(own)).await?;
+            }
             Ok((tx, ()))
         })
         .await
@@ -654,6 +685,11 @@ impl Previews for Store {
                 return Err(old());
             }
             let whose = asker(by.actor()).ok_or(NotAllowed::Permission)?;
+            let many = shown.denied.iter().filter(|(kind, _)| part.covers(**kind));
+            let not_theirs = SaidNotTheirs {
+                many: many.map(|(_, many)| many).sum(),
+                first: tx.first_denied(id, &covered).await?,
+            };
             if part == Part::Usual {
                 sqlx::query(
                     "UPDATE provisioning_previews SET agreed_by = $3, agreed_at = $4
@@ -683,6 +719,7 @@ impl Previews for Store {
                 preview: id,
                 part,
                 counts,
+                not_theirs,
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, ()))

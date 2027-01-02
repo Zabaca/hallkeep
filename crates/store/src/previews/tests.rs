@@ -5,6 +5,7 @@ use hallkeep_core::{
     AppChange, ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
 };
 use serde_json::{Value, json};
+use time::Duration;
 
 use super::*;
 use crate::manage::tests::{app, inside, key};
@@ -305,6 +306,72 @@ async fn what_was_said_to_be_not_theirs_is_first_of_its_kind_and_counted() {
     assert_eq!(counted, BTreeMap::from([(Kind::Match, 1)]));
 }
 
+/// Refusal R40. Whom it was said of goes with the yes, the first ten by name, so that whoever allows an agent's reads it. Of
+/// those that the yes does not cover it says nothing. Deletions take the yes to the rest before, and that is given once.
+#[tokio::test]
+async fn a_yes_says_of_whom_it_was_said_that_the_account_is_not_theirs() {
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let (admin, robin, shared) = (&a.admin, &a.member, &a.shared);
+    let kinds = [
+        (admin.membership, Kind::Delete),
+        (robin.membership, Kind::Delete),
+        (shared.membership, Kind::Match),
+    ];
+    let id = setup.keep(&kinds).await;
+    // Of Robin and the one who is matched, and eleven times more of Robin. Of the admin it was said of another account.
+    let denied = |id: &str| format!("[{{ \"id\": \"{id}\", \"pointed\": [] }}]");
+    for (who, which) in [(admin, "8"), (robin, "7"), (shared, "7")] {
+        let (who, all) = (who.membership, denied(which));
+        setup.fixture.database.run(&format!(
+            "SET session_replication_role = replica;
+            UPDATE provisioning_steps SET step = step || '{{ \"step\": {{ \"close\": {{ \"account\": {{ \"id\": \"7\" }} }} }},
+                \"not_theirs\": {all} }}' WHERE membership_id = '{who}';
+            INSERT INTO app_accounts (organization_id, app_id, membership_id, not_theirs)
+                VALUES ('{}', '{}', '{who}', '{all}')
+                ON CONFLICT (organization_id, app_id, membership_id) DO UPDATE SET not_theirs = excluded.not_theirs",
+            a.organization, a.app
+        ))
+        .await;
+    }
+    let said = "SELECT coalesce(string_agg(concat_ws(' ', details ->> 'part', details #>> '{not_theirs,many}',
+            jsonb_array_length(details #> '{not_theirs,first}'), details #>> '{not_theirs,first,0,name}'), ', ' ORDER BY at, id), '')
+        FROM audit_log WHERE kind = 'accounts_agreed'";
+    let said = async || setup.fixture.database.value(said).await;
+    assert_eq!(setup.agree(id, Part::Deletions).await, old());
+    assert_eq!(said().await, "");
+    setup.agree(id, Part::Usual).await.unwrap();
+    assert_eq!(said().await, "usual 1 1 shared");
+    assert_eq!(setup.agree(id, Part::Usual).await, old());
+    let others = format!(
+        "SET session_replication_role = replica;
+        WITH new AS (
+            INSERT INTO memberships (id, organization_id, person_id, address, name)
+            SELECT gen_random_uuid(), m.organization_id, gen_random_uuid(), 'other' || n || '@example.com', 'other ' || n
+            FROM memberships m, generate_series(1, 11) n WHERE m.id = '{0}' RETURNING id),
+        line AS (
+            INSERT INTO provisioning_steps (organization_id, preview_id, place, membership_id, step)
+            SELECT s.organization_id, s.preview_id, 1000 + row_number() OVER (), new.id, s.step
+            FROM provisioning_steps s, new WHERE s.membership_id = '{0}')
+        INSERT INTO app_accounts (organization_id, app_id, membership_id, not_theirs)
+            SELECT k.organization_id, k.app_id, new.id, k.not_theirs FROM app_accounts k, new WHERE k.membership_id = '{0}'",
+        robin.membership
+    );
+    setup.fixture.database.run(&others).await;
+    setup.agree(id, Part::Deletions).await.unwrap();
+    assert_eq!(said().await, "usual 1 1 shared, deletions 12 10 member");
+    // A newer one takes the yes to the rest too, though the app is looked after by now.
+    setup
+        .fixture
+        .database
+        .run("UPDATE app_accounts SET not_theirs = '[]'")
+        .await;
+    let newer = setup.keep(&kinds).await;
+    assert_eq!(setup.agree(newer, Part::Deletions).await, old());
+    setup.agree(newer, Part::Usual).await.unwrap();
+    assert_eq!(setup.agree(newer, Part::Deletions).await, Ok(()));
+}
+
 /// Refusal R40. Whoever has to be looked at waits on, and so does whoever would lose their account for good.
 #[tokio::test]
 async fn a_yes_to_the_whole_leaves_out_what_takes_one_by_itself() {
@@ -533,85 +600,173 @@ async fn a_list_is_asked_for_once_and_says_what_is_wrong() {
     assert_eq!(asked, Err(ProvisioningFailure::NotConnected.into()));
 }
 
-/// Whoever asks again has a look that waits for its next try tried now, and however often they ask, the app is not asked
-/// more than a new look would ask it. One that is under way is left to whoever does it.
-#[tokio::test]
-async fn asking_again_has_a_look_that_waits_tried_now_and_no_more_than_once_a_minute() {
-    use hallkeep_core::{Met, pause_for_new_after};
-    let setup = Setup::new().await;
-    let (store, database) = (&setup.fixture.store, &setup.fixture.database);
-    let asks = async || store.ask_for_preview(&setup.by, &setup.app).await.unwrap();
-    let take = async |after: Duration| {
-        let soon = now() + Duration::seconds(1) + after;
-        store.take_jobs(&Doing::default(), soon).await.unwrap()
-    };
-    let none = Duration::ZERO;
-    for met in [Met::Doubt, Met::Silence] {
-        database
-            .run("DELETE FROM jobs; DELETE FROM silent_lines")
-            .await;
-        asks().await;
-        let job = take(none).await.remove(0);
-        // While it is done, however long that takes, nobody else gets it.
-        database.run("UPDATE jobs SET last_error = 'before'").await;
-        asks().await;
-        assert!(take(none).await.is_empty(), "{met:?}");
+/// The look that somebody asked for, as the program tries it.
+struct Looks<'a> {
+    setup: &'a Setup,
+    tries: u32,
+}
 
-        // It was tried for so long that it is tried seldom by now.
-        database
-            .run("UPDATE jobs SET created_at = now() - interval '5 hours'")
-            .await;
-        let job = Job {
-            created_at: now() - Duration::hours(5),
-            ..job
+impl Looks<'_> {
+    async fn run(&self, sql: &str) {
+        self.setup.fixture.database.run(sql).await;
+    }
+
+    async fn asks(&self) {
+        let (store, setup) = (&self.setup.fixture.store, self.setup);
+        store.ask_for_preview(&setup.by, &setup.app).await.unwrap();
+    }
+
+    /// So much time goes by, for all that waits.
+    async fn goes_by(&self, time: Duration) {
+        let seconds = time.whole_seconds();
+        self.run(&format!(
+            "SET session_replication_role = replica;
+            UPDATE jobs SET created_at = created_at - interval '{seconds} s', next_at = next_at - interval '{seconds} s',
+                done_at = done_at - interval '{seconds} s',
+                data = CASE WHEN data ? 'asked_again' THEN data || jsonb_build_object('asked_again',
+                    (data ->> 'asked_again')::float8 - {seconds}) ELSE data END;
+            UPDATE silent_lines SET since = since - interval '{seconds} s', next_at = next_at - interval '{seconds} s',
+                new_at = new_at - interval '{seconds} s'"
+        ))
+        .await;
+    }
+
+    /// Tries it if its time has come, and this comes of it. Whether it was tried.
+    async fn tries(&mut self, met: hallkeep_core::Met) -> bool {
+        let store = &self.setup.fixture.store;
+        let mut all = store.take_jobs(&Doing::default(), now()).await.unwrap();
+        let Some(job) = all.pop() else {
+            return false;
         };
         store
             .job_failed(&job, met, "No list.", now())
             .await
             .unwrap();
-        database
-            .run("UPDATE jobs SET next_at = now() + interval '15 minutes'")
-            .await;
-        database
-            .run(
-                "UPDATE silent_lines SET failures = 9, next_at = now() + interval '15 minutes',
-            new_at = now() + interval '1 minute'",
-            )
-            .await;
-        let waits = Duration::minutes(2);
-        assert!(take(waits).await.is_empty(), "{met:?}");
-        asks().await;
-        let look = store.last_look(&setup.by, &setup.app).await.unwrap();
-        assert_eq!(look.under_way.unwrap().trouble, None);
-        if met == Met::Silence {
-            // As a new one would: once a minute, and no sooner.
-            assert!(take(none).await.is_empty());
-        }
-        let job = take(if met == Met::Silence { waits } else { none })
-            .await
-            .remove(0);
-        assert_eq!(job.attempts, 1);
+        self.tries += 1;
+        true
+    }
 
-        // It fails once more, and somebody goes on pressing.
-        store
-            .job_failed(&job, met, "No list.", now())
-            .await
-            .unwrap();
-        database
-            .run("DELETE FROM silent_lines; UPDATE jobs SET next_at = now() + interval '2 hours'")
-            .await;
-        for _ in 0..3 {
-            asks().await;
+    async fn begins(&mut self) {
+        self.run("DELETE FROM jobs; DELETE FROM silent_lines").await;
+        self.tries = 0;
+        self.asks().await;
+    }
+
+    /// Over this time, with somebody who presses every ten seconds or nobody.
+    async fn tries_in(&mut self, time: Duration, met: hallkeep_core::Met, presses: bool) -> u32 {
+        let before = self.tries;
+        let step = Duration::seconds(10);
+        let mut left = time;
+        while left > Duration::ZERO {
+            if presses {
+                self.asks().await;
+            }
+            self.tries(met).await;
+            self.goes_by(step).await;
+            left -= step;
         }
-        assert!(take(none).await.is_empty(), "{met:?}");
-        let before = format!(
-            "UPDATE jobs SET data = data || jsonb_build_object('asked_again',
-            extract(epoch FROM now()) - {})",
-            pause_for_new_after(u32::MAX).whole_seconds()
+        self.tries - before
+    }
+}
+
+/// Whoever asks again has a look that waits for its next try tried within a minute, whatever it waits for.
+#[tokio::test]
+async fn asking_again_has_a_look_that_waits_tried_within_a_minute() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    let minute = Duration::MINUTE;
+    for met in [Met::Silence, Met::Doubt, Met::Refusal] {
+        looks.begins().await;
+        // By then the next try is a quarter of an hour away, or more.
+        looks.tries_in(Duration::minutes(22), met, false).await;
+        looks.goes_by(minute).await;
+        assert_eq!(looks.tries_in(minute, met, false).await, 0, "{met:?}");
+        looks.asks().await;
+        let look = setup.fixture.store.last_look(&setup.by, &setup.app);
+        let look = look.await.unwrap();
+        assert_eq!(look.under_way.unwrap().trouble, None, "{met:?}");
+        assert!(looks.tries(met).await, "{met:?}");
+        // That was one try, and the next waits for as long as it would have without it.
+        looks.goes_by(minute).await;
+        assert_eq!(
+            looks.tries_in(Duration::minutes(10), met, false).await,
+            0,
+            "{met:?}"
         );
-        database.run(before).await;
-        asks().await;
-        assert_eq!(take(none).await.len(), 1, "{met:?}");
+    }
+}
+
+/// However often somebody asks, the app is asked about once a minute at most.
+#[tokio::test]
+async fn whoever_goes_on_asking_has_a_look_tried_once_a_minute_at_most() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    for met in [Met::Silence, Met::Doubt, Met::Refusal, Met::Never] {
+        looks.begins().await;
+        let hour = Duration::HOUR;
+        let tries = looks.tries_in(hour, met, true).await;
+        assert!((50..=64).contains(&tries), "{met:?}: {tries}");
+    }
+}
+
+/// An app that asked to be left alone for an hour is, whoever asks, and however old the look is.
+#[tokio::test]
+async fn whoever_asks_again_shortens_no_wait_that_the_app_asked_for() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    for (age, waits) in [(1, 60), (23 * 60 + 30, 60), (1, 3)] {
+        looks.begins().await;
+        looks.goes_by(Duration::minutes(age)).await;
+        let busy = Met::Busy(Duration::minutes(waits));
+        assert!(looks.tries(busy).await);
+        let early = Duration::minutes(waits) - Duration::seconds(20);
+        assert_eq!(looks.tries_in(early, busy, true).await, 0, "{age} {waits}");
+        // Nor is it said to come while it waits for that.
+        if waits == 60 {
+            looks.begins().await;
+            assert!(looks.tries(busy).await);
+            looks.goes_by(Duration::seconds(5)).await;
+            looks.asks().await;
+            let look = setup.fixture.store.last_look(&setup.by, &setup.app);
+            let trouble = look.await.unwrap().under_way.unwrap().trouble;
+            assert_eq!(trouble.as_deref(), Some("No list."));
+        }
+    }
+}
+
+/// One that is under way is left to whoever does it, for as long as that takes.
+#[tokio::test]
+async fn whoever_asks_again_has_no_look_done_twice_at_once() {
+    let setup = Setup::new().await;
+    let store = &setup.fixture.store;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    for met in [hallkeep_core::Met::Silence, hallkeep_core::Met::Doubt] {
+        looks.begins().await;
+        assert!(looks.tries(met).await);
+        looks.goes_by(Duration::minutes(1)).await;
+        let job = store.take_jobs(&Doing::default(), now()).await.unwrap();
+        assert_eq!(job.len(), 1, "{met:?}");
+        for _ in 0..3 {
+            looks.goes_by(Duration::seconds(70)).await;
+            looks.asks().await;
+            assert!(!looks.tries(met).await, "{met:?}");
+            assert!(store.hold_job(&job[0], now()).await.unwrap(), "{met:?}");
+        }
     }
 }
 

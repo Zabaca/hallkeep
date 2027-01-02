@@ -491,6 +491,63 @@ async fn whoever_answers_an_agent_is_shown_which_account_it_is() {
     assert_eq!(said, Ok(()));
 }
 
+/// Refusal R40. Whoever allows an agent's yes to one account is told that somebody had said it is not that person's. A request
+/// from before that was told is shown anew first, and then takes a yes.
+#[tokio::test]
+async fn whoever_answers_an_agent_is_told_that_the_account_is_not_theirs() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let app = Ref::Id(a.app);
+    let admin = inside(store, a, &a.admin).await;
+    let agent = agent(store, &admin, "agent", 1, Role::Admin).await;
+    let asked = asks(&fixture, a, of(a.shared.membership, "7")).await;
+    let whom = [(asked.member.id, asked.read)];
+    let asks_for = async || waits_for(store.agree_to_accounts(&agent, &app, &whom, now()).await);
+    let tells = |asked: &Asked| {
+        matches!(
+            &asked.events[..],
+            [Event::AccountAnswered {
+                was_not_theirs: true,
+                ..
+            }]
+        )
+    };
+    let said_of = async |id: &str| {
+        let sql = format!(
+            "UPDATE app_accounts SET not_theirs = '[{{ \"id\": \"{id}\", \"pointed\": [] }}]' WHERE membership_id = '{}'",
+            a.member.membership
+        );
+        fixture.database.run(&sql).await;
+    };
+    // That of another account says nothing of this one.
+    said_of("9").await;
+    let before = asks_for().await;
+    assert!(!tells(&before));
+    let new = to_ask(before.clone());
+    store.ask(&agent, &new, now()).await.unwrap();
+    said_of("7").await;
+    let yes = |seen: &str| {
+        store.with_yes(Yes {
+            approval: new.id,
+            by: admin.clone(),
+            seen: seen.to_owned(),
+        })
+    };
+    let allowed = yes(&before.seen);
+    let said = allowed.agree_to_accounts(&agent, &app, &whom, now());
+    let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(now_is)))) = said.await
+    else {
+        panic!("it was done without a word")
+    };
+    assert!(tells(&now_is));
+    let one = store.approval(&admin, new.id, now()).await.unwrap();
+    assert!(!tells(&one.asked));
+    store.show_anew(&admin, new.id, &now_is).await.unwrap();
+    let allowed = yes(&now_is.seen);
+    let said = allowed.agree_to_accounts(&agent, &app, &whom, now());
+    assert_eq!(said.await, Ok(()));
+}
+
 /// Refusal R26. A deletion that the app did not do is asked about with the same account, and with everybody who is in it.
 #[tokio::test]
 async fn a_deletion_that_was_not_done_says_which_account_it_is() {

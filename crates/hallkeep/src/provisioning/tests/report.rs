@@ -294,6 +294,29 @@ async fn the_log_has_what_goes_out_also_where_we_stop_before_the_answer() {
     assert!(!world.written().await.contains("turned_off"));
 }
 
+/// Where the log takes nothing, nothing goes out, and nobody's account is said to come.
+#[tokio::test]
+async fn nothing_goes_out_and_none_can_come_where_the_log_takes_nothing() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world
+        .run(
+            "CREATE FUNCTION takes_nothing() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'the log takes nothing'; END $$;
+            CREATE TRIGGER takes_nothing BEFORE INSERT ON audit_log FOR EACH ROW
+                WHEN (NEW.kind = 'account_write_sent') EXECUTE FUNCTION takes_nothing()",
+        )
+        .await;
+    world.works(&peer).await;
+    assert_eq!(peer.writes(), 0);
+    let can_come = "SELECT count(*) FROM app_accounts WHERE unsure_since IS NOT NULL";
+    assert_eq!(world.value(can_come).await, "0");
+    world.run("DROP TRIGGER takes_nothing ON audit_log").await;
+    world.later().await;
+    world.works(&peer).await;
+    assert_eq!(peer.all().await.len(), 3);
+}
+
 /// An app that refuses is asked again and again. That is one entry in a day and not one for each time, until it takes
 /// something.
 #[tokio::test]
@@ -315,6 +338,20 @@ async fn what_goes_out_again_is_in_the_log_once() {
         world.works(&fails).await;
     }
     assert_eq!(world.sent().await, sent);
+    // A day later it is there once more.
+    for (ago, times) in [("23 hours", 3), ("25 hours", 6)] {
+        world
+            .run(&format!(
+                "SET session_replication_role = replica;
+                UPDATE audit_log SET at = now() - interval '{ago}' WHERE kind = 'account_write_sent';
+                UPDATE audit_log_about b SET at = e.at FROM audit_log e WHERE e.id = b.entry_id"
+            ))
+            .await;
+        world.later().await;
+        world.works(&fails).await;
+        let again = world.sent().await;
+        assert_eq!(again.matches("made ").count(), times, "{ago}: {again}");
+    }
     world.later().await;
     world.works(&peer).await;
     assert_eq!(world.written().await, sent);

@@ -750,6 +750,9 @@ impl Event {
             | Self::AccountWriteSent { member, .. }
             | Self::AccountWritten { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::AccountsAgreed { not_theirs, .. } => {
+                names.extend(not_theirs.first.iter().map(person));
+            }
             Self::AccountAnswered {
                 member,
                 had_by,
@@ -2766,6 +2769,7 @@ mod tests {
             preview: crate::PreviewId::new(),
             part: provisioning::Part::Usual,
             counts: BTreeMap::new(),
+            not_theirs: crate::SaidNotTheirs::default(),
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, agreed.clone()],
@@ -2782,6 +2786,7 @@ mod tests {
             answer: provisioning::YesTo::Theirs,
             had_by: None,
             beside: Vec::new(),
+            was_not_theirs: false,
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, answered.clone()],

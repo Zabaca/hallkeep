@@ -898,7 +898,8 @@ The report before a membership ends says that somebody is asked also of an owner
 
 - **Before accounts are deleted, whatever somebody had said is not theirs stands first** in each list of a preview, and the numbers of them come from the API (`said_not_theirs`): the question names up to ten and counts the rest, also where the page has read only the first 200 lines. The command says both, and the list of who waits marks them.
 - **A look that was given up says when and why** (`ended` beside `last`), for seven days or until a newer one. The page has it above what it showed before, and the command says it.
-- **Who asks again is looked after at once:** a look that waits to be tried again is tried now.
+- **Who asks again is looked after within a minute:** a look that waits to be tried again has its next try brought forward, also where the app does not answer and everything for it waits.
+- **Whoever allows an agent's yes reads of whom somebody had said that the account is not theirs,** for a preview (ten by name, the rest counted) and for one account, on the page and in the answer that the agent gets for them. It is in the log entry of the yes too. A request from before this that covers such an account is shown anew before it takes a yes.
 - **An owner's word on top of an admin's has a sentence of its own** in the log and where it waits for an approval: from then on it counts for the accounts of owners as well. The entry is the same change, from `true` to `true`.
 - **The note `accounts_deleted` of a plan says its condition:** where nobody has said that an app's workspace is this organization's alone, somebody is asked about each account first.
 - **The log has what goes out before it goes** (`account_write_sent`: made, changed, turned off), and `account_written` after as before. A deletion has had its own since 33d.
@@ -906,12 +907,11 @@ The report before a membership ends says that somebody is asked also of an owner
 
 **Decided here**
 
-- **Asking again sends no more than before:** the next try comes forward at most once a minute, which is how often an app that is silent is asked anything new. One that is due within three minutes is left alone, since it may be under way, and the time that an app asked to be left alone for goes by first.
+- **Asking again brings one try forward and resets nothing:** at most once a minute, which is how often an app that is silent is asked anything new. The pauses after it are as long as they would have been, and its tries count towards giving up. A look asked for right after one that was given up waits for what is left of that minute. One that is due within three minutes is left alone, since it may be under way, and the time that an app asked to be left alone for goes by first; until then the page goes on saying why it waits.
 - **What is asked for again and was not taken is one entry in a day,** and not one for each try. Once the app has taken something, the next is another.
-- **An entry that cannot be written stops the request,** as with deletions.
+- **An entry that cannot be written stops the request,** as with deletions. It is written before it is noted that an account may have been made, so nobody's is said to come where nothing went out.
 
 **Known**
 
-- The page on which a person allows an agent's yes to deletions says how many are deleted, and not how many of them were said to be not theirs. The event would need a number for it.
 - A preview from before this is not put in order; its numbers are right. It takes a yes for an hour at most.
 - Each change in an app is two entries in the log now.

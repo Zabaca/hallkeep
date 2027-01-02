@@ -876,6 +876,9 @@ pub enum Event {
         part: Part,
         /// How many there were of each kind that the yes covers.
         counts: BTreeMap<Kind, u32>,
+        /// Of whom among them somebody had said that the account is not theirs.
+        #[serde(default, skip_serializing_if = "SaidNotTheirs::is_nobody")]
+        not_theirs: SaidNotTheirs,
     },
     /// Somebody read whose an account in an app seems to be, and said that it is this person's.
     AccountAnswered {
@@ -888,6 +891,9 @@ pub enum Event {
         /// Others here who have one of the addresses that were in it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         beside: Vec<Named<MembershipId>>,
+        /// Somebody had said that it is not this person's, and this is a yes to it all the same.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        was_not_theirs: bool,
     },
     /// An app is told to delete the account of somebody who should have none. It is written down right before, since what
     /// was asked for may be done though no answer came.
@@ -1015,6 +1021,22 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         brought_by_browser: bool,
     },
+}
+
+/// Of how many people in a yes somebody had said that the account is not theirs, and the first of them by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaidNotTheirs {
+    pub many: u32,
+    pub first: Vec<Named<MembershipId>>,
+}
+
+impl SaidNotTheirs {
+    /// So many are named, and the others are counted.
+    pub const NAMED: u32 = 10;
+
+    pub fn is_nobody(&self) -> bool {
+        self.many == 0
+    }
 }
 
 /// What was done with an account in an app, or is asked for.
@@ -2547,10 +2569,27 @@ mod tests {
                     preview: PreviewId::from_uuid(id),
                     part: Part::Usual,
                     counts: [(Kind::Make, 40), (Kind::TurnOff, 2)].into(),
+                    not_theirs: SaidNotTheirs::default(),
                 },
                 json!({
                     "kind": "accounts_agreed", "app": wiki, "preview": id, "part": "usual",
                     "counts": { "make": 40, "turn_off": 2 },
+                }),
+            ),
+            (
+                Event::AccountsAgreed {
+                    app: app.clone(),
+                    preview: PreviewId::from_uuid(id),
+                    part: Part::Deletions,
+                    counts: [(Kind::Delete, 2)].into(),
+                    not_theirs: SaidNotTheirs {
+                        many: 1,
+                        first: vec![member.clone()],
+                    },
+                },
+                json!({
+                    "kind": "accounts_agreed", "app": wiki, "preview": id, "part": "deletions",
+                    "counts": { "delete": 2 }, "not_theirs": { "many": 1, "first": [robin] },
                 }),
             ),
             (
@@ -2560,6 +2599,7 @@ mod tests {
                     answer: YesTo::TakeOver,
                     had_by: None,
                     beside: Vec::new(),
+                    was_not_theirs: false,
                 },
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "take_over",
@@ -2572,10 +2612,11 @@ mod tests {
                     answer: YesTo::HandOver,
                     had_by: Some(member.clone()),
                     beside: vec![member.clone()],
+                    was_not_theirs: true,
                 },
                 json!({
                     "kind": "account_answered", "app": wiki, "member": robin, "answer": "hand_over",
-                    "had_by": robin, "beside": [robin],
+                    "had_by": robin, "beside": [robin], "was_not_theirs": true,
                 }),
             ),
             (
@@ -2887,8 +2928,10 @@ mod tests {
             let holder = [&stored["to"], &stored["from"]];
             let holds = |kind: &str| holder.iter().any(|one| !one[kind].is_null());
             let person = |one: &Value| one["name"].is_string() && !is_mention(one);
-            let is_person =
-                has("member") || person(&stored["owner"]) || holder.iter().any(|one| person(one));
+            let is_person = has("member")
+                || person(&stored["owner"])
+                || holder.iter().any(|one| person(one))
+                || has("not_theirs");
             for (kind, expected) in [
                 (KnownKind::App, has("app") || has("apps") || has("for_app")),
                 (KnownKind::AppRole, has("app") && has("role")),

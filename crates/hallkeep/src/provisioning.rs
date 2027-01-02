@@ -1174,14 +1174,6 @@ impl<S: Sends> AsRead<'_, S> {
                 return Err(Stop::NotAsAgreed);
             }
         }
-        if let Some(profile) = self.tells {
-            let makes = method == Method::Post;
-            // The address last, since whatever is looked for later is looked for by that.
-            let names = profile.user_name.iter().chain([&profile.address]);
-            let names: Vec<_> = names.map(String::as_str).collect();
-            let noted = store.note_told(owner, app, &self.to.with, member, &names, makes);
-            noted.await.map_err(NotDone::silence)?;
-        }
         if method == Method::Delete {
             // None goes out that is not written down.
             let (account, is_agreed) = self.deletes.ok_or(Stop::TooMany)?;
@@ -1199,6 +1191,15 @@ impl<S: Sends> AsRead<'_, S> {
             };
             let logged = store.log_account_write(owner, app, member, did);
             logged.await.map_err(NotDone::silence)?;
+        }
+        // Last, or an account could be said to come that nobody asked for.
+        if let Some(profile) = self.tells {
+            let makes = method == Method::Post;
+            // The address last, since whatever is looked for later is looked for by that.
+            let names = profile.user_name.iter().chain([&profile.address]);
+            let names: Vec<_> = names.map(String::as_str).collect();
+            let noted = store.note_told(owner, app, &self.to.with, member, &names, makes);
+            noted.await.map_err(NotDone::silence)?;
         }
         Ok(())
     }

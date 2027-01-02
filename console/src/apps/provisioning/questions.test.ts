@@ -111,6 +111,12 @@ test("the dialog that deletes counts what it does not name by the API's numbers"
     "Of 62 of those that are not named here, somebody had said that the account is not theirs",
   ]);
   expect(deletedBy(last(300, 11), lines(11)).at(-1)).toStartWith("Of 1 of those");
+  // One from before these came first: whoever is not among the named is counted, also where their line was read.
+  const unsorted = Array.from({ length: 50 }, (_, at) => line(at, at === 3 || at > 40));
+  expect(deletedBy(last(300, 10), unsorted).slice(10)).toEqual([
+    "290 more, who stand in the list behind this",
+    "Of 9 of those that are not named here, somebody had said that the account is not theirs",
+  ]);
   // Where no name came, nothing is counted beside it.
   expect(deletedBy(last(3, 1), [])).toEqual([]);
 });
