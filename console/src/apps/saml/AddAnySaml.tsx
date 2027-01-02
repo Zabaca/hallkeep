@@ -24,7 +24,7 @@ import { words as found } from "./Found.words.ts";
 import { OurSide } from "./OurSide.tsx";
 import { type Account, type Same, SameId } from "./SameId.tsx";
 import { words as sameId } from "./SameId.words.ts";
-import { isOurs, readFrom, toSend, unusualOf, usual } from "./to-send.ts";
+import { type FromFile, isOurs, readAfter, toSend, unusualOf, usual } from "./to-send.ts";
 
 /** What is under Advanced: four of the connection, where people open it, and its short name. */
 const RARER = 6;
@@ -78,6 +78,8 @@ const Here = ({ called }: { called: string }) => {
       launch: "",
       name: "",
       who: [caller.id] as readonly string[],
+      // What the last file filled in, so that the next one takes it out again. Kept with the fields.
+      fromFile: "{}",
     },
     send: async (values, once) => {
       const title = values.title.trim();
@@ -160,6 +162,10 @@ const Here = ({ called }: { called: string }) => {
     anyway: adding.field("anyway"),
   };
 
+  // A link takes a while to be read, and what they set meanwhile is theirs.
+  const latest = useRef(adding.values);
+  latest.current = adding.values;
+
   // What was typed before they went into the app may be another's id by now.
   const first = useRef(look);
   const typed = useRef(id);
@@ -203,9 +209,12 @@ const Here = ({ called }: { called: string }) => {
         <Found
           ours={ours}
           fill={(said) => {
-            for (const [one, value] of Object.entries(readFrom(said))) {
+            const now = latest.current;
+            const { put, from } = readAfter(now, JSON.parse(now.fromFile) as FromFile, said);
+            for (const [one, value] of Object.entries(put)) {
               adding.field(one as "id").onChange(value as string);
             }
+            adding.field("fromFile").onChange(JSON.stringify(from));
             account.onChange("");
             setSame({ id: said.id, apps: said.same_id });
           }}

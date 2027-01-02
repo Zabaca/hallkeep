@@ -5,9 +5,8 @@ import { Field } from "../../kit/Form.tsx";
 import { ProblemError, toProblem } from "../../lib/problem.ts";
 import { words } from "./Found.words.ts";
 import type { Ours } from "./OurSide.tsx";
-import { readTheirs, type Theirs } from "./read-theirs.ts";
-import { asAsked } from "./theirs.ts";
-import { isOurs } from "./to-send.ts";
+import { askedOf, readTheirs, type Theirs } from "./read-theirs.ts";
+import { isOurs, takesAny } from "./to-send.ts";
 
 /** Reads an app's own metadata, and says in sentences what was found before anything is saved. */
 export const Found = ({
@@ -24,10 +23,10 @@ export const Found = ({
   const [found, setFound] = useState<{ from: string; said: Theirs } | undefined>(undefined);
   const read = async () => {
     setFound(undefined);
-    if (isOurs(pasted, ours)) {
+    const asked = askedOf(pasted);
+    if (isOurs("address" in asked ? asked.address : asked.text, ours)) {
       throw new ProblemError({ code: "value_wrong", title: words.ours, detail: "" });
     }
-    const asked = asAsked(pasted);
     const said = await readTheirs(api, pasted).catch((thrown) => {
       if (!("address" in asked)) throw thrown;
       // Many show it only to whoever is signed in there, and people can do that where Hallkeep cannot.
@@ -62,7 +61,9 @@ const Says = ({ from, said }: { from: string; said: Theirs }) => (
     </p>
     <p>{words.id(said.id)}</p>
     <p>{words.sent(said.addresses.map((one) => one.address))}</p>
-    {said.notes.length === 0 && <p>{words.naming(said.naming.from)}</p>}
+    {said.notes.length === 0 && (
+      <p>{takesAny(said.name_formats) ? words.anyName : words.naming(said.naming.from)}</p>
+    )}
     {said.notes.map((one) => (
       // What to do about it is said in this page's words: the API's are for who writes the request.
       <p key={one.code}>

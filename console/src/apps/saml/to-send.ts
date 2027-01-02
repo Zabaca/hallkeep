@@ -9,6 +9,8 @@ import { words } from "./Fields.words.ts";
 
 const missing = (field: string, title: string) =>
   new ProblemError({ code: "value_missing", title, detail: "", field });
+const wrong = (field: string, title: string) =>
+  new ProblemError({ code: "value_wrong", title, detail: "", field });
 
 export type Naming = "address" | "permanent_id";
 
@@ -80,6 +82,10 @@ const asksForOne = (kinds: readonly string[]): boolean => {
   return first === "email" || first === "persistent";
 };
 
+/** Where the first kind that is made here is `unspecified`, the app takes whichever it is given. */
+export const takesAny = (kinds: readonly string[]): boolean =>
+  kinds.find((one) => MADE.includes(one)) === "unspecified";
+
 /** What an app says of itself, in the fields. What it does not say is left out, and stays as it was. */
 export const readFrom = (said: {
   id: string;
@@ -104,6 +110,35 @@ export const readFrom = (said: {
     : { certificates: said.certificates.map((one) => one.pem.trim()).join("\n") }),
 });
 
+const FROM_A_FILE = ["id", "addresses", "numbers", "naming", "certificates"] as const;
+
+/** What a file put into the fields, each as it put it. */
+export type FromFile = Partial<Pick<Fields, (typeof FROM_A_FILE)[number]>>;
+
+/**
+ * What the next file puts into the fields. What the one before put there and this one does not say is as
+ * usual again. What was set by hand stays.
+ */
+export const readAfter = (
+  now: Fields,
+  before: FromFile,
+  said: Parameters<typeof readFrom>[0],
+): { put: FromFile; from: FromFile } => {
+  const read: FromFile = readFrom(said);
+  const put: [string, unknown][] = [];
+  const from: [string, unknown][] = [];
+  const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+  for (const name of FROM_A_FILE) {
+    const itsOwn = before[name] !== undefined && same(before[name], now[name]);
+    if (read[name] !== undefined) {
+      put.push([name, read[name]]);
+      // What stood there already, and no file had put it there, is still theirs.
+      if (itsOwn || !same(read[name], now[name])) from.push([name, read[name]]);
+    } else if (itsOwn) put.push([name, usual[name]]);
+  }
+  return { put: Object.fromEntries(put), from: Object.fromEntries(from) };
+};
+
 /** The connection as the API takes it. What is left empty is said at its field. */
 export const toSend = (fields: Fields) => {
   const id = fields.id.trim();
@@ -111,17 +146,28 @@ export const toSend = (fields: Fields) => {
   const addresses = fields.addresses.map((one, at) => {
     if (one.trim() === "") throw missing(`saml.addresses[${at}]`, words.noAddress);
     const address = withScheme(one);
-    // The API says only that one of them is none.
-    if (placeOf(address) === undefined) {
-      throw missing(`saml.addresses[${at}]`, words.notWhole);
-    }
+    // The API says only that one of them is none, and of no field.
+    const url = placeOf(address) === undefined ? undefined : new URL(address);
+    const not =
+      url === undefined
+        ? words.notWhole
+        : address.includes("#")
+          ? words.fragment
+          : url.username !== "" || url.password !== ""
+            ? words.named
+            : undefined;
+    if (not !== undefined) throw wrong(`saml.addresses[${at}]`, not);
     const number = numberOf(fields.numbers, address);
     return number === undefined ? { address } : { address, number };
   });
+  const told = new Set<string>();
   const attributes = fields.attributes.map((one, at) => {
     const { name, from } = attributeOf(one);
-    if (name.trim() === "") throw missing(`saml.attributes[${at}]`, words.noAttribute);
-    return { name: name.trim(), from };
+    const its = name.trim();
+    if (its === "") throw missing(`saml.attributes[${at}]`, words.noAttribute);
+    if (told.has(its)) throw wrong(`saml.attributes[${at}]`, words.twice);
+    told.add(its);
+    return { name: its, from };
   });
   return {
     id,
