@@ -283,18 +283,20 @@ mod tests {
         let length = |text: &str| text.split('$').map(str::len).collect::<Vec<_>>();
         assert_eq!(length(&ours), length(NOBODYS));
         assert!(!is_from_elsewhere(&ours) && !is_from_elsewhere(NOBODYS));
-        // By the clock, and by the fastest of a few, which a busy machine does not make slower.
-        let fastest = |stored: Option<&str>| {
-            let took = (0..8).map(|_| {
+        // By the clock. The two in turns, so that both meet the same machine whatever it does meanwhile, and the
+        // fastest of each, which a busy machine does not make slower.
+        let mut fastest = [f64::MAX; 2];
+        for _ in 0..32 {
+            for (fastest, stored) in fastest.iter_mut().zip([None, Some(ours.as_str())]) {
                 let began = std::time::Instant::now();
                 assert_eq!(typed("another").check(stored), Checked::Wrong);
-                began.elapsed().as_secs_f64()
-            });
-            took.fold(f64::MAX, f64::min)
-        };
-        let (nobodys, ours) = (fastest(None), fastest(Some(&ours)));
+                *fastest = fastest.min(began.elapsed().as_secs_f64());
+            }
+        }
+        // Half the work, or twice, is about a factor of two by the clock, so what is allowed stays well within that.
+        let [nobodys, ours] = fastest;
         assert!(
-            nobodys > ours / 2.0 && ours > nobodys / 2.0,
+            nobodys < ours * 1.5 && ours < nobodys * 1.5,
             "{nobodys} {ours}"
         );
     }

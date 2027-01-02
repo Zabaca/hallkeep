@@ -3510,21 +3510,24 @@ async fn with_few_letters_at_once_ones_own_comes_no_later_after_those_to_known_p
         takes: Duration::from_millis(1500),
         ..Answers::default()
     });
-    let mut took = [0.0; 2];
-    for (took, who) in took.iter_mut().zip(["known", "nobody"]) {
-        place.run("DELETE FROM tries; DELETE FROM jobs").await;
-        let others = (1..=BEFORE).map(|n| format!("{who}{n}@example.com"));
-        ask(&place, others.collect()).await;
-        let began = Instant::now();
-        let before = place
-            .mail
-            .letters()
-            .iter()
-            .filter(|one| one.to == ROBIN)
-            .count();
-        ask(&place, vec![ROBIN.to_owned()]).await;
-        place.letter(ROBIN, before).await;
-        *took = began.elapsed().as_secs_f64();
+    // The two in turns, so that both meet the same machine, and the faster of each.
+    let mut took = [f64::MAX; 2];
+    for _ in 0..2 {
+        for (took, who) in took.iter_mut().zip(["known", "nobody"]) {
+            place.run("DELETE FROM tries; DELETE FROM jobs").await;
+            let others = (1..=BEFORE).map(|n| format!("{who}{n}@example.com"));
+            ask(&place, others.collect()).await;
+            let began = Instant::now();
+            let before = place
+                .mail
+                .letters()
+                .iter()
+                .filter(|one| one.to == ROBIN)
+                .count();
+            ask(&place, vec![ROBIN.to_owned()]).await;
+            place.letter(ROBIN, before).await;
+            *took = took.min(began.elapsed().as_secs_f64());
+        }
     }
     println!("{took:.1?} seconds");
     assert!((took[0] - took[1]).abs() < 3.0, "{took:?}");
