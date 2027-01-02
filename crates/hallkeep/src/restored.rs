@@ -1,7 +1,7 @@
 //! What whoever runs Hallkeep says after the database was restored from a backup (ticket 53, refusal R76). The guide is
 //! `docs/backups.md`.
 
-use hallkeep_store::{CameBack, Restored, ToLookAt};
+use hallkeep_store::{CameBack, Connected, Restored, ToLookAt};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -19,8 +19,8 @@ pub async fn say(database: &DatabaseSetting, is_sure: bool, json: bool) -> Resul
     let said = open(&url).await?.restored(is_sure, now).await;
     match said.map_err(coded)? {
         Restored::InUse(others) => Err(format!(
-            "Something else is connected to this database, so this cannot end everything. Nothing was changed. Stop every copy of Hallkeep, and whatever keeps connections open for it, such as a connection pooler. Then run this again. Connected now: {}. [database_in_use]",
-            others.join(", ")
+            "Hallkeep may still be running on this database, so this cannot end everything. Nothing was changed. These are connected and could change it, or hold what this needs:{}\nA role of Hallkeep's is a copy of it that still runs, or a connection pooler that keeps its connections: stop it. Anything else that is not yours to stop can be ended in \"psql\" as a superuser, with pg_terminate_backend. Who can only read, such as a monitor, is in the way only while it reads. Then run this again. [database_in_use]",
+            others.iter().map(connected).collect::<String>()
         )),
         Restored::NotSetUp => Err(
             "There is no organization in this database, so nobody can have been let in and nothing has to end. Nothing was changed. Look whether this is the database that you restored. [not_set_up]"
@@ -44,6 +44,22 @@ pub async fn say(database: &DatabaseSetting, is_sure: bool, json: bool) -> Resul
             told(&found, now, "Ended")
         )),
     }
+}
+
+fn connected(one: &Connected) -> String {
+    let program = match one.program.as_str() {
+        "" => "a program without a name",
+        name => name,
+    };
+    let from = one.came_from.as_deref();
+    format!(
+        "\n  {program}, as the role {}, from {}, since {}, connections: {}",
+        one.role,
+        from.unwrap_or("where Postgres does not say"),
+        one.since
+            .map_or_else(|| "a time that Postgres does not say".to_owned(), when),
+        one.connections
+    )
 }
 
 fn when(at: OffsetDateTime) -> String {

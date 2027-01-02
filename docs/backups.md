@@ -50,7 +50,7 @@ psql --username=postgres --dbname=hallkeep_check --command="SELECT (SELECT count
 dropdb --username=postgres hallkeep_check
 ```
 
-The numbers have to be those that you know, and `newest` shortly before the backup was made. Do this on a fixed day, and not for the first time when you need it.
+The numbers have to be those that you know, and `newest` shortly before the backup was made. **If they are 0 and `newest` is empty, the file has the tables and none of the rows,** though every command ended well: it was made by the wrong role, with `--enable-row-security`. Do this on a fixed day, and not for the first time when you need it.
 
 ## Restore
 
@@ -95,7 +95,7 @@ Now this has ended, all of it or nothing, and the audit log of each organization
 - plans and previews that nobody had applied, letters that waited, and all that Hallkeep was about to do in the accounts of apps,
 - Hallkeep's signing keys. It makes a new one as it starts. An app that keeps the old one for long may have to be started again.
 
-The command is refused with `database_in_use` while anything else is connected to the database. If you restore once more, run it once more. A second run on the same database changes nothing.
+The command is refused with `database_in_use` while a Hallkeep may still run on the database, and says who is connected: the role, the program, from where and since when. What counts is a role that may change Hallkeep's tables. A monitor or a backup that can only read is in the way only while it reads, and your own `psql` only while it has a transaction open. Whoever connects while the command works waits until all has ended. Still stop every Hallkeep first: one that runs on keeps the old signing key in its memory. If you restore once more, run it once more. A second run on the same database changes nothing.
 
 With `compose.yaml`: `docker compose stop hallkeep`, and then `docker compose run --rm hallkeep restored`.
 

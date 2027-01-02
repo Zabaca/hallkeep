@@ -9,21 +9,21 @@
 use std::time::Duration;
 
 use hallkeep_core::{Actor, EndedOrganization, Event, Mention, OrganizationId};
-use sqlx::{AssertSqlSafe, Executor};
+use sqlx::{AssertSqlSafe, Executor, FromRow};
 use time::OffsetDateTime;
 use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::scope::{Anywhere, AsPerson, InOrganization, System, Tx};
 use crate::setup::SETUP_LOCK;
 
 /// What came of saying that the database was restored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Restored {
-    /// Something else is connected to the database, by these names. Nothing was changed.
-    InUse(Vec<String>),
+    /// These are connected to the database and could serve, or hold what this needs. Nothing was changed.
+    InUse(Vec<Connected>),
     /// Hallkeep was not set up when the copy was made, so nobody can have been let in.
     NotSetUp,
     /// It was said at that moment, and nothing has come to life or happened since. Nothing was changed.
@@ -32,6 +32,19 @@ pub enum Restored {
     Would(Box<CameBack>),
     /// What ended.
     Now(Box<CameBack>),
+}
+
+/// A program that is connected to the database, with all its connections from one place.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct Connected {
+    pub role: String,
+    /// What the program calls itself, which can be nothing.
+    pub program: String,
+    /// None where Postgres does not tell this login, and so for `since`.
+    pub came_from: Option<String>,
+    /// The first of its connections.
+    pub since: Option<OffsetDateTime>,
+    pub connections: i64,
 }
 
 /// What a copy brought back.
@@ -82,6 +95,11 @@ pub struct ToLookAt {
 const WAITS: Duration = Duration::from_millis(250);
 const LOOKS: u32 = 12;
 
+/// What is asked before somebody is let in, or something is done that ends here. Nobody reads any of it meanwhile.
+const DECIDE: &str = "sessions, app_sessions, auth_codes, refresh_tokens, front_sessions, keys, agent_sign_ins,
+    invitations, approvals, email_codes, first_steps, passkey_steps, pending_requests, outside_begun, recovery_links,
+    second_steps, setup_links, plans, moves, provisioning, provisioning_previews, provisioning_steps, jobs, signing_keys";
+
 /// What a letter that waited has in the place of an error.
 pub(crate) const LETTER_LOST: &str = "The database was restored from a backup before this letter went out. Send the invitation again.";
 
@@ -93,8 +111,7 @@ const STILL_DONE: &str =
 
 impl Store {
     /// Ends all that a copy of the database brought back and that can be made anew, or only counts it when `is_sure`
-    /// says no. Nothing else may be connected meanwhile: what is under way in a copy of the program that serves could
-    /// outlast this.
+    /// says no. No copy of the program may be connected meanwhile: what is under way in one could outlast this.
     pub async fn restored(&self, is_sure: bool, now: OffsetDateTime) -> Result<Restored> {
         // Its own transaction, and not tried again once it has begun to wait.
         self.system(System::Operator, |mut tx| async move {
@@ -103,7 +120,7 @@ impl Store {
                 .bind(SETUP_LOCK)
                 .execute(tx.connection())
                 .await?;
-            let others = tx.who_else_is_connected().await?;
+            let others = tx.who_is_in_the_way().await?;
             if !others.is_empty() {
                 return Ok((tx.give_up(), Restored::InUse(others)));
             }
@@ -149,29 +166,78 @@ impl CameBack {
 }
 
 impl Tx<System> {
-    /// By what they call themselves, or else by their logins. A `psql` of whoever does this is none of them.
-    async fn who_else_is_connected(&mut self) -> Result<Vec<String>> {
+    /// Takes the database for this alone, and gives nobody then. Otherwise whoever is in the way.
+    ///
+    /// Refused is only what may change Hallkeep's tables, whatever it calls itself: a Hallkeep from before had no name,
+    /// and one can serve with another login than this one. Who can only read, as a monitor or the role that makes
+    /// backups, lets nobody in. Nor does a `psql`. Whoever of them holds one of the tables is in the way all the same.
+    ///
+    /// The tables come first and the look after them. So whoever has read something of before is still connected, or is
+    /// done and ended with the rest; and whoever connects later waits at the first table, and then reads that all is over.
+    async fn who_is_in_the_way(&mut self) -> Result<Vec<Connected>> {
+        let tables: u32 = sqlx::query_scalar("SELECT 'sessions'::regclass::oid::int8")
+            .fetch_one(self.connection())
+            .await
+            .map(|oid: i64| u32::try_from(oid).unwrap_or_default())?;
         let mut others = Vec::new();
         for look in 0..LOOKS {
             if look > 0 {
                 sleep(WAITS).await;
             }
-            // A transaction sees the same list each time, until it is told to look again.
-            self.connection()
-                .execute("SELECT pg_stat_clear_snapshot()")
-                .await?;
-            others = sqlx::query_scalar(
-                "SELECT DISTINCT coalesce(nullif(application_name, ''), usename::text) FROM pg_stat_activity
-                WHERE datname = current_database() AND usename IS NOT NULL
-                    AND application_name NOT IN ('psql', current_setting('application_name'))
-                ORDER BY 1",
-            )
-            .fetch_all(self.connection())
-            .await?;
-            if others.is_empty() {
-                break;
+            let has_all = self.takes_the_tables().await?;
+            others = self.who_else_is_connected(tables, has_all).await?;
+            if has_all && others.is_empty() {
+                return Ok(others);
             }
         }
+        if others.is_empty() {
+            // Whoever held a table went in the last moment. They can just try again.
+            return Err(Error::Busy);
+        }
+        Ok(others)
+    }
+
+    /// Without waiting, and all or none: in the way of a program that serves it would stop people for nothing.
+    async fn takes_the_tables(&mut self) -> Result<bool> {
+        let take = format!(
+            "DO $$ BEGIN
+                LOCK TABLE {DECIDE} IN ACCESS EXCLUSIVE MODE NOWAIT;
+                PERFORM set_config('hallkeep.alone', 'yes', true);
+            EXCEPTION WHEN lock_not_available THEN
+                PERFORM set_config('hallkeep.alone', 'no', true);
+            END $$"
+        );
+        self.rows_changed(&take).await?;
+        let alone = sqlx::query_scalar("SELECT current_setting('hallkeep.alone') = 'yes'");
+        Ok(alone.fetch_one(self.connection()).await?)
+    }
+
+    /// Whoever may change `table`. While somebody holds one of the tables, everybody: it is one of them.
+    async fn who_else_is_connected(&mut self, table: u32, has_all: bool) -> Result<Vec<Connected>> {
+        // The role that Hallkeep works as is not told from where its own login came, so this asks as the login. And a
+        // transaction sees the same list each time, until it is told to look again.
+        self.connection()
+            .execute("SAVEPOINT looks; SET LOCAL ROLE NONE; SELECT pg_stat_clear_snapshot()")
+            .await?;
+        let others = sqlx::query_as(
+            "SELECT usename::text AS role, coalesce(application_name, '') AS program,
+                coalesce(host(client_addr), CASE WHEN backend_start IS NOT NULL THEN 'the same machine' END) AS came_from,
+                min(backend_start) AS since, count(*) AS connections
+            FROM pg_stat_activity
+            WHERE datname = current_database() AND usename IS NOT NULL AND pid <> pg_backend_pid()
+                AND coalesce(application_name, '') <> current_setting('application_name')
+                AND (NOT $2 OR coalesce(application_name, '') <> 'psql' AND EXISTS (
+                    SELECT FROM pg_roles r WHERE pg_has_role(usesysid, r.oid, 'MEMBER')
+                        AND has_table_privilege(r.oid, $1::int8::oid, 'UPDATE')))
+            GROUP BY 1, 2, 3 ORDER BY since, 1, 2",
+        )
+        .bind(i64::from(table))
+        .bind(has_all)
+        .fetch_all(self.connection())
+        .await?;
+        self.connection()
+            .execute("ROLLBACK TO SAVEPOINT looks")
+            .await?;
         Ok(others)
     }
 
