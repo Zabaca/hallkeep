@@ -190,7 +190,8 @@ pub enum MailCommand {
         /// What the mail server knows Hallkeep by. Empty text takes the login and its password away
         #[arg(long, value_name = "NAME")]
         login: Option<String>,
-        /// A file with the password in it, or - to read it from standard input
+        /// A file with the password in it, or - to read it from standard input. It needs --host beside it, or
+        /// --if-version, which say for which mail server it is
         #[arg(long, value_name = "FILE")]
         password_file: Option<String>,
         /// The address that letters come from
