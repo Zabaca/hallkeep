@@ -1471,6 +1471,48 @@ async fn a_change_of_the_rules_is_shown_beside_how_they_are() {
     );
 }
 
+/// What lets in by less says what it comes to and for how many, and what ends a front check that it stops sign-in there.
+#[tokio::test]
+async fn what_a_change_comes_to_stands_on_the_page() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let rules = "UPDATE organizations SET rules = '{\"methods\": [\"passkey\", \"password\"], \"second_step\": true}'";
+    place.server.database.run(rules).await;
+    let count =
+        "SELECT count(*) FROM memberships m JOIN organizations o ON o.id = m.organization_id
+        WHERE o.name = 'org-a' AND m.ended_at IS NULL";
+    let count = place.server.database.value(count).await;
+    let looser = Some(json!({ "second_step": false }));
+    let asked = place.ask(Method::PATCH, "/rules", looser, &agent).await;
+    let page = without_marks(&admin.get(&asked.page()).await.body);
+    for said in [
+        "that alone lets people in.",
+        &format!("It counts for all {count} people who belong here."),
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    // So many have it that the end of its check is asked about.
+    let org = place.a.organization;
+    let many = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, 'Person ' || n AS name
+            FROM generate_series(1, 12) AS n;
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{org}', id, name, replace(lower(name), ' ', '-') || '@example.com' FROM new;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), '{org}', a.id, new.id FROM new, apps a
+            WHERE a.organization_id = '{org}' AND a.name = 'wiki'"
+    );
+    place.server.database.run(many).await;
+    let front = "/apps/wiki/front-check";
+    let asked = place.ask(Method::DELETE, front, None, &agent).await;
+    let page = without_marks(&admin.get(&asked.page()).await.body);
+    let said = "Its proxy is refused from then on, and nobody reaches the app through it.";
+    assert!(page.contains(said), "{page}");
+}
+
 /// An ordinary day where nobody set up a mail server: nobody is asked anything.
 #[tokio::test]
 async fn a_day_without_a_mail_server_asks_nobody() {

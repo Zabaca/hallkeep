@@ -3563,6 +3563,8 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
     let (yes, _) = yes.split_once('"').unwrap();
     assert!(yes.ends_with(" --yes"), "{yes}");
     assert!(!said.contains("office@example.com"), "{said}");
+    // Nor does it leave out in silence what it was not told.
+    assert!(said.contains("is shown to people, and to no key"), "{said}");
     let waits = "provisioning waiting notes --json";
     assert_eq!(
         owner.types(waits).json()["items"].as_array().unwrap().len(),
@@ -3571,6 +3573,7 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
     // The person who allows it reads what the key was not told.
     let page = person_allows(&mut browser, owner.types(yes)).await;
     assert!(page.contains("office@example.com"), "{page}");
+    assert!(page.contains("(not known as theirs)"), "{page}");
 
     for _ in 0..600 {
         let is = owner.types("provisioning show notes --json").json();
