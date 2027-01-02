@@ -10,6 +10,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
+import { say } from "../lib/say.ts";
 import { words } from "./Invitation.words.ts";
 import { moment, until } from "./moment.ts";
 import { inReach } from "./roles.ts";
@@ -46,6 +47,7 @@ const Inside = ({ it }: { it: Shown }) => {
   const savedLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (made !== undefined) moveFocus(came.current);
+    if (made?.link === null) say(words.sentNow(made.address));
   }, [made]);
   useEffect(() => {
     if (kept) moveFocus(savedLine.current);

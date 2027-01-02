@@ -35,6 +35,41 @@ for (const kind of ["focusin", "input"] as const) {
   });
 }
 
+/*
+ * What has the focus can go: the button of what was removed, its row, the whole thing beside the list. The browser
+ * then leaves the focus on the page's body. It goes instead to the nearest part around it that is still there and takes
+ * it. Nothing in a dialog is kept as where they were: the dialog sees to its own, and goes back to what opened it.
+ */
+let last: Element | undefined;
+let around: Element[] = [];
+let looking: ReturnType<typeof setTimeout> | undefined;
+
+const inDialog = (at: Element) => at.closest("[role=dialog], [role=alertdialog]") !== null;
+
+on("focusin", ({ target }) => {
+  if (!(target instanceof Element) || inDialog(target)) return;
+  last = target;
+  around = [];
+  for (let at = target.parentElement; at !== null; at = at.parentElement) around.push(at);
+});
+// Who presses beside everything has left it there themselves. A press on what has the focus leaves it where it is.
+on("pointerdown", ({ target }) => {
+  if (target instanceof Element && !inDialog(target) && !last?.contains(target)) last = undefined;
+});
+
+new MutationObserver(() => {
+  if (last === undefined || last.isConnected || looking !== undefined) return;
+  // A dialog that closes gives the focus back a frame later: only what it leaves is taken up.
+  looking = setTimeout(() => {
+    looking = undefined;
+    if (last?.isConnected !== false || document.activeElement !== document.body) return;
+    const still = around.find((one) => one.isConnected && one.matches("[tabindex]"));
+    moveFocus((still as HTMLElement | undefined) ?? document.getElementById("main"), {
+      preventScroll: true,
+    });
+  }, 100);
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 /** Whether they are in a field, and came to it or typed in it after they last pressed something. */
 export const isTyping = (): boolean => isField(document.activeElement) && typed > pressed;
 

@@ -83,7 +83,10 @@ test("whoever was taken out or put in is shown so when nothing can be read again
   await page.getByLabel("Put someone in").fill("mina");
   await expect(page.getByRole("button", { name: "Put in" })).toBeVisible();
   await page.route("**/api/v1/**", (route) =>
-    route.request().method() === "GET" ? route.abort() : route.fallback(),
+    // Who is signed in is still answered: without that nothing would be sent.
+      route.request().method() === "GET" && !route.request().url().endsWith("/api/v1/me")
+        ? route.abort()
+        : route.fallback(),
   );
   const members = page.getByRole("list", { name: "Who is in it" });
   await members
