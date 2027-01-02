@@ -274,6 +274,35 @@ async fn a_letter_brings_somebody_new_in_and_to_an_app_with_their_address() {
     assert!(by_hand.body.contains("Your name"), "{}", by_hand.body);
 }
 
+/// An only owner whose address goes to somebody else leaves the organization with nobody who gets in as its
+/// owner, so `vouch` says who that is, before anything is done.
+#[tokio::test]
+async fn whose_an_address_is_comes_with_what_they_are_there_and_an_only_owner_is_marked() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let says = async |what: &str| {
+        let (good, said) = run(&server.database, &["vouch", "robin@example.com"]);
+        assert!(!good && said.contains("[not_sure]"), "{said}");
+        let expected = format!("Robin Vega (northwind-dental: {what}),");
+        assert!(said.contains(&expected), "{expected} {said}");
+    };
+    says("only owner").await;
+
+    let link = invite(&mut owner, json!({ "address": SAM, "role": "owner" })).await;
+    let mut browser = server.browser();
+    let done = browser
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(done.onward(), "/");
+    says("owner").await;
+
+    // One who is disabled signs in to nothing, and counts as no other owner.
+    let disabled = "UPDATE people SET disabled_at = now() WHERE id =
+        (SELECT person_id FROM memberships WHERE name = 'Sam Ito')";
+    server.database.run(disabled).await;
+    says("only owner").await;
+}
+
 /// Refusal R12, for an address that is only said to be somebody's.
 #[tokio::test]
 async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does() {
@@ -293,14 +322,17 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     // First it says whose it would be, for whoever types it to see.
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com"]);
     assert!(!good && said.contains("[not_sure]"), "{said}");
-    assert!(said.contains("Sam Ito (northwind-dental)"), "{said}");
+    assert!(
+        said.contains("Sam Ito (northwind-dental: member)"),
+        "{said}"
+    );
     assert!(said.contains("accepted an invitation to it"), "{said}");
     assert!(said.contains("able to sign in as them"), "{said}");
     let claims = app.opened_by(&mut browser).await;
     assert_eq!(claims.get("email"), None, "{claims}");
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com", "--yes"]);
     assert!(
-        good && said.contains("Sam Ito (northwind-dental)"),
+        good && said.contains("Sam Ito (northwind-dental: member)"),
         "{said}"
     );
     let (good, said) = run(&server.database, &["vouch", SAM]);
@@ -1785,7 +1817,7 @@ async fn whoever_comes_back_is_asked_to_be_who_they_were() {
     assert_eq!(app.opened_by(&mut browser).await.get("email"), None);
     // It counts as that of who they were, who belongs nowhere any more, and that is said first.
     let (good, said) = run(&server.database, &["vouch", SAM]);
-    let from = "It counts now as the address of Sam Ito (northwind-dental), who belongs to no organization";
+    let from = "It counts now as the address of Sam Ito (northwind-dental: has left), who belongs to no organization";
     assert!(!good && said.contains(from), "{said}");
     // Whoever was disabled keeps it, as when somebody new is invited, and the operator reads why.
     let disabled = |at: &str| {

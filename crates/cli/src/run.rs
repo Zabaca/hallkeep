@@ -15,7 +15,7 @@ use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
-use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
+use crate::shown::{called, clean, flag, items, joined, pairs, quoted, table, text, time};
 use crate::{
     approvals, asking, config_files, customers, explain, front_check, import, look, mcp,
     organization, outside, people, provisioning, saml, sign_up,
@@ -382,20 +382,24 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
         } => {
             let app = named(app)?;
             // The server stops when something of another kind goes too, also when it came right after this look.
-            let known = if *for_good {
-                kinds(&server.ask(Ask::get(&["apps", app])).await?)
+            let was = if *for_good {
+                server.ask(Ask::get(&["apps", app])).await?
             } else {
-                String::new()
+                Value::Null
             };
+            let known = kinds(&was);
             let ask = Ask::delete(&["apps", app]).if_version(version.if_version);
             let removed = server.ask(ask.with("for_good", Some(known))).await;
             let removed = removed.map_err(|problem| problem.for_good(*for_good))?;
+            // The answer to a removal does not say what went. Nothing of a kind that this look did not see
+            // can have gone, or the server would have stopped.
             Ok(Said::new(removed, |app| {
                 let by_saml = app.get("saml").is_some_and(|saml| !saml.is_null());
                 format!(
-                    "The app {} was removed. Nobody can sign in to it any more. All access to it is gone too: {} given.{}",
+                    "The app {} was removed. Nobody can sign in to it any more. All access to it is gone too: {} given.{}{}",
                     text(app, "/title"),
                     text(app, "/grants"),
+                    gone_for_good(&was),
                     if by_saml {
                         " It uses SAML, so it is told nothing: whoever is in it stays in until it ends that itself."
                     } else {
@@ -405,6 +409,40 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             }))
         }
     }
+}
+
+/// What went with an app that nobody can make again, also not by adding the app again, as the app was just
+/// before. Something can have come after whoever typed --for-good last looked.
+fn gone_for_good(app: &Value) -> String {
+    let much = |at: &str| app.pointer(at).and_then(Value::as_u64).unwrap_or(0);
+    let mut said = String::new();
+    let ids = much("/for_good/ids");
+    if ids > 0 {
+        let people = if ids == 1 {
+            "1 person"
+        } else {
+            &format!("{ids} people")
+        };
+        said.push_str(&format!(
+            " Gone for good: the ids of their own by which it knew {people}. Added again, it may take them for somebody new."
+        ));
+    }
+    if flag(app, "/for_good/saml") {
+        said.push_str(
+            " Gone for good: what was set up in it for SAML, its addresses and its certificates.",
+        );
+    }
+    let accounts = much("/for_good/accounts");
+    if accounts > 0 {
+        let have = match accounts {
+            1 => "1 person has".to_owned(),
+            many => format!("{many} people have"),
+        };
+        said.push_str(&format!(
+            " Gone for good: what was known of the accounts that {have} or may have in it. Hallkeep closes none of them now."
+        ));
+    }
+    said
 }
 
 /// The kinds of what goes for good with an app, as the server names them.
@@ -693,7 +731,7 @@ fn lacking_names(said: &Value) -> String {
     let named = items(said, "/lacking_names/people");
     let mut who: String = named
         .iter()
-        .map(|one| format!("\n  {} ({})", text(one, "/name"), text(one, "/id")))
+        .map(|one| format!("\n  {} ({})", quoted(one, "/name"), text(one, "/id")))
         .collect();
     let more = total.saturating_sub(u64::try_from(named.len()).unwrap_or(u64::MAX));
     if more > 0 {
@@ -866,7 +904,8 @@ fn template_shown(template: &Value) -> String {
         ));
     }
     let mut said = match template.pointer("/in_the_app").filter(|one| !one.is_null()) {
-        Some(_) => in_the_app(template, &format!("{title}, before it is added.")),
+        // The app can be here already, so nothing is said of that.
+        Some(_) => in_the_app(template, &format!("What the template for {title} says.")),
         None => format!(
             "{title} is connected with OpenID Connect.{}{}",
             before_you_start(template, "/first"),
@@ -876,7 +915,25 @@ fn template_shown(template: &Value) -> String {
     if !asks.is_empty() {
         said.push_str(&format!("\n\nIt asks for:\n{}", asks.join("\n")));
     }
-    format!("{said}\n\nAdd it with \"{add}\".")
+    format!(
+        "{said}\n\nAdd it with \"{add}\", or in a file for \"hallkeep apply\": under [apps.NAME], {}.",
+        in_a_file(template)
+    )
+}
+
+/// The lines of a configuration file that name a template and what it has to be given.
+fn in_a_file(template: &Value) -> String {
+    let blanks: Vec<_> = items(template, "/blanks")
+        .iter()
+        .filter(|blank| text(blank, "/usual").is_empty())
+        .map(|blank| format!("{} = \"...\"", text(blank, "/name")))
+        .collect();
+    let named = format!("template = \"{}\"", text(template, "/name"));
+    if blanks.is_empty() {
+        named
+    } else {
+        format!("{named} and blanks = {{ {} }}", blanks.join(", "))
+    }
 }
 
 fn templates_shown(templates: &Value) -> String {
@@ -979,7 +1036,7 @@ pub(crate) async fn person_among(
         several => {
             let several: Vec<_> = several
                 .iter()
-                .map(|one| format!("{} ({})", text(one, "/id"), text(one, "/name")))
+                .map(|one| format!("{} ({})", text(one, "/id"), quoted(one, "/name")))
                 .collect();
             Err(Problem::new(
                 Exit::Conflict,
@@ -1150,7 +1207,7 @@ async fn access_id(server: &Server, remove: &AccessToRemove) -> Result<String, P
 
 /// Whom access was given to.
 fn whose(access: &Value, begins: bool) -> String {
-    let person = text(access, "/person/name");
+    let person = quoted(access, "/person/name");
     if !person.is_empty() {
         return person;
     }
@@ -1274,7 +1331,7 @@ async fn group(server: &Server, command: &GroupCommand) -> Done {
             let group = server.ask(Ask::delete(&["groups", named(group)?])).await?;
             Ok(Said::new(group, |group| {
                 format!(
-                    "The group {} was removed, and with it the access it had. Whoever had an app through it alone has lost it.",
+                    "The group {} was removed, and with it the access it had. Whoever had an app through it alone has lost it. An app with SAML is told nothing: whoever is in one stays in until it ends that itself.",
                     text(group, "/title")
                 )
             }))
@@ -1288,7 +1345,12 @@ async fn group(server: &Server, command: &GroupCommand) -> Done {
         GroupCommand::RemoveMember { group, person } => {
             let person = person_id(server, person).await?;
             let path = ["groups", named(group)?, "members", &person];
-            Ok(Said::new(server.ask(Ask::delete(&path)).await?, in_groups))
+            Ok(Said::new(server.ask(Ask::delete(&path)).await?, |person| {
+                format!(
+                    "{} An app with SAML is told nothing: if they lost one with the group and are in it, they stay in until it ends that itself.",
+                    in_groups(person)
+                )
+            }))
         }
     }
 }
@@ -1321,12 +1383,12 @@ pub(crate) fn group_names(person: &Value) -> String {
     names.join(", ")
 }
 
-fn in_groups(person: &Value) -> String {
-    let (name, groups) = (text(person, "/name"), group_names(person));
+fn in_groups(of: &Value) -> String {
+    let (who, groups) = (called(of), group_names(of));
     if groups.is_empty() {
-        format!("{name} is in no group now.")
+        format!("{who} is in no group now.")
     } else {
-        format!("{name} is in these groups now: {groups}.")
+        format!("{who} is in these groups now: {groups}.")
     }
 }
 
@@ -1360,11 +1422,11 @@ fn people(people: &[Value]) -> String {
     table(["NAME", "ADDRESS", "ROLES", "GROUPS", "ID"], rows)
 }
 
-fn with_roles(person: &Value) -> String {
+fn with_roles(of: &Value) -> String {
     format!(
         "{} has these roles now: {}.",
-        text(person, "/name"),
-        joined(person, "/roles", "member")
+        called(of),
+        joined(of, "/roles", "member")
     )
 }
 
@@ -1570,7 +1632,14 @@ pub(crate) fn whoever(of: &Value, at: &str) -> String {
     if kind == "operator" {
         return "at the machine".to_owned();
     }
-    format!("{kind} {}", text(of, &format!("{at}/name")))
+    let at = format!("{at}/name");
+    // An agent's name is no person's.
+    let who = if kind == "agent" {
+        text(of, &at)
+    } else {
+        quoted(of, &at)
+    };
+    format!("{kind} {who}")
 }
 
 async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {

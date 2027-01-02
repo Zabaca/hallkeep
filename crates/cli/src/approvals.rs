@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::place::Place;
 use crate::run::{ALL, Done, Said, does, maker, named};
 use crate::server::{Ask, Server};
-use crate::shown::{items, pairs, table, text, time};
+use crate::shown::{items, pairs, quoted, table, text, time};
 
 #[derive(Subcommand)]
 pub enum Approvals {
@@ -113,7 +113,7 @@ async fn approval(server: &Server, command: &ApprovalCommand) -> Done {
 }
 
 fn state(approval: &Value) -> String {
-    let by = text(approval, "/answered_by/name");
+    let by = quoted(approval, "/answered_by/name");
     let at = time(approval, "/answered_at");
     match text(approval, "/state").as_str() {
         "waits" => format!("waits until {}", time(approval, "/expires_at")),
@@ -121,7 +121,11 @@ fn state(approval: &Value) -> String {
         "refused" => format!("{by} said no at {at}, and nothing was changed"),
         "expired" => "nobody answered in time, and nothing was changed".to_owned(),
         "outdated" if approval["done_already"] == true => {
-            let by = text(approval, "/done_by/name");
+            // An agent's name is no person's.
+            let by = match text(approval, "/done_by/kind").as_str() {
+                "agent" => text(approval, "/done_by/name"),
+                _ => quoted(approval, "/done_by/name"),
+            };
             let by = if by.is_empty() {
                 "somebody".to_owned()
             } else {
@@ -142,7 +146,7 @@ pub(crate) fn said_no_before(approval: &Value) -> Vec<(&'static str, String)> {
     let Some(no) = approval.get("said_no_before").filter(|no| no.is_object()) else {
         return Vec::new();
     };
-    let by = text(no, "/by/name");
+    let by = quoted(no, "/by/name");
     let by = if by.is_empty() { "a person" } else { &by };
     let more = if no["or_more"] == true {
         " or more"
@@ -174,7 +178,7 @@ fn one(approval: &Value) -> String {
     about.extend(said_no_before(approval));
     about.extend([
         ("Asked by", text(approval, "/agent/name")),
-        ("On the word of", text(approval, "/on_word_of/name")),
+        ("On the word of", quoted(approval, "/on_word_of/name")),
         ("Has to allow it", text(approval, "/needs_role")),
         ("Page", text(approval, "/page")),
         ("Id", text(approval, "/id")),
