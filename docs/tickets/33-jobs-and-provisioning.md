@@ -907,7 +907,7 @@ The report before a membership ends says that somebody is asked also of an owner
 
 **Decided here**
 
-- **Asking again brings one try forward and resets nothing:** at most once a minute, which is how often an app that is silent is asked anything new. The pauses after it are as long as they would have been, and its tries count towards giving up. A look asked for right after one that was given up waits for what is left of that minute. One that is due within three minutes is left alone, since it may be under way, and the time that an app asked to be left alone for goes by first; until then the page goes on saying why it waits.
+- **Asking again brings one try forward and resets nothing:** at most once a minute, which is how often an app that is silent is asked anything new. The pauses after it are as long as they would have been, and its tries count towards giving up. A look asked for right after one that was given up waits for what is left of that minute. One that is due within three minutes is left alone, since it may be under way, and the time that an app asked to be left alone for goes by first; until then the page goes on saying why it waits. Where the look of the night waits for the same app, a silent app is tried for one of the two at a time: an ask brings that try forward whichever it is for, changes nothing of the look of the night, and the page says why it came to nothing.
 - **What is asked for again and was not taken is one entry in a day,** and not one for each try. Once the app has taken something, the next is another.
 - **An entry that cannot be written stops the request,** as with deletions. It is written before it is noted that an account may have been made, so nobody's is said to come where nothing went out.
 
