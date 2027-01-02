@@ -47,7 +47,8 @@ pub async fn say(database: &DatabaseSetting, is_sure: bool, json: bool) -> Resul
     }
 }
 
-fn connected(one: &Connected) -> String {
+/// One line for each.
+pub(crate) fn connected(one: &Connected) -> String {
     let program = match one.program.as_str() {
         "" => "a program without a name",
         name => name,

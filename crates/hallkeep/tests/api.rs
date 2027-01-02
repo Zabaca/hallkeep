@@ -2072,6 +2072,7 @@ async fn the_description_is_true() {
         "leave_date_held",
         "name_removed",
         "ring_key_added",
+        "ring_key_lost",
         "signing_key_added",
         "signing_key_activated",
         "signing_key_retired",

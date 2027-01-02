@@ -16,9 +16,11 @@ use std::time::Duration;
 use hallkeep_core::{
     Acting, KeyLowered, MembershipId, OrganizationId, OutsideLogin, OutsideLoginId, Permission,
 };
-use sqlx::postgres::{PgConnectOptions, PgPool};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgSslMode};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
@@ -152,6 +154,40 @@ pub async fn open(url: &str) -> Store {
         }
     }
     panic!("the test server does not answer");
+}
+
+/// The address of something that stands between Hallkeep and this database, and gives every connection the same name
+/// on its way, as a connection pooler can.
+pub async fn all_by_one_name(url: &str) -> String {
+    let straight: PgConnectOptions = url.parse().expect("the address is one of a database");
+    let to = (straight.get_host().to_owned(), straight.get_port());
+    let listens = TcpListener::bind("127.0.0.1:0").await;
+    let listens = listens.expect("a port is free");
+    let here = listens.local_addr().expect("it has an address");
+    tokio::spawn(async move {
+        while let Ok((from, _)) = listens.accept().await {
+            tokio::spawn(passed_on(from, to.clone()));
+        }
+    });
+    let through = straight.host("127.0.0.1").port(here.port());
+    let through = through.ssl_mode(PgSslMode::Disable);
+    through.to_url_lossy().to_string()
+}
+
+async fn passed_on(mut from: TcpStream, to: (String, u16)) -> std::io::Result<()> {
+    // The first that a connection says is its length, the version, and then names and values.
+    let length = from.read_u32().await?;
+    let mut says = vec![0; usize::try_from(length).expect("it is short") - 4];
+    from.read_exact(&mut says).await?;
+    let key = b"application_name\0";
+    let at = says.windows(key.len()).position(|part| part == key);
+    let at = at.expect("Hallkeep gives a name") + key.len();
+    let name = says.iter_mut().skip(at).take_while(|one| **one != 0);
+    name.for_each(|one| *one = b'p');
+    let mut there = TcpStream::connect(to).await?;
+    there.write_u32(length).await?;
+    there.write_all(&says).await?;
+    copy_bidirectional(&mut from, &mut there).await.map(drop)
 }
 
 /// How many transactions this store and its clones began.

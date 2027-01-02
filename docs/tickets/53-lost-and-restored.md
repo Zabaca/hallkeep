@@ -65,7 +65,7 @@ The lead adds a line here for each thing that somebody notices while an older co
 
 - A second run ends all that came since, once Hallkeep was used again. The guide said that it changes nothing.
 - The public halves of the signing keys stay, as with every key that goes, so that an app's old ID token still says whom to sign out. They check nothing else.
-- Functions of Hallkeep that write with its owner's rights are closed to every other role at each start, in databases from before too. A role that can only read could run them.
+- Functions of Hallkeep that write with its owner's rights are closed to every other role at each start, in databases from before too.
 - A full disk is answered at once, with one line in the log. It was tried again for ten seconds.
 - Keys are looked up at one moment, and that moment is now after the wait for this command and not before it.
 - Whoever holds the audit log is named. The command waited ten seconds for them and then said that the database is away.
@@ -86,3 +86,28 @@ The lead adds a line here for each thing that somebody notices while an older co
 - It is said for as long as the audit log keeps the restore, which is 30 days at the least, and says until when. To keep that one entry for longer would change the function and the trigger by which the log ages, for a list that is of use in the first days.
 - A customer's admin has no Home in the console, so a customer's organization has it in the API alone.
 - No tool of the agents' server (MCP) reads it yet. An agent reads it by the API.
+
+## Result of 53b, the first half: a lost key ring or signing key
+
+`hallkeep key-ring lost` and `hallkeep signing-key new` do what the SQL in `docs/signing-key.md` did, and the guide leads through them. Changing ring keys and signing keys under load is a pull request of its own.
+
+- **What is sealed** is in eleven columns, and `store`'s `lost_keys` goes through all of them. A test holds its list against the columns of the database, so a new one cannot be forgotten.
+- **A wrong key ring** cannot be told from a lost one by the program. So a look names the ring keys that the database was used with, and a yes has to name exactly those. A script that was made for one key ring costs another nothing. The warning stands beside the command to be given, and a yes that names others is not told the right ones.
+- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. What is connected is judged by the rule of 53a, by the same function (`who_is_in_the_way`): anything that may change the tables. It takes the tables first and looks after that. A name for copies that serve, as it was first, missed one behind a pooler and one of an older version.
+- **A copy that starts at that moment** had no connection for some milliseconds after its last look at the key ring. It looks again now, over the connections that it keeps. The names of the missing ring keys are compared inside the transaction, and what was sealed since the look gives all of it up.
+- `signing-key new` takes out only what does not open, so it may run beside one.
+- **An authenticator app that is lost** keeps its place with a secret that nobody has. Without that row somebody would get in with a password alone.
+- **The marks of ring keys** go with them, and the new one gets its mark in the same change: from then on the old key ring is the wrong one.
+- **No migration:** the walls that were there reach everything. The commands do not bring a database up to date either, since it may be the wrong one. They say so and stop.
+- **Organizations that have ended** are gone through as well, since they can be brought back.
+
+## Result of 53b, the second half: changing them under load
+
+`hallkeep` `changing_keys` runs two copies over one database, with something in front that sends each request to the next one that is there. Six people at a time get a code by mail, type it, open an app, and the app checks its token with the published keys. Each step goes to the other copy than the one before. Meanwhile each copy is restarted in turn.
+
+- **A newer ring key**, added above the last line in both copies and then moved to the end: nobody fails. Put at the end at once, people get an error page, which is how the test shows that it would notice.
+- **The signing keys** through a change: the next one is published, signs, and the one before is retired. Nobody fails, and what an app was given before still checks at both copies. The days between the steps are not waited for: the times in the database are moved.
+- **The test takes a copy out of the front before it stops**, and puts it back when it has started. Without that, one of two runs had a refused connection. So the guide says it too.
+- **Which copy has the newer ring key** nothing told. Each copy logs the names of its ring keys as it starts, and the guide says to look for them before the newer one goes to the end.
+- The guide has the order of the steps now, which only `hallkeep key-ring new` said before.
+- **Not in it:** passkeys, and a signing key that is taken out after its time.

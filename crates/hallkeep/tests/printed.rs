@@ -44,6 +44,7 @@ crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/moving.rs: --authentik-database {}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing} --yes --key-ring-file {file}
 
 # A host of a front check: letters, digits, dots, hyphens and a port (`values::host`).
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
@@ -55,6 +56,10 @@ crates/cli/src/import/check.rs: --noted {code}
 # A flow of an authentik: letters, digits, hyphens and underscores (`is_slug`).
 crates/cli/src/import/look.rs: --let-past {}
 crates/signin/src/moves/words.rs: --let-past {flow}
+
+# Names of ring keys: letters and digits, written from the bytes that a sealed value begins with.
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing}
 
 # What whoever reads it has typed in the same command.
 crates/cli/src/problem.rs: --blank {}
@@ -98,7 +103,6 @@ crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
 crates/cli/src/organization.rs: hallkeep app-role add {app}
 crates/cli/src/organization.rs: hallkeep offer accept {}
-crates/cli/src/outside.rs: hallkeep outside-login remove-certificate {} {one}
 crates/cli/src/problem.rs: --if-version {version}{after}
 crates/cli/src/problem.rs: hallkeep agent show {agent}
 crates/cli/src/problem.rs: hallkeep app change {app}
@@ -189,10 +193,9 @@ crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
 crates/cli/src/run.rs: hallkeep outside-login let-in {}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {0}
-crates/cli/src/run.rs: hallkeep outside-login remove-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {login} {fingerprint}
 crates/cli/src/run.rs: hallkeep outside-login set {0}
-crates/cli/src/run.rs: hallkeep outside-login show {0}
 crates/cli/src/run.rs: hallkeep outside-login show {0}
 crates/cli/src/run.rs: hallkeep provisioning change {}
 crates/config/src/templates.rs: hallkeep app add --template {}

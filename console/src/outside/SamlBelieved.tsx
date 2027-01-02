@@ -46,6 +46,11 @@ export const Believed = ({
           <p className="soft">
             {added(server, one)} {saml.certificates.until(lastDay(one.ends_at))}
           </p>
+          {one.key_may_be_known && (
+            <p>
+              <b>{saml.certificates.marked}</b>
+            </p>
+          )}
           {isOfWhoLeft(server, one.added_by, one.added_on_word_of) && <p>{words.keyOfLeft}</p>}
           {one.is_authority && <p>{words.authority}</p>}
           {one.in_last_try === "nothing" && (

@@ -4102,7 +4102,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "restore_looked_through" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "restore_looked_through" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -6293,6 +6293,12 @@ export interface components {
              */
             is_new: boolean;
             /**
+             * @description Somebody said here that others may have its key, when one with that key was taken away at another login. This
+             *     login goes on taking answers by it, so take it away too, with `key_may_be_known`.
+             * @example false
+             */
+            key_may_be_known: boolean;
+            /**
              * Format: date-time
              * @description When an answer was last taken by it, in anybody's try too. That shows nothing for a certificate. Null when none ever was.
              * @example null
@@ -6340,6 +6346,13 @@ export interface components {
         };
         /** @description Another login that has a certificate with a key that others may have. */
         OutsideLoginKeyStillAt: {
+            /**
+             * @description The fingerprints of its certificates with that key. They can be others than the one that went elsewhere.
+             * @example [
+             *       "AB:CD:EF"
+             *     ]
+             */
+            certificates: string[];
             /**
              * @description Whether people sign in by it, so that whoever has the key can too.
              * @example true
@@ -9306,6 +9319,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -9583,6 +9599,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -9840,6 +9859,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -9973,6 +9995,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -10098,6 +10123,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -10421,6 +10449,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -10530,6 +10561,9 @@ export interface operations {
                      *           "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *           "key_still_at": [
                      *             {
+                     *               "certificates": [
+                     *                 "AB:CD:EF"
+                     *               ],
                      *               "enabled": true,
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *               "title": "Dentists"
@@ -10621,6 +10655,9 @@ export interface operations {
                      *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -11114,6 +11151,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -11277,6 +11317,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -11624,6 +11667,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -11897,6 +11943,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -12046,6 +12095,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -12159,6 +12211,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -12383,6 +12438,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -12541,6 +12599,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -12999,6 +13060,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -13139,6 +13203,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -13295,6 +13362,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -13440,6 +13510,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -13697,6 +13770,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -13874,6 +13950,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -14039,6 +14118,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -14216,6 +14298,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -14381,6 +14466,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -14574,6 +14662,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -14739,6 +14830,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -14960,6 +15054,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -15185,6 +15282,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -15350,6 +15450,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -15498,6 +15601,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -15731,6 +15837,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -16000,6 +16109,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -16271,6 +16383,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -16393,6 +16508,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -16557,6 +16675,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -16786,6 +16907,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -16950,6 +17074,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -17092,6 +17219,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -17248,6 +17378,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -17421,6 +17554,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -17532,6 +17668,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -17771,6 +17910,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -18005,6 +18147,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -18151,6 +18296,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -18208,7 +18356,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "restore_looked_through" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "restore_looked_through" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -18309,7 +18457,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "restore_looked_through" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "restore_looked_through" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -18686,6 +18834,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -18854,6 +19005,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -18972,6 +19126,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -19090,6 +19247,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -19208,6 +19368,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -19326,6 +19489,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -19445,6 +19611,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -19808,6 +19977,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -19963,6 +20135,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -20097,6 +20272,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -20336,6 +20514,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -20483,6 +20664,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -20804,6 +20988,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -21013,6 +21200,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -21169,6 +21359,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -21426,6 +21619,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -21552,6 +21748,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -21737,6 +21936,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -21919,6 +22121,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -22172,6 +22377,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -22347,6 +22555,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -22510,6 +22721,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -22685,6 +22899,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -22848,6 +23065,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -23066,6 +23286,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -23213,6 +23436,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -23386,6 +23612,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -23748,6 +23977,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -23861,6 +24093,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -23956,6 +24191,9 @@ export interface operations {
                      *           "issuer": null,
                      *           "key_still_at": [
                      *             {
+                     *               "certificates": [
+                     *                 "AB:CD:EF"
+                     *               ],
                      *               "enabled": true,
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *               "title": "Dentists"
@@ -23995,6 +24233,7 @@ export interface operations {
                      *                 "in_last_try": "signed",
                      *                 "is_authority": false,
                      *                 "is_new": false,
+                     *                 "key_may_be_known": false,
                      *                 "last_signed_at": null,
                      *                 "same_key_as": [],
                      *                 "signs_people_in": false
@@ -24121,6 +24360,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -24160,6 +24402,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -24248,6 +24491,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -24287,6 +24533,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -24378,6 +24625,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -24503,6 +24753,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -24594,6 +24847,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -24633,6 +24889,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -24739,6 +24996,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -24778,6 +25038,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -24869,6 +25130,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -24976,6 +25240,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -25015,6 +25282,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -25106,6 +25374,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -25194,6 +25465,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -25233,6 +25507,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -25324,6 +25599,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -25412,6 +25690,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -25451,6 +25732,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -25542,6 +25824,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -25731,6 +26016,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -25770,6 +26058,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -25861,6 +26150,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -25963,6 +26255,9 @@ export interface operations {
                      *       "issuer": null,
                      *       "key_still_at": [
                      *         {
+                     *           "certificates": [
+                     *             "AB:CD:EF"
+                     *           ],
                      *           "enabled": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "title": "Dentists"
@@ -26002,6 +26297,7 @@ export interface operations {
                      *             "in_last_try": "signed",
                      *             "is_authority": false,
                      *             "is_new": false,
+                     *             "key_may_be_known": false,
                      *             "last_signed_at": null,
                      *             "same_key_as": [],
                      *             "signs_people_in": false
@@ -26093,6 +26389,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -26568,6 +26867,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -26742,6 +27044,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27157,6 +27462,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27279,6 +27587,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27403,6 +27714,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27518,6 +27832,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27707,6 +28024,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27868,6 +28188,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -27981,6 +28304,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -28089,6 +28415,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -28243,6 +28572,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -28400,6 +28732,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -28914,6 +29249,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -29229,6 +29567,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -29372,6 +29713,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -29563,6 +29907,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -29699,6 +30046,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -29844,6 +30194,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"
@@ -29994,6 +30347,9 @@ export interface operations {
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *         "key_still_at": [
                      *           {
+                     *             "certificates": [
+                     *               "AB:CD:EF"
+                     *             ],
                      *             "enabled": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "title": "Dentists"

@@ -1,10 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use hallkeep_core::{Acting, Organizations};
-use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
 use crate::error::Error;
@@ -345,37 +343,6 @@ async fn it_is_refused_while_anything_is_connected_that_could_serve() {
     assert_eq!(alive(&fixture).await, before);
 }
 
-/// Stands between Hallkeep and Postgres, and gives every connection the same name on its way.
-async fn all_by_one_name(url: &str) -> String {
-    let straight: PgConnectOptions = url.parse().unwrap();
-    let to = (straight.get_host().to_owned(), straight.get_port());
-    let listens = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listens.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        while let Ok((mut from, _)) = listens.accept().await {
-            let to = to.clone();
-            tokio::spawn(async move {
-                // The first that a connection says is its length, the version, and then names and values.
-                let length = from.read_u32().await.unwrap();
-                let mut says = vec![0; usize::try_from(length).unwrap() - 4];
-                from.read_exact(&mut says).await.unwrap();
-                let key = b"application_name\0";
-                let at = says.windows(key.len()).position(|part| part == key);
-                let name = says[at.unwrap() + key.len()..].iter_mut();
-                name.take_while(|one| **one != 0)
-                    .for_each(|one| *one = b'p');
-                let mut there = TcpStream::connect(to).await.unwrap();
-                there.write_u32(length).await.unwrap();
-                there.write_all(&says).await.unwrap();
-                let _ = copy_bidirectional(&mut from, &mut there).await;
-            });
-        }
-    });
-    let through = straight.host("127.0.0.1").port(port);
-    let through = through.ssl_mode(PgSslMode::Disable);
-    through.to_url_lossy().to_string()
-}
-
 /// Another copy has the same name then, and cannot be told from this one's own connections.
 #[tokio::test]
 async fn it_is_refused_where_its_connection_has_another_name_on_the_way() {
@@ -384,7 +351,7 @@ async fn it_is_refused_where_its_connection_has_another_name_on_the_way() {
     let kept = fixture.database.superuser().await;
     kept.close().await.unwrap();
     fixture.store.pool.close().await;
-    let url = all_by_one_name(&fixture.database.url()).await;
+    let url = testing::all_by_one_name(&fixture.database.url()).await;
     let (serves, says) = (testing::open(&url).await, testing::open(&url).await);
     serves.organizations().await.unwrap();
     for is_sure in [false, true] {

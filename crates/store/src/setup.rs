@@ -105,6 +105,10 @@ pub enum SetupError {
     )]
     NewerSchema,
     #[error(
+        "This database is empty, or an older Hallkeep set it up, and nothing was changed. If it is the right one, give this command in the version that it was used with, or bring it up to date first with `hallkeep migrate`."
+    )]
+    Behind,
+    #[error(
         "The database could not be brought up to date, and nothing was changed: {reason}. Please report this."
     )]
     Migration { reason: String },
@@ -134,6 +138,7 @@ impl SetupError {
             Self::SchemaOfAnother { .. } => "database_schema_of_another",
             Self::Locked => "database_locked",
             Self::NewerSchema => "database_schema_newer",
+            Self::Behind => "database_schema_older",
             Self::Migration { .. } => "database_migration_failed",
             Self::AddressesNotPlain { .. } => "database_addresses_not_plain",
             Self::Interrupted => "database_interrupted",
@@ -202,7 +207,26 @@ impl Store {
         url: &str,
         judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
     ) -> Result<Self, E> {
-        Self::open_as(options(url)?, PATIENCE, CONNECTIONS, judge).await
+        let options = options(url)?;
+        Self::open_as(options, PATIENCE, CONNECTIONS, judge).await
+    }
+
+    /// Opens a database that is up to date, and leaves another as it is. For whoever looks at one of which it is not
+    /// known yet whether the right key ring was given.
+    pub async fn open_as_it_is(url: &str) -> Result<Self, SetupError> {
+        let options = options(url)?;
+        let mut connection = connect(&options, PATIENCE).await?;
+        let login = Login::of(&mut connection).await.map_err(setup_error)?;
+        let refused = |error| login.refused(error);
+        let role = role(&mut connection).await.map_err(refused)?;
+        let done = migrations_done(&mut connection, role, &login).await?;
+        let wanted = migrations();
+        let knows = |version| done.iter().any(|(there, _)| *there == version);
+        if !wanted.iter().all(|one| knows(one.version)) {
+            return Err(SetupError::Behind);
+        }
+        // Nothing of it is missing, so this changes nothing. It holds the role against the walls.
+        Self::open_as(options, PATIENCE, CONNECTIONS, any_ring).await
     }
 
     /// The same database over this many connections in all, none of which is open yet. A fifth is for

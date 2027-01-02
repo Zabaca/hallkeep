@@ -133,7 +133,7 @@ impl Store {
                 .bind(SETUP_LOCK)
                 .execute(tx.connection())
                 .await?;
-            let others = tx.who_is_in_the_way(own).await?;
+            let others = tx.who_is_in_the_way(own, DECIDE).await?;
             if !others.is_empty() {
                 return Ok((tx.give_up(), Restored::InUse(others)));
             }
@@ -187,18 +187,20 @@ impl Tx<System> {
     ///
     /// The tables come first and the look after them. So whoever has read something of before is still connected, or is
     /// done and ended with the rest; and whoever connects later waits at the first table, and then reads that all is over.
-    async fn who_is_in_the_way(&mut self, own: &str) -> Result<Vec<Connected>> {
-        let tables: u32 = sqlx::query_scalar("SELECT 'sessions'::regclass::oid::int8")
-            .fetch_one(self.connection())
-            .await
-            .map(|oid: i64| u32::try_from(oid).unwrap_or_default())?;
+    ///
+    /// `hallkeep key-ring lost` asks the same with other tables.
+    pub(crate) async fn who_is_in_the_way(
+        &mut self,
+        own: &str,
+        tables: &str,
+    ) -> Result<Vec<Connected>> {
         let mut others = Vec::new();
         for look in 0..LOOKS {
             if look > 0 {
                 sleep(WAITS).await;
             }
-            let has_all = self.takes_the_tables().await?;
-            others = self.who_else_is_connected(own, tables, has_all).await?;
+            let has_all = self.takes_the_tables(tables).await?;
+            others = self.who_else_is_connected(own, has_all).await?;
             if has_all && others.is_empty() {
                 return Ok(others);
             }
@@ -211,10 +213,10 @@ impl Tx<System> {
     }
 
     /// Without waiting, and all or none: in the way of a program that serves it would stop people for nothing.
-    async fn takes_the_tables(&mut self) -> Result<bool> {
+    async fn takes_the_tables(&mut self, tables: &str) -> Result<bool> {
         let take = format!(
             "DO $$ BEGIN
-                LOCK TABLE {DECIDE} IN ACCESS EXCLUSIVE MODE NOWAIT;
+                LOCK TABLE {tables} IN ACCESS EXCLUSIVE MODE NOWAIT;
                 -- Written at the end. Who only reads the log is not in the way.
                 LOCK TABLE audit_log, audit_log_about IN ROW EXCLUSIVE MODE NOWAIT;
                 PERFORM set_config('hallkeep.alone', 'yes', true);
@@ -227,14 +229,13 @@ impl Tx<System> {
         Ok(alone.fetch_one(self.connection()).await?)
     }
 
-    /// Whoever may change `table`. While somebody holds one of the tables, everybody: it is one of them.
+    /// Whoever may change what is in the tables. While somebody holds one of them, everybody: it is one of those.
     ///
     /// Its own connections are left out by `own`, their name. With another one in its place this cannot tell them
     /// from those of others, and is refused.
-    async fn who_else_is_connected(
+    pub(crate) async fn who_else_is_connected(
         &mut self,
         own: &str,
-        table: u32,
         has_all: bool,
     ) -> Result<Vec<Connected>> {
         let is_called: String = sqlx::query_scalar("SELECT current_setting('application_name')")
@@ -243,6 +244,9 @@ impl Tx<System> {
         if is_called != own {
             return Err(Error::Renamed);
         }
+        let table: i64 = sqlx::query_scalar("SELECT 'sessions'::regclass::oid::int8")
+            .fetch_one(self.connection())
+            .await?;
         // The role that Hallkeep works as is not told from where its own login came, so this asks as the login. And a
         // transaction sees the same list each time, until it is told to look again.
         self.connection()
@@ -255,13 +259,13 @@ impl Tx<System> {
             FROM pg_stat_activity
             WHERE datname = current_database() AND usename IS NOT NULL AND pid <> pg_backend_pid()
                 AND coalesce(application_name, '') <> $3
-                AND (NOT $2 OR coalesce(application_name, '') <> 'psql' AND EXISTS (
+                AND (NOT $1 OR coalesce(application_name, '') <> 'psql' AND EXISTS (
                     SELECT FROM pg_roles r WHERE pg_has_role(usesysid, r.oid, 'MEMBER')
-                        AND has_table_privilege(r.oid, $1::int8::oid, 'UPDATE')))
+                        AND has_table_privilege(r.oid, $2::int8::oid, 'UPDATE')))
             GROUP BY 1, 2, 3 ORDER BY since, 1, 2",
         )
-        .bind(i64::from(table))
         .bind(has_all)
+        .bind(table)
         .bind(own)
         .fetch_all(self.connection())
         .await?;

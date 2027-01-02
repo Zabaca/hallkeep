@@ -1478,6 +1478,33 @@ mod tests {
         );
     }
 
+    /// Whoever has more sessions than are listed is told so: what is not listed cannot be signed out of by
+    /// itself. Each says what they came in by.
+    #[tokio::test]
+    async fn whoever_has_more_sessions_than_are_listed_is_told_so() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = async |cookie: usize| {
+            let cookie = [u8::try_from(cookie).unwrap(); 32];
+            let start = store.start_session(person, SignedInBy::EmailCode, cookie, now);
+            start.await.unwrap().unwrap()
+        };
+        let has = async || {
+            let listed = store.own_sessions(person, now).await.unwrap();
+            (listed.sessions.len(), listed.has_more)
+        };
+        let all = usize::try_from(super::MOST_LISTED).unwrap();
+        for cookie in has().await.0..all {
+            start(cookie + 1).await;
+        }
+        assert_eq!(has().await, (all, false));
+        let latest = start(all + 1).await;
+        assert_eq!(has().await, (all, true));
+        let listed = store.own_sessions(person, now).await.unwrap().sessions;
+        let first = (listed[0].id, listed[0].signed_in_by);
+        assert_eq!(first, (latest, Some(Method::EmailCode)));
+    }
+
     /// Someone whose stolen browser was just signed out signs nobody out from it.
     #[tokio::test]
     async fn everywhere_else_is_signed_out_from_a_session_that_is_still_open_only() {
