@@ -21,7 +21,6 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | a session of its own, at the owner's word (2 January) | PR 279, held until then: reviewed from scratch there, `main` joined, two readers of its own; the lead merges. If that session is stopped too it stays held |
-| Tests that are red by chance | hk-piece-25: done | PR 311 at 35f6658e6: cleared; goes in when its checks are green. Closes two rows of `later.md`: the signing rounds' "three breaks", and the `to` part of the R60 question |
 | 53a, second half: Home after a restore | hk-53a: done | PR 318 at 7bb5097a5 after its round, `main` joined; cleared by both; goes in when its checks are green. With it the lead puts one sentence on PgBouncer into both guides, and a row on `migrate` by the wrong login |
 | 53c: upgrades, the old version beside the new one | hk-53c (new) | branch `53c-upgrades`; `scripts/rehearse-upgrade`, a judge for each migration, `docs/updating.md`; one reader |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
@@ -34,7 +33,7 @@
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
-1. `main`: green in all there is at 2532cc0a7 (53311637302, 2 January; everything to PR 309). The next one judges PRs 312, 313 and 317.
+1. `main`: green in all there is at 30f5dd428 (53323197983, 2 January; PRs 312, 313 and 317 in it). The next ones judge 311, 314, 315, 316 and 319.
 2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
