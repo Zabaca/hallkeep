@@ -1,7 +1,9 @@
+import { useState } from "react";
 import type { Got } from "../api/client.ts";
 import type { Read } from "../api/read.ts";
 import { Advanced } from "../kit/Advanced.tsx";
 import { Field } from "../kit/Form.tsx";
+import { useMedia } from "../lib/use-media.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useWasKept } from "../save/use-kept.ts";
 import { useSaving } from "../save/use-saving.ts";
@@ -11,6 +13,7 @@ import { words } from "./Look.words.ts";
 import { advancedSet, fieldsOf, type Look, sent, shownAs } from "./look.ts";
 import { Picture } from "./Picture.tsx";
 import { AppPreview, OrganizationPreview } from "./Preview.tsx";
+import type { Shade } from "./shade.ts";
 import "./Look.css";
 
 /** What a colour picker shows while no colour is set: Hallkeep's own. */
@@ -68,6 +71,19 @@ export const LookForm = ({ at, look }: { at: At; look: Look }) => {
   const changed = colour.value !== fieldsOf(look).colour;
   const tried = changed ? (colour.value === "" ? "" : hexOf(colour.value)) : undefined;
 
+  // The view starts as this screen is, and what is chosen over it is kept nowhere.
+  const screen = useMedia("(prefers-color-scheme: dark)") ? "dark" : "light";
+  const [chosen, setShade] = useState<Shade>();
+  const shade = chosen ?? screen;
+  const view = (onShade?: (shade: Shade) => void) => {
+    const drawn = { colour: tried, shade, ...(onShade === undefined ? {} : { onShade }) };
+    return look.app === null ? (
+      <OrganizationPreview {...drawn} of={words.previewOfApps(shownAs(look))} />
+    ) : (
+      <AppPreview {...drawn} app={look.app.id} of={words.previewOfApp(shownAs(look))} />
+    );
+  };
+
   return (
     <div className="look-box">
       <div className="look">
@@ -81,15 +97,18 @@ export const LookForm = ({ at, look }: { at: At; look: Look }) => {
           >
             {picture(false)}
             <div className="look-colour">
-              <Field {...colour} label={words.labels.colour} help={help("colour")} mono />
-              <label className="look-pick">
-                {words.pick}
-                <input
-                  type="color"
-                  value={hexOf(colour.value || (look.shown.colour ?? OWN)) ?? hexOf(OWN)}
-                  onChange={(event) => colour.onChange(event.target.value)}
-                />
-              </label>
+              <div className="look-colour-fields">
+                <Field {...colour} label={words.labels.colour} help={help("colour")} mono />
+                <label className="look-pick">
+                  {words.pick}
+                  <input
+                    type="color"
+                    value={hexOf(colour.value || (look.shown.colour ?? OWN)) ?? hexOf(OWN)}
+                    onChange={(event) => colour.onChange(event.target.value)}
+                  />
+                </label>
+              </div>
+              {view()}
             </div>
             <Advanced count={5} unusual={advancedSet(look)} open={open}>
               {picture(true)}
@@ -101,11 +120,7 @@ export const LookForm = ({ at, look }: { at: At; look: Look }) => {
           </SavingForm>
           {file.word !== undefined && <p role="status">{file.word}</p>}
         </div>
-        {look.app === null ? (
-          <OrganizationPreview colour={tried} of={words.previewOfApps(shownAs(look))} />
-        ) : (
-          <AppPreview app={look.app.id} colour={tried} of={words.previewOfApp(shownAs(look))} />
-        )}
+        {view(setShade)}
       </div>
     </div>
   );

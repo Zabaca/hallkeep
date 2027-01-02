@@ -1081,3 +1081,18 @@ async fn whoever_needs_a_passkey_there_makes_one_on_the_way() {
     assert_eq!(place.value(THERE).await, there);
     assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "2");
 }
+
+#[tokio::test]
+async fn the_letter_to_somebody_known_elsewhere_does_not_say_that_there_is_nothing_to_sign_up_for()
+{
+    let mut place = Place::with_robin().await;
+    let mut browser = place.server.browser();
+    place.asks(&mut browser, ROBIN).await;
+    let letter = place.letter(ROBIN, 0).await.replace("=\r\n", "");
+    assert!(letter.contains("no code in this letter"), "{letter}");
+    assert!(!letter.contains("nothing to sign up for"), "{letter}");
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    press(&mut place.owner, &page, |_| true).await;
+    assert_eq!(place.value(THERE).await, "robin@example.com true");
+}

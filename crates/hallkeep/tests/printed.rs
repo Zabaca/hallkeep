@@ -20,6 +20,7 @@ console/src/apps/as-text.ts: hallkeep app add ${app.name} --title ${shell(app.ti
 console/src/apps/as-text.ts: hallkeep app-role add ${app.name} ${role.name} --title ${shell(role.title)}
 console/src/apps/as-text.ts: hallkeep front-check add ${app.name} --host ${shell(host)}
 crates/cli/src/config_files.rs: --takes-over {word}
+crates/cli/src/config_files.rs: hallkeep app templates {word}
 crates/cli/src/config_files.rs: hallkeep plan {word}
 crates/cli/src/import/check.rs: hallkeep access who {}
 crates/cli/src/import/check.rs: hallkeep explain --person {} --app {}

@@ -140,7 +140,9 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
             "keys": [{ "agent": who, "line": format!("key:{ID}"), "ticked": null }],
             "invitations": [{ "address": ORDERS }],
             "files": [{ "file": ORDERS, "line": format!("file:{ORDERS}"), "ticked": ticked }],
-            "logins": [{ "id": ID, "title": ORDERS, "sign_in_address": ORDERS, "certificates": [ORDERS] }],
+            "logins": [{ "id": ID, "title": ORDERS, "sign_in_address": ORDERS, "certificates": [ORDERS] },
+                { "id": ID, "title": ORDERS, "server": {
+                    "issuer": ORDERS, "set_up": ORDERS, "client_set": ORDERS } }],
             "files_unknown": [ORDERS], "unread": [ORDERS], "requests": [{ "id": ORDERS, "agent": who }],
         }),
         (Method::Get, ["people", _]) => {
@@ -480,7 +482,10 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         "keys": [{ "agent": { "name": "ops" } }, { "agent": { "name": "ops" } }], "stops_your_key": true,
         "invitations": [{ "address": "sam@example.com" }], "files": [{ "file": "main.toml", "in_effect": true }],
         "requests": [{ "id": ID, "agent": { "name": "ops" } }],
-        "logins": [{ "title": "Northwind", "sign_in_address": null, "certificates": ["3F:0A"] }],
+        "logins": [{ "title": "Northwind", "sign_in_address": null, "certificates": ["3F:0A"] },
+            { "title": "Address", "sign_in_address": "https://sso.example.com/in", "certificates": [] },
+            { "title": "Partner", "sign_in_address": null, "certificates": [], "server": {
+                "issuer": "https://login.example.com", "set_up": "not_known", "client_set": "by_them" } }],
         "files_unknown": ["old.toml"], "log_since": "2026-01-10T00:00:00Z", "unread": ["files"],
     });
     for waits in [false, true] {
@@ -551,6 +556,21 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         let login = &left["logins_to_look_at"][0];
         assert_eq!(login["login"], json!({ THEIRS: "Northwind" }));
         assert_eq!(login["sign_in_address_they_chose"], Value::Null);
+        let says = |one: usize| left["logins_to_look_at"][one]["what"].to_string();
+        assert!(says(0).contains("the key to a certificate"));
+        // Whoever only chose the address has no key to anything.
+        assert!(!says(1).contains("certificate"), "{}", says(1));
+        assert!(says(2).contains("whoever runs the other server decides who comes in"));
+        assert!(says(2).contains("have the login turned off"));
+        let server = &left["logins_to_look_at"][2];
+        assert_eq!(
+            server["server"],
+            json!({ THEIRS: "https://login.example.com" })
+        );
+        assert_eq!(
+            (&server["it_was_set_up"], &server["its_client_was_chosen"]),
+            (&json!("not_known"), &json!("by_them"))
+        );
         assert_eq!(
             login["certificates_they_added"],
             json!([{ THEIRS: "3F:0A" }])

@@ -167,7 +167,9 @@ pub struct Connection {
     name_for: Option<String>,
     /// What else the app is told of a person, as it calls that, such as email=address. After the = comes
     /// permanent_id, address, name, given_name, family_name, groups or roles. Repeat it for more. In a change
-    /// these take the place of all that are there, and empty text leaves none
+    /// these take the place of all that are there, and empty text leaves none. A new app without it is told
+    /// nothing more than who it is, and some take no such answer: python3-saml does not, unless its setting
+    /// wantAttributeStatement is false
     #[arg(long = "attribute", value_name = "NAME=WHAT")]
     attributes: Vec<String>,
     /// Which parts of an answer are signed: both, answer or assertion. A new app without it gets both
@@ -524,6 +526,7 @@ fn metadata(said: &Value, here: Option<&str>) -> String {
     for one in items(said, "/certificates") {
         shown.push_str(&format!("\n\nIt signs with\n{}", certificate(one)));
     }
+    let signs_with_something = signs == "yes" || !items(said, "/certificates").is_empty();
     let same = items(said, "/same_id").iter();
     let same: Vec<_> = same
         .map(|one| format!("\n  {} ({})", text(one, "/title"), text(one, "/name")))
@@ -545,7 +548,12 @@ fn metadata(said: &Value, here: Option<&str>) -> String {
         ));
         match changes(app, said) {
             Some(command) => shown.push_str(&format!(
-                " This says how it would be with the addresses above in place of all that it has, and changes nothing; without --look it is done. {SHELLS}\n\n  {command}"
+                " This says how it would be with the addresses above in place of all that it has, and changes nothing; without --look it is done.{} {SHELLS}\n\n  {command}",
+                if signs_with_something {
+                    " The command leaves out what the app signs with. If its requests are checked here and it signs with another certificate now, give that too: add --certificate with a file of each that it has, since these take the place of all that are here."
+                } else {
+                    ""
+                }
             )),
             None => shown.push_str(&format!(
                 " What is to be other is changed with \"hallkeep saml change {app}\"."
@@ -556,7 +564,7 @@ fn metadata(said: &Value, here: Option<&str>) -> String {
     match adds(said) {
         Some(command) => {
             shown.push_str(" Then add it under a short name.");
-            if signs == "yes" || !items(said, "/certificates").is_empty() {
+            if signs_with_something {
                 shown.push_str(" The command leaves out what the app signs with, so its requests are not checked. For an app that sends them by redirect, and only for one, that can be had: add --certificate with a file of each certificate, and --checks-requests true.");
             }
             if text(said, NAMED_FROM) == "permanent_id" {
@@ -803,7 +811,22 @@ mod tests {
         assert!(of(true, json!([])).contains(left_out));
         let one =
             json!([{ "pem": "AAAA", "fingerprint": "AB", "ends_at": "2027-01-10T12:00:00Z" }]);
-        assert!(of(false, one).contains(left_out));
+        assert!(of(false, one.clone()).contains(left_out));
+        // So it is for an app that is here, whose certificates stay as they are by it.
+        let here = |signs: bool, certificates: Value| {
+            let said = json!({
+                "id": "notes", "signs_requests": signs, "certificates": certificates,
+                "addresses": [{ "address": "https://notes.example.com/saml", "number": null }],
+            });
+            metadata(&said, Some("notes"))
+        };
+        assert!(!here(false, json!([])).contains(left_out));
+        assert!(here(true, json!([])).contains(left_out));
+        let said = here(false, one);
+        assert!(
+            said.contains(left_out) && said.contains("hallkeep saml change notes --look"),
+            "{said}"
+        );
     }
 
     #[test]

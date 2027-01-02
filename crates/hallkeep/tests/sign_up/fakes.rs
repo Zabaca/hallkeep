@@ -62,6 +62,13 @@ async fn a_script_with_200_addresses_is_slowed_and_whoever_is_beside_it_gets_in(
         }
     }
     assert_eq!((sent.len(), held.len()), (120, 80));
+    // The letters to a domain of their own do not come back with their digits, and another setting is about them.
+    let logged = place.server.logged().await;
+    assert!(
+        logged.contains("HALLKEEP_SIGN_UP_SHARED_DOMAINS"),
+        "{logged}"
+    );
+    assert!(!logged.contains("bot.example"), "{logged}");
     for page in &held {
         assert!(page.body.contains(FROM_HERE), "{}", page.body);
         let wait: u32 = page.header("retry-after").parse().unwrap();
@@ -234,7 +241,28 @@ async fn one_network_has_a_share_of_the_letters_of_an_app() {
     };
     assert!(more(&mut browser, "b@two.example").await);
     let mut other = browser.clone();
-    assert!(!more(&mut other, "c@three.example").await);
+    place.server.logged().await;
+    // Two letters wait for their digits, and there is room as soon as one of them is answered. Without that it is
+    // fifteen hours.
+    for address in ["c@three.example", "c@four.example"] {
+        let held = place.asks_with(&mut other, &to, address).await;
+        assert!(held.body.contains("in 2 minutes"), "{}", held.body);
+        assert_eq!(held.header("retry-after"), "120");
+    }
+    // Whoever runs it reads so while it happens, once, with what to set and nobody's address.
+    let logged = place.server.logged().await;
+    let said: Vec<_> = logged
+        .lines()
+        .filter(|line| line.contains("sign_up_letters_used_up"))
+        .collect();
+    assert_eq!(said.len(), 1, "{logged}");
+    assert!(
+        said[0].contains("HALLKEEP_SIGN_UP_LETTERS_A_DAY"),
+        "{said:?}"
+    );
+    for private in ["@", ".example", "127.0.0.1"] {
+        assert!(!said[0].contains(private), "{said:?}");
+    }
     let digits = place.digits("a@one.example", 0).await;
     browser.fill_in(&first, &[("code", &digits)]).await.onward();
     // What this copy of the program remembers of a refusal.

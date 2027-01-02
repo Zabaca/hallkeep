@@ -210,7 +210,12 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
         <Section title={voice.hand.title}>
           {leavesByHand(report) && <p>{voice.hand.accounts}</p>}
           {agents.length > 0 && <p>{voice.hand.keys(shared.list(agents))}</p>}
-          {report.logins.length > 0 && <p>{voice.hand.logins(shared.list(loginsOf(report)))}</p>}
+          {loginsOf(report, true).length > 0 && (
+            <p>{voice.hand.logins(shared.list(loginsOf(report, true)))}</p>
+          )}
+          {loginsOf(report, false).length > 0 && (
+            <p>{voice.hand.loginsUnknown(shared.list(loginsOf(report, false)))}</p>
+          )}
           {named(true).length > 0 && <p>{voice.hand.files(shared.list(named(true)))}</p>}
           {named(false).length > 0 && <p>{voice.hand.planned(shared.list(named(false)))}</p>}
           {report.files_unknown.length > 0 && (

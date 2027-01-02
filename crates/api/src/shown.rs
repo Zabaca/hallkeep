@@ -117,6 +117,17 @@ pub enum ActorKind {
     System,
 }
 
+impl ActorShown {
+    /// Nobody who is known here.
+    pub fn system() -> Self {
+        Self {
+            kind: ActorKind::System,
+            id: None,
+            name: None,
+        }
+    }
+}
+
 impl From<EntryActor> for ActorShown {
     fn from(actor: EntryActor) -> Self {
         let kind = match actor.kind.as_str() {

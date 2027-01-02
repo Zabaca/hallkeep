@@ -1503,10 +1503,10 @@ mod tests {
             let url = database.url_as(&login);
             if is_last {
                 // It makes these policies for what was there. Whatever makes its own came to main after it, as
-                // do 0061, 0077, 0079, 0080, 0081, 0083, 0084, 0085, 0089 and 0093, which build on tables of some of
-                // those.
+                // do 0061, 0077, 0079, 0080, 0081, 0083, 0084, 0085, 0089, 0093 and 0094, which build on tables of some
+                // of those.
                 let is_after = |one: &Migration| {
-                    [61, 77, 79, 80, 81, 83, 84, 85, 89, 93].contains(&one.version)
+                    [61, 77, 79, 80, 81, 83, 84, 85, 89, 93, 94].contains(&one.version)
                         || one.sql.as_str().contains("removal_reads")
                 };
                 migrate_only(|one| !is_after(one), &url).await;
@@ -1925,6 +1925,77 @@ mod tests {
         }
         let walled = walled(&database).await;
         assert_eq!(forced(&database).await.len(), walled);
+    }
+
+    /// Refusal R74: who set up a login from before 0094, and who chose its client, is known as far as the log still says
+    /// it, and not known otherwise. Nobody who came in by it is signed out by that.
+    #[tokio::test]
+    async fn who_set_up_a_login_from_before_is_known_from_the_log_or_not_at_all() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(94, &url).await;
+        let rows = r#"SET search_path = hallkeep; SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');
+            INSERT INTO people (id, name) SELECT md5(name)::uuid, name FROM unnest(ARRAY['ana', 'kim', 'max']) AS name;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT md5(name)::uuid, md5('org')::uuid, md5(name)::uuid, name, name || '@example.com'
+                FROM unnest(ARRAY['ana', 'kim', 'max']) AS name;
+            INSERT INTO roles (id, organization_id, key, title)
+                VALUES (md5('role')::uuid, md5('org')::uuid, 'admin', 'Admin');
+            INSERT INTO agents (id, organization_id, name, role_id)
+                VALUES (md5('ops')::uuid, md5('org')::uuid, 'ops', md5('role')::uuid);
+            INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_membership)
+                VALUES (md5('key')::uuid, md5('org')::uuid, md5('ops')::uuid, sha256('key'::bytea), now(), md5('kim')::uuid);
+            INSERT INTO outside_logins (id, organization_id, kind, issuer, title, client_id)
+                SELECT md5(name)::uuid, md5('org')::uuid, 'open_id', 'https://login.example.com', name, 'hallkeep'
+                FROM unnest(ARRAY['by ana', 'asked', 'at once', 'machine', 'half', 'forgotten']) AS name;
+            INSERT INTO outside_editions (edition, organization_id, login_id)
+                SELECT gen_random_uuid(), organization_id, id FROM outside_logins;
+            INSERT INTO audit_log (id, at, organization_id, kind, actor, actor_id, key_id, approval_id, details)
+                SELECT gen_random_uuid(), now() - days * interval '1 day', md5('org')::uuid, kind, actor,
+                    CASE WHEN who <> '' THEN md5(who)::uuid END, CASE actor WHEN 'agent' THEN md5('key')::uuid END,
+                    CASE WHEN yes THEN md5('yes')::uuid END, jsonb_build_object('login',
+                        jsonb_build_object('id', md5(name)::uuid)) || more::jsonb
+                FROM (VALUES
+                    ('by ana', 9, 'outside_login_added', 'person', 'ana', false, '{"set_up": {"client_id": "first"}}'),
+                    ('by ana', 8, 'outside_login_changed', 'person', 'kim', false, '{"changes": [{"field": "client_id"}]}'),
+                    ('by ana', 7, 'outside_login_changed', 'person', 'max', false, '{"changes": [{"field": "client_secret"}]}'),
+                    ('asked', 9, 'outside_login_added', 'agent', 'ops', true, '{"set_up": {"client_id": "one"}}'),
+                    ('asked', 9, 'approval_answered', 'person', 'max', true, '{}'),
+                    ('at once', 9, 'outside_login_added', 'agent', 'ops', false, '{"set_up": {"client_id": "one"}}'),
+                    ('machine', 9, 'outside_login_added', 'operator', '', false, '{"set_up": {"client_id": "one"}}'),
+                    ('half', 9, 'outside_login_changed', 'person', 'ana', false, '{"changes": [{"field": "client_id"}]}')
+                ) AS of (name, days, kind, actor, who, yes, more)"#;
+        superuser(&database, rows.to_owned()).await;
+        let editions = "SELECT string_agg(edition::text, ' ' ORDER BY login_id) FROM hallkeep.outside_editions";
+        let before = database.value(editions).await;
+        open(&url).await.unwrap();
+        assert_eq!(database.value(editions).await, before);
+        let who = "SELECT string_agg(concat_ws(' ', l.title || ':',
+                extract(day FROM now() - set_up_at), s.name, sa.name, sw.name, '/',
+                extract(day FROM now() - client_set_at), c.name, ca.name, cw.name), ', ' ORDER BY l.title)
+            FROM hallkeep.outside_logins l
+            LEFT JOIN hallkeep.memberships s ON s.id = set_up_by_membership
+            LEFT JOIN hallkeep.agents sa ON sa.id = set_up_by_agent
+            LEFT JOIN hallkeep.memberships sw ON sw.id = set_up_on_word_of
+            LEFT JOIN hallkeep.memberships c ON c.id = client_set_by_membership
+            LEFT JOIN hallkeep.agents ca ON ca.id = client_set_by_agent
+            LEFT JOIN hallkeep.memberships cw ON cw.id = client_set_on_word_of";
+        assert_eq!(
+            database.value(who).await,
+            "asked: 9 ops max / 9 ops max, at once: 9 ops kim / 9 ops kim, by ana: 9 ana / 8 kim, forgotten: /, \
+            half: / 9 ana, machine: 9 / 9"
+        );
+        // From then on nobody says that it was somebody else.
+        let another = "SET search_path = hallkeep; DO $$ BEGIN
+                UPDATE outside_logins SET set_up_by_membership = md5('max')::uuid WHERE title = 'by ana';
+                RAISE 'it was changed'; EXCEPTION WHEN restrict_violation THEN NULL; END $$;
+            DO $$ BEGIN
+                UPDATE outside_logins SET client_set_by_membership = md5('max')::uuid WHERE title = 'by ana';
+                RAISE 'it was changed'; EXCEPTION WHEN restrict_violation THEN NULL; END $$";
+        superuser(&database, another.to_owned()).await;
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
     }
 
     /// Refusal R40: a yes to turning an account off from before 0091 is one to no more than that, also where the app refused it or

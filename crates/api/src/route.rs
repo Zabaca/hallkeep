@@ -857,6 +857,11 @@ impl<S> Call<S> {
         let missing = || Problem::failed("this route is not one at a customer");
         self.at_customer.as_ref().ok_or_else(missing)
     }
+
+    /// Whether the app's own key asks, at a customer that knows nothing of whoever holds it.
+    pub fn is_by_app(&self) -> bool {
+        self.at_customer.is_some()
+    }
 }
 
 /// The id of the one thing that a request makes. It is kept with a request that waits for a person, so that
