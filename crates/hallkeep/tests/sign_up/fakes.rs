@@ -1,5 +1,6 @@
 //! Signing up many times, as a script does and as an office does on the same morning (ticket 41, part 3).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::task::JoinSet;
@@ -93,13 +94,15 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     let mut place = Place::open().await;
     place.with_letters_at_once(50);
     let place = std::sync::Arc::new(place);
+    let busy = std::sync::Arc::new(AtomicUsize::new(0));
     let mut all = JoinSet::new();
     for desk in 0..8 {
-        let place = place.clone();
+        let (place, busy) = (place.clone(), busy.clone());
         all.spawn(async move {
             for n in (0..100).filter(|n| n % 8 == desk) {
                 let address = format!("person{n}@office.example");
                 let mut browser = place.server.browser();
+                browser.when_busy = Some(busy.clone());
                 let mut to = place.asks(&mut browser, &address).await;
                 let asks_twice = n % 5 == 0;
                 if asks_twice {
@@ -126,6 +129,13 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     while let Some(desk) = all.join_next().await {
         desk.unwrap();
     }
+    // The machines that CI is set on have been green without one of them being told so, so there still none is.
+    let told = busy.load(Ordering::Relaxed);
+    println!("told that it was busy: {told} times");
+    assert!(
+        told == 0 || std::env::var_os("CI").is_none(),
+        "told that it was busy {told} times"
+    );
     // The invitation of the first owner is no membership yet.
     assert_eq!(place.value(IN).await, "100");
 }

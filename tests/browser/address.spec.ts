@@ -31,16 +31,30 @@ async function plainToRead(page: Page, name: string) {
   }
 }
 
-test("a changed address costs a code or a press on the way into an app", async ({
-  hallkeep,
-  device: _,
-  page,
-}) => {
+/** An app that Robin may open, and another address written for them. */
+async function kimIsWritten(hallkeep: Hallkeep, page: Page): Promise<App> {
   await northwind(hallkeep, page);
   hallkeep.manage();
   const app = await App.add(hallkeep, "notes");
   hallkeep.run("access", "grant", "--app", "notes", "--person", "robin@example.com");
   await write(hallkeep, page, KIM);
+  return app;
+}
+
+/** On the page that asks, they have a code sent to the address and type it, which gets them into the app. */
+async function typesTheCode(hallkeep: Hallkeep, page: Page) {
+  await page.getByRole("button", { name: "Send a code to it" }).press("Enter");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(KIM));
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+}
+
+test("a changed address costs a code on the way into an app", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const app = await kimIsWritten(hallkeep, page);
   const question = page.getByRole("heading", { level: 1, name: "Is this address yours?" });
 
   await page.goto(app.address);
@@ -67,11 +81,18 @@ test("a changed address costs a code or a press on the way into an app", async (
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Use your passkey" }).click();
   await expect(question).toBeVisible();
-  await page.getByRole("button", { name: "Send a code to it" }).press("Enter");
-  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(KIM));
-  await page.keyboard.press("Enter");
-  await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+  await typesTheCode(hallkeep, page);
   expect(app.told).toMatchObject({ email: KIM, email_verified: true });
+});
+
+test("an address that somebody has shown to be theirs takes a press", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const app = await kimIsWritten(hallkeep, page);
+  await page.goto(app.address);
+  await typesTheCode(hallkeep, page);
 
   // Back to the one from before and to this one again: it is shown by now, so it takes a press. The page of
   // their apps leads there too.
