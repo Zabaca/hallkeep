@@ -219,7 +219,7 @@ on_the_machine() {
 }
 on_the_machine 1
 echo "-max_total_time=" >cut-at
-if MINUTES=240 scripts/fuzz-night share 0 2 1 >>public 2>&1; then wrong "the run is not cut short"; fi
+if { MINUTES=240 scripts/fuzz-night share 0 2 1 >>public 2>&1; } 2>/dev/null; then wrong "the run is not cut short"; fi
 rm cut-at
 [ -e target/fuzz-night/results.0 ] && [ -d target/fuzz-night/log ] ||
   wrong "a round that was cut short has not all that is put away, so nothing is"
@@ -237,7 +237,7 @@ round 0 1
 rm does.one
 on_the_machine 2
 echo " fuzz build " >cut-at
-if MINUTES=240 scripts/fuzz-night share 0 2 2 >>public 2>&1; then wrong "the run is not cut short"; fi
+if { MINUTES=240 scripts/fuzz-night share 0 2 2 >>public 2>&1; } 2>/dev/null; then wrong "the run is not cut short"; fi
 rm cut-at
 [ -e target/fuzz-night/found/one/finds/crash-1 ] || wrong "a round that is cut short puts nothing in the place of the last one's finds"
 rm -rf target/fuzz-night/state/one/finds
