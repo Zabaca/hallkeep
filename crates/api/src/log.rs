@@ -207,7 +207,7 @@ pub struct DateBefore {
 #[schema(as = TickedLine)]
 #[allow(dead_code, reason = "it describes what the log holds")]
 pub struct TickedLineShown {
-    /// `app`, `key`, `invitation` or `file`.
+    /// `app`, `key`, `invitation`, `login` or `file`.
     #[schema(example = "app")]
     kind: String,
     #[schema(nullable = false)]
@@ -218,6 +218,9 @@ pub struct TickedLineShown {
     /// The invitation that was to be sent again.
     #[schema(nullable = false)]
     invitation: Option<Uuid>,
+    /// The login that rested on something that they put there.
+    #[schema(nullable = false)]
+    login: Option<Uuid>,
     /// The configuration file that named them.
     #[schema(nullable = false)]
     file: Option<String>,
@@ -820,6 +823,7 @@ fn ticked(line: &TickedLine) -> String {
         TickedLine::App { .. } => "the line of an app".to_owned(),
         TickedLine::Key { .. } => "the line of an agent's key".to_owned(),
         TickedLine::Invitation { .. } => "the line of an invitation".to_owned(),
+        TickedLine::Login { .. } => "the line of an outside login".to_owned(),
         TickedLine::File { file } => format!("the line of the file {file}"),
     }
 }

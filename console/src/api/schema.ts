@@ -2078,7 +2078,7 @@ export interface paths {
         };
         /**
          * Shows the report on a person who left, or with "before" what would end if they did.
-         * @description It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With "before=true" nothing is changed, and it is refused with the same words as "DELETE" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again. Needs the permission `read_audit_log`.
+         * @description It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, which logins rest on what they put there, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With "before=true" nothing is changed, and it is refused with the same words as "DELETE" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again. Needs the permission `read_audit_log`.
          */
         get: operations["get_departure"];
         put?: never;
@@ -4361,6 +4361,12 @@ export interface components {
              * @example 2026-01-10T00:00:00Z
              */
             log_since: string | null;
+            /**
+             * @description The logins by SAML that are on and rest on something that they put there, themselves or through an agent.
+             *     Whoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the
+             *     other server whether each is that server's, and take away what is not.
+             */
+            logins: components["schemas"]["LoginLeft"][];
             person: components["schemas"]["PersonLeft"];
             /**
              * @description What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.
@@ -4404,7 +4410,7 @@ export interface components {
          * @example apps_opened
          * @enum {string}
          */
-        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files" | "customers" | "accounts";
+        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "logins" | "files" | "customers" | "accounts";
         /** @description The reports on those who were ended at once, in the order in which they were named. */
         Departures: {
             departures: components["schemas"]["Departure"][];
@@ -5318,6 +5324,28 @@ export interface components {
              *     it is sent when there is a mail server.
              */
             send?: boolean;
+        };
+        /** @description A login that is on and rests on something that they put there. */
+        LoginLeft: components["schemas"]["TickableShown"] & {
+            /**
+             * @description The fingerprints of the certificates that they added and that are still there.
+             * @example [
+             *       "3F:0A:5C"
+             *     ]
+             */
+            certificates: string[];
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Where people sign in there, when they chose that. Null when somebody else did.
+             * @example https://sso.northwind.example/in
+             */
+            sign_in_address: string | null;
+            /** @example Northwind */
+            title: string;
         };
         /** @description What the sign-in pages show of an organization, or of one of its apps. */
         Look: {
@@ -8402,10 +8430,15 @@ export interface components {
              */
             key?: string;
             /**
-             * @description `app`, `key`, `invitation` or `file`.
+             * @description `app`, `key`, `invitation`, `login` or `file`.
              * @example app
              */
             kind: string;
+            /**
+             * Format: uuid
+             * @description The login that rested on something that they put there.
+             */
+            login?: string;
         };
         /** @description What the app was answered. */
         ToldApp: {
@@ -17879,6 +17912,25 @@ export interface operations {
                      *             }
                      *           ],
                      *           "log_since": "2026-01-10T00:00:00Z",
+                     *           "logins": [
+                     *             {
+                     *               "certificates": [
+                     *                 "3F:0A:5C"
+                     *               ],
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "sign_in_address": "https://sso.northwind.example/in",
+                     *               "ticked": {
+                     *                 "at": "2027-01-11T09:00:00Z",
+                     *                 "by": {
+                     *                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                   "kind": "agent",
+                     *                   "name": "deploy-agent"
+                     *                 }
+                     *               },
+                     *               "title": "Northwind"
+                     *             }
+                     *           ],
                      *           "person": {
                      *             "address": "robin@example.com",
                      *             "back_since": null,
@@ -25289,6 +25341,25 @@ export interface operations {
                      *         }
                      *       ],
                      *       "log_since": "2026-01-10T00:00:00Z",
+                     *       "logins": [
+                     *         {
+                     *           "certificates": [
+                     *             "3F:0A:5C"
+                     *           ],
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "sign_in_address": "https://sso.northwind.example/in",
+                     *           "ticked": {
+                     *             "at": "2027-01-11T09:00:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
+                     *           "title": "Northwind"
+                     *         }
+                     *       ],
                      *       "person": {
                      *         "address": "robin@example.com",
                      *         "back_since": null,
@@ -25790,6 +25861,25 @@ export interface operations {
                      *         }
                      *       ],
                      *       "log_since": "2026-01-10T00:00:00Z",
+                     *       "logins": [
+                     *         {
+                     *           "certificates": [
+                     *             "3F:0A:5C"
+                     *           ],
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "sign_in_address": "https://sso.northwind.example/in",
+                     *           "ticked": {
+                     *             "at": "2027-01-11T09:00:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
+                     *           "title": "Northwind"
+                     *         }
+                     *       ],
                      *       "person": {
                      *         "address": "robin@example.com",
                      *         "back_since": null,

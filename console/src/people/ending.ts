@@ -52,6 +52,9 @@ export const leavesByHand = (report: Departure): boolean =>
 export const filesOf = (report: Departure, inEffect: boolean): string[] =>
   report.files.filter((file) => file.in_effect === inEffect).map((file) => file.file);
 
+/** The logins that are on and rest on something that they put there. */
+export const loginsOf = (report: Departure): string[] => report.logins.map((one) => one.title);
+
 /** A day and a time of day as typed, as one moment in the viewer's zone. */
 export const momentOf = (day: string, clock: string): string =>
   new Date(`${day}T${clock}`).toISOString();

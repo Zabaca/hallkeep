@@ -585,7 +585,7 @@ fn why_stays(why: WhyStays) -> (&'static str, &'static str, &'static str) {
         WhyStays::LeftHere => (
             "has the address of somebody who left",
             "have the address of somebody who left",
-            "Somebody with this address was here before and has left. If they are back, or if somebody else has the address now, invite them here. An app may take them for somebody new.",
+            "Somebody with this address was here before and has left. If they are back, or if somebody else has the address now, invite them here. An app may take them for somebody new, and one that knows people by their address for whoever had it before.",
         ),
         WhyStays::CameAndLeft => (
             "was copied before and has left here since",

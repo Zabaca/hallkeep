@@ -1929,6 +1929,7 @@ fn by_hand(report: &Value) -> Value {
             "what_their_agents_asked_for_and_nobody_can_allow_then",
         ),
         ("/invitations", "invitations_to_send_again"),
+        ("/logins", "logins_to_look_at"),
         ("/files", "files_to_take_them_out_of"),
         ("/files_unknown", "files_to_look_in_for_them"),
     ] {
@@ -1938,6 +1939,12 @@ fn by_hand(report: &Value) -> Value {
                 "asked_by": theirs(text(one, "/agent/name")),
             }),
             "/invitations" => theirs(text(one, "/address")),
+            "/logins" => json!({
+                "login": theirs(text(one, "/title")),
+                "what": "It is on, and rests on what they put there. Whoever has the key to a certificate there can come in as anybody who is connected. Ask whoever runs the other server whether each is that server's, and have a certificate that is not taken away.",
+                "sign_in_address_they_chose": Some(text(one, "/sign_in_address")).filter(|at| !at.is_empty()).map(theirs),
+                "certificates_they_added": shown(one, "/certificates", |print| theirs(text(print, ""))),
+            }),
             "/files" => json!({
                 "file": theirs(text(one, "/file")),
                 "is_refused_until_then": one.get("in_effect") == Some(&Value::Bool(true)),
