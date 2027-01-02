@@ -144,6 +144,8 @@ test("what it did stands before what it may do, and leads to the log", async ({
   );
   await beside(page).getByText("What waits all the same").click();
   await expect(beside(page)).toContainText("Setting or taking back the date on which somebody leaves");
+  await expect(beside(page)).toContainText("Saying yes to what would be done with an app’s accounts");
+  await expect(beside(page)).toContainText("This list is not complete");
   await beside(page).getByRole("link", { name: "All that it did" }).click();
   await expect(page).toHaveURL(new RegExp(`/audit-log\\?who=agent\\.${id}$`));
   await expect(page.getByText(/added the group/)).toBeVisible();
@@ -155,7 +157,7 @@ test("what waits is listed where an agent that changes things is added", async (
   device: _,
   page,
 }) => {
-  const { home } = await northwind(hallkeep, page);
+  const { home, apps } = await northwind(hallkeep, page);
   await page.goto(`${home}/agents?open=new-agent`);
   const what = beside(page).getByText("What waits for a yes");
   await expect(beside(page).getByRole("radio", { name: "Only reads" })).toBeChecked();
@@ -164,6 +166,15 @@ test("what waits is listed where an agent that changes things is added", async (
   await what.click();
   await expect(beside(page)).toContainText("Making somebody an owner or an admin");
   await expect(beside(page)).toContainText("Changing somebody’s address, or starting a recovery");
+  await expect(beside(page)).toContainText(
+    "For an app that more than ten people have, or that another organization uses: a change that stops",
+  );
+  await expect(beside(page)).toContainText("Signing with another SAML key for an app that anybody was given");
+  await expect(beside(page)).toContainText("This list is not complete");
+  // So the limit of ten is of a new secret too: one person has Grafana, and it waits for nobody.
+  const { key } = await agentWith(page, hallkeep, "deploy");
+  const secret = await byAgent(hallkeep, key, `/apps/${apps.get("grafana")}/secret`, {});
+  expect(secret.status, await secret.text()).toBe(200);
   // Which apps is chosen above the button that makes the key, like all else.
   const advanced = await beside(page).getByText("Advanced").boundingBox();
   const button = await submit(page).boundingBox();

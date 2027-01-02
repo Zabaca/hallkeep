@@ -9,6 +9,9 @@ export const words = {
   email_code: "A code by mail",
   emailNote: "Whoever reads their mail gets in.",
   emailNoMail: "There is no mail server here, so no code is sent and nobody gets in by one.",
+  /** Of an organization with a mail server of its own, which codes do not go through. */
+  emailOwnMail:
+    "A code goes through the server of whoever runs Hallkeep, not yours. Where they have none, nobody gets one.",
   outside_login: "Another login",
   outsideNote: "While one is on. See Outside logins.",
   outside_login_of_app: "The app's login at Google or GitHub",
@@ -23,6 +26,11 @@ export const words = {
     removed: (ways: string) =>
       `Signing in with ${ways} no longer counts. Whoever has only that may not get in any more and would then need a recovery.`,
     added: (ways: string) => `People can also sign in with ${ways}.`,
+    /** A code by mail that was ticked, where it is not surely sent. */
+    code: {
+      nothing: "No code can be sent, so nobody gets in by one.",
+      own: "Where whoever runs Hallkeep has a mail server, people can also sign in with a code by mail.",
+    },
     secondOn:
       "Whoever has no passkey and no second step may not get in any more and would then need a recovery.",
     secondWithoutMail:

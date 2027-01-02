@@ -334,19 +334,31 @@ test("a code by mail is not offered as a way in where no letter can be sent", as
   page,
 }) => {
   const { home } = await northwind(hallkeep, page);
-  // As an installation without a mail server answers.
+  // As an installation without a mail server answers, and then an organization with one of its own.
+  let through = "nothing";
   await page.route("**/api/v1/organizations/*/mail", async (route) => {
     const answer = await route.fetch();
-    await route.fulfill({ response: answer, json: { ...(await answer.json()), through: "nothing" } });
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), through } });
   });
   await page.goto(`${home}/settings?open=setting.signin`);
   await expect(beside(page)).toContainText("There is no mail server here, so no code is sent");
   await beside(page).getByRole("checkbox", { name: /A code by mail/ }).check();
   await expect(beside(page)).toContainText("What this does to people");
   await expect(beside(page)).not.toContainText("People can also sign in with a code by mail.");
+  await expect(beside(page)).toContainText("No code can be sent, so nobody gets in by one.");
   await page.setViewportSize({ width: 360, height: 780 });
   await page.emulateMedia({ colorScheme: "dark" });
   await held(page, "code-without-mail", "360-dark", true);
+  // The page is told of no server but theirs, and a code goes through the installation's alone.
+  through = "own";
+  await page.reload();
+  await expect(beside(page)).toContainText("A code goes through the server of whoever runs Hallkeep, not yours.");
+  await beside(page).getByRole("checkbox", { name: /A code by mail/ }).check();
+  await expect(beside(page)).toContainText("What this does to people");
+  await expect(beside(page)).toContainText(
+    "Where whoever runs Hallkeep has a mail server, people can also sign in with a code by mail.",
+  );
+  await held(page, "code-own-mail", "360-dark", true);
   // The page may be asking once more as the test ends.
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

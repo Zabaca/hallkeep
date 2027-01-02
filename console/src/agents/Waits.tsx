@@ -23,6 +23,7 @@ export const Waits = ({ off }: { off: boolean }) => {
           </ul>
         </Fragment>
       ))}
+      <p>{words.more}</p>
     </details>
   );
 };
