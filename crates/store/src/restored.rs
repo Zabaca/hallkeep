@@ -83,7 +83,7 @@ const WAITS: Duration = Duration::from_millis(250);
 const LOOKS: u32 = 12;
 
 /// What a letter that waited has in the place of an error.
-const LETTER_LOST: &str = "The database was restored from a backup before this letter went out. Send the invitation again.";
+pub(crate) const LETTER_LOST: &str = "The database was restored from a backup before this letter went out. Send the invitation again.";
 
 /// The work that waits and is still done. To end a sign-in or to tell an app of it once more does no harm, and what
 /// somebody asked for has to come to those who can say yes. All other is not: a letter or an account in an app can have

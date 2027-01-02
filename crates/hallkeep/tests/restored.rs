@@ -168,3 +168,29 @@ async fn a_database_without_an_organization_is_not_taken_for_a_restored_one() {
     let (good, said) = restored(&server, &["--yes"]).await;
     assert!(!good && said.contains("[not_set_up]"), "{said}");
 }
+
+/// Somebody would wait for a letter that never comes.
+#[tokio::test]
+async fn an_invitation_says_that_its_letter_did_not_go_out() {
+    let mut server = Server::start_with(Some(1)).await;
+    let (_, mut passkey) = server.set_up().await;
+    let mut owner = server.browser();
+    owner.sign_in("/sign-in", &mut passkey).await;
+    let invitations = format!("{HERE}/invitations");
+    let body = json!({ "address": "pat@example.com", "send": true });
+    let made = owner.post(&invitations, &body).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    server.stop();
+    let (good, said) = restored(&server, &["--yes"]).await;
+    assert!(good, "{said}");
+    server.start_again();
+    let mut owner = server.browser();
+    owner.sign_in("/sign-in", &mut passkey).await;
+    let after = owner.get(&invitations).await.json();
+    let letter = &after["items"][0]["letter"];
+    assert_eq!(letter["state"], "not_sent", "{after}");
+    assert!(
+        after.to_string().contains("restored from a backup"),
+        "{after}"
+    );
+}
