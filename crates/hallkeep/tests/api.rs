@@ -5330,8 +5330,12 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
         INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
             SELECT organization_id, id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', '{}'
             FROM outside_logins WHERE by_saml AND organization_id = '{}';
-        UPDATE outside_logins SET disabled_at = NULL WHERE by_saml",
-        a.member.membership, a.organization
+        UPDATE outside_logins SET disabled_at = NULL WHERE by_saml;
+        SET session_replication_role = replica;
+        UPDATE outside_logins SET kind = 'open_id', issuer = 'https://login.example.com', title = 'Partner',
+            client_id = 'hallkeep', client_set_at = now(), set_up_at = now(), set_up_by_membership = '{0}' WHERE id = '{2}';
+        SET session_replication_role = DEFAULT",
+        a.member.membership, a.organization, a.outside.id
     );
     api.fixture.database.run(theirs).await;
     let would = api.get(&before, &agent).await.good();
@@ -5341,6 +5345,14 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
         (&json!("Northwind"), &Value::Null, &Value::Null)
     );
     assert_eq!(login["certificates"].as_array().unwrap().len(), 1);
+    assert_eq!(login["server"], Value::Null);
+    assert_eq!(
+        (&would["logins"][1]["title"], &would["logins"][1]["server"]),
+        (
+            &json!("Partner"),
+            &json!({ "issuer": "https://login.example.com", "set_up": "by_them", "client_set": "by_somebody_else" })
+        )
+    );
     assert_eq!(
         (&would["at"], &would["by"], &would["kept_until"]),
         (&Value::Null, &Value::Null, &Value::Null)

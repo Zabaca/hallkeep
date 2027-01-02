@@ -303,11 +303,18 @@ const Report = ({
             {report.logins.map((one) => (
               <li key={one.id} className="outcome">
                 <p>
-                  {words.hand.login(
-                    one.title,
-                    one.certificates.length,
-                    one.sign_in_address !== null,
-                  )}
+                  {one.server === null
+                    ? words.hand.login(
+                        one.title,
+                        one.certificates.length,
+                        one.sign_in_address !== null,
+                      )
+                    : words.hand.server(
+                        one.title,
+                        one.server.issuer,
+                        one.server.set_up,
+                        one.server.client_set,
+                      )}
                 </p>
                 <button
                   type="button"
