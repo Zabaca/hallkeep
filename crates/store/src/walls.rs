@@ -618,7 +618,7 @@ async fn what_a_person_reaches_is_what_a_plain_join_finds() {
             format!("SELECT o.organization_id FROM app_organizations o JOIN {open}"),
         ),
         (
-            "person_app_sessions",
+            "person_app_session",
             format!(
                 "SELECT s.id FROM app_sessions s JOIN {joined} s.membership_id
                 JOIN admissions d ON d.id = s.admission_id AND d.ended_at IS NULL
@@ -667,7 +667,13 @@ async fn what_a_person_reaches_is_what_a_plain_join_finds() {
                 .fetch_one(&mut superuser)
                 .await
                 .unwrap();
-            let given = sorted(format!("SELECT {name}()"));
+            // The one that answers for one sign-in to an app is asked about each that it is let see.
+            let given = sorted(match name {
+                "person_app_session" => {
+                    "SELECT id FROM app_sessions WHERE person_app_session(id)".to_owned()
+                }
+                _ => format!("SELECT {name}()"),
+            });
             let scope = person(PersonId::from_uuid(*one));
             // Behind the walls, and by itself: there the walls of the tables it reads hide what it forgets.
             for store in [&fixture.store, &by_itself] {

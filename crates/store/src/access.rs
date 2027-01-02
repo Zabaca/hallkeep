@@ -381,15 +381,16 @@ mod tests {
                 let decision = decide_access(store, person, app, None, session.id, now).await;
                 assert!(matches!(decision, Ok(Decision::Granted(_))));
                 let session = &session;
+                let written_for = fixture.a.member.app_session.as_uuid();
                 let asked = store.as_person(person, |mut tx| async move {
                     let home = tx.home(session).await?;
                     // What a code or a token is written for.
-                    let theirs = "SELECT count(*) FROM person_app_sessions()";
-                    let theirs = sqlx::query_scalar::<_, i64>(theirs);
+                    let theirs = sqlx::query_scalar::<_, bool>("SELECT person_app_session($1)");
+                    let theirs = theirs.bind(written_for);
                     let theirs = theirs.fetch_one(tx.connection()).await?;
                     Ok((tx, (home.apps.len(), theirs)))
                 });
-                assert_eq!(asked.await, Ok((2, 1)));
+                assert_eq!(asked.await, Ok((2, true)));
             }
             for (table, before) in tables.into_iter().zip(before) {
                 let read = fixture.all_read_of(table).await - before;
