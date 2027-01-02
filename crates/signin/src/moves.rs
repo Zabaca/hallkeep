@@ -91,6 +91,12 @@ impl MovePage {
         format!("Yes, copy {}", people(self.list.people.len()))
     }
 
+    /// With more links than these beside it the yes would be below the edge of the screen, so they are closed.
+    fn has_many_to_look_at(&self) -> bool {
+        let marked = self.read.marked();
+        marked.iter().map(|one| one.leads_to.len()).sum::<usize>() > 4
+    }
+
     fn left(&self) -> String {
         long(self.shown.expires_at - self.now)
     }

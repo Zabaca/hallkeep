@@ -2415,6 +2415,10 @@ async fn that_an_app_was_opened_from_elsewhere_is_told_to_nobody_here() {
             wiki["fix"].as_str().unwrap().contains(&said),
             "{said}: {wiki:#}"
         );
+        // Whoever wants its secret now reads from when on the ids can be kept.
+        let (exit, _, refused) = there.tries_elsewhere(&key, &["app", "new-secret", "wiki"]);
+        let wait = format!("wait until {said}");
+        assert!(exit == 6 && refused.contains(&wait), "{refused}");
         let of_wiki = format!("What Wiki knows people by is not copied before {said}");
         assert!(page.contains(&of_wiki), "{page}");
         // What is said of one of them is said of all.
@@ -2440,4 +2444,78 @@ async fn that_an_app_was_opened_from_elsewhere_is_told_to_nobody_here() {
         let done = there.brings(&id, "");
         assert_eq!(done["apps"][0]["kept"], 3, "{opens}: {done:#}");
     }
+}
+
+/// Refusal R41: an app that was here before under the short name of one there is not taken for it without a word.
+/// Whoever says yes reads both before, and the command says it as it keeps the ids.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_was_here_before_is_not_taken_for_another_without_a_word() {
+    let mut program = person(3, "Outpost");
+    program["type"] = json!("internal_service_account");
+    let all = [person(1, "Kim Aziz"), person(2, "Lee Boro"), program];
+    let mut there = Move::of(all.to_vec()).await;
+    let key = there.key().await;
+    let (old, new) = (
+        "https://wiki.example.com/back",
+        "https://desk.example.com/back",
+    );
+    let add = ["app", "add", "wiki", "--title", "Desk", "--redirect", new];
+    there.types_elsewhere(&key, &add);
+    let asks = "Is Wiki at the old login the same app as Desk here?";
+    let may_be = "It may be another app than Wiki at authentik";
+
+    let (exit, said) = there.types("");
+    assert!(
+        exit == 0 && said.contains("1 service account is there"),
+        "{said}"
+    );
+    assert!(said.contains(": login3. If it asks"), "{said}");
+    let (id, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    for part in [
+        asks,
+        old,
+        new,
+        "told of 2 people",
+        "Look at this before you say yes",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("find their own things again"), "{page}");
+    there.says_yes(&path).await;
+    let (exit, said) = there.types(&format!("--move {id}"));
+    assert_eq!(exit, 0, "{said}");
+    for part in [may_be, old, new, "an id is kept of 2 of 2."] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("it knows 2 of 2 again"), "{said}");
+
+    // With one address of both it is the same app, and nothing is said.
+    there
+        .server
+        .database
+        .run("DELETE FROM app_person_ids")
+        .await;
+    let both = [
+        "app",
+        "change",
+        "wiki",
+        "--redirect",
+        new,
+        "--redirect",
+        old,
+    ];
+    there.types_elsewhere(&key, &both);
+    let (id, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(
+        !page.contains(asks) && page.contains("find their own things again"),
+        "{page}"
+    );
+    there.says_yes(&path).await;
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(
+        !said.contains(may_be) && said.contains("it knows 2 of 2 again"),
+        "{said}"
+    );
 }

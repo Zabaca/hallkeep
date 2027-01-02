@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_core::{
     AppComes, AppHere, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf,
     KeptId, KeptOtherwise, LetPast, LoginHere, LoginThere, Method, OwnerWaits, PasswordThere,
-    PersonComes, Rules, Stays, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
+    PersonComes, Rules, SignsInBy, Stays, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut,
+    WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -979,7 +980,7 @@ fn an_app_that_was_open_to_others_is_not_said_to_be_ready() {
     let says = says(&chapter.items);
     assert_eq!(
         says,
-        ["What Wiki knows people by is not copied before 11 January 2027 at 09:30 UTC"]
+        ["What Wiki knows 1 person by is not copied before 11 January 2027 at 09:30 UTC"]
     );
     assert_eq!(chapter.items[0].mark, Some(Mark::BeforeSwitch));
     // Where everybody has one already nothing is held up.
@@ -988,7 +989,7 @@ fn an_app_that_was_open_to_others_is_not_said_to_be_ready() {
 
     // While it is open to others there is no time to name.
     let open = BTreeMap::from([(name.clone(), None)]);
-    list.set_no_ids_until(&open, &kept(0..3));
+    list.set_no_ids_until(&open, &[]);
     let read = read_with_mail(&list);
     let chapter = read.owner.iter().find(|one| one.title == APPS).unwrap();
     let while_open =
@@ -1022,4 +1023,122 @@ fn nobody_else_finds_their_own_either_while_no_ids_are_kept() {
             "{is:?}: {text}"
         );
     }
+}
+
+/// Refusal R41: whoever says yes reads before it that an app here may be another than the one of the same short name
+/// there, and what that would do to people.
+#[test]
+fn an_app_that_may_be_another_is_shown_before_the_yes() {
+    let oidc = |all: &[&str]| SignsInBy::Oidc(all.iter().map(|one| (*one).to_owned()).collect());
+    let (old, new) = (
+        "https://wiki.example.com/back",
+        "https://desk.example.com/back",
+    );
+    let front = |host: &str| SignsInBy::FrontCheck(host.to_owned());
+    let with = |here: SignsInBy, there: SignsInBy, kept: &[KeptId]| {
+        let mut list = list(3);
+        list.set_ids_here(kept);
+        let here = BTreeMap::from([("wiki".to_owned(), ("Desk".to_owned(), here))]);
+        list.set_perhaps_another(&here, &BTreeMap::from([("wiki".to_owned(), there)]), kept);
+        list
+    };
+    let asks = "Is Wiki at the old login the same app as Desk here?";
+    let right = "everybody will find their own things again";
+    for (here, there) in [
+        (oidc(&[old]), oidc(&[old])),
+        (
+            oidc(&[new, old]),
+            oidc(&["https://other.example.com/", old]),
+        ),
+        (front("wiki.example.com"), front("WIKI.example.com")),
+        (SignsInBy::Saml, SignsInBy::Saml),
+    ] {
+        let read = format!("{:?}", read_with_mail(&with(here, there, &[])));
+        assert!(!read.contains(asks) && read.contains(right), "{read}");
+    }
+    for (here, there, says) in [
+        (oidc(&[new]), oidc(&[old]), [new, old]),
+        (oidc(&[new]), oidc(&[]), [new, "has no whole address"]),
+        (
+            front("wiki.example.com"),
+            oidc(&[old]),
+            ["is at wiki.example.com, behind a proxy", old],
+        ),
+    ] {
+        let read = read_with_mail(&with(here, there, &[]));
+        let item = read.items().find(|one| one.says == asks).unwrap();
+        assert_eq!(item.mark, Some(Mark::BeforeYes));
+        let then = item.then.concat();
+        for part in [
+            says[0],
+            says[1],
+            "\"wiki\"",
+            "told of 3 people",
+            "taken for somebody else",
+            "the same app if",
+            "do not say yes",
+        ] {
+            assert!(then.contains(part), "{part}: {then}");
+        }
+        assert!(
+            read.marked()[0]
+                .leads_to
+                .iter()
+                .any(|(_, says)| *says == asks)
+        );
+        assert!(says_of_all(&read).contains("hallkeep app change wiki --name"));
+        assert!(!says_of_all(&read).contains(right));
+    }
+    // No id is kept for an app with SAML, so a yes makes nobody somebody else there.
+    let saml = read_with_mail(&with(SignsInBy::Saml, oidc(&[old]), &[]));
+    let item = saml.items().find(|one| one.says == asks).unwrap();
+    assert!(item.mark.is_none() && item.then.concat().contains("signs people in by SAML"));
+    assert!(item.then.concat().contains("copies nothing for it"));
+    // An owner said yes to it, and nobody gets one any more. Then one of them does.
+    let kept = |who: usize| KeptId {
+        app: "wiki".to_owned(),
+        id_there: Some(id(who)),
+        name: String::new(),
+        address: String::new(),
+        called: format!("hash-{who}"),
+        is_here: true,
+        told: false,
+    };
+    let all = [kept(0), kept(1), kept(2)];
+    let perhaps = |kept: &[KeptId]| {
+        with(oidc(&[new]), oidc(&[old]), kept).apps[0]
+            .perhaps_another
+            .clone()
+    };
+    assert_eq!(perhaps(&all), None);
+    assert_eq!(perhaps(&all[1..]).unwrap().get_ids, 1);
+}
+
+fn says_of_all(read: &Read) -> String {
+    format!("{read:?}")
+}
+
+/// Where an earlier yes copied something for an app, nobody is told that all would start from nothing in it, also when
+/// this one copies nothing since somebody can change their sign-in name.
+#[test]
+fn an_app_that_knows_some_from_before_is_not_said_to_know_nobody() {
+    let mut list = list(3);
+    list.apps[0].ids = IdsOf::Nobody(WhyNoIds::LoginCanChange);
+    let nobody = "In Wiki everybody would start from nothing";
+    assert_eq!(says(&read_with_mail(&list).first), [nobody]);
+    let kept = [KeptId {
+        app: "wiki".to_owned(),
+        id_there: Some(id(1)),
+        name: "Person 1".to_owned(),
+        address: "person1@example.com".to_owned(),
+        called: "hash-1".to_owned(),
+        is_here: true,
+        told: false,
+    }];
+    list.set_ids_here(&kept);
+    let read = read_with_mail(&list);
+    assert!(read.first.is_empty());
+    let more = "For Wiki nothing more is copied than an earlier yes did";
+    let item = read.items().find(|one| one.says == more).unwrap();
+    assert_eq!(item.mark, Some(Mark::BeforeSwitch));
 }
