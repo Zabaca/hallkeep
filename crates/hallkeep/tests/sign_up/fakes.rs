@@ -129,9 +129,12 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     while let Some(desk) = all.join_next().await {
         desk.unwrap();
     }
-    println!(
-        "told that it was busy: {} times",
-        busy.load(Ordering::Relaxed)
+    // The machines that CI is set on have been green without one of them being told so, so there still none is.
+    let told = busy.load(Ordering::Relaxed);
+    println!("told that it was busy: {told} times");
+    assert!(
+        told == 0 || std::env::var_os("CI").is_none(),
+        "told that it was busy {told} times"
     );
     // The invitation of the first owner is no membership yet.
     assert_eq!(place.value(IN).await, "100");

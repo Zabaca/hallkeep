@@ -481,9 +481,9 @@ pub struct Browser {
     pub cookies: BTreeMap<String, String>,
     /// Sent with everything, in place of what the browser would send.
     pub headers: HeaderMap,
-    /// For one of very many at once: it sends the same again after a 503, as that page asks a person to, which on
-    /// a busy machine says that the program is doing as much as it can. All who share this count how often, and
-    /// there is an end to it.
+    /// For one of very many at once: told that Hallkeep is doing as much as it can, as a busy machine makes it say,
+    /// it sends the same again, as that page asks a person to. Any other answer is the answer. All who share this
+    /// count how often, and there is an end to it.
     pub when_busy: Option<Arc<AtomicUsize>>,
 }
 
@@ -518,6 +518,9 @@ impl Browser {
             let (503, Some(again), Some(busy)) = (page.status, again, &self.when_busy) else {
                 return page;
             };
+            if !page.body.contains("Hallkeep is doing as much as it can") {
+                return page;
+            }
             let before = busy.fetch_add(1, Ordering::Relaxed);
             assert!(
                 before < MOST_BUSY,
