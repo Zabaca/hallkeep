@@ -109,7 +109,9 @@ touched tests/saml/gitlab.yaml 'check source' 'no:saml  '
 touched crates/saml/src/lib.rs 'saml  '
 touched crates/core/src/saml.rs 'no:saml  '
 touched crates/front-check/src/lib.rs containers
-touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik
+touched docs/backups.md 'loss '
+touched crates/store/src/restored.rs 'loss '
+touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik loss
 
 # One that is left out at both ends would be missed by nobody.
 known="$(sed -nE 's/^judges=\((.*)\)$/\1/p' scripts/touched | tr ' ' '\n' | sort)"

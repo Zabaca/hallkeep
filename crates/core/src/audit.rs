@@ -245,7 +245,7 @@ pub enum Event {
         organization: Mention<OrganizationId>,
     },
     /// Whoever runs Hallkeep said that the database was restored from a copy (53). What the log said after that copy is
-    /// lost. The numbers are of what ended with it here.
+    /// lost. The numbers are of what ended with it in this organization, and none tells of another.
     DatabaseRestored {
         /// The newest thing that the copy knew of, in the whole installation. None when it knew of nothing.
         #[serde(

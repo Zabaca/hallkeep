@@ -152,3 +152,11 @@ hallkeep audit --export audit-log.jsonl
 ```
 
 Do that more often than the backup, and keep the files where whoever runs the database cannot change them. After a restore, the entries in them that are newer than the backup are the list of what was lost: who left, which role was taken, which key was ended. Without them nobody can say what is missing.
+
+## Other bad days
+
+`scripts/rehearse-loss` goes through these too.
+
+- **A Hallkeep is killed as it writes.** Each change is saved whole, with its entry in the audit log, or not at all. Whoever had no answer looks whether it was done. Other copies of Hallkeep go on.
+- **The disk of Postgres is full.** Hallkeep answers changes with `database_unavailable`, and its log says that the disk is full. Nothing is done by halves. Once there is room it goes on by itself. Watch the disk, above all with continuous archiving, which keeps files until they have been sent away.
+- **A clock is wrong by minutes.** People still get into Hallkeep. Apps are where it shows: when Hallkeep's clock is five minutes behind, its tokens have run out before an app reads them, and when it is ahead, many apps refuse them as being from the future. Codes from an authenticator app are refused either way. Have the machine set its clock by the network.

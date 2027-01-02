@@ -248,6 +248,10 @@ async fn nothing_that_a_copy_brought_back_is_alive_afterwards() {
     let entries =
         "SELECT count(DISTINCT organization_id) FROM audit_log WHERE kind = 'database_restored'";
     assert_eq!(fixture.database.value(entries).await, "2");
+    // Refusal: neither is told how much there was in the other.
+    let most =
+        "SELECT max((details->>'keys')::int) FROM audit_log WHERE kind = 'database_restored'";
+    assert_eq!(fixture.database.value(most).await, "1");
 }
 
 #[tokio::test]

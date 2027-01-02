@@ -197,6 +197,7 @@ impl Tx<System> {
         }
         let mut found = CameBack::default();
         let mut before = None;
+        let mut here = Vec::new();
 
         // First, or what is queued below for apps that are to be told would end as well.
         let mut tx = self.enter(System::Jobs).await?;
@@ -210,14 +211,28 @@ impl Tx<System> {
         let mut tx = tx.anywhere();
         let all = ended.iter().map(|(id, at)| (*id, Some(*at)));
         let all: Vec<_> = all.chain(open.into_iter().map(|id| (id, None))).collect();
-        for (id, ended_at) in &all {
-            let id = OrganizationId::from_uuid(*id);
+        for (id, ended_at) in all {
+            let id = OrganizationId::from_uuid(id);
             // Its people are signed in elsewhere too, and it can be brought back.
             let mut there = tx.in_one_that_may_have_ended(id).await?;
+            // Its log is for its own people, who are told nothing of how much there is elsewhere.
+            let had = (
+                found.sign_ins,
+                found.keys,
+                found.invitations,
+                found.approvals,
+            );
             let (said, held) = there.end_what_is_open(&mut found).await?;
             before = before.max(said);
+            here.push((
+                id,
+                found.sign_ins - had.0,
+                found.keys - had.1,
+                found.invitations - had.2,
+                found.approvals - had.3,
+            ));
             let organization = there.settings(None).await?.organization;
-            match *ended_at {
+            match ended_at {
                 Some(ended_at) => found.ended.push(EndedOrganization {
                     organization,
                     ended_at,
@@ -237,15 +252,14 @@ impl Tx<System> {
         let tx = tx.end_what_was_under_way(&mut found).await?;
         let mut tx = tx.end_signing_keys(&mut found).await?;
 
-        let event = Event::DatabaseRestored {
-            known_until: found.known_until,
-            sign_ins: found.sign_ins,
-            keys: found.keys,
-            invitations: found.invitations,
-            approvals: found.approvals,
-        };
-        for (id, _) in all {
-            let id = OrganizationId::from_uuid(id);
+        for (id, sign_ins, keys, invitations, approvals) in here {
+            let event = Event::DatabaseRestored {
+                known_until: found.known_until,
+                sign_ins,
+                keys,
+                invitations,
+                approvals,
+            };
             let mut there = tx.in_one_that_may_have_ended(id).await?;
             there.record(Actor::Operator, &event).await?;
             tx = there.anywhere();

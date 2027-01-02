@@ -488,6 +488,23 @@ pub struct Details {
     /// The date on which they were to leave, when Hallkeep ended their membership by it.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     on_date: Option<OffsetDateTime>,
+    // 53
+    /// The newest thing that the backup knew of, when the database was restored from one. What came after the backup
+    /// is missing here.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    known_until: Option<OffsetDateTime>,
+    /// How many sign-ins to apps of this organization ended with that, as the next three.
+    #[schema(nullable = false)]
+    sign_ins: Option<u64>,
+    /// How many keys of agents.
+    #[schema(nullable = false)]
+    keys: Option<u64>,
+    /// How many open invitations.
+    #[schema(nullable = false)]
+    invitations: Option<u64>,
+    /// How many approvals that waited.
+    #[schema(nullable = false)]
+    approvals: Option<u64>,
     // 44
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
