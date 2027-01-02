@@ -375,7 +375,7 @@ pub struct Organization {
     agents_need_approval: bool,
     /// Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change
     /// that rests on what you read.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
@@ -526,7 +526,7 @@ pub struct SignInRules {
     #[schema(example = 168)]
     longest_hours: u16,
     /// That of the organization, which goes up with each change of its settings too.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     /// What is wrong with them, if anything is.
     notes: Vec<Note>,
@@ -699,7 +699,7 @@ pub struct AppRoleShown {
     #[schema(example = 0)]
     grants: i64,
     /// Goes up with each change.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
