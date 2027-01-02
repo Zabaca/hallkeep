@@ -24,8 +24,10 @@ on:
         type: number
 
 concurrency:
-  # One after the other, since each begins with what the last one left.
+  # One after the other, since each begins with what the last one left. All that wait stay in line: without
+  # `queue`, a usual night that comes cancels the run of some alone that was waiting.
   group: fuzz-${{ github.ref }}
+  queue: max
 
 permissions:
   contents: read
@@ -121,8 +123,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name fuzz-plan --dir target/plan
           export PATH="$RUNNER_TEMP/age:$PATH"
           scripts/fuzz-night open target/plan/plan.age
-          if [ "$ROUND" -gt 1 ]; then
-            gh run download "$GITHUB_RUN_ID" --name "fuzz-found-$MACHINE" --dir target/before
+          # A machine that was lost left nothing, and goes on from what the last night left.
+          if [ "$ROUND" -gt 1 ] && gh run download "$GITHUB_RUN_ID" --name "fuzz-found-$MACHINE" --dir target/before; then
             scripts/fuzz-night open "target/before/found.$MACHINE.age"
           fi
         env:
@@ -137,21 +139,23 @@ jobs:
         env:
           MACHINES: ${{ strategy.job-total }}
           MINUTES: ${{ inputs.minutes || needs.plan.outputs.minutes }}
+      # Also when the run is cancelled: what was found until then is not to be lost.
       - run: scripts/fuzz-night seal "$RUNNER_TEMP/found.$MACHINE.age" found log "results.$MACHINE"
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
       # Each round puts its own in the place of the last one's.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
           name: fuzz-found-${{ matrix.machine }}
           path: ${{ runner.temp }}/found.${{ matrix.machine }}.age
           retention-days: 7
           overwrite: true
 
-  # The other three rounds, when some targets have a run of their own.
+  # The other three rounds, when some targets have a run of their own. A machine that was lost, or a turn that did
+  # not come, costs that and no more: the next round goes on.
   turn-2:
-    needs: try
-    if: inputs.targets
+    needs: [plan, try]
+    if: ${{ !cancelled() && inputs.targets && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 345
     steps: &turn
@@ -163,6 +167,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   try-2:
     needs: [plan, turn-2]
+    if: ${{ !cancelled() && needs.turn-2.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy: *machines
@@ -172,13 +177,14 @@ jobs:
     steps: *try
 
   turn-3:
-    needs: try-2
-    if: inputs.targets
+    needs: [plan, try-2]
+    if: ${{ !cancelled() && inputs.targets && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 345
     steps: *turn
   try-3:
     needs: [plan, turn-3]
+    if: ${{ !cancelled() && needs.turn-3.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy: *machines
@@ -188,13 +194,14 @@ jobs:
     steps: *try
 
   turn-4:
-    needs: try-3
-    if: inputs.targets
+    needs: [plan, try-3]
+    if: ${{ !cancelled() && inputs.targets && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 345
     steps: *turn
   try-4:
     needs: [plan, turn-4]
+    if: ${{ !cancelled() && needs.turn-4.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy: *machines
@@ -203,17 +210,20 @@ jobs:
       ROUND: 4
     steps: *try
 
-  # Also when a machine failed: what the other found still counts.
+  # Also when a machine failed, and when the run was cancelled: what was found still counts, and the next night
+  # goes on from it.
   end:
     needs: [plan, try, try-2, try-3, try-4]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ always() }}
         with:
           persist-credentials: false
-      - run: |
+      - if: ${{ always() }}
+        run: |
           scripts/get-age "$RUNNER_TEMP/age"
           echo "$RUNNER_TEMP/age" >>"$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/age:$PATH"
@@ -224,14 +234,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FUZZ_FINDS_KEY: ${{ secrets.FUZZ_FINDS_KEY }}
-      - run: scripts/fuzz-night end
+      - if: ${{ always() }}
+        run: scripts/fuzz-night end
       - run: |
           cat target/fuzz-night/told >>"$GITHUB_STEP_SUMMARY"
           scripts/fuzz-night seal "$RUNNER_TEMP/state.age" state
           [ ! -d target/fuzz-night/finds ] || scripts/fuzz-night seal "$RUNNER_TEMP/finds.age" finds
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
           name: fuzz-finds
           path: ${{ runner.temp }}/finds.age
@@ -239,7 +250,7 @@ jobs:
           retention-days: 90
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
           name: fuzz-state
           path: ${{ runner.temp }}/state.age

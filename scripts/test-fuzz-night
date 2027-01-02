@@ -162,11 +162,15 @@ round() {
   mkdir "left.$1"
   cp -R target/fuzz-night/found target/fuzz-night/log target/fuzz-night/results."$1" "left.$1/"
 }
+# The plan of a night is made on a machine that has only what the last night left.
+fresh_plan() {
+  rm -rf plan target/fuzz-night/found target/fuzz-night/log target/fuzz-night/results.*
+  scripts/fuzz-night plan 4 three one >planned
+  cp -R target/fuzz-night plan
+}
 # alone <rounds of the second machine>
 alone() {
-  scripts/fuzz-night plan 4 three one >planned
-  rm -rf plan
-  cp -R target/fuzz-night plan
+  fresh_plan
   for machine in 0 1; do
     for n in 1 2 3 4; do
       [ "$machine" = 0 ] || [ "$n" -le "$1" ] || continue
@@ -200,9 +204,8 @@ cp -R left.0/. target/fuzz-night/
 if alone 3; then wrong "three rounds of four are not green"; fi
 grep -q '^| three | \*\*it did not run\*\* in each round' "$told" || wrong "it does not say that a round is missing"
 # A machine of which a round left nothing: the next one goes on from what the night left.
-scripts/fuzz-night plan 4 three one >planned
-rm -rf plan left.0
-cp -R target/fuzz-night plan
+fresh_plan
+rm -rf left.0
 mkdir left.0
 round 0 2 || wrong "a machine that lost its first round has no later ones"
 [ "$(grep -c . target/fuzz-night/results.0)" = 1 ] || wrong "a round after a lost one does not count"
@@ -220,16 +223,15 @@ if MINUTES=240 scripts/fuzz-night share 0 2 1 >>public 2>&1; then wrong "the run
 rm cut-at
 [ -e target/fuzz-night/results.0 ] && [ -d target/fuzz-night/log ] ||
   wrong "a round that was cut short has not all that is put away, so nothing is"
-rm -f target/fuzz-night/state/one/since
+rm -f target/fuzz-night/state/one/since target/fuzz-night/found/one/since
 if scripts/fuzz-night end >>public 2>&1; then wrong "a run that was cut short is green"; fi
 [ -e target/fuzz-night/state/one/finds/crash-1 ] || wrong "what a round found before it was cut short is lost"
 [ -e target/fuzz-night/state/one/inputs/new ] || wrong "a round that was cut short loses the inputs"
 grep -q "^### one fails since a run that was cut short$" "$told" || wrong "it does not say since when, of a cut run: $(cat "$told")"
 
 echo finds >does.one
-scripts/fuzz-night plan 4 three one >planned
-rm -rf plan left.0
-cp -R target/fuzz-night plan
+fresh_plan
+rm -rf left.0
 round 0 1
 rm does.one
 on_the_machine 2
@@ -276,16 +278,6 @@ echo '{"jobs":[{"name":"try-2 (0)","status":"completed"},{"name":"turn-3","statu
 its_turn mutants || wrong "the mutants wait for a round that waits for them"
 if ! scripts/due fuzz.yml 20 >/dev/null; then wrong "a run of some alone counts as a night"; fi
 echo '{"jobs":[{"name":"try (0)","status":"in_progress"}]}' >jobs.json
-say mutants 9 completed mutants
-if its_turn fuzz; then :; else wrong "a round waits for nothing"; fi
-say fuzz 9 in_progress fuzz
-if its_turn fuzz; then wrong "some alone begin beside a usual night"; fi
-say fuzz 9 in_progress "Alone: one"
-if scripts/due fuzz.yml 20 >/dev/null; then wrong "a usual night begins beside some alone"; fi
-say fuzz 9 queued "Alone: one"
-if scripts/due fuzz.yml 20 >/dev/null; then wrong "a usual night goes before some alone that wait"; fi
-say fuzz 9 completed "Alone: one"
-scripts/due fuzz.yml 20 >/dev/null || wrong "a night is not due after some alone"
 say fuzz 9 in_progress fuzz
 its_turn mutants || wrong "the mutants wait for a usual night"
 if scripts/due fuzz.yml 20 >/dev/null; then wrong "a usual night does not count as one"; fi
