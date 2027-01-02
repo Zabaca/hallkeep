@@ -174,6 +174,7 @@ export const words = {
       and: " and ",
       on: ", so whoever has the key can come in there. Take it away there too.",
       off: ", where nobody comes in while it is off. Take it away there before it is turned on.",
+      tab: "Each opens in a tab of its own.",
     },
     last: "It is the only one. Turn the login off before taking it away. If somebody else may have its key, do that now.",
     goneAlready: (fingerprint: string) =>
