@@ -689,6 +689,8 @@ def sample(containers):
             except OSError:
                 continue
             pss = int(re.search(r"^Pss:\s+(\d+)", rollup, re.M).group(1)) * 1024
+            more = {k: int(re.search(rf"^{k}:\s+(\d+)", rollup, re.M).group(1)) * 1024 / 1e6 for k in ("Rss", "Pss_Anon", "Pss_File", "Pss_Shmem", "AnonHugePages")}
+            said[name].setdefault("parts", []).append([" ".join(command.split())[:40], more])
             said[name]["processes"].append([" ".join(command.split())[:60], pss])
             said[name]["pss"] += pss
             groups[name] = group.split("::", 1)[-1]
@@ -705,7 +707,14 @@ def sample(containers):
         time.sleep(0.5)
 
 
+def keys(asked):
+    url = f"{LOGIN}/oauth/keys" if asked["server"] == "hallkeep" else f"{AUTH}/application/o/app-1/jwks/"
+    _, _, text = Client().follow(url)
+    return [(one.get("alg"), one["kty"], len(one.get("n", "")) * 6) for one in json.loads(text)["keys"]]
+
+
 INSIDE = {
+    "keys": keys,
     "wait": wait,
     "load": load,
     "front": front,
@@ -1057,9 +1066,17 @@ def measure(results, server, people, turn):
         keep("postgres", stack.sql("SHOW server_version"))
 
         # At rest, started anew with all of it there, and signed in to once.
-        stack.compose("restart", *stack.services())
         stack.compose("up", "--detach", "proxy")
-        inside("wait", server=server)
+        stack.compose("stop", *stack.services())
+        began = time.time()
+        stack.compose("start", *stack.services())
+        keep("later_start_s", inside("wait", server=server)["at"] - began)
+        time.sleep(60)
+        with Sampler(stack.containers()) as sampler:
+            time.sleep(6)
+        memory(results, stack, turn, "untouched", sampler)
+        keep("untouched_parts", {name: sampler.samples[-1]["of"][name].get("parts") for name in stack.services() if name != stack.database()})
+        keep("jwks", inside("keys", server=server))
         once = inside(
             "load", server=server, way="password", apps=filled["apps"], people=people, password=password,
             at_once=1, processes=1, warm=0, seconds=8,
@@ -1070,6 +1087,8 @@ def measure(results, server, people, turn):
         with Sampler(stack.containers()) as sampler:
             time.sleep(20)
         memory(results, stack, turn, "rest", sampler)
+        keep("rest_parts", {name: sampler.samples[-1]["of"][name].get("parts") for name in stack.services() if name != stack.database()})
+        keep("docker_stats", sh("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}"))
         keep("processes", {name: sampler.samples[-1]["of"][name]["processes"] for name in stack.services()})
         say("  memory at rest read")
 
@@ -1105,9 +1124,27 @@ def measure(results, server, people, turn):
             got["database_used"] = used[stack.database()]
             if not got["ok"]:
                 raise Refused(f"nobody got in by {way}: {got['failed']} failed, {got['error']}")
+            got["used"] = used
             keep(f"load_{way}", got)
             memory(results, stack, turn, f"load_{way}", sampler)
             say(f"  {way}: {got['per_second']:.1f} sign-ins a second, {got['failed']} failed {got['error']}")
+        keep("alone_session", inside("load", server=server, way="session", apps=filled["apps"], people=people, password=password, at_once=1, processes=1, warm=10, seconds=20))
+        # The same with two processors, the least that authentik's documentation asks for.
+        text = open(os.path.join(stack.folder, "pinned.yaml")).read().replace('cpuset: "1-3"', 'cpuset: "2-3"').replace('cpuset: "0"', 'cpuset: "0-1"')
+        stack.write("pinned.yaml", text)
+        stack.compose("up", "--detach", "--force-recreate", *stack.services(), "proxy")
+        sh("docker", "update", "--cpuset-cpus", "2-3", NAME)
+        inside("wait", server=server)
+        for way, at_once in (("password", BY_PASSWORD), ("session", BY_SESSION)):
+            with Sampler(stack.containers()) as sampler:
+                got = inside("load", server=server, way=way, apps=filled["apps"], people=people, password=password, at_once=at_once, processes=2, warm=45, seconds=seconds)
+            among = [one for one in sampler.samples if got["from"] <= one["at"] <= got["until"]]
+            got["used"] = {}
+            for name in stack.services():
+                cpu = sampler.of(name, "cpu", among)
+                got["used"][name] = (cpu[-1] - cpu[0]) / (among[-1]["at"] - among[0]["at"])
+            keep(f"two_{way}", got)
+            say(f"  two processors, {way}: {got['per_second']:.1f} {got['used']} {got['failed']} {got['error']}")
     except Exception:
         traceback.print_exc()
         keep("failed", traceback.format_exc()[-1500:])
