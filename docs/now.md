@@ -24,8 +24,7 @@
 | A small one after PR 303 | hk-piece-9: done | PR 312 at 7eec2a853 after its round, with hk-r303-b again |
 | Tests that are red by chance | hk-piece-25 | PR 311 (branch `tests-by-chance`): one point in its first round, then hk-r297-b |
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
-| A small one after PR 305 | hk-piece-20: done | PR 313 at 396f79e4c: cleared by both; goes in when its checks are green |
-| A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`, on PR 313; both readers again |
+| A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`; hk-r305-a and hk-r305-b |
 | 53a: backup, restore and what comes after one | hk-53a | PR 316 at f266a5ecb, with hk-r305-a, and with hk-r316-b, who restores by the guide alone; Home's part is a second pull request |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17 | PR 314: hk-r306-b says yes, hk-r303-a no; one fix round (letter `53b-round.md`), then both again. Goes in after PR 316 |
 | 53b, second half: changing keys under load | hk-piece-17: done | PR 315 at 56b7ba998, on PR 314, with hk-r306-a |
