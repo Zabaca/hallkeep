@@ -185,7 +185,7 @@ test("what is shown once stays in sight when the reads are refused to who signed
   await page.waitForTimeout(5100);
   await expect(async () => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
   }).toPass();
   await refused;
   await expect(dialog(page)).toContainText("copy what you pasted or ticked, and anything that is shown only once");
@@ -214,7 +214,7 @@ test("who looks first opens nothing that was read for who was there, and what is
   await somebodyElse(context, hallkeep, page, "member");
   await expect(async () => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
   }).toPass();
   await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
   await expect(name).toHaveValue("Rota");
@@ -238,7 +238,7 @@ test("who goes on as somebody else gets nothing of what was typed, and is told s
   // As when they come back to the tab: nothing has to be pressed for it to show.
   await expect(async () => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
   }).toPass();
   await expect(dialog(page)).toContainText("All of it is thrown away if you go on as Noor Haddad.");
   await expect(name).toHaveValue("Night shift");
@@ -568,7 +568,7 @@ test("a secret that was left without saving it is not shown to who signs in next
   await somebodyElse(context, hallkeep, page, "auditor");
   await expect(async () => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
   }).toPass();
   await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
   await nav.getByRole("link", { name: "Apps" }).click();
@@ -622,7 +622,7 @@ test("one question of who is there that gets no answer takes nothing off the pag
   await somebodyElse(context, hallkeep, page, "member");
   await expect(async () => {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
   }).toPass();
   await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
   // From here on who is there gets no answer, and every read is still refused.
