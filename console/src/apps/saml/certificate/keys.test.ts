@@ -304,10 +304,20 @@ describe("nothing is ended", () => {
       expect(await code(left)).toBe("saml_apps_changed");
       expect([asked, goes]).toEqual([[], 0]);
     }
-    // Fewer than they were told of are no reason to ask again.
-    const { api: it, asked } = api(login([now, old], ["wiki"]), undefined, all);
+    // Fewer than they were told of are no reason to ask again, and neither is an app without SAML.
+    const chat = { ...app("chat"), saml: null };
+    const { api: it, asked } = api(login([now, old], ["wiki"]), undefined, [...all, chat]);
     await leaveAtOnce(it, old, { all, stop: all });
     expect(asked).toEqual(["sign b-new every", "end a-old"]);
+  });
+
+  test("and whoever pressed is told all the same where somebody else was quicker", async () => {
+    const { api: it, asked } = api(login([now]));
+    let goes = 0;
+    await leaveAtOnce(it, old, { all: [wiki], stop: [wiki] }, () => {
+      goes += 1;
+    });
+    expect([asked, goes]).toEqual([[], 1]);
   });
 
   test("where the other one does not open, which would be left alone", async () => {

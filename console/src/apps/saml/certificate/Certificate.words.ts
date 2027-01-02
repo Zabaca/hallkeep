@@ -233,8 +233,8 @@ export const words = {
     what: "An app trusts a certificate until it is taken out of the app itself, also when it was ended here. Until then, whoever has the key to it can sign in there as anybody. If you cannot say that nobody has it, look in each app.",
     list: "Certificates that were ended",
     on: (when: string) => `Ended ${when}.`,
-    /** The name is in the certificate itself, and most apps show it. */
-    name: "Its name, as an app shows it:",
+    /** An app that shows what it has can show this, where it shows no fingerprint or another kind of one. */
+    name: "The name in it:",
     older: "Older ones are in the log.",
   },
 

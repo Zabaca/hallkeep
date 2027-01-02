@@ -157,10 +157,10 @@ const Whole = ({
           </p>
         )}
       </div>
+      <Shut login={login} apps={all} may={may} done={done} />
       <p>
         {words.purpose} {all.length > 0 && words.pages}
       </p>
-      <Shut login={login} apps={all} may={may} done={done} />
       {isTwo && old !== undefined ? (
         <>
           <h2>

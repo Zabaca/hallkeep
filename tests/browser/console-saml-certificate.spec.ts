@@ -577,6 +577,16 @@ test("what is said and ticked holds for the apps as they are now", async ({ hall
   await expect(page.getByText("The new certificate is made. More was changed since.")).toBeVisible();
   await expect(beside(page)).toContainText("All 3 apps are answered with the new certificate");
   await expect(page.getByText("Each app still uses the old one")).toHaveCount(0);
+
+  // No app is on the old one, so its end asks for no tick. Then somebody puts one back to it.
+  await page.unroute("**/saml/keys/*/sign");
+  await expect(page.getByRole("button", { name: "Yes, end the old key now" })).toBeVisible();
+  await ask(page, hallkeep, "POST", `/saml/keys/${first?.id}/sign`, { app: "wiki" });
+  await page.getByRole("button", { name: "Yes, end the old key now" }).click();
+  await expect(page.getByRole("alert")).toContainText("The apps have changed since you read this");
+  await expect(page.getByRole("checkbox", { name: /nobody gets in to Wiki until it has/ })).not.toBeChecked();
+  const { keys, apps_staying } = await login(page, hallkeep);
+  expect([keys.length, apps_staying.map((app) => app.name)]).toEqual([2, ["wiki"]]);
   wiki.stop();
 });
 
@@ -600,8 +610,8 @@ test("it says what it is for, and offers only what can be so", async ({ hallkeep
   const mina = people.items.find((one) => one.name === "Mina Okafor")?.id;
   await ask(page, hallkeep, "POST", "/access", { app: "notes", person: mina });
   await page.goto(certificate);
-  await expect(away).toHaveCount(0);
   await expect(row(page, "Ledger")).toContainText("It was added with the new one and never had the old one.");
+  await expect(away).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Put Ledger back to the old one" })).toHaveCount(0);
   await unfold(page, "Change Notes");
   await expect(row(page, "Notes")).toContainText("Then ask somebody who has access to Notes");

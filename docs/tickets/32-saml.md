@@ -1045,11 +1045,27 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 - **The old certificate stands beside the way back,** since an app that takes a single one has the new one in its place by then.
 - **What was refused or failed** stands at the top until the next press, since its button is gone when something else was done meanwhile.
 - "Nobody notices" is not true of every app. One that reads our metadata again by itself and keeps only the last certificate (passport-saml-metadata 5.0.0, as it comes) is out as soon as a new one is there. The page says so beside the button and after it, and to change that one first.
-- After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone. Whoever comes later does not see it, since Hallkeep cannot know whether it was done.
+- After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone, since Hallkeep cannot know whether it was done. Whoever comes later finds the certificate under "Ended here" (the second round, below).
 - When there are two and the new one's key may be taken, the old one is ended first, and then the same is offered for the new one.
 
 **Tried:** `console-saml-certificate.spec.ts`, with two apps and real sign-ins to one of them: the certificate in each answer is looked at before, between, after and on the way back. 360 and 1440 px, light and dark, by keyboard, axe. Twenty-six deciding lines were broken one at a time, and each is red. One was held by nothing at first, that every app is read and not the first 200; its test made apps that no list shows.
 
 **Not checked:** Firefox and WebKit. Of the browser suite, all walks of the console ran, and nothing else. A real app that others make: `scripts/test-saml-apps` does that for the command.
 
-**Left:** when the *new* key does not open while the old one does, the page says so and lets each app go back; to end the new one takes the command. An app that stayed with a key, when all others are brought back to that key by the command, is told as changed though it was not.
+**Left:** an app that stayed with a key, when all others are brought back to that key by the command, is told as changed though it was not.
+
+## Result of the certificate's page, second round
+
+Built 2027-01-02. Nobody is led to end a certificate without reading which apps stop.
+
+- **One that does not open can be ended here,** whichever of the two it is, or both with one button when the key ring is lost. A question comes first: which apps let nobody in until they have the other certificate, and that an ended one does not come back when the key ring is found. One that opens again by then is not ended.
+- **The only one that opens is not ended.** With every app on a new one that did not open, the page offered to end the old one. Now it offers that, and a theft too, only once the one that does not open is gone, and says so.
+- **Each end is for the apps that were read.** Before anything is changed, the keys and every app are read again. One that was added, or put on another certificate, stops it, and nothing is done. A tick is for the apps that it named.
+- **What is said afterwards** is chosen from how it is then. Where somebody did more meanwhile, it says that more was changed.
+- **The way back to one** is there as long as no app uses the new one, and the page says so before a new one is made. An app that was added with the new one is not offered the old one. Whoever has no access to an app is told to ask somebody who has.
+- **What a certificate is for,** and what other apps call it, stands on the page. An app's name leads to its page.
+- **Ended here** lists the last five that were ended, from the log, for whoever may read it: when, and the name in the certificate, which has the id of its key. The fingerprint is there only when the log has it, which is once the key began to sign as the second one. The organization's first key never did. The log does not say that it was a theft either, so what stands there is true of both.
+
+**Not closed:** between reading again and ending there is a moment in which somebody can change an app. The API then refuses to end a key that an app stays with, but where every app goes over at once, one that came in that moment goes too.
+
+**Tried:** each of the faults in the running console before it was mended. 34 deciding lines of `keys.ts` and 13 of the page were broken one at a time: each is red but one, which changes nothing.
