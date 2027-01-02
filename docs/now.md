@@ -18,7 +18,7 @@
 | 50, area 2: OpenID Connect (done; not driven: what an app insists on by `claims`, `packages/js`, `examples/app`) | hk-attack-2: resting | `attack/2-*.md` |
 | 50, area 3: walls, API, keys, agents, MCP (one pass; its claims not checked yet) | hk-attack-3: resting | `attack/3-*.md` |
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
-| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at b300a13b4, cleared, and its trial on GitHub counts (58 caught); `store 1 of 2` was red by chance and runs again; merge when green |
+| 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286 at 4b06f5810: mended, with hk-r286 again |
