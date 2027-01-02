@@ -464,7 +464,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             );
             saml.extend(no_name_attribute.then(|| ("name_attribute".to_owned(), Value::Null)));
             let (mut read, mut gone) = (version.if_version, Vec::new());
-            let (mut left_out, mut kept) = (Vec::new(), Vec::new());
+            let mut left_out = Vec::new();
             if metadata_file.is_some() || metadata_address.is_some() {
                 let file = metadata_file.as_deref();
                 let at = metadata_address.as_deref();
@@ -507,8 +507,6 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                         "Have that server make a new key, and read its metadata again.",
                     ));
                 }
-                let known = each.iter().filter(|one| flag(one, "/key_may_be_known"));
-                kept.extend(known.map(|one| raw(one, "/fingerprint").to_owned()));
                 let each: Vec<_> = each.iter().map(|one| raw(one, "/pem")).collect();
                 saml.insert("certificates".to_owned(), json!(each));
                 gone = not_in(&now, &said);
@@ -550,10 +548,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                 let out = left_out.iter().map(|one| {
                     format!("\n\nLeft out: {one}. Somebody said here that others may have its key. Take it out at that server too, and see that it signs with another one.")
                 });
-                let stays = kept.iter().map(|one| {
-                    format!("\n\nStill there: {one}. Somebody said here that others may have its key, and this login goes on believing it. Take it away with \"hallkeep outside-login remove-certificate {} {one} --because key-may-be-known\".", text(login, "/id"))
-                });
-                shown(login) + &went.chain(out).chain(stays).collect::<String>()
+                shown(login) + &went.chain(out).collect::<String>()
             }));
         }
         OutsideCommand::TurnOn {
@@ -942,6 +937,12 @@ fn believed(login: &Value) -> String {
                 "Key",
                 "whoever left may still have it, and whoever has it can come in as anybody who is connected"
                     .to_owned(),
+            ));
+        }
+        if flag(one, "/key_may_be_known") {
+            about.push((
+                "Take it away",
+                "somebody said here that others may have its key".to_owned(),
             ));
         }
         if flag(one, "/is_authority") {

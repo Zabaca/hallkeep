@@ -15,7 +15,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::asks::{Answer, Ask, Asks, NotDone, ask, change};
 use crate::data::{
-    address, entry as log_entry, file, own, theirs, told, told_of_a_file, told_request,
+    address, entry as log_entry, file, fingerprint, own, theirs, told, told_of_a_file, told_request,
 };
 
 /// What a model is told before it has used any tool.
@@ -668,6 +668,7 @@ fn waiting(approval: &Value) -> Value {
                 "id": own(text(one, "/id")),
                 "title": theirs(text(one, "/title")),
                 "enabled": one.get("enabled"),
+                "certificates": shown(one, "/certificates", |one| fingerprint(text(one, ""))),
             })
         });
         put(&mut shown_as, "key_still_at", still);

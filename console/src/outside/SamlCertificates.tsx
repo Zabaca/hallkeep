@@ -18,6 +18,7 @@ import {
   type Certificate,
   type Change,
   lastDay,
+  markedInstead,
   type Why,
   warningOf,
   withOneMore,
@@ -121,6 +122,7 @@ export const Certificates = ({
                   <Take
                     one={one}
                     warning={(why) => warningOf(login, one, why, ownerAdds)}
+                    instead={(why) => markedInstead(server, one, why)}
                     take={async (why) => {
                       // The row goes, so the focus goes to the top of the list.
                       const thing = box.current?.closest<HTMLElement>(".leaf-thing");
@@ -199,6 +201,11 @@ const Told = ({ one }: { one: Certificate }) => {
         {(over ? words.ended : words.until)(lastDay(one.ends_at))}
         {one.added_at !== null && ` ${words.added(theDate(one.added_at))}`}
       </p>
+      {one.key_may_be_known && (
+        <p>
+          <b>{words.marked}</b>
+        </p>
+      )}
     </>
   );
 };
@@ -207,16 +214,20 @@ const Told = ({ one }: { one: Certificate }) => {
 const Take = ({
   one,
   warning,
+  instead,
   take,
   keep,
 }: {
   one: Certificate;
   warning: (why: Why) => string | undefined;
+  /** The fingerprints of those that may be meant instead. */
+  instead: (why: Why) => readonly string[];
   take: (why: Exclude<Why, "">) => Promise<void>;
   keep: () => void;
 }) => {
   const [why, setWhy] = useState<Why>("");
   const said = warning(why);
+  const marked = instead(why);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => moveFocus(box.current), []);
   const note = { "": undefined, replaced: words.replacedNote, key_may_be_known: words.knownNote };
@@ -234,6 +245,11 @@ const Take = ({
           { id: "key_may_be_known", label: words.known },
         ]}
       />
+      {marked.length > 0 && (
+        <p>
+          <b>{words.notMarked(marked)}</b>
+        </p>
+      )}
       {said !== undefined && (
         <p>
           <b>{said}</b>
