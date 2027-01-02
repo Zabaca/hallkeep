@@ -102,6 +102,17 @@ fn base_in(said: &str) -> String {
     format!("http://127.0.0.1:{}", port.trim())
 }
 
+impl Copy {
+    /// Asks it to stop, as whoever gives it another setting does. What is under way is finished.
+    pub fn stop(mut self) {
+        let kill = Command::new("kill")
+            .arg(self.process.id().to_string())
+            .status();
+        assert!(kill.unwrap().success());
+        assert!(self.process.wait().unwrap().success());
+    }
+}
+
 impl Drop for Copy {
     fn drop(&mut self) {
         let _ = self.process.kill();
