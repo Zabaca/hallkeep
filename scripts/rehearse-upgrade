@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# An update as docs/updating.md has it, done for real while people sign in: two copies of an old version over one
+# database, changed one after the other for the new one, which brings the database up to date. Then the old one goes on
+# beside it for a while. It prints what failed, how long the longest waited in each part, and how long each migration
+# held the tables, and is red when anybody failed.
+#
+#   scripts/rehearse-upgrade                from the last commit of main that has other migrations to what is here
+#   scripts/rehearse-upgrade <old>          from that commit to what is here, also what is not committed yet
+#   scripts/rehearse-upgrade <old> <new>    from one commit to another
+#   scripts/rehearse-upgrade --tests <old> [<filterset>]
+#                                           the tests of that commit itself, on the tables as they are here: whatever it
+#                                           does goes on beside the newer one, or a test fails. By hand, since it takes
+#                                           as long as all tests do, and those fail as well that look at the tables
+#                                           themselves, such as the one that lists them
+#   scripts/rehearse-upgrade --old          says which commit the first is, and runs nothing
+#
+# HALLKEEP_REHEARSE_ENTRIES is how many entries the audit log has before, 100,000 when it is not said, and a million do not fit into its Postgres. Needs Docker and
+# Rust. What it built stays in target/upgrade, by commit, and nothing else is left.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fail() {
+  echo "scripts/rehearse-upgrade: $*" >&2
+  exit 1
+}
+
+migrations=crates/store/migrations
+# For a pull request that brings a migration, which CI joins with main first, this is main.
+before() {
+  local here one
+  here="$(git rev-parse "HEAD:$migrations")"
+  for one in $(git rev-list --first-parent HEAD -- "$migrations"); do
+    one="$(git rev-parse --quiet --verify "$one^1")" || break
+    if [ "$(git rev-parse "$one:$migrations")" != "$here" ]; then
+      echo "$one"
+      return
+    fi
+  done
+  fail "no commit with other migrations is known here. In a shallow clone: git fetch --unshallow"
+}
+
+# lay_out <commit> <folder>: its source. Cargo takes two checkouts that share a target folder for one, and goes by the
+# time of a file: with the times of the commit, or in the target folder of what is here, it makes one program of two
+# versions. So they have a target folder of their own, and each file is from now.
+build="$PWD/target/upgrade/build"
+lay_out() {
+  rm -rf "$2"
+  mkdir -p "$2"
+  git archive "$1" | tar -x -m -C "$2"
+}
+
+case "${1:-}" in
+  --old)
+    before
+    exit
+    ;;
+  --tests)
+    commit="$(git rev-parse --quiet --verify "${2:-}^{commit}")" || fail "there is no commit '${2:-}'"
+    source="$PWD/target/upgrade/tests"
+    lay_out "$commit" "$source"
+    rm -r "${source:?}/$migrations"
+    cp -R "$migrations" "$source/$migrations"
+    cp crates/store/src/rights.sql "$source/crates/store/src/rights.sql"
+    HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+    export HALLKEEP_TEST_DATABASE_URL CARGO_TARGET_DIR="$build"
+    cd "$source"
+    exec cargo nextest run --locked --no-fail-fast --package hallkeep-store --package hallkeep --filterset "${3:-all()}"
+    ;;
+  -*) fail "there is no $1. It takes one commit, or two." ;;
+esac
+
+# built <commit>: its program.
+built() {
+  local commit source
+  commit="$(git rev-parse --quiet --verify "$1^{commit}")" || fail "there is no commit '$1'"
+  source="$PWD/target/upgrade/$commit"
+  if [ ! -x "$source/hallkeep" ]; then
+    lay_out "$commit" "$source/source"
+    (cd "$source/source" && CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$build" cargo build --quiet --locked --package hallkeep) >&2
+    cp "$build/debug/hallkeep" "$source/hallkeep"
+    rm -rf "$source/source"
+  fi
+  echo "$source/hallkeep"
+}
+
+from="${1:-$(before)}"
+old="$(built "$from")"
+new=
+[ -z "${2:-}" ] || new="$(built "$2")"
+echo "From $(git log -1 --format='%h (%s)' "$from")"
+echo "to $([ -z "$new" ] && echo "what is here" || git log -1 --format='%h (%s)' "$2")"
+
+# The same as compose.yaml has, and its own, since a lock that is waited for is measured.
+image="$(sed -n 's/^    image: \(postgres:.*\)$/\1/p' compose.yaml)"
+container="hallkeep-upgrade-$$"
+trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true' EXIT
+docker run --detach --name "$container" --memory 2g --publish 127.0.0.1::5432 \
+  --tmpfs /var/lib/postgresql:size=2g --env POSTGRES_HOST_AUTH_METHOD=trust "$image" >/dev/null
+tries=0
+# Over TCP, because the image first runs a server that answers only on its socket.
+until docker exec "$container" pg_isready --quiet --host 127.0.0.1 2>/dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 120 ]; then
+    docker logs "$container" >&2
+    fail "Postgres did not start."
+  fi
+  sleep 0.5
+done
+
+HALLKEEP_TEST_DATABASE_URL="postgres://postgres@$(docker port "$container" 5432/tcp | head -1)/postgres" \
+  HALLKEEP_REHEARSE_OLD="$old" HALLKEEP_REHEARSE_NEW="$new" \
+  cargo test --quiet --locked --package hallkeep --test rehearse_upgrade -- --ignored --nocapture

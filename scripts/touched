@@ -30,7 +30,7 @@ trap 'rm -f "$facts"' EXIT
 need() { printf '%s\t%s\t%s\n' "$1" "${2:-}" "$cause" >>"$facts"; }
 
 # These have a judge of their own (.github/workflows/judges.yml). `dependencies` is one too.
-judges=(next-postgres saml outside scim dependencies journeys containers conformance authentik loss)
+judges=(next-postgres saml outside scim dependencies journeys containers conformance authentik loss upgrade)
 
 # --- What touches what -------------------------------------------------------------------------------
 
@@ -102,6 +102,10 @@ place_crate() {
     crates/front-check/*) need judge containers ;;
     # The worst days, with a Postgres of its own for each.
     crates/store/src/restored* | crates/hallkeep/src/restored.rs | "$program_tests"/rehearse_loss.rs) need judge loss ;;
+    # The version before goes on signing people in while it runs, and after it.
+    crates/store/migrations/* | crates/store/src/setup.rs | crates/store/src/rights.sql | "$program_tests"/rehearse_upgrade.rs)
+      need judge upgrade
+      ;;
     # Its judge runs the crate's own tests against a real authentik.
     crates/authentik/*) need judge authentik ;;
   esac
@@ -230,6 +234,10 @@ place() {
     scripts/rehearse-loss)
       need everything
       need judge loss
+      ;;
+    scripts/rehearse-upgrade)
+      need everything
+      need judge upgrade
       ;;
     scripts/test-plans)
       need everything

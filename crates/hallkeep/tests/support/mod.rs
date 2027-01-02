@@ -5,6 +5,7 @@
 
 pub mod authentik;
 pub mod helper;
+pub mod listens;
 pub mod wiki;
 
 use std::collections::BTreeMap;
@@ -37,7 +38,14 @@ pub const ISSUER: &str = "https://login.example.com";
 const DOMAIN: &str = "login.example.com";
 
 pub fn command(database: &TestDatabase, arguments: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    command_of(PROGRAM, database, arguments)
+}
+
+/// The program that is built from what is here.
+pub const PROGRAM: &str = env!("CARGO_BIN_EXE_hallkeep");
+
+fn command_of(program: &str, database: &TestDatabase, arguments: &[&str]) -> Command {
+    let mut command = Command::new(program);
     command
         .args(arguments)
         .env("HALLKEEP_DATABASE_URL", database.url())
@@ -48,7 +56,11 @@ pub fn command(database: &TestDatabase, arguments: &[&str]) -> Command {
 
 /// What a command printed, and whether it went well.
 pub fn run(database: &TestDatabase, arguments: &[&str]) -> (bool, String) {
-    let out = command(database, arguments).output().unwrap();
+    ran(command(database, arguments))
+}
+
+fn ran(mut command: Command) -> (bool, String) {
+    let out = command.output().unwrap();
     let said = [out.stdout, out.stderr].concat();
     (out.status.success(), String::from_utf8(said).unwrap())
 }
@@ -85,6 +97,8 @@ pub struct Server {
     pub letters_at_once: Option<u16>,
     /// Any others, by their variables.
     pub settings: Vec<(&'static str, &'static str)>,
+    /// What is started: [`PROGRAM`], or that of another version.
+    pub program: String,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
     /// What each copy has said, by the number of its process: also of one that has stopped.
@@ -101,9 +115,9 @@ pub struct Copy {
     pub said: String,
 }
 
-/// Whether it ended since the database had not answered in time.
+/// Whether it ended since the database had not answered in time, or others had its tables for longer than an update waits.
 fn is_late(said: &str) -> bool {
-    let late = ["unavailable", "connection_failed", "interrupted"];
+    let late = ["unavailable", "connection_failed", "interrupted", "locked"];
     late.iter()
         .any(|why| said.contains(&format!("[database_{why}]")))
 }
@@ -235,7 +249,17 @@ impl Server {
         Self::with(database, store, None)
     }
 
+    /// Another version of the program, over an empty database that it sets up itself. `store` is of another database,
+    /// since ours would bring that one up to date.
+    pub fn of_version(program: &str, database: TestDatabase, store: Store, mail: u16) -> Self {
+        Self::of(program, database, store, Some(mail))
+    }
+
     fn with(database: TestDatabase, store: Store, mail: Option<u16>) -> Self {
+        Self::of(PROGRAM, database, store, mail)
+    }
+
+    fn of(program: &str, database: TestDatabase, store: Store, mail: Option<u16>) -> Self {
         // Sooner than Hallkeep closes one that asks for nothing: on a slow machine it would do so while the
         // next request is on its way.
         let idle = Duration::from_secs(5);
@@ -254,6 +278,7 @@ impl Server {
             threads: None,
             letters_at_once: None,
             settings: Vec::new(),
+            program: program.to_owned(),
             process: None,
             log: Arc::default(),
             copies: Mutex::default(),
@@ -264,7 +289,7 @@ impl Server {
     }
 
     fn serve(&self) -> Command {
-        let mut command = command(&self.database, &["serve"]);
+        let mut command = command_of(&self.program, &self.database, &["serve"]);
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
@@ -302,6 +327,15 @@ impl Server {
     /// What the program opens with that is sealed in its database.
     pub fn key_ring(&self) -> KeyRing {
         KeyRing::parse(&self.ring).unwrap()
+    }
+
+    /// What went wrong by the word of the copies from [`Self::copy`], in the order that they were started.
+    pub fn warned(&self) -> Vec<String> {
+        let copies = self.copies.lock().unwrap();
+        let said = copies.iter().map(|(_, log)| log.lock().unwrap().clone());
+        let said = said.collect::<String>();
+        let bad = |line: &&str| [" WARN ", " ERROR "].iter().any(|word| line.contains(word));
+        said.lines().filter(bad).map(str::to_owned).collect()
     }
 
     /// A second copy, which has begun to work once it says that it has. Tried again as in `start_again`.
@@ -441,8 +475,13 @@ impl Server {
         }
     }
 
+    /// What a command of the version that is started here printed, and whether it went well.
+    pub fn run(&self, arguments: &[&str]) -> (bool, String) {
+        ran(command_of(&self.program, &self.database, arguments))
+    }
+
     pub fn setup_link(&self) -> String {
-        let (good, said) = run(&self.database, &["setup-link"]);
+        let (good, said) = self.run(&["setup-link"]);
         assert!(good, "{said}");
         link_in(&said).unwrap()
     }

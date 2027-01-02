@@ -111,3 +111,37 @@ The lead adds a line here for each thing that somebody notices while an older co
 - **Which copy has the newer ring key** nothing told. Each copy logs the names of its ring keys as it starts, and the guide says to look for them before the newer one goes to the end.
 - The guide has the order of the steps now, which only `hallkeep key-ring new` said before.
 - **Not in it:** passkeys, and a signing key that is taken out after its time.
+
+## Result of 53c (2 January 2027)
+
+**Built.** `scripts/rehearse-upgrade`, the judge `upgrade` in CI for a change that brings a migration or touches how they run, `docs/updating.md`, and a test that no migration writes a table anew that was there before (`crates/store/src/written_anew.rs`). No migration, no refusal. Nothing is released yet, so the old version is a commit of `main`; once there is a release it is to be the last one.
+
+The script puts two copies of the old version behind something that sends each request to the next one, takes one out, starts the new version in its place, lets the old one go on alone, then both together, and changes the other. All the while six people at a time sign in with a code by mail and open an app, four more have tokens made anew without a pause, and an admin and an agent read and change. It is red when anybody fails.
+
+**Measured** on the Mac in a debug build, at a load of 15 to 30, each version built by itself:
+
+| From, to | Migrations | Longest wait of an app for new tokens | Failed |
+|---|---|---|---|
+| 31bfc02cb, here | 11 at once | 0.44 s | nobody |
+| the same, with 400,000 entries in the log and not 100,000 | the same | 1.46 s | nobody |
+| each of the 8 merges that brought these, one by one | 1 to 3 | 0.42 s in the one with 0092, 0.13 s at most in the others | nobody |
+| before 0069, 0069 | 1 | 0.12 s | somebody in 2 of 3 runs |
+| before 0048, here (twice) | 50 | 0.72 s | nobody, but see below |
+| before 0043, here | 57 | 0.80 s | nobody |
+| cf8a4077f, here, as the judge does it | 0096 alone | 0.65 s | nobody |
+
+- **What costs people time** is that all tables are held until the last migration is done. Nearly all of it is 0092, which reads the audit log: 0.35 s with 100,000 entries, 1.3 s with 400,000.
+- **Migrations that hurt the old version: 0069,** and by the same cause 0025, 0036 and 0079. They write a table anew, and to whoever had begun to wait for that table it then looks empty. With 0069 an app that asks for new tokens at that moment is told `invalid_grant`, that the sign-in has ended, which is not so; the person signs in again. Nobody gets in by it. An earlier series of runs, whose programs may have been of mixed versions, showed the same from before 0048. That 0036 and 0079 do it was not seen: the script has nobody come by an outside login. They are merged, so they stay as they are, and the guide says it. The new test keeps later ones from it, and names the 25 places that were there before.
+- **The old version's own tests on the new tables:** the tests of 31bfc02cb, with the migrations of here. Of 1,135 in the store 12 fail, all of them about the tables themselves (lists of tables, columns and walls, and what 0079 and 0080 changed on purpose). Of 741 of the program one failed once, in which an id can have `555` in it by chance, as `main` says since; it then passed 15 times. `scripts/rehearse-upgrade --tests` does this by hand.
+
+**Decided.**
+
+- **An older version that is started on a newer database goes on being refused.** It cannot know whether what changed is a rule that it has to keep. One that runs already is the one that was tried.
+- **So the way back is the last older copy, kept until the newer version is seen to be good.** After that it is the backup, which loses what came since, or a mended newer version. If a migration itself fails, nothing is changed.
+- The guide was done once with `compose.yaml`, forward and back by a restore.
+
+**Left.**
+
+- An older copy that ends by itself during an update does not come back.
+- The load has no passkeys, no SAML, no outside logins and no front check in it.
+- It is tried from one version to the next, with two copies, and not with a front of others such as nginx.
