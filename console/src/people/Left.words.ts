@@ -119,8 +119,9 @@ export const words = {
     },
     seeLogin: "Open the login",
     see: "Open the invitation",
-    next: (address: string) =>
-      `An app that knows people by their address may give whoever has ${address} next the old account. Close it there before that address is invited again.`,
+    /** `unsure`: it can be one that they keep. */
+    next: (address: string, unsure: boolean) =>
+      `An app that knows people by their address may give whoever has ${address} next the old account. ${unsure ? "Ask them about theirs" : "Close it there"} before that address is invited again.`,
     openToAll: (apps: string) =>
       `Anybody may sign up to ${apps}: they can come in again as somebody new, and an app that knows them by their address gives them their old account.`,
   },

@@ -1094,7 +1094,19 @@ fn an_account_that_may_stay_is_not_told_to_be_removed() {
                 .unwrap()
                 .contains("one that they keep")
         );
-        assert_eq!(left["could_open_and_no_sign_in_is_known"]["count"], 1);
+        let unused = &left["could_open_and_no_sign_in_is_known"];
+        assert_eq!(unused["count"], 1);
+        assert!(
+            unused["what"]
+                .as_str()
+                .unwrap()
+                .contains("one that they keep")
+        );
+        let next = left["before_the_address_is_used_again"].as_str().unwrap();
+        assert!(
+            next.contains("Ask them about theirs") && !next.contains("Close it"),
+            "{next}"
+        );
     }
     let read = by_hand(&json!({ "apps": apps, "unread": ["keys"] }));
     assert!(read.get("accounts_inside_apps").is_some(), "{read}");
@@ -1108,6 +1120,22 @@ fn an_account_that_may_stay_is_not_told_to_be_removed() {
     // Before they leave they are here as well, and that is no coming back.
     let before = by_hand(&json!({ "apps": apps, "at": null, "person": { "is_here": true } }));
     assert!(before.get("accounts_inside_apps").is_some(), "{before}");
+}
+
+/// An app that was moved can still have their account at the address before, also where they never signed in to it.
+#[test]
+fn what_is_said_of_an_account_is_told_also_of_an_app_that_they_never_opened() {
+    let note = json!({ "code": "looked_after_before", "detail": "It finds none of theirs that is open.",
+        "fix": "If the app had another address before, look there." });
+    let app = json!({ "name": "wiki", "title": "Wiki", "account": "none_known", "account_notes": [note],
+        "last_opened_at": null, "sign_ins": { "state": "none", "why": null } });
+    let left = by_hand(&json!({ "apps": [app] }));
+    let told = &left["accounts_inside_apps"]["signed_in_to"][0]["about_their_account"][0];
+    assert_eq!(
+        told["fix"], "If the app had another address before, look there.",
+        "{left}"
+    );
+    assert!(left.get("could_open_and_no_sign_in_is_known").is_none());
 }
 
 /// What the report says to do about an account is passed on, told with what does it.

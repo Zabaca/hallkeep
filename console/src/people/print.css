@@ -29,6 +29,17 @@
   .leaf:has(.report) .leaf-inner {
     max-width: none;
   }
+  /* Chromium cuts a flex or grid box that crosses a page in the wrong place, and lines stand over each other. */
+  .leaf:has(.report) .leaf-inner,
+  .report,
+  .leaf:has(.report) :is(section, div, ul, ol, li, header) {
+    display: block;
+  }
+  .leaf:has(.report) .leaf-inner > * + *,
+  .report :is(section, div, ul, li, details) > * + *,
+  .report > * + * {
+    margin-block-start: 0.5rem;
+  }
   /* A background is not printed. A box that is ticked has to be seen to be. */
   .report input {
     print-color-adjust: exact;

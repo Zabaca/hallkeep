@@ -1,7 +1,6 @@
-import type { ReactNode } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, readAgain, useList, useRead } from "../api/read.ts";
+import { type Read, readAgain, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
@@ -11,6 +10,7 @@ import { Belongs } from "./Belongs.tsx";
 import { CustomerAccess } from "./CustomerAccess.tsx";
 import { words as customer } from "./Customers.words.ts";
 import { Details } from "./Details.tsx";
+import { IfOtherOwner } from "./IfOtherOwner.tsx";
 import { Left } from "./Left.tsx";
 import { words as left } from "./Left.words.ts";
 import { moment } from "./moment.ts";
@@ -122,16 +122,12 @@ const Leaves = ({
         </>
       )}
       {may && decided && <p>{words.date.decided}</p>}
-      {may && !decided && self && !date.own && <IfOnlyOwner id={it.id}>{back}</IfOnlyOwner>}
+      {may && !decided && self && !date.own && (
+        <IfOtherOwner id={it.id}>
+          {(other) => (other ? <p>{words.date.decided}</p> : back)}
+        </IfOtherOwner>
+      )}
       {may && !decided && (!self || date.own) && back}
     </Section>
   );
-};
-
-/** What only the last owner may do about a date that somebody else set: with another one it is for that one. */
-const IfOnlyOwner = ({ id, children }: { id: string; children: ReactNode }) => {
-  const owners = useList("/people", {}, { role: "owner" });
-  if (owners.load.state === "loading") return null;
-  const others = owners.load.state === "ready" && owners.load.value.some((one) => one.id !== id);
-  return others ? <p>{words.date.decided}</p> : children;
 };

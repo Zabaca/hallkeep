@@ -1881,7 +1881,11 @@ fn account_in(app: &Value) -> Value {
 /// What Hallkeep's report on somebody who leaves has for others to do: before it ends and after.
 fn by_hand(report: &Value) -> Value {
     let blind = items(report, "/unread").any(|part| text(part, "") == "apps_opened");
+    // One of which the report says something is told with that, whether or not they opened it.
     let was_opened = |app: &&Value| {
+        if items(app, "/account_notes").next().is_some() {
+            return true;
+        }
         let state = text(app, "/sign_ins/state");
         blind || !text(app, "/last_opened_at").is_empty() || !["none", ""].contains(&state)
     };
@@ -1957,7 +1961,11 @@ fn by_hand(report: &Value) -> Value {
     };
     // Where Hallkeep does it itself, nobody is told to close anything there.
     if is_for_others {
-        let said = "An app that knows people by their address may give whoever has their address next the old account. Close it there before that address is invited again.";
+        let said = if is_unread {
+            "An app that knows people by their address may give whoever has their address next the old account. Ask them about theirs before that address is invited again."
+        } else {
+            "An app that knows people by their address may give whoever has their address next the old account. Close it there before that address is invited again."
+        };
         put(&mut left, "before_the_address_is_used_again", said.into());
     }
     let open: Value = items(report, "/apps")
@@ -1973,10 +1981,14 @@ fn by_hand(report: &Value) -> Value {
     }
     if !unused.is_empty() {
         let named = unused.iter().take(UNUSED_NAMED);
-        let could = json!({
+        let mut could = json!({
             "count": unused.len(),
             "some": named.map(|app| short(app)).collect::<Value>(),
         });
+        if is_unread {
+            let what = "Each may have an account of theirs, and it may be one that they keep: not all of that could be read. Look there, and ask them before anything is removed.";
+            put(&mut could, "what", what.into());
+        }
         put(&mut left, "could_open_and_no_sign_in_is_known", could);
     }
     let stays: Value = of(To::Leave).map(short).collect();

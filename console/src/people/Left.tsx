@@ -348,7 +348,7 @@ const Report = ({
           </Lines>
         )}
         {theirs.length > 0 && !removed && !isBack && (
-          <p>{words.hand.next(report.person.address)}</p>
+          <p>{words.hand.next(report.person.address, unsure)}</p>
         )}
         {open.length > 0 && !isBack && <p>{words.hand.openToAll(shared.list(open))}</p>}
         {now < until && <p>{words.until(clockUntil(until, onPaper))}</p>}

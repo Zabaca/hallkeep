@@ -15,6 +15,7 @@ import { leaveFor } from "../lib/leaving.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { type Departure, keepOnly, useDeparture } from "./departure.ts";
 import { endingOf, filesOf, leavesByHand, loginsOf, momentOf } from "./ending.ts";
+import { IfOtherOwner } from "./IfOtherOwner.tsx";
 import { words } from "./Leaving.words.ts";
 import { OnlyReport } from "./Left.tsx";
 import { unreadOf } from "./Left.words.ts";
@@ -87,6 +88,16 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
 
 /** As Hallkeep says it would go. What it would refuse, it refuses here, and no question is asked. */
 const Before = (asked: Asked) => {
+  const { id, leaving } = asked.it;
+  const self = useOrganization().caller.id === id;
+  // Whoever has a date is here to move it, unless it is about themselves and somebody else set it: then they can only
+  // leave now. One that was held is theirs to move for as long as nobody else is an owner.
+  const byOthers = self && leaving !== null && !leaving.own;
+  if (!byOthers || !leaving.held) return <Preview {...asked} decided={byOthers} />;
+  return <IfOtherOwner id={id}>{(other) => <Preview {...asked} decided={other} />}</IfOtherOwner>;
+};
+
+const Preview = (asked: Asked & { decided: boolean }) => {
   const preview = useDeparture(asked.it.id, true);
   return (
     <Loaded of={preview.load} what={words.kind}>
@@ -102,16 +113,19 @@ interface Asked {
   gone: (report: Departure) => void;
 }
 
-const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => {
+const Question = ({
+  it,
+  read,
+  gone,
+  report,
+  decided,
+}: Asked & { report: Departure; decided: boolean }) => {
   const api = useApi();
   const organization = useOrganization();
   const { show, close } = useOpen();
   const self = organization.caller.id === it.id;
   const voice = self ? words.you : words.them;
   const text = voice.once;
-  // Whoever has a date is here to move it, unless it is about themselves and somebody else set it: then
-  // they can only leave now.
-  const decided = self && it.leaving !== null && !it.leaving.own && !it.leaving.held;
   const [when, setWhen] = useState<"now" | "on">(it.leaving === null || decided ? "now" : "on");
   const [day, setDay] = useState(() => (it.leaving === null ? "" : dayTyped(it.leaving.at)));
   const [clock, setClock] = useState(() =>
