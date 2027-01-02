@@ -21,6 +21,7 @@ import { useDrawnFor } from "../session/who.ts";
 import { words } from "./App.words.ts";
 import { addressIn, areas } from "./areas.ts";
 import { Lazily } from "./lazily.tsx";
+import { Unseen } from "./Unseen.tsx";
 import "../frame/Beside.css";
 import "../frame/States.css";
 
@@ -259,6 +260,7 @@ const Pages = ({
       notice={<OutOfDate />}
       find={<Find beside={area !== undefined} home={home} />}
     >
+      <Unseen />
       {page()}
     </Frame>
   );

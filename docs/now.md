@@ -21,14 +21,14 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| A small one after PR 297 (letter `after-297.md`) | hk-piece-10 | PR 304, draft: two more places of the same; then hk-r297-b |
-| A small one after PR 300 (letter `later-21-last.md`) | hk-piece-21 | branch `after-300`; hk-r300-b reads it |
+| A small one after PR 300 | hk-piece-21: done | PR 307 at 496ec1669, green, with hk-r300-b |
 | Piece 23 (and half of 670) | hk-piece-9 | PR 303: hk-r303-a says yes, hk-r303-b no; one fix round (letter `later-23-round.md`), then both again |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
-| Piece 22 | hk-piece-20: done | PR 305 at e8c3b9132, with hk-r305-a and hk-r305-b |
+| Piece 22 | hk-piece-20: done | PR 305 at 44be49b03: hk-r305-b said yes to e8c3b9132, and its points are mended; one more word to come, then hk-r305-b again; hk-r305-a still reads |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
-| Piece 18 | hk-piece-17: done | PR 306 at c9b7f244c, with hk-r306-a and hk-r306-b |
-| Next, as builders are free: 24 (with 54), 26; 2 and 19 once PR 279 is decided | nobody | |
+| Piece 18 | hk-piece-17 | PR 306: both say no; one fix round (letter `later-18-round.md`), then both again |
+| Piece 26 | hk-piece-10 | branch `later-26-checks`; one reader |
+| Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 

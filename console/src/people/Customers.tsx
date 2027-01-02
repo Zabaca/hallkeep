@@ -8,6 +8,7 @@ import { answers } from "../home/AgentAsk.tsx";
 import { CopyButton } from "../kit/CopyButton.tsx";
 import { Field } from "../kit/Form.tsx";
 import { SavingForm } from "../save/SavingForm.tsx";
+import { useForMaker } from "../save/unseen.ts";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./Customers.words.ts";
 import "../kit/Waiting.css";
@@ -82,13 +83,19 @@ const Asks = () => {
 /** One field and one button: whoever is invited comes as a member, with the app unless that is unticked. */
 const Invite = ({ app }: { app: NonNullable<MyOrganization["customer_of"]> }) => {
   const api = useApi();
+  const forMaker = useForMaker();
   const [made, setMade] = useState<Made>();
-  const adding = useAdding<{ address: string; opens: boolean }, Made>({
+  const adding = useAdding<{ address: string; opens: boolean }, Made & { unseen?: true }>({
     name: "new-customer-person",
     empty: { address: "", opens: true },
-    send: ({ address, opens }, once) =>
-      api.post("/invitations", {}, { address, ...(opens ? { app: app.app } : {}) }, { once }),
-    onMade: setMade,
+    send: async ({ address, opens }, once) => {
+      const body = { address, ...(opens ? { app: app.app } : {}) };
+      const answer = await api.post("/invitations", {}, body, { once });
+      const of = { invitation: answer.value.id };
+      return { ...answer, value: forMaker(answer.value, "link", of) };
+    },
+    // Without its link it would read as if a letter had gone. Who asked is told once they are back.
+    onMade: (answer) => setMade(answer.unseen ? undefined : answer),
   });
   return (
     <div className="stack-tight">
