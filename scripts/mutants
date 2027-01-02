@@ -90,13 +90,13 @@ trial() {
     # In the file, since an argument has an end. Without any all tests of the turn are asked.
     awk -v began="$part/$turn.began" '{ print } $0 == "[profile.mutants]" && (getline line <began) > 0 {
       printf "default-filter = \047%s\047\n", line }' "$part.toml" >"$part/$turn.toml"
-    run=(nextest run --config-file="$PWD/$part/$turn.toml" --no-fail-fast --no-tests=pass
+    run=(nextest run --config-file="$PWD/$part/$turn.toml" --no-tests=pass
       --filterset="$(tests_of "$turn" "$part.txt")")
     if [ "$turn" = rest ]; then run+=(--workspace); else
       while read -r package; do run+=("$package"); done < <(packages "$turn" "$part.txt")
     fi
     [ "$turn" != doc ] || run=(test --workspace --doc)
-    [ -s "$part/$turn.caught" ] || run+=(--no-run)
+    if [ ! -s "$part/$turn.caught" ]; then run+=(--no-run); elif [ "$turn" != doc ]; then run+=(--no-fail-fast); fi
     echo "== ${part##*/}, $turn, the code as it is" >&2
     NEXTEST_PROFILE=mutants cargo "${run[@]}" >"$part/$turn.trial" 2>&1 || code=$?
     grep -E '^ *(Summary|Finished)' "$part/$turn.trial" >&2 || true

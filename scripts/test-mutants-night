@@ -136,11 +136,12 @@ case "$*" in
     mkdir -p "$out/log"
     touch "$out"/{unviable,missed,timeout}.txt
     LC_ALL=C sort there-are | LC_ALL=C comm -23 - "$out/caught.txt" >mine
-    if [ -e world/does-not-build ]; then cp mine "$out/unviable.txt"; exit 0; fi
+    if [ -e world/does-not-build ] || [ -e world/no-mutant-builds ]; then cp mine "$out/unviable.txt"; exit 0; fi
     cat mine >>"$out/caught.txt"
     while read -r name; do
       printf '*** %s\n       START [      ] (1/2) hallkeep-store access::one\n       START [      ] (2/2) hallkeep-store access::two\n  TRY 2 FAIL [  0.1s] (2/2) hallkeep-store access::two\n' "$name" >"$out/log/$((n += 1)).log"
     done <mine ;;
+  *--no-run*--no-fail-fast* | *--no-fail-fast*--no-run*) exit 2 ;; # As the real one.
   nextest*)
     [ ! -e world/does-not-build ] || { echo "error: could not compile"; exit 101; }
     # Both want the same port, so the second fails, and alone it does not.
@@ -163,6 +164,9 @@ judged() {
   scripts/mutants --verdicts 2>/dev/null || true
 }
 [ "$(judged)" = "caught $one" ] || wrong "a mutant that a test caught is not caught: $(cat out)"
+touch world/no-mutant-builds
+[ "$(judged)" = "unviable $one" ] || wrong "a mutant that does not compile, where the code as it is does, is not judged: $(cat out)"
+rm world/no-mutant-builds
 for fault in does-not-build one-port; do
   touch "world/$fault"
   [ -z "$(judged)" ] || wrong "$fault: the code as it is fails too, and the mutant counts as judged"

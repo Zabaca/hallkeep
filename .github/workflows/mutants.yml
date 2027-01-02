@@ -89,7 +89,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.machines != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 210
+    # More than MINUTES, since the turn that was cut off is still tried on the code as it is.
+    timeout-minutes: 270
     strategy:
       fail-fast: false
       # GitHub gives the owner twenty machines at once, for all repositories together, and it may be day by
