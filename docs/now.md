@@ -37,7 +37,7 @@
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
-1. `main`: green in all there is at 17a38295b (53275325582, 2 January; to PR 296). The next takes in PRs 298, 299, 301 and 302.
+1. `main`: green in all there is at 17a38295b (53275325582, 2 January; to PR 296). The next, 53285733966 (PRs 298, 299, 301 and 302), is red in `judges / journeys` by the test alone: the program was stopped while the last page's font was on its way (`onward.spec.ts:304`, Firefox; with hk-piece-25). The one after it, over PR 297 too, judges all of it again.
 2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 
