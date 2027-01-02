@@ -12,44 +12,72 @@ Hallkeep's log says each minute which of these it is:
 
 When Hallkeep does not start at all and says `key_ring_wrong`, its whole key ring is another one. Look for the copy of the right one first: with it nothing is lost.
 
-There is no command for what follows yet. Both ways are SQL for whoever owns the tables, or for a superuser. Make a backup of the database first. With the `compose.yaml` of this repository, `docker compose exec postgres psql -U hallkeep hallkeep` opens the database.
+For the two cases below there is a command each. Without `--yes` a command only looks: it says what would stop, and changes nothing. Both read the address of the database and the key ring where `hallkeep serve` does, from `HALLKEEP_DATABASE_URL` and `HALLKEEP_KEY_RING_FILE` or `HALLKEEP_KEY_RING`. They ask nobody who they are, since whoever has those two can read and change everything in the database without them. With the `compose.yaml` of this repository they run as `docker compose run --rm hallkeep key-ring lost`, and so on.
 
 Each organization with apps that use SAML has a key of its own for those. When that one does not open, the log says `saml_key_closed` or `saml_key_unfit` with the id of the organization, and nobody there can sign in to an app with SAML. `hallkeep saml show` says so too. The same two causes in the table are to be looked at first, a ring key that is missing and a row that was changed: with the right ring key everything goes on as it was.
 
 ## A new signing key
 
+This is for a key ring that is the right one and a signing key that does not open all the same, since its row was changed.
+
 **What stops:** whatever Hallkeep has signed for apps so far is not taken any more. People may have to sign in to their apps again. Those who are signed in to Hallkeep stay so.
 
-```sql
-BEGIN;
-SELECT set_config('hallkeep.system', 'signing', true);
-DELETE FROM hallkeep.signing_keys;
-COMMIT;
+```sh
+hallkeep signing-key new
+```
+
+Make a backup of the database, and then say yes:
+
+```sh
+hallkeep signing-key new --yes
 ```
 
 Restart every copy of Hallkeep. It makes a new key as it starts. Apps that keep a copy of the public keys fetch the new one when they meet it, or when they are restarted.
 
-## The whole key ring is lost for good
+A signing key that opens is never taken out, so a copy of Hallkeep may be at work meanwhile.
 
-**What stops:** all of the above, and everything else that was encrypted with it stays closed: a password of a mail server has to be entered again, and letters that were waiting are not sent.
+## Ring keys that are lost for good
 
-```sql
-BEGIN;
-SELECT set_config('hallkeep.system', 'signing', true);
-DELETE FROM hallkeep.signing_keys;
-DELETE FROM hallkeep.key_ring_checks;
-COMMIT;
-```
+This is for when the whole key ring is gone, and for when one line of it is. What was sealed with a ring key that you still have stays as it is.
 
-Then make a new key ring with `hallkeep key-ring new <file>`, give it to every copy, and start them. Copy it to a safe place that is not the database or its backups.
+**What stops:** all of the above, and everything else that was sealed with what is lost. The command counts it and says for each what makes it go again:
 
-**Organizations with apps that use SAML** each need another key for those, and until every app has its certificate nobody signs in to that app:
+- Authenticator apps of people. Nobody is let in with a password alone instead: they use a passkey or a recovery code, or an admin starts a recovery.
+- Passwords of mail servers, tokens with which Hallkeep looks after the accounts in an app, and the secrets of outside logins. An admin enters each again.
+- Letters that were waiting, codes that were just sent, and requests of agents that waited for a yes. They are begun again.
+- The keys for SAML, one for each organization with such apps. Nobody signs in to those apps until each has the new certificate.
 
-1. `hallkeep saml show` lists the keys. If there is one beside the one that signs, end it first: `hallkeep saml end-key <id>`. When that is refused since the key still signs for some apps, say `hallkeep saml sign-with <id of the one that signs>` before it: then none stays with the old one.
-2. `hallkeep saml new-key` makes the next one and prints its certificate. Give that to each app.
-3. `hallkeep saml sign-with <id>` goes over to it, and `hallkeep saml end-key <id>` ends the one that does not open.
+1. Stop every copy of Hallkeep (`docker compose stop hallkeep`). With one at work the command refuses: that one has the right key ring still. Make a backup of the database.
 
-The audit log says that a new signing key was added. It does not say that the old ones were taken out, so write that down where you keep such things.
+2. If the whole key ring is gone, make a new one. If you have part of it, use that.
+
+   ```sh
+   hallkeep key-ring new <file>
+   ```
+
+   With `compose.yaml` this is done already: `docker compose up` makes one wherever there is none.
+
+3. Look, with the key ring that is to be used from now on. **If it says that nothing in the database opens, it cannot know whether the right key ring is lost or you gave it the wrong one.** It names the ring keys that are missing. Search your backups and your other machines for a line that begins with `hk_ring_` and that name.
+
+   ```sh
+   hallkeep key-ring lost --key-ring-file <file>
+   ```
+
+4. Only when they are nowhere, name them and say yes:
+
+   ```sh
+   hallkeep key-ring lost <ring key> --yes --key-ring-file <file>
+   ```
+
+   All of it is done at once or nothing is. If it is interrupted, give it again.
+
+5. Copy the key ring to a safe place that is not the database or its backups. Give it to every copy of Hallkeep, and start them.
+
+6. Give each app that uses SAML its new certificate. The command named the organizations and the apps. The certificate is in the console under Settings, "The certificate that apps trust", and `hallkeep saml show` prints it.
+
+The audit log says which ring keys were given up and how much of what was lost. The log of each organization says what was lost there.
+
+If a ring key turns up later, what was sealed with it is gone from the database all the same. Only the backup from step 1 has it.
 
 ## After a backup was restored: the key for SAML
 

@@ -56,6 +56,9 @@ crates/cli/src/import/check.rs: --noted {code}
 crates/cli/src/import/look.rs: --let-past {}
 crates/signin/src/moves/words.rs: --let-past {flow}
 
+# Names of ring keys: letters and digits, written from the bytes that a sealed value begins with.
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {}
+
 # What whoever reads it has typed in the same command.
 crates/cli/src/problem.rs: --blank {}
 crates/cli/src/run.rs: --profile {name}

@@ -596,35 +596,6 @@ mod tests {
         assert_eq!(opened.store.signing_keys(issuer).await.unwrap(), rows);
     }
 
-    /// `docs/signing-key.md` says what to do when a key is lost for good. This does just that.
-    #[tokio::test]
-    async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
-        let guide = include_str!("../../../docs/signing-key.md");
-        let mut steps = guide.split("```sql\n").skip(1);
-        let mut step = || steps.next().unwrap().split("```").next().unwrap();
-        let (one_key, whole_ring) = (step(), step());
-        let database = TestDatabase::create().await;
-        let (lost, new) = (ring(), ring());
-        open(&database, &lost).await.unwrap();
-        database
-            .run("INSERT INTO issuers (id, origin, passkey_domain) VALUES (gen_random_uuid(), 'https://login.example.com', 'login.example.com')")
-            .await;
-        let look = async |ring: &str| {
-            let opened = open(&database, ring).await.unwrap();
-            let next = opened.look_after_signing_keys(OffsetDateTime::now_utc());
-            assert_eq!(next.await, EVERY);
-            database.value("SELECT id::text FROM signing_keys").await
-        };
-        let first = look(&lost).await;
-        database.run(one_key).await;
-        let second = look(&lost).await;
-        assert_ne!(first, second);
-        assert_eq!(refused(&database, &new).await, "key_ring_wrong");
-        database.run(whole_ring).await;
-        let third = look(&new).await;
-        assert_ne!(second, third);
-    }
-
     #[tokio::test]
     async fn a_signing_key_of_an_unknown_kind_is_reported() {
         let row = SigningKeyRow {

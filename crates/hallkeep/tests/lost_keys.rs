@@ -543,6 +543,47 @@ async fn a_key_for_saml_that_opens_takes_the_place_of_a_lost_one() {
     assert_eq!(lost.value("SELECT count(*) FROM saml_keys").await, "2");
 }
 
+/// One beside it that no app could go over to, since it ran out or was changed, takes no place.
+#[tokio::test]
+async fn a_key_for_saml_that_is_of_no_use_is_not_gone_over_to() {
+    let (gone, kept) = (line(), line());
+    let lost = Lost::with(&gone, Some(&kept)).await;
+    let now = OffsetDateTime::now_utc();
+    for id in [lost.a, lost.b].map(hallkeep_core::OrganizationId::from_uuid) {
+        let by = hallkeep_core::Acting::operator(id);
+        let next = new_key(&ring(&kept), id, now).unwrap();
+        let store = &lost.server.store;
+        store.add_next_saml_key(&by, &next, now).await.unwrap();
+    }
+    lost.run(format!(
+        "SET session_replication_role = replica;
+        UPDATE saml_keys SET ends_at = now() WHERE organization_id = '{}' AND NOT signs;
+        UPDATE saml_keys SET private_key = set_byte(private_key, length(private_key) - 1, get_byte(private_key, length(private_key) - 1) # 1)
+            WHERE organization_id = '{}' AND NOT signs",
+        lost.a, lost.b
+    ))
+    .await;
+    let were = lost
+        .value("SELECT string_agg(id::text, ',') FROM saml_keys")
+        .await;
+    let (good, said) = lost.says(&kept, &["key-ring", "lost", &name(&gone), "--yes"]);
+    assert!(good, "{said}");
+    assert_eq!(
+        said.matches("gets a new certificate for SAML").count(),
+        2,
+        "{said}"
+    );
+    let now_there = lost
+        .value("SELECT string_agg(id::text, ',') FROM saml_keys WHERE signs")
+        .await;
+    assert_eq!(now_there.split(',').count(), 2);
+    assert!(now_there.split(',').all(|key| !were.contains(key)));
+    assert_eq!(lost.value("SELECT count(*) FROM saml_keys").await, "2");
+    for (table, opens, there) in lost.opening(&ring(&kept), None).await {
+        assert_eq!(opens, there, "{table}");
+    }
+}
+
 /// A signing key whose row was changed goes, and no other. Hallkeep may be at work meanwhile.
 #[tokio::test]
 async fn a_signing_key_that_does_not_open_gives_way_to_a_new_one() {
@@ -575,6 +616,57 @@ async fn a_signing_key_that_does_not_open_gives_way_to_a_new_one() {
     let second = lost.value(keys).await;
     assert!(!second.is_empty() && second != first);
     assert_eq!(lost.server.browser().get("/readyz").await.status, 200);
+}
+
+/// `docs/signing-key.md` says what to do when a key is lost for good. This gives every command in it, in turn.
+#[tokio::test]
+async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
+    let guide = include_str!("../../../docs/signing-key.md");
+    let steps = guide.split("```sh\n").skip(1);
+    let steps: Vec<_> = steps
+        .map(|step| step.split("```").next().unwrap().trim())
+        .collect();
+    let right = line();
+    let mut lost = Lost::with(&right, None).await;
+    let key = "SELECT string_agg(id::text, ',') FROM signing_keys WHERE state <> 'past'";
+    lost.run("UPDATE signing_keys SET private_key = 'changed'")
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("key-ring");
+    let file = file.to_str().unwrap();
+    let mut given = 0;
+    let mut give = |lost: &Lost, ring: Option<&str>, lead_on: bool| {
+        let words = steps[given].replace("<ring key>", &name(&right));
+        let words = words.replace("<file>", file);
+        given += 1;
+        let words: Vec<_> = words.split(' ').skip(1).collect();
+        let mut command = command(&lost.server.database, &words);
+        if let Some(ring) = ring {
+            command.env(KeyRing::VARIABLE, ring);
+        }
+        let out = command.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.success(), lead_on, "{words:?}: {said}");
+        assert!(lead_on || said.contains("[not_sure]"), "{said}");
+    };
+    give(&lost, Some(&right), false);
+    give(&lost, Some(&right), true);
+    lost.server.start_again();
+    lost.server.stop();
+    let second = lost.value(key).await;
+
+    give(&lost, None, true);
+    give(&lost, None, false);
+    give(&lost, None, true);
+    assert_eq!(
+        given,
+        steps.len(),
+        "a command in the guide that is not tried"
+    );
+    lost.server
+        .give_ring(&std::fs::read_to_string(file).unwrap());
+    lost.server.start_again();
+    assert_ne!(lost.value(key).await, second);
 }
 
 /// A column of bytes that is new is named here: among what the command goes through, or as nothing sealed.
