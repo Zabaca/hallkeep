@@ -15,3 +15,15 @@
 ## Done when
 
 The table is in `docs/numbers.md`, and a second agent ran the script and got values within a fifth.
+
+**Result, 52a (2027-01-02):** `scripts/numbers` measures all of the first three points, and the table is at the top of [numbers.md](../numbers.md), taken on a machine of GitHub's and once more on a second (the `numbers` workflow, started by hand). Hallkeep's program holds 71 MB at rest by PSS and 31 by cgroup, with 1,000 people and with 100,000, so the goal is met.
+
+Decided here, the ticket being silent: memory is said both as PSS and as Linux counts it for the container; Hallkeep asks for no second step, as authentik asks none of somebody who set none up; and its people are written into the database, as the API makes none.
+
+What stands out, for 52b or after, none of it looked into:
+
+- **A sign-in with a session takes some 55 ms of Postgres** and 6 ms of the program, on one processor of GitHub's: 16 in a second, with the database 0.90 of the processor.
+- **A request through the front check takes 10 ms**, where the same request without it takes 0.5.
+- **At rest Hallkeep's database holds 188 MB, authentik's 83.** Each connection that the program keeps idle holds some 20 MB.
+
+A second agent's run is still owed, for "Done when".
