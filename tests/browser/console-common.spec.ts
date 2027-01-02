@@ -291,3 +291,68 @@ test("the second click of a double click presses no button of the dialog that it
   await dialog(page).getByRole("button", { name: "Keep Front desk" }).click();
   await expect(dialog(page)).toHaveCount(0);
 });
+
+const addresses = (n: number) => Array.from({ length: n }, (_, i) => `new${i}@example.com`).join("\n");
+
+/** From the dialog to the sign-in page and back. */
+async function signsInAgain(page: Page) {
+  await dialog(page).getByRole("button", { name: "Sign in again as Robin Vega" }).click();
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await page.waitForURL(/\/console\//);
+}
+
+test("several to invite, none sent: every address is there after signing in again", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=new-person`);
+  const field = beside(page).locator("textarea").first();
+  await field.fill(addresses(3));
+  await somebodyElse(context, hallkeep, page);
+  await beside(page)
+    .getByRole("button", { name: /^(Send|Invite|Make)/ })
+    .click();
+  await signsInAgain(page);
+  await expect(field).toHaveValue(addresses(3));
+});
+
+test("several invited in part when somebody else signed in: the rest waits for who typed it", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=new-person`);
+  const field = beside(page).locator("textarea").first();
+  await field.fill(addresses(12));
+  let asked = 0;
+  let sixth = () => {};
+  const reached = new Promise<void>((resolve) => {
+    sixth = resolve;
+  });
+  let go = () => {};
+  const let_go = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route(/\/invitations$/, async (route) => {
+    if (route.request().method() !== "POST" || ++asked !== 6) return route.continue();
+    const response = await route.fetch();
+    sixth();
+    await let_go;
+    await route.fulfill({ response });
+  });
+  await beside(page)
+    .getByRole("button", { name: /^(Send|Invite|Make)/ })
+    .click();
+  await reached;
+  await somebodyElse(context, hallkeep, page);
+  go();
+  await signsInAgain(page);
+  await expect(field).toHaveValue(/new11@/);
+  await expect(field).toHaveValue(/new6@/);
+  await expect(field).not.toHaveValue(/new5@/);
+});
