@@ -217,6 +217,7 @@ crates/mcp/src/requests.rs: hallkeep provisioning show {app}
 crates/mcp/src/requests.rs: hallkeep provisioning workspace {app}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
+crates/signin/src/moves/words.rs: hallkeep app change {name}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}
 crates/signin/templates/trial.html: hallkeep app show {{ name }}
 crates/signin/templates/trial.html: hallkeep explain --person YOUR-ADDRESS --app {{ name }}

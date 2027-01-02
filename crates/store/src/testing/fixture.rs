@@ -800,6 +800,7 @@ async fn side(
         // Taken back, so that it shuts nothing.
         "INSERT INTO organization_ends (organization_id, ended_at, taken_back_at) VALUES ($1, '2026-01-01', '2026-01-02')",
         "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at) VALUES ($1, $6, $8, '{}', now(), now() + interval '1 day')",
+        "INSERT INTO said_to_be_one (organization_id, app_id, asked, said_at) VALUES ($1, $2, 'https://authentik.example.com', now())",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",
         "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_agent, set_as) VALUES ($1, $7, now() + interval '30 days', $3, 'admin')",

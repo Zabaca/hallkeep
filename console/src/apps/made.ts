@@ -6,6 +6,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { whenLeft } from "../lib/holding.ts";
 
 /**
  * Apps that were added, or given their connection, on this very visit: the ones to say "now connect
@@ -59,6 +60,12 @@ export const unsure = (app: string, what: Made): void => {
   const name = nameOf(app, what);
   if (localStorage.getItem(name) !== "waiting") mark(name, "unsure");
 };
+
+// Gone on without: the page said that nobody can see it again, and the mark stays "waiting".
+whenLeft(() => {
+  secrets.clear();
+  for (const listener of listeners) listener();
+});
 
 export const saved = (app: string, what: Made): void => {
   secrets.delete(nameOf(app, what));

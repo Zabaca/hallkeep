@@ -7,7 +7,7 @@ use hallkeep_authentik::{
     Access, App, Authentik, Connection, Moving, Said as TheySay, TheirApp, TheirPerson, Told,
     ToldTo, Why, seen,
 };
-use hallkeep_core::{KnownAgain, WhyNoIds, plain_or};
+use hallkeep_core::{KnownAgain, SignsInBy, WhyNoIds, is_back_address, plain_or};
 use serde_json::{Value, json};
 
 use super::look::template_of;
@@ -28,6 +28,8 @@ struct Here {
     apps: BTreeMap<String, BTreeSet<String>>,
     /// To how many other organizations each is open.
     others: BTreeMap<String, usize>,
+    /// What each is called, and how it signs people in.
+    by: BTreeMap<String, (String, SignsInBy)>,
 }
 
 impl Here {
@@ -269,9 +271,49 @@ async fn ask(server: &Server, named: &BTreeMap<TheirApp, String>) -> Result<Here
         let open_to = items(&open_to, "/items").iter();
         let others = open_to.filter(|one| flag(one, "/open") && text(one, "/id") != own);
         here.others.insert(name.clone(), others.count());
+        let by = (text(app, "/title"), signs_in_by(app));
+        here.by.insert(name.clone(), by);
         here.apps.insert(name, opens);
     }
     Ok(here)
+}
+
+/// As the store says it at the machine, and here out of the API's answer.
+fn signs_in_by(app: &Value) -> SignsInBy {
+    if app.pointer("/oidc").is_none_or(Value::is_null) {
+        return SignsInBy::Saml;
+    }
+    let own = items(app, "/oidc/redirect_addresses").iter();
+    let own = own.map(|one| text(one, ""));
+    let own: Vec<_> = own.filter(|one| !is_back_address(one)).collect();
+    let front_check = text(app, "/oidc/front_check_address");
+    let host = front_check.split_once("://").map(|(_, rest)| rest);
+    let host = host.and_then(|rest| rest.split('/').next());
+    match host {
+        Some(host) if own.is_empty() => SignsInBy::FrontCheck(host.to_owned()),
+        _ => SignsInBy::Oidc(own),
+    }
+}
+
+/// That the app here may be another than the one there. Only somebody who knows both can say, so a yes takes their word.
+fn perhaps_another(app: &App, name: &str, here: &Here, noted: &[Noted]) -> Option<Value> {
+    let (title, by) = here.by.get(name)?;
+    let there = app.connection.signs_in_by()?;
+    if by.same_as(&there).is_some() {
+        return None;
+    }
+    let detail = format!(
+        "It may be another app than {} there: both have this short name, and nothing shows that they are one. The one there {}. The one here, {}, {}.",
+        seen(&app.title),
+        seen(&there.says()),
+        seen(title),
+        seen(&by.says())
+    );
+    let fix = "If they are two, whoever opens the one here could be taken for somebody else in it: let nobody open it from here, and do what docs/moving says under \"Two apps with one short name\".";
+    let what = Noted::SameApp;
+    Some(
+        json!({ "code": what.as_str(), "detail": detail, "fix": fix, "noted": noted.contains(&what) }),
+    )
 }
 
 /// What an address is there.
@@ -481,7 +523,8 @@ fn compared(
         let told_another_name = who(KnownAgain::ToldAnotherName);
         // Whatever else the server says of somebody is no yes.
         let is_known = again.len() == known.len();
-        let needs = match why {
+        let perhaps_another = perhaps_another(app, name, here, noted);
+        let more = match why {
             Some(_) => Vec::new(),
             None => {
                 let who = can.union(&could).filter(|one| {
@@ -493,6 +536,7 @@ fn compared(
                 needs(moving, (id, app), &open_there, here, differ, noted)
             }
         };
+        let needs: Vec<_> = perhaps_another.into_iter().chain(more).collect();
         let switch = match why {
             Some(_) => "not_known",
             None if !is_known => "no",
@@ -912,8 +956,27 @@ fn unless_known(app: &Value) -> String {
     }
 }
 
-/// The answer to what the command is asked for, with whom it is about and what to do for them.
+/// Whether it may be another app, and nobody has said that it is the same.
+fn is_perhaps_another(app: &Value) -> Option<&Value> {
+    let mut needs = items(app, "/needs").iter();
+    needs.find(|one| text(one, "/code") == Noted::SameApp.as_str() && !flag(one, "/noted"))
+}
+
+/// That comes first wherever something else is in the way too: what to do about that hangs on it.
 fn whether_to_switch(app: &Value) -> String {
+    let said = whether_as_one(app);
+    match is_perhaps_another(app) {
+        Some(one) if text(app, "/switch") != "needs_more" => format!(
+            "{} {} If it is the same app, go by this:\n  {said}",
+            text(one, "/detail"),
+            text(one, "/fix")
+        ),
+        _ => said,
+    }
+}
+
+/// The answer to what the command is asked for, with whom it is about and what to do for them.
+fn whether_as_one(app: &Value) -> String {
     let again = text(app, "/known_again");
     let everybody = match &*again {
         "1" => "the 1 person".to_owned(),
@@ -931,11 +994,19 @@ fn whether_to_switch(app: &Value) -> String {
     if text(app, "/switch") == "needs_more" {
         // Who is in a group is seen here, so nobody is led past it.
         let codes = needs.iter().map(|one| text(one, "/code"));
-        let codes = codes.filter(|code| code != Noted::Members.as_str());
-        let open: String = codes.map(|code| format!(" --noted {code}")).collect();
-        let more = match open.is_empty() {
-            true => String::new(),
-            false => format!(
+        let codes: Vec<_> = codes
+            .filter(|code| code != Noted::Members.as_str())
+            .collect();
+        let open: String = codes
+            .iter()
+            .map(|code| format!(" --noted {code}"))
+            .collect();
+        let more = match &codes[..] {
+            [] => String::new(),
+            [one] if one == Noted::SameApp.as_str() => {
+                format!("\n    Only if you know that it is one app, check again with{open}.")
+            }
+            _ => format!(
                 "\n    Nothing here can see whether the new settings are in the app. Once you have noted what they need, check again with{open}."
             ),
         };
