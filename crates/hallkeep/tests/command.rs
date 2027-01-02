@@ -3028,10 +3028,27 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
             .collect::<Vec<_>>()
     };
     let [old] = fingerprints().try_into().unwrap();
+    // The same metadata takes nothing away, and then there is no reason to say.
+    let again = ["outside-login", "set", &id, "--metadata-file", &metadata];
+    let why = ["--because", "replaced"];
+    owner
+        .types_words(&[again.as_slice(), &why].concat())
+        .bad(2, "value_wrong");
     owner
         .types_words(&["outside-login", "add-certificate", &id, &next])
         .good();
     assert_eq!(fingerprints().len(), 2);
+    // That metadata does not have the new one, which goes with a word alone, on a login that is off too.
+    let new = fingerprints().into_iter().find(|one| *one != old).unwrap();
+    let refused = owner.types_words(&again).bad(2, "value_missing");
+    assert!(refused.contains(&new), "{refused}");
+    assert_eq!(fingerprints().len(), 2);
+    let taken = owner.types_words(&[again.as_slice(), &why].concat()).good();
+    assert!(taken.contains(&format!("Taken away: {new}")), "{taken}");
+    assert_eq!(fingerprints(), [old.clone()]);
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
     let take = format!("outside-login remove-certificate {id} AB:CD --because replaced");
     owner.types(&take).bad(2, "value_wrong");
     let take = format!("outside-login remove-certificate {id} {old} --because replaced");

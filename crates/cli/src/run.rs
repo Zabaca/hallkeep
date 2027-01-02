@@ -176,7 +176,7 @@ pub(crate) fn notes(answer: &Value) -> String {
                 text(answer, "/id")
             ),
             "certificate_not_used" => format!(
-                "Compare it with what the other server shows. Once it has signed, take the one from before away with \"hallkeep outside-login remove-certificate {} FINGERPRINT --because replaced\".",
+                "Compare it with what the other server shows. Once \"hallkeep outside-login show {0}\" says that somebody came in by it, take the one from before away with \"hallkeep outside-login remove-certificate {0} FINGERPRINT --because replaced\".",
                 text(answer, "/id")
             ),
             "certificate_ends" => format!(
