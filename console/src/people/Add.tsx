@@ -17,6 +17,7 @@ import { ready } from "../lib/load.ts";
 import { type Problem, ProblemError, toProblem } from "../lib/problem.ts";
 import { forgetOnce, keptDraft, onceFor } from "../save/kept.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
+import { useForMaker } from "../save/unseen.ts";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./Add.words.ts";
 import { addressesIn, asTyped, type Typed } from "./addresses.ts";
@@ -30,7 +31,7 @@ type Made = Answer<"post", "/invitations">;
 
 /** What came of one address. Without `made` and without `problem` it was not tried. */
 interface Outcome extends Typed {
-  made?: Made | undefined;
+  made?: (Made & { unseen?: true }) | undefined;
   problem?: Problem | undefined;
 }
 
@@ -104,6 +105,7 @@ const Again = ({ id }: { id: string }) => {
 const AddForm = ({ address, draft }: { address: string; draft: string }) => {
   const api = useApi();
   const organization = useOrganization();
+  const forMaker = useForMaker();
   const [done, setDone] = useState<Outcome[]>();
   const { close } = useOpen();
   /** How far a long list is, while it is sent. */
@@ -167,6 +169,11 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
     return outcomes;
   };
 
+  const taken = (one: Outcome): Outcome =>
+    one.made === undefined
+      ? one
+      : { ...one, made: forMaker(one.made, "link", { invitation: one.made.id }) };
+
   const adding = useAdding<Values, Outcome[]>({
     name: draft,
     empty: { addresses: address, name: "", role: "member", byHand: false, groups: [] },
@@ -186,7 +193,8 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
         const { field: _, faults: __, ...problem } = again;
         throw new ProblemError(problem);
       }
-      return { value: outcomes };
+      // All at the end: none of them was on the screen before it.
+      return { value: outcomes.map((one) => taken(one)) };
     },
     onMade: setDone,
   });
@@ -355,6 +363,7 @@ const Results = ({
   more: () => void;
 }) => {
   const api = useApi();
+  const forMaker = useForMaker();
   const { show, close } = useOpen();
   const [kept, setKept] = useState<string>();
   const text = words.done;
@@ -392,7 +401,8 @@ const Results = ({
   const byHandFor = async (one: Outcome) => {
     const params = { invitation: one.made?.id ?? "" };
     const answer = await api.post("/invitations/{invitation}/send-again", params, { send: false });
-    change(outcomes.map((it) => (it === one ? { ...it, made: answer.value } : it)));
+    const made = forMaker(answer.value, "link", { invitation: answer.value.id });
+    change(outcomes.map((it) => (it === one ? { ...it, made } : it)));
     readAgain();
   };
 
@@ -497,7 +507,7 @@ const Results = ({
 
       {shownBefore.map((one) => (
         <div key={one.address} className="stack-tight">
-          <p>{text.lost(one.address)}</p>
+          <p>{one.made?.unseen ? text.unseen(one.address) : text.lost(one.address)}</p>
           <ActionButton
             label={text.another}
             busyLabel={text.making}
