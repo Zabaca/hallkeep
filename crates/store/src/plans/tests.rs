@@ -1727,18 +1727,21 @@ async fn a_long_plan_makes_room_for_an_end() {
         "BEGIN; LOCK TABLE groups, managed; DROP TRIGGER slow_log ON audit_log; COMMIT";
     fixture.database.run(it_is_over).await;
 
-    let began = std::time::Instant::now();
     let applies = {
         let (store, by) = (store.clone(), operator.clone());
-        tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
+        tokio::spawn(async move {
+            let began = std::time::Instant::now();
+            let done = store.apply_plan(&by, made.id, now()).await;
+            (done, began.elapsed())
+        })
     };
     // It has begun something, and what is left of it is longer than an end waits.
     fixture.database.until_one_sleeps().await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
-    assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
+    let (done, had) = applies.await.unwrap();
+    assert_eq!(done.unwrap_err(), Error::Busy);
     // Not before it had the time that any plan has: most are done within it.
-    let had = began.elapsed();
     assert!(had >= Duration::from_millis(500), "{had:?}");
     assert_eq!(title(&fixture).await, "Staff");
 
