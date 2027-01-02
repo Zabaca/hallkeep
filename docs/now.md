@@ -23,7 +23,7 @@
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 23 | hk-piece-9: done | PR 303 at eb0958962 after its first round: hk-r303-a says yes; hk-r303-b still reads |
 | Tests that are red by chance | hk-piece-25 | branch `tests-by-chance`; one reader; then the list of the mutants' night |
-| Piece 22 | hk-piece-20: done; a test and a sentence follow on branch `after-305` | PR 305 at 3d7b566b7 after its last round, with hk-r305-a and hk-r305-b; it is held if it still blocks |
+| Piece 22 | hk-piece-20: done; a test and a sentence follow on branch `after-305` | PR 305 at 3d7b566b7 after its last round: hk-r305-b says yes; hk-r305-a takes a last short look |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
 | Piece 18 | hk-piece-17 | PR 306: hk-r306-a says yes, hk-r306-b no; the second and last round (letter `later-18-second.md`), then hk-r306-b |
 | Piece 26 | hk-piece-10 | PR 309: two costs are made smaller first; then one reader |
