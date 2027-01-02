@@ -9,6 +9,7 @@ pub mod helper;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -383,6 +384,7 @@ impl Server {
             base: self.base.clone(),
             cookies: BTreeMap::new(),
             headers: HeaderMap::new(),
+            when_busy: None,
         }
     }
 
@@ -479,7 +481,14 @@ pub struct Browser {
     pub cookies: BTreeMap<String, String>,
     /// Sent with everything, in place of what the browser would send.
     pub headers: HeaderMap,
+    /// For one of very many at once: it sends the same again after a 503, as that page asks a person to, which on
+    /// a busy machine says that the program is doing as much as it can. All who share this count how often, and
+    /// there is an end to it.
+    pub when_busy: Option<Arc<AtomicUsize>>,
 }
+
+/// How often so many together are told to try again, before something is wrong.
+const MOST_BUSY: usize = 20;
 
 /// The policy of every page, the console's and those on the way to an app too. All of it is here, so
 /// that whoever loosens it for one page sees that it is for all.
@@ -502,7 +511,21 @@ impl Browser {
         *hash.as_bytes()
     }
 
-    async fn send(&mut self, request: reqwest::RequestBuilder) -> Page {
+    async fn send(&mut self, mut request: reqwest::RequestBuilder) -> Page {
+        loop {
+            let again = self.when_busy.as_ref().and_then(|_| request.try_clone());
+            let page = self.send_once(request).await;
+            let (503, Some(again), Some(busy)) = (page.status, again, &self.when_busy) else {
+                return page;
+            };
+            let before = busy.fetch_add(1, Ordering::Relaxed);
+            assert!(before < MOST_BUSY, "busy {before} times before: {}", page.body);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            request = again;
+        }
+    }
+
+    async fn send_once(&mut self, request: reqwest::RequestBuilder) -> Page {
         let cookies: Vec<_> = self
             .cookies
             .iter()
