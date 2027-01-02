@@ -29,7 +29,10 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   const may = useOrganization().may("change_organization");
   const file = useFileWord();
   const mail = useRead("/mail", {});
-  const noMail = mail.load.state === "ready" && mail.load.value.through === "nothing";
+  const through = mail.load.state === "ready" ? mail.load.value.through : undefined;
+  const noMail = through === "nothing";
+  // Where a code by mail is not surely sent: with a server of its own, the page is not told of theirs.
+  const codeNote = { nothing: text.emailNoMail, own: text.emailOwnMail, installation: undefined };
   const mailUnknown = mail.load.state !== "ready";
   const [refused, setRefused] = useState<string>();
   const saving = useSaving({
@@ -78,6 +81,8 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   const sentences = ({ methods, second_step }: typeof asked) => {
     const removed = rules.methods.filter((one) => methods !== undefined && !methods.includes(one));
     const added = (methods ?? []).filter((one) => !rules.methods.includes(one));
+    const code = added.includes("email_code") && through !== "installation" ? through : undefined;
+    const sent = added.filter((one) => one !== "email_code" || code === undefined);
     return {
       stricter: [
         ...(removed.length > 0 ? [text.effect.removed(ways(removed))] : []),
@@ -90,7 +95,8 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
       ],
       signedIn: removed.length > 0 || second_step === true ? [text.effect.atOnce] : [],
       looser: [
-        ...(added.length > 0 ? [text.effect.added(ways(added))] : []),
+        ...(sent.length > 0 ? [text.effect.added(ways(sent))] : []),
+        ...(code === undefined ? [] : [text.effect.code[code]]),
         ...(second_step === false ? [text.effect.secondOff] : []),
       ],
     };
@@ -121,7 +127,11 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
           help={text.waysHelp}
           value={chosen}
           onChange={methods.onChange}
-          options={offered.map((id) => ({ id, label: text[id], note: NOTES[id] }))}
+          options={offered.map((id) => {
+            const theirs = id === "email_code" && through !== undefined && codeNote[through];
+            const note = theirs || NOTES[id];
+            return { id, label: text[id], note };
+          })}
         />
         {/* One tick: its own words are all the heading that it needs. */}
         <div className="one-tick">

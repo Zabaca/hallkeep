@@ -21,17 +21,18 @@ export const words = {
     admin:
       "It changes everything but who is an owner. What is risky waits until a person says yes.",
     adminNoWait:
-      "It changes everything but who is an owner. Nothing waits for a person: that is turned off in Settings.",
+      "It changes everything but who is an owner. Waiting for a yes is turned off in Settings, so it does most risky things at once.",
     owner:
       "It changes everything, also who is an owner. What is risky waits until a person says yes.",
     ownerNoWait:
-      "It changes everything, also who is an owner. Nothing waits for a person: that is turned off in Settings.",
+      "It changes everything, also who is an owner. Waiting for a yes is turned off in Settings, so it does most risky things at once.",
   },
   /** Of an app that lets its own key make customers, wherever a key for it is chosen or shown. */
   unasked: (app: string) =>
     `With a key for ${app}, its server makes customers without asking anybody: that is turned on at the app.`,
   apps: "Only these apps",
-  appsHelp: "It then changes these apps and nothing else. With none ticked it is not narrowed.",
+  appsHelp:
+    "It then changes these apps and nothing else. With none ticked it is not limited to any.",
   days: "How long the key works",
   day: (n: number) => (n === 365 ? "One year" : n === 1 ? "1 day" : `${n} days`),
   form: "Add an agent",
@@ -91,13 +92,13 @@ export const words = {
   server: "Hallkeep's address",
   line: "line to paste",
   address: "address",
-  paste: "Paste this where the agent runs",
+  paste: "Paste this into the terminal where the agent runs",
   other: "Other ways",
   alone: "The key alone",
   whoami:
-    "Then “hallkeep whoami” there says who it is. A shell keeps the line in its history: where a file of settings is used, put HALLKEEP_SERVER and HALLKEEP_KEY there instead.",
-  api: "A program that asks the API itself finds all of it described at",
-  apiLink: "the API description",
+    "Then “hallkeep whoami” there says who it is. A terminal remembers what was typed into it, this key too. Where the agent reads its settings from a file, put HALLKEEP_SERVER and HALLKEEP_KEY into that file instead.",
+  api: "Writing a program of your own instead? All that it can ask is in",
+  apiLink: "the description for programmers",
   made: (name: string) => `${name} has a new key`,
   added: (name: string) => `${name} was added`,
   /** When the key that nobody saw is ended, and the next one takes a sign-in first. */
