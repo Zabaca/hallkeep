@@ -1020,7 +1020,7 @@
           },
           "version": {
             "description": "Goes up with each change. Send it as `If-Match` with a change that rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -1520,7 +1520,7 @@
           },
           "version": {
             "description": "Goes up with each change.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -4823,7 +4823,7 @@
           },
           "version": {
             "description": "Goes up with each change of these. Who is in the group does not count.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -6145,7 +6145,7 @@
           },
           "version": {
             "description": "Goes up with each change, and is 0 when there is no server of its own. Send it as `If-Match` with\na change that rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -6217,7 +6217,7 @@
             ]
           },
           "password": {
-            "description": "It is kept sealed, and never shown again. A login that is new needs one.",
+            "description": "It is kept sealed, and never shown again. A login that is new needs one. It needs `host` beside it, or\n`If-Match`.",
             "maxLength": 500,
             "type": "string"
           },
@@ -6966,7 +6966,7 @@
           },
           "version": {
             "description": "Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change\nthat rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -7247,7 +7247,7 @@
           },
           "version": {
             "description": "Goes up with each change. Send it as `If-Match` with a change that rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           },
@@ -8351,7 +8351,7 @@
           },
           "version": {
             "description": "Goes up with each change of a name or of the address. Send it as `If-Match` with a change that\nrests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -10955,7 +10955,7 @@
           },
           "version": {
             "description": "That of the organization, which goes up with each change of its settings too.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -12017,7 +12017,7 @@
                   "name": "northwind",
                   "set_by_file": "hallkeep.toml",
                   "title": "Northwind Dental",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Organization"
@@ -12056,7 +12056,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -12092,7 +12092,7 @@
                   "name": "northwind",
                   "set_by_file": "hallkeep.toml",
                   "title": "Northwind Dental",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Organization"
@@ -13822,7 +13822,7 @@
                       },
                       "template": "grafana",
                       "title": "Grafana",
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null
@@ -14003,7 +14003,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppInFull"
@@ -14151,7 +14151,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppInFull"
@@ -14467,7 +14467,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -14531,7 +14531,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/App"
@@ -14785,7 +14785,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppToShow"
@@ -14833,7 +14833,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -15006,7 +15006,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppToShow"
@@ -16180,7 +16180,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16407,7 +16407,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16589,7 +16589,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16821,7 +16821,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17072,7 +17072,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17258,7 +17258,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17428,7 +17428,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17631,7 +17631,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17801,7 +17801,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -18718,7 +18718,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -18972,7 +18972,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -20289,7 +20289,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -20505,7 +20505,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "editor",
                       "title": "Editor",
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null
@@ -20588,7 +20588,7 @@
                     }
                   ],
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRoleSet"
@@ -20634,7 +20634,7 @@
                     }
                   ],
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRoleSet"
@@ -20761,7 +20761,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -20781,7 +20781,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "editor",
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRole"
@@ -20907,7 +20907,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "editor",
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRole"
@@ -20964,7 +20964,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -21004,7 +21004,7 @@
                     }
                   ],
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRoleSet"
@@ -21629,7 +21629,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -21758,7 +21758,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppInFull"
@@ -22116,7 +22116,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -24219,7 +24219,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "staff",
                       "title": "Staff",
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null
@@ -24286,7 +24286,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Group"
@@ -24325,7 +24325,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Group"
@@ -24453,7 +24453,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Group"
@@ -24571,7 +24571,7 @@
                   "name": "staff",
                   "set_by_file": "hallkeep.toml",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/GroupToShow"
@@ -24619,7 +24619,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -24653,7 +24653,7 @@
                   "name": "staff",
                   "set_by_file": "hallkeep.toml",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/GroupToShow"
@@ -24837,7 +24837,7 @@
                       "roles": [
                         "admin"
                       ],
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null,
@@ -24935,7 +24935,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -25095,7 +25095,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -26825,7 +26825,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27002,7 +27002,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27163,7 +27163,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27357,7 +27357,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27518,7 +27518,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27759,7 +27759,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27790,7 +27790,7 @@
                     "sender_name": "Northwind Dental"
                   },
                   "through": "own",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/MailSettings"
@@ -27918,7 +27918,7 @@
                     "sender_name": "Northwind Dental"
                   },
                   "through": "own",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/MailSettings"
@@ -27944,7 +27944,7 @@
         "summary": "Shows how the organization's invitations are sent."
       },
       "patch": {
-        "description": "New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.",
+        "description": "New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` with it, or the version that you read as `If-Match`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.",
         "operationId": "change_mail",
         "parameters": [
           {
@@ -27957,7 +27957,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -28005,7 +28005,7 @@
                     "sender_name": "Northwind Dental"
                   },
                   "through": "own",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/MailSettings"
@@ -28406,7 +28406,7 @@
                       "roles": [
                         "admin"
                       ],
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null,
@@ -28979,7 +28979,7 @@
                         "name": "deploy-agent"
                       },
                       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                      "version": 1,
+                      "version": 3,
                       "who_could_come": "Everybody with an account of northwind.example at Google."
                     }
                   ]
@@ -29140,7 +29140,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29274,7 +29274,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29520,7 +29520,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -29634,7 +29634,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29846,7 +29846,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29895,7 +29895,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -30023,7 +30023,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30255,7 +30255,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30476,7 +30476,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30814,7 +30814,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30924,7 +30924,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -31049,7 +31049,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -31291,7 +31291,7 @@
                       "roles": [
                         "admin"
                       ],
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null,
@@ -31666,7 +31666,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonToShow"
@@ -31714,7 +31714,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -31788,7 +31788,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonChanged"
@@ -32806,7 +32806,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -33447,7 +33447,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -33617,7 +33617,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonLowered"
@@ -34336,7 +34336,7 @@
                   "owners_with_passkey": [],
                   "second_step": true,
                   "set_by_file": "hallkeep.toml",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignInRules"
@@ -34375,7 +34375,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -34421,7 +34421,7 @@
                   "owners_with_passkey": [],
                   "second_step": true,
                   "set_by_file": "hallkeep.toml",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignInRules"
@@ -34530,7 +34530,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",

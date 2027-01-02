@@ -35,9 +35,8 @@ export const words = {
     over: (left: number, marked: number) =>
       `${number(marked)} are marked, so the first ${number(left)} of them get theirs, and nobody can be invited by a letter today. Send the others tomorrow, or ask whoever runs Hallkeep for more a day.`,
     send: (n: number) => (n === 0 ? "Send letters" : `Send ${letters(n)}`),
+    none: "Mark none",
     sending: "Sending…",
-    allWritten:
-      "Everybody shown so far was written to, or has a role here. Show the next to write to them.",
     noMail: "No letter can be sent: whoever runs Hallkeep has named no mail server.",
   },
   written: {
@@ -49,6 +48,10 @@ export const words = {
   },
   under: {
     title: "Were written to",
+    count: (to: number, not: number) =>
+      not === 0
+        ? "Each of them has a letter whose link still works."
+        : `${number(to)} of them ${to === 1 ? "has" : "have"} a letter whose link still works. ${number(not)} ${not === 1 ? "has" : "have"} none.`,
     detail:
       "Nobody here sees whether a letter came. A letter that the mail server does not take is tried again for a day, so wait that long first. If one did not come by then, open them, stop it there, and send another. If none comes, ask whoever runs Hallkeep: whoever is disabled there gets no letter, and that is not told here.",
     until: (when: string) => `If it came, its link works until ${when}.`,

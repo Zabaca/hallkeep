@@ -105,7 +105,7 @@ pub struct Person {
     external_id: Option<String>,
     /// Goes up with each change of a name or of the address. Send it as `If-Match` with a change that
     /// rests on what you read.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     /// Inside Hallkeep. What they are in an app is in the access they were given.
     roles: Vec<RoleShown>,
