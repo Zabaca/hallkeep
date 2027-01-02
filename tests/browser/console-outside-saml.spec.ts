@@ -402,7 +402,10 @@ test("a private key that is pasted never leaves the page", async ({ hallkeep, de
   const sent: string[] = [];
   page.on("request", (one) => sent.push(`${one.url()} ${one.postData() ?? ""}`));
   page.on("console", (one) => sent.push(one.text()));
-  const inIt = key.split("\n").filter((line) => line.length > 20 && !line.startsWith("-"));
+  // The last line of a key is its public half, and about once in 256 it reads the same in the certificate, which is sent.
+  const secret = (line: string) => line.length > 20 && !line.startsWith("-") && !bare(cert).includes(line);
+  const inIt = key.split("\n").filter(secret);
+  expect(inIt.length).toBeGreaterThanOrEqual(2);
   const nowhere = async () => {
     const kept = await page.evaluate(() =>
       JSON.stringify([{ ...sessionStorage }, { ...localStorage }, location.href]),
