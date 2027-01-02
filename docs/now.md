@@ -27,7 +27,7 @@
 | A small one after PR 305 | hk-piece-20: done | PR 313 at 396f79e4c: cleared by both; goes in when its checks are green |
 | A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`, on PR 313; both readers again |
 | 53a: backup, restore and what comes after one | hk-53a | branch `53a-restored`; two readers |
-| 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 3a5ab41d4, with hk-r303-a and hk-r306-b |
+| 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 3a5ab41d4: hk-r306-b says yes, with points for one round (letter `53b-round.md`), sent when hk-r303-a has reported |
 | 53b, second half: changing keys under load | hk-piece-17 | on PR 314's branch; one reader |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
