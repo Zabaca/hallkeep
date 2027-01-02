@@ -98,6 +98,7 @@ crates/cli/src/organization.rs: hallkeep access grant --app {app} --role {name}
 crates/cli/src/organization.rs: hallkeep access grant --app {name}
 crates/cli/src/organization.rs: hallkeep app-role add {app}
 crates/cli/src/organization.rs: hallkeep offer accept {}
+crates/cli/src/outside.rs: hallkeep outside-login remove-certificate {} {one}
 crates/cli/src/problem.rs: --if-version {version}{after}
 crates/cli/src/problem.rs: hallkeep agent show {agent}
 crates/cli/src/problem.rs: hallkeep app change {app}
