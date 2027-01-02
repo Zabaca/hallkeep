@@ -55,6 +55,13 @@ exclude_re = [
     'replace / with % in is_shipped',
     # The value that JSON begins with is `null`, which is what this gives.
     'replace <impl Visitor<.de> for Level>::visit_unit -> Result<Value, E> with Ok\(Default::default\(\)\)',
+    # They differ in the one instant at which a plan has had exactly its time alone.
+    'replace < with <= in Store::plan_in',
+    # The one who calls refuses the same, and saves nothing of what was written here: `is_open` in
+    # `set_saml_person_id`.
+    'replace match guard !held.is_empty\(\) with false in Tx<InOrganization>::take_saml_name',
+    # Once no address needs a change, looking for one finds none.
+    'replace match guard looks with true in bring_up_to_date',
 ]
 
 # `core` and the ways in may not use the store, so much of what tests them is in other crates.

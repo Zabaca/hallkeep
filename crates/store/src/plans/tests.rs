@@ -1729,13 +1729,20 @@ async fn a_long_plan_makes_room_for_an_end() {
 
     let applies = {
         let (store, by) = (store.clone(), operator.clone());
-        tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
+        tokio::spawn(async move {
+            let began = std::time::Instant::now();
+            let done = store.apply_plan(&by, made.id, now()).await;
+            (done, began.elapsed())
+        })
     };
     // It has begun something, and what is left of it is longer than an end waits.
     fixture.database.until_one_sleeps().await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
-    assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
+    let (done, had) = applies.await.unwrap();
+    assert_eq!(done.unwrap_err(), Error::Busy);
+    // Not before it had the time that any plan has: most are done within it.
+    assert!(had >= Duration::from_millis(500), "{had:?}");
     assert_eq!(title(&fixture).await, "Staff");
 
     // In another copy of the program too, which knows nothing of who waits here.
@@ -1746,6 +1753,8 @@ async fn a_long_plan_makes_room_for_an_end() {
         tokio::spawn(async move { copy.apply_plan(&by, made.id, now()).await })
     };
     fixture.database.until_one_sleeps().await;
+    // This end comes when the plan has had that time already. It makes room then all the same.
+    tokio::time::sleep(Duration::from_millis(700)).await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);

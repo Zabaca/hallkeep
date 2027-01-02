@@ -1282,6 +1282,55 @@ async fn nobody_says_yes_to_their_own_recovery() {
     assert_eq!(database.value(sent).await, "1");
 }
 
+/// Both who gives the key and who says yes have to be good still when the change is saved. Where the one
+/// who said yes has signed out meanwhile, nothing is.
+#[tokio::test]
+async fn a_yes_of_whoever_signs_out_while_it_is_saved_saves_nothing() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let shared = a.shared.membership;
+    let role = store.give_role(&operator, shared, Role::Admin).await;
+    role.unwrap();
+    // The key is another person's, so the change is on their word too.
+    let maker = inside(store, a, &a.shared).await;
+    fixture.agents_need_no_approval().await;
+    let theirs = key_for("theirs", Role::Admin, 1);
+    store.add_key(&maker, &theirs, None, now()).await.unwrap();
+    database
+        .run("UPDATE organizations SET agents_need_approval = true")
+        .await;
+    let agent = with(store, 1).await;
+    let whom = a.member.membership;
+    let asked = waits(store.give_role(&agent, whom, Role::Admin).await);
+    let approval = store.ask(&agent, &to_ask(asked.clone()), now()).await;
+    let approval = approval.unwrap().id;
+    database
+        .run(
+            "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN PERFORM pg_sleep(2); RETURN NULL; END $$;
+            CREATE TRIGGER slow AFTER INSERT ON membership_roles
+                FOR EACH STATEMENT EXECUTE FUNCTION public.slow()",
+        )
+        .await;
+    let admin = inside(store, a, &a.admin).await;
+    let yes = store.with_yes(Yes {
+        approval,
+        by: admin,
+        seen: asked.seen,
+    });
+    let signs_out = async {
+        database.until_one_sleeps().await;
+        let (person, session) = (a.admin.person, a.admin.session);
+        store.end_session(person, session, now()).await.unwrap();
+    };
+    let (done, ()) = tokio::join!(yes.give_role(&agent, whom, Role::Admin), signs_out);
+    assert_eq!(done.map(drop), Err(NotAllowed::Permission.into()));
+    let admins = "SELECT count(*) FROM membership_roles h JOIN roles r ON r.id = h.role_id
+        WHERE r.key = 'admin' AND h.membership_id = ";
+    assert_eq!(database.value(format!("{admins}'{whom}'")).await, "0");
+}
+
 /// Refusal R26. Nobody but an owner changes an owner, and that is said before an admin is asked: the page shows
 /// them no yes that would be refused.
 #[tokio::test]
