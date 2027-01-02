@@ -5060,6 +5060,17 @@
               }
             ]
           },
+          "by_app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Short",
+                "description": "The app whose key invited, where the organization is a customer of it. Null when somebody here did, and when\nthe app is not open here any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -5094,7 +5105,7 @@
           },
           "made_by": {
             "$ref": "#/components/schemas/Actor",
-            "description": "Who invited, as they are called now."
+            "description": "Who invited, as they are called now. `system` when the key of an app did, which `by_app` names."
           },
           "name": {
             "description": "What to call them until they say it themselves.",
@@ -5141,6 +5152,7 @@
           "over_at",
           "letter",
           "made_by",
+          "by_app",
           "created_at",
           "expires_at"
         ],
@@ -25251,6 +25263,11 @@
                         "name": "staff",
                         "title": "Staff"
                       },
+                      "by_app": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "staff",
+                        "title": "Staff"
+                      },
                       "created_at": "2027-01-10T09:30:00Z",
                       "expires_at": "2027-01-17T09:30:00Z",
                       "groups": [
@@ -25347,6 +25364,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25407,6 +25429,11 @@
                 "example": {
                   "address": "robin@example.com",
                   "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "by_app": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "staff",
                     "title": "Staff"
@@ -25563,6 +25590,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25705,6 +25737,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25788,6 +25825,11 @@
                 "example": {
                   "address": "robin@example.com",
                   "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "by_app": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "staff",
                     "title": "Staff"

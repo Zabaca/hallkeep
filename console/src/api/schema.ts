@@ -4951,6 +4951,7 @@ export interface components {
             /** @example robin@example.com */
             address: string;
             app: components["schemas"]["Short"] | null;
+            by_app: components["schemas"]["Short"] | null;
             /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
@@ -4968,7 +4969,7 @@ export interface components {
              */
             id: string;
             letter: components["schemas"]["Letter"] | null;
-            /** @description Who invited, as they are called now. */
+            /** @description Who invited, as they are called now. `system` when the key of an app did, which `by_app` names. */
             made_by: components["schemas"]["Actor"];
             /**
              * @description What to call them until they say it themselves.
@@ -19794,6 +19795,11 @@ export interface operations {
                      *             "name": "staff",
                      *             "title": "Staff"
                      *           },
+                     *           "by_app": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "staff",
+                     *             "title": "Staff"
+                     *           },
                      *           "created_at": "2027-01-10T09:30:00Z",
                      *           "expires_at": "2027-01-17T09:30:00Z",
                      *           "groups": [
@@ -19881,6 +19887,11 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "by_app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -19929,6 +19940,11 @@ export interface operations {
                      * @example {
                      *       "address": "robin@example.com",
                      *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "by_app": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "staff",
                      *         "title": "Staff"
@@ -20071,6 +20087,11 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "by_app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "expires_at": "2027-01-17T09:30:00Z",
                      *       "groups": [
@@ -20128,6 +20149,11 @@ export interface operations {
                      * @example {
                      *       "address": "robin@example.com",
                      *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "by_app": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "staff",
                      *         "title": "Staff"
@@ -20263,6 +20289,11 @@ export interface operations {
                      * @example {
                      *       "address": "robin@example.com",
                      *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "by_app": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "staff",
                      *         "title": "Staff"

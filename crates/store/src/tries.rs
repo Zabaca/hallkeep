@@ -23,7 +23,7 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing,
+    ASKS, Actor, AppId, Asking, Attempt, CODE_LASTS, CameFrom, Event, Failure, Growing,
     LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref, Storage,
     TRIES_OF_APPS, Tries, Try,
 };
@@ -47,6 +47,12 @@ const REMEMBERED: Duration = Duration::seconds(10);
 const PAUSES: [u64; 8] = [250, 500, 1000, 2000, 4000, 8000, 16_000, 32_000];
 /// A try that there is no turn for is told to come back after this.
 const NO_ROOM: Duration = Duration::SECOND;
+/// The digits of a letter to somebody who signs up can come back for so long, since they work no longer.
+const AWAITED: Duration = CODE_LASTS;
+/// Most people have typed their digits by then, and each that is right makes room for another letter.
+const DIGITS_TAKE: Duration = Duration::minutes(2);
+/// How often the log says, of each setting, that people who sign up wait because of it.
+const SAID_EVERY: Duration = Duration::minutes(10);
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
 const MOST: usize = 10_000;
 
@@ -72,6 +78,9 @@ const NOTED_OF_STRANGERS: Rate = Rate {
     at_once: 1000,
     every: Duration::seconds(5),
 };
+
+const LETTERS_SETTING: &str = "HALLKEEP_SIGN_UP_LETTERS_A_DAY";
+const DOMAINS_SETTING: &str = "HALLKEEP_SIGN_UP_SHARED_DOMAINS";
 
 /// The letters of all organizations of one app that were made by signing up to it. Half of what they have in a day is
 /// there at once, and the other half comes in the course of it, so no day has more, wherever it begins.
@@ -305,6 +314,10 @@ struct Remembered {
     /// With so many of these it is looked for those that are as good as new. That goes through all of
     /// them, so the next time is when there are twice as many as were left.
     noted_cleared_at: usize,
+    /// Of each network that has letters for an app: how many are not answered, and when the last one went out.
+    awaited: HashMap<Count, (u32, OffsetDateTime)>,
+    /// When the log last said that people who sign up wait, by the setting.
+    said: HashMap<&'static str, OffsetDateTime>,
     /// What waits to be counted together. It is there for as long as someone sees to it.
     together: HashMap<Alike, Waiting>,
 }
@@ -373,6 +386,78 @@ impl Memory {
             held.clear();
         }
         held.insert(count, (until, now + REMEMBERED));
+    }
+
+    /// A letter goes out that counts under this.
+    fn letter_went(&self, count: Count, now: OffsetDateTime) {
+        let awaited = &mut self.lock().awaited;
+        if awaited.len() >= MOST {
+            awaited.retain(|_, (_, last)| now - *last < AWAITED);
+        }
+        if awaited.len() >= MOST {
+            awaited.clear();
+        }
+        let (open, last) = awaited.entry(count).or_insert((0, now));
+        if now - *last >= AWAITED {
+            *open = 0;
+        }
+        (*open, *last) = (open.saturating_add(1), now);
+    }
+
+    /// Its digits came back, or it did not go out after all.
+    fn letter_is_answered(&self, count: Count) {
+        if let Some((open, _)) = self.lock().awaited.get_mut(&count) {
+            *open = open.saturating_sub(1);
+        }
+    }
+
+    /// Whether the digits of a letter can still come back, as far as is known here.
+    fn is_awaited(&self, count: Count, now: OffsetDateTime) -> bool {
+        let awaited = &self.lock().awaited;
+        awaited
+            .get(&count)
+            .is_some_and(|(open, last)| *open > 0 && now - *last < AWAITED)
+    }
+
+    /// Tells whoever runs the program that people who sign up have to wait, and what they can set. It names nobody,
+    /// no address and no network.
+    fn say_who_waits(&self, what: Try, letters: u32, now: OffsetDateTime) {
+        let (setting, why) = match what {
+            Try::SignUpShare | Try::SignUpSite | Try::SignUpSiteOfAll => (
+                LETTERS_SETTING,
+                "one network has as many letters without an answer as it gets",
+            ),
+            Try::SignUpOfApp => (
+                LETTERS_SETTING,
+                "one app has as many letters without an answer as it gets",
+            ),
+            Try::SignUpOfAll => (
+                LETTERS_SETTING,
+                "all apps together have as many letters without an answer as they get",
+            ),
+            Try::SignUpDomain => (
+                DOMAINS_SETTING,
+                "one network has as many letters to addresses at one domain as it gets",
+            ),
+            _ => return,
+        };
+        {
+            let said = &mut self.lock().said;
+            if said.get(setting).is_some_and(|at| now - *at < SAID_EVERY) {
+                return;
+            }
+            said.insert(setting, now);
+        }
+        match setting {
+            DOMAINS_SETTING => tracing::warn!(
+                code = "sign_up_domain_used_up",
+                "People who sign up have to wait for their letters: {why}. If these are people and no script, such as a school, name their domain in {setting} and start Hallkeep again. Nobody joins an organization by an address at that domain then."
+            ),
+            _ => tracing::warn!(
+                code = "sign_up_letters_used_up",
+                "People who sign up have to wait for their letters: {why}. If these are people and no script, such as a class that signs up at once, set {setting} above {letters} and start Hallkeep again."
+            ),
+        }
     }
 
     fn refuse(&self, attempt: &Attempt<'_>, wait: Duration) -> MayTry {
@@ -835,6 +920,11 @@ impl Store {
     async fn put_right(&self, attempt: &Attempt<'_>) -> Result<()> {
         let known = at_last(|| self.known_there(attempt)).await?;
         let counts = &Counts::of(attempt, known, self.sign_up_letters);
+        if attempt.what == Try::SignUpShare
+            && let Some(of) = counts.rates.first()
+        {
+            self.memory.letter_is_answered(of.known_as);
+        }
         let rates = async {
             for of in &counts.rates {
                 at_last(|| self.give_back(*of, counts.line)).await?;
@@ -967,9 +1057,28 @@ impl Tries for Store {
                 self.sign_up_letters,
             ));
         }
-        let Some((at, until)) = self.count_all(&all, now).await? else {
+        let held = self.count_all(&all, now).await?;
+        let shares = || {
+            let all = attempts.iter().zip(&all);
+            all.filter(|(attempt, _)| attempt.what == Try::SignUpShare)
+                .filter_map(|(_, counts)| counts.rates.first())
+        };
+        let Some((at, mut until)) = held else {
+            for of in shares() {
+                self.memory.letter_went(of.known_as, now);
+            }
             return Ok(Ok(()));
         };
+        if let Some(attempt) = attempts.get(at) {
+            self.memory
+                .say_who_waits(attempt.what, self.sign_up_letters, now);
+            // There is room as soon as somebody beside them types their digits, and not only when time gives it.
+            if attempt.what == Try::SignUpShare
+                && shares().any(|of| self.memory.is_awaited(of.known_as, now))
+            {
+                until = until.min(now + DIGITS_TAKE - Duration::SECOND);
+            }
+        }
         let refused = attempts
             .get(at)
             .map(|attempt| self.memory.refuse(attempt, until - now));
@@ -1501,6 +1610,37 @@ mod tests {
         assert_eq!(from_site("two", 0).await, 50);
         assert_eq!(from_site("three", 0).await, 0);
         assert_eq!(from_site("three", 100).await, 2);
+    }
+
+    /// Whoever waits for those beside them is told a time that goes by them: a short one while digits can still come
+    /// back, and the long one once nobody will type any.
+    #[tokio::test]
+    async fn a_network_waits_for_digits_only_while_they_can_come_back() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_sign_up_letters(100);
+        let at = now();
+        assert_eq!(letters(&store, "one", "192.0.2.1", at).await, 12);
+        let wait = async |store: &Store, at| {
+            let held = store.may_try_all(&letter("one", "192.0.2.1"), at).await;
+            held.unwrap().unwrap_err().1
+        };
+        assert_eq!(wait(&store, at).await, Duration::minutes(2));
+        let late = at + Duration::minutes(9);
+        assert_eq!(wait(&store, late).await, Duration::minutes(2));
+        // Another copy of the program knows nothing of who types there, and says what is sure.
+        let hours = Duration::hours(2)..Duration::hours(3);
+        assert!(hours.contains(&wait(&copy(&fixture).await, late).await));
+        let over = at + Duration::minutes(11);
+        assert!(hours.contains(&wait(&store, over).await));
+
+        // All of them are answered, and the twelve that go out after that are awaited again.
+        for _ in 0..12 {
+            for attempt in letter("one", "192.0.2.1") {
+                store.it_worked(attempt).await;
+            }
+        }
+        assert_eq!(letters(&store, "one", "192.0.2.1", over).await, 12);
+        assert_eq!(wait(&store, over).await, Duration::minutes(2));
     }
 
     /// Refusal: a flood of one organization's apps keeps nobody out of another's. What that has open is counted with

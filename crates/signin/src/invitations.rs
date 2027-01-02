@@ -281,6 +281,10 @@ impl Typed {
         (typed, parts)
     }
 
+    pub fn is_wrong(&self) -> bool {
+        self.wrong_given.is_some() || self.wrong_family.is_some()
+    }
+
     /// For what has no page of its own to say it on.
     pub fn faults(&self) -> Vec<WrongField> {
         let wrong = [

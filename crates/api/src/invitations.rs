@@ -168,8 +168,12 @@ pub struct InvitationShown {
     /// hand.
     #[schema(required = true)]
     letter: Option<LetterShown>,
-    /// Who invited, as they are called now.
+    /// Who invited, as they are called now. `system` when the key of an app did, which `by_app` names.
     made_by: ActorShown,
+    /// The app whose key invited, where the organization is a customer of it. Null when somebody here did, and when
+    /// the app is not open here any more.
+    #[schema(required = true, example = json!(null))]
+    by_app: Option<Short>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
@@ -392,6 +396,11 @@ impl From<Invitation> for InvitationShown {
         let suspended = "Whoever invited may not give this any more, so the link does not work. Send the invitation again, which makes it yours, or end it.";
         let is_suspended = one.state == InvitationState::Suspended;
         let groups = one.groups.into_iter();
+        let app = one.app.map(|app| Short::of(app, AppId::as_uuid));
+        let made_by = match one.is_by_app {
+            true => ActorShown::system(),
+            false => one.made_by.into(),
+        };
         Self {
             id: one.id.as_uuid(),
             address: one.address,
@@ -400,16 +409,13 @@ impl From<Invitation> for InvitationShown {
             groups: groups
                 .map(|group| Short::of(group, GroupId::as_uuid))
                 .collect(),
-            app: one.app.map(|app| Short {
-                id: app.id.as_uuid(),
-                name: app.name,
-                title: app.title,
-            }),
+            by_app: app.clone().filter(|_| one.is_by_app),
+            app,
             state,
             why: is_suspended.then(|| suspended.to_owned()),
             over_at,
             letter,
-            made_by: one.made_by.into(),
+            made_by,
             created_at: one.created_at,
             expires_at: one.expires_at,
         }
@@ -607,6 +613,14 @@ pub fn write<S>(
         (Through::Session { .. }, Some(name), title) => {
             let title = title.unwrap_or("an organization");
             format!("{name} invites you to join {title}.")
+        }
+        // The customer has not asked for it.
+        _ if call.is_by_app() => {
+            let app = customer_of.map(|(_, app)| app);
+            let app = app.filter(|app| !could_be_a_link(app));
+            let app = app.map_or_else(|| "An app".to_owned(), |app| format!("The app {app}"));
+            let title = title.unwrap_or("an organization");
+            format!("{app} invites you to join {title}.")
         }
         // The name of a program says nothing to whoever gets this.
         (_, _, Some(title)) => format!("{title} invites you to join."),

@@ -411,18 +411,18 @@ fn seen(page: &Page, address: &str) -> (u16, Vec<String>, String) {
     (page.status, headers.chain(set).collect(), body)
 }
 
-/// Somebody new, known, disabled, invited there, ended there and of a domain that cannot sign up: many of each, in turn. Nothing before the digits differs but
+/// Somebody new, known, disabled (who is stuck), invited there, ended there and of a domain that cannot sign up: many of each, in turn. Nothing before the digits differs but
 /// what the letter says, and one goes out to each.
 #[tokio::test]
 async fn nobody_learns_from_the_pages_who_is_known() {
     const EACH: usize = 125;
-    const KINDS: [&str; 6] = ["fresh", "known", "disabled", "asked", "ended", "other"];
+    const KINDS: [&str; 6] = ["fresh", "known", "stuck", "asked", "ended", "other"];
     let place = Place::open().await;
     place
         .run(
             "SET session_replication_role = replica;
             CREATE TABLE public.some AS SELECT kind || n AS called, md5(kind || n)::uuid AS id, kind
-                FROM unnest(ARRAY['known', 'ended', 'disabled']) kind, generate_series(101, 225) n;
+                FROM unnest(ARRAY['known', 'ended', 'stuck']) kind, generate_series(101, 225) n;
             INSERT INTO people (id, name) SELECT id, called FROM public.some;
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), id, called || '@example.com', now() FROM public.some;
@@ -430,7 +430,7 @@ async fn nobody_learns_from_the_pages_who_is_known() {
                 SELECT gen_random_uuid(), o.id, s.id, s.called, s.called || '@example.com',
                     CASE s.kind WHEN 'ended' THEN now() END
                 FROM public.some s, organizations o WHERE o.title = 'Customers of Notes';
-            UPDATE people SET disabled_at = now() WHERE name LIKE 'disabled%';
+            UPDATE people SET disabled_at = now() WHERE name LIKE 'stuck%';
             INSERT INTO invitations (id, organization_id, address, role_id, token_hash, created_at, expires_at)
                 SELECT gen_random_uuid(), o.id, 'asked' || n || '@example.com', r.id,
                     sha256(('asked' || n)::bytea), now(), now() + interval '7 days'
@@ -497,10 +497,10 @@ async fn nobody_learns_from_the_pages_who_is_known() {
     // One letter to each, and it alone says who is known.
     for (which, kind) in KINDS.into_iter().enumerate() {
         let letter = place.letter(&format!("{kind}101@{}", at(which)), 0).await;
-        let is_known = ["known", "disabled"].contains(&kind);
+        let is_known = ["known", "stuck"].contains(&kind);
         assert_eq!(letter.contains("already"), is_known, "{letter}");
         // Nothing that does not hold for whoever cannot sign in, and no digits that would let nobody in.
-        if kind == "disabled" {
+        if kind == "stuck" {
             assert!(digits_in(&letter).is_none(), "{letter}");
             for promise in ["as you always do", "you sign in with it"] {
                 assert!(!letter.contains(promise), "{letter}");
@@ -538,7 +538,11 @@ async fn so_many_letters_go_to_one_address_and_then_it_says_when_the_next_can() 
     );
     // It can be somebody who is disabled, or a stranger who asks.
     assert!(!page.body.contains("signs in as always"), "{}", page.body);
-    assert!(page.body.contains("This holds up no sign-in"), "{}", page.body);
+    assert!(
+        page.body.contains("This holds up no sign-in"),
+        "{}",
+        page.body
+    );
     let wait: u32 = page.header("retry-after").parse().unwrap();
     assert!((1..=4 * 3600).contains(&wait), "{wait}");
     // Nobody else is held up by it, and whoever is known signs in.

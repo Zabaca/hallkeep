@@ -573,7 +573,7 @@ macro_rules! select_invitations {
         concat!(
             "SELECT i.id, i.name_key, i.address_key, i.address::text, i.name::text, r.key::text AS role, i.created_at,
                 i.expires_at, i.used_at, i.revoked_at, i.by_mail, i.counted, i.letter_id,
-                i.made_by_membership, i.made_by_agent, i.made_with,
+                i.made_by_membership, i.made_by_agent, i.made_with, i.by_app_key,
                 coalesce(m.name::text, a.name::text) AS made_by_name,
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(g.id, g.name, g.title)
                         ORDER BY g.name), '[]')
@@ -1961,6 +1961,7 @@ fn read(row: &PgRow) -> Result<Invitation> {
         groups: groups.into_iter().map(group).collect(),
         app: app_given(row)?,
         made_by: made_by(row)?,
+        is_by_app: row.try_get("by_app_key")?,
         created_at: row.try_get("created_at")?,
         expires_at: row.try_get("expires_at")?,
         state,
