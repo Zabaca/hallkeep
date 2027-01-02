@@ -715,7 +715,9 @@ async fn no_route_reaches_another_organization() {
             assert!(code.ends_with("_not_found"), "{place}: {}", said.text);
         } else if route.id == "end_organization" {
             assert_eq!(said.problem(), "ended_by_owner", "{place}");
-        } else if route.id == "write_to_not_come" && !console {
+        } else if route.id == "end_restore" && console {
+            assert_eq!(said.problem(), "restore_done_by_owner", "{place}");
+        } else if ["write_to_not_come", "end_restore"].contains(&route.id) && !console {
             assert_eq!(said.problem(), "for_people", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
@@ -1920,6 +1922,7 @@ async fn the_description_is_true() {
             "let_people_sign_up"
             | "let_app_make_customers"
             | "write_to_not_come"
+            | "end_restore"
             | "set_leave_date"
             | "set_leave_dates"
             | "take_back_leave_date"
@@ -1944,6 +1947,10 @@ async fn the_description_is_true() {
         // The two things that no key does. `ending.rs` and `forgetting.rs` do them as an owner.
         if route.id == "end_organization" {
             assert_eq!(said.json()["code"], "ended_by_owner");
+            continue;
+        }
+        if route.id == "end_restore" {
+            assert_eq!(said.json()["code"], "restore_done_by_owner");
             continue;
         }
         if route.id == "remove_name" {
@@ -1997,6 +2004,7 @@ async fn the_description_is_true() {
             "database_restored",
             json!({ "known_until": now, "sign_ins": 4, "keys": 3, "invitations": 2, "approvals": 1 }),
         ),
+        ("restore_looked_through", json!({})),
         ("signed_up", json!({ "member": robin, "app": wiki })),
         (
             "joined_by_outside_login",

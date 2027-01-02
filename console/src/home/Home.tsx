@@ -18,6 +18,7 @@ import { type Approval, answers } from "./AgentAsk.tsx";
 import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
 import { type Dates, Leaving } from "./Leaving.tsx";
+import { type Restore, Restored } from "./Restored.tsx";
 import "./Home.css";
 
 const PAGE = 50;
@@ -62,6 +63,7 @@ const WhoeverAnswers = () => (
     saml={useRead("/saml", {})}
     outside={useRead("/outside-logins", {})}
     notCome={useNotCome()}
+    restore={useRead("/restore", {})}
     accounts={useRead("/provisioning", {})}
   />
 );
@@ -72,6 +74,7 @@ const WhoeverReads = () => (
     dates={useRead("/leaving", {})}
     saml={useRead("/saml", {})}
     notCome={useNotCome()}
+    restore={useRead("/restore", {})}
   />
 );
 
@@ -85,6 +88,7 @@ const Shown = ({
   notCome,
   accounts,
   offers,
+  restore,
 }: {
   offers?: ReturnType<typeof useOffers>;
   asked?: ReadList<AccessRequest>;
@@ -94,6 +98,7 @@ const Shown = ({
   outside?: Read<Outside>;
   notCome?: Read<NotCome>;
   accounts?: Read<ToSeeTo>;
+  restore?: Read<Restore>;
 }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
@@ -117,7 +122,7 @@ const Shown = ({
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const reads = [asked, agents, dates, saml, outside, notCome, accounts];
+  const reads = [asked, agents, dates, saml, outside, notCome, accounts, restore];
   const settled =
     !offers?.waits &&
     [load, ...reads.map((one) => one?.load)].every((one) => one?.state !== "loading");
@@ -135,7 +140,11 @@ const Shown = ({
   const write = brought?.is_due === true && organization.may("start_recovery");
   // What is theirs to do stands under the title, which then says so and not what happened.
   // Said once it stands there, which is when the links may be pressed.
-  const theirs = [trusted !== undefined, unverified, onePasskey, write];
+  const restored =
+    organization.may("manage_people") &&
+    restore?.load.state === "ready" &&
+    restore.load.value.restored_at !== null;
+  const theirs = [restored, trusted !== undefined, unverified, onePasskey, write];
   const apps = accounts?.load.state === "ready" ? accounts.load.value.apps : [];
   // Who may answer one is who may manage apps.
   const waiting =
@@ -165,6 +174,7 @@ const Shown = ({
         </div>
       ) : settled ? (
         <>
+          {restore !== undefined && <Restored of={restore} onDone={log.fresh} />}
           {trusted !== undefined && <Trusted of={trusted} organization={organization.name} />}
           {ending.map(({ id, title, ends }) => (
             <div key={id} className="home-owed">

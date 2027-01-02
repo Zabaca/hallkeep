@@ -15,6 +15,7 @@ mod organization;
 mod outside_logins;
 mod plans;
 pub mod provisioning;
+mod restored;
 mod saml_keys;
 
 pub struct Part {
@@ -68,6 +69,7 @@ pub const PARTS: &[Part] = &[
     approvals::PART,
     explain::PART,
     not_come::PART,
+    restored::PART,
     of_nobody::PART,
     asking::PART,
     saml_keys::PART,
