@@ -22,7 +22,10 @@ use crate::templates::{self, Filled, FilledSaml, NotMade};
 use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
 use crate::{LONGEST, LONGEST_NAME};
 
+mod doubts;
 mod outside;
+
+pub use doubts::Doubt;
 pub(crate) mod saml;
 
 /// How many faults are told, with the first in the file before the others. The rest are counted.
@@ -94,6 +97,8 @@ pub struct File {
     pub certificates: Vec<CertificateText>,
     /// Those that the other servers of outside logins sign with, in the same way.
     pub their_certificates: Vec<CertificateText>,
+    /// What is taken only where it is there already.
+    pub doubts: Vec<Doubt>,
 }
 
 /// A certificate in a file, as it stands there.
@@ -216,6 +221,7 @@ pub fn read_within(
         secrets: Vec::new(),
         certificates: Vec::new(),
         their_certificates: Vec::new(),
+        doubts: Vec::new(),
     };
     reader.name(name);
     if text.len() > LONGEST {
@@ -286,6 +292,7 @@ pub fn read_within(
         secrets: reader.secrets,
         certificates: reader.certificates,
         their_certificates: reader.their_certificates,
+        doubts: reader.doubts,
     })
 }
 
@@ -420,6 +427,17 @@ struct Reader<'t> {
     secrets: Vec<SecretRef>,
     certificates: Vec<CertificateText>,
     their_certificates: Vec<CertificateText>,
+    doubts: Vec<Doubt>,
+}
+
+/// The rule, where empty text stands for none.
+fn or_empty<T: Default>(
+    rule: impl FnOnce(&str) -> values::Read<T>,
+) -> impl FnOnce(&str) -> values::Read<T> {
+    |text| match text {
+        "" => Ok(T::default()),
+        text => rule(text),
+    }
 }
 
 /// How many letters begin in some bytes.
@@ -537,7 +555,8 @@ impl<'t> Reader<'t> {
 
     fn name(&mut self, name: &str) {
         let length = name.chars().count();
-        if values::title(name).is_err() || length > LONGEST_NAME || has_secret(name) {
+        // One that is kept beside what it sets has to be found again.
+        if values::title_kept(name).is_err() || length > LONGEST_NAME || has_secret(name) {
             self.fault(
                 Spot { line: 1, column: 1 },
                 "",
@@ -618,8 +637,8 @@ impl<'t> Reader<'t> {
     /// Somebody's first and last name. The heading says who.
     fn person(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedPerson> {
         let who = self.read_who(&part.at, part.spot, name)?;
-        let given_name = self.or_none(&mut part, "given_name", values::title);
-        let family_name = self.or_none(&mut part, "family_name", values::title);
+        let given_name = self.kept(&mut part, "given_name", or_empty(values::title_kept));
+        let family_name = self.kept(&mut part, "family_name", or_empty(values::title_kept));
         let spot = part.spot;
         self.done(part);
         Some(WantedPerson {
@@ -825,10 +844,45 @@ impl<'t> Reader<'t> {
         }
     }
 
-    fn title(&mut self, part: &mut Part<'_>, name: &str) -> Option<String> {
+    fn title(&mut self, part: &mut Part<'_>, name: &'static str) -> Option<String> {
+        let kept = self.kept(part, name, values::title_kept);
+        kept.map(|one| one.is)
+    }
+
+    /// For a rule that what is stored can be older than.
+    fn kept(
+        &mut self,
+        part: &mut Part<'_>,
+        name: &'static str,
+        rule: impl FnOnce(&str) -> values::Read<values::Kept>,
+    ) -> Option<At<String>> {
+        let of = part.spot;
         self.may(part, name, |reader, at, spot, value| {
-            reader.held(at, spot, value, values::title)
+            let kept = reader.held(at, spot, value, rule)?;
+            let is = reader.doubted((of, name), at, spot, kept);
+            Some(At { spot, is })
         })
+    }
+
+    fn doubted(
+        &mut self,
+        of: (Spot, &'static str),
+        at: &str,
+        spot: Spot,
+        (is, doubt): values::Kept,
+    ) -> String {
+        self.doubts.extend(doubt.map(|why| Doubt {
+            of,
+            is: is.clone(),
+            fault: Fault {
+                spot,
+                at: at.to_owned(),
+                code: Code::ValueWrong,
+                detail: why.detail,
+                fix: why.fix,
+            },
+        }));
+        is
     }
 
     /// Where empty text stands for none.
@@ -839,14 +893,7 @@ impl<'t> Reader<'t> {
         rule: fn(&str) -> values::Read<String>,
     ) -> Option<At<String>> {
         self.may(part, name, |reader, at, spot, value| {
-            let rule = |text: &str| {
-                if text.is_empty() {
-                    Ok(String::new())
-                } else {
-                    rule(text)
-                }
-            };
-            let is = reader.held(at, spot, value, rule)?;
+            let is = reader.held(at, spot, value, or_empty(rule))?;
             Some(At { spot, is })
         })
     }
@@ -1068,10 +1115,11 @@ impl<'t> Reader<'t> {
         let mut part = self.table(of, "look", section)?;
         let mut said = |name, rule| self.or_none(&mut part, name, rule).map(|one| one.is);
         let colour = said("colour", values::colour);
-        let line = said("line", values::look_line);
         let help_address = said("help_address", values::link_address);
         let terms_address = said("terms_address", values::link_address);
         let privacy_address = said("privacy_address", values::link_address);
+        let line = self.kept(&mut part, "line", or_empty(values::look_line_kept));
+        let line = line.map(|one| one.is);
         let spot = part.spot;
         self.done(part);
         Some(WantedLook {
@@ -1160,7 +1208,7 @@ impl<'t> Reader<'t> {
             name: name.to_owned(),
             renamed_from: self.renamed_from(&mut part, name),
             title: self.title(&mut part, "title"),
-            external_id: self.or_none(&mut part, "external_id", values::outside_id),
+            external_id: self.kept(&mut part, "external_id", or_empty(values::outside_id_kept)),
             members: self.people(&mut part, "members"),
         };
         self.done(part);
@@ -1320,7 +1368,7 @@ impl<'t> Reader<'t> {
                     spot,
                     at,
                     "There is no template of this name.",
-                    "\"hallkeep app templates\" lists them.",
+                    templates::meant_by(text, "\"hallkeep app templates\" lists them."),
                 ),
             }
         });
@@ -1392,9 +1440,8 @@ impl<'t> Reader<'t> {
             }),
             Err(NotMade::Cannot(why)) => {
                 let detail = format!("Hallkeep cannot connect {} yet. {why}", named.is.title);
-                let fix =
-                    "Leave \"template\" out, if the app can also do OpenID Connect in another way.";
-                self.wrong(named.spot, &within(&part.at, "template"), detail, fix)
+                let at = within(&part.at, "template");
+                self.wrong(named.spot, &at, detail, templates::NOT_BY_IT)
             }
             Err(NotMade::Blanks(faults)) => {
                 let at = within(&part.at, "blanks");
@@ -1611,7 +1658,8 @@ impl<'t> Reader<'t> {
     ) -> Option<WantedAppRole> {
         let Some(table) = value.get_ref().as_table() else {
             let of_title = self.spot_of(value);
-            let title = self.held(at, of_title, value, values::title)?;
+            let title = self.held(at, of_title, value, values::title_kept)?;
+            let title = self.doubted((spot, "title"), at, of_title, title);
             return Some(WantedAppRole {
                 spot,
                 name: name.to_owned(),

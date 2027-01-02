@@ -300,6 +300,13 @@ impl TestDatabase {
         self.until_waiting(1, || false).await;
     }
 
+    /// The same for the statement that begins so, where another could come to wait first.
+    #[cfg(test)]
+    pub(crate) async fn until_one_waits_at(&self, statement: &str) {
+        let waits = format!("wait_event_type = 'Lock' AND starts_with(query, '{statement}')");
+        self.until_so_many(1, &waits, || false).await;
+    }
+
     /// The same for so many statements, or until something else is so.
     #[cfg(test)]
     pub(crate) async fn until_waiting(&self, count: i64, or: impl Fn() -> bool) {

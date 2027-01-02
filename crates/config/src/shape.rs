@@ -666,7 +666,7 @@ const LOOK: &[Setting] = &[
     setting(
         "line",
         Takes::TextOrNone,
-        "One line of plain words, of at most 120 characters, with nothing in it that could be a link or a number to call. Empty text for none.",
+        "One line of plain words, of at most 120 characters. What looks like a link, an email address or a number to call is refused. Empty text for none.",
     ),
     setting(
         "help_address",

@@ -571,7 +571,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the sign-in pages of an app show in place of the organization's.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
          */
         put: operations["put_app_look_picture"];
         post?: never;
@@ -595,7 +595,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the sign-in pages of an app show on a dark screen.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
          */
         put: operations["put_app_look_picture_dark"];
         post?: never;
@@ -1599,7 +1599,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the organization's sign-in pages show.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
          */
         put: operations["put_look_picture"];
         post?: never;
@@ -1623,7 +1623,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the organization's sign-in pages show on a dark screen.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
          */
         put: operations["put_look_picture_dark"];
         post?: never;
@@ -5364,6 +5364,8 @@ export interface components {
         /** @description What the sign-in pages show of an organization, or of one of its apps. */
         Look: {
             app: components["schemas"]["Short"] | null;
+            /** @description What to know of a picture that was just set. */
+            notes: components["schemas"]["Note"][];
             /** @description What is set here. */
             set: components["schemas"]["LookParts"];
             /**
@@ -5430,8 +5432,8 @@ export interface components {
             /** @description Each address begins with https:// and has no name or password in it. */
             help_address?: string | null;
             /**
-             * @description One line of plain words, with nothing in it that could be read as a link, an email address or a
-             *     number to call. It waits for a person when an agent sends it.
+             * @description One line of plain words. What looks like a link, an email address or a number to call is refused. It
+             *     waits for a person when an agent sends it.
              */
             line?: string | null;
             privacy_address?: string | null;
@@ -13170,6 +13172,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13261,6 +13270,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13423,6 +13439,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13573,6 +13596,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13735,6 +13765,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13885,6 +13922,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21195,6 +21239,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21284,6 +21335,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21444,6 +21502,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21592,6 +21657,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21752,6 +21824,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21900,6 +21979,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",

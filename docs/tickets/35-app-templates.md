@@ -225,6 +225,7 @@ What turns single sign-on on, or requires it, stays last, with the way back, as 
 - **A plan that was to add an app of a template is done already only when that app is there as the template would have made it.** A template says nothing of an app that is there, so an app of the name that somebody added by hand while the plan waited was called done. It now counts as a change since the plan was made. For OpenID Connect too.
 - **The kind of name** of a template stands only where the file leaves unsaid where names come from, or says the same place. A plan that takes another kind says which, also when it is the usual one.
 - **After `apply`,** the note of new apps with SAML sends whoever reads it to the template, for what has to be so in the app first. It no longer says that most apps take the metadata address. An agent's `apply_plan` says that a person still has to set the apps up.
+- **Apps with OpenID Connect from a file** (2027-01-01): `hallkeep apply` names `hallkeep app templates NAME` for them, which prints settings and notes for both ways. For OpenID Connect the command has them from its own templates, since the API's `in_the_app` there is null. After a yes, the page of the approval and `what_is_here` with `waiting` say what is left to do in new apps, and at the proxies of new front checks, for as long as the plan is kept, a day.
 - **Not held by a test of a real template:** `needs_full_name` from a SAML template, which none of them asks for; a test turns it on by hand.
 - **Left for after part 3:** the console drops `first` once an app is added.
 
