@@ -25,6 +25,7 @@ use tokio::task::spawn_blocking;
 use crate::config::{DatabaseSetting, KeyRingSetting};
 use crate::ending::coded;
 use crate::keys::{read_one, read_past};
+use crate::restored::connected as line;
 
 /// Takes the place of an app's token that is lost. No app gave it, and none takes it.
 const NO_TOKEN: &[u8] = b"lost-with-its-ring-key";
@@ -256,17 +257,9 @@ fn at_work(connected: &[Connected]) -> String {
     if connected.is_empty() {
         return String::new();
     }
-    let who = connected.iter().map(|one| {
-        let address = one.address.as_ref();
-        let address = address.map_or(String::new(), |address| format!(" from {address}"));
-        let since = one.since.and_then(|at| at.replace_nanosecond(0).ok());
-        let since = since.and_then(|at| at.format(&Rfc3339).ok());
-        let since = since.map_or(String::new(), |since| format!(" since {since}"));
-        format!("{}{address}{since}", one.name)
-    });
     format!(
-        " Something else is connected to this database now: {}. If that is a Hallkeep, do not stop it yet: it has the right key ring, or it would not have started. Get that out of it first. Where it was given HALLKEEP_KEY_RING_FILE, copy that file from its machine or container. Where it was given HALLKEEP_KEY_RING, it is in the environment that it was started with. docs/signing-key.md says how, under \"The key ring of a copy that runs\". Only when it is in neither, stop every copy, and whatever keeps connections open for it, such as a connection pooler.",
-        who.collect::<Vec<_>>().join("; ")
+        " These are connected to this database now and could change it, or hold what this needs:{}\nIf one is a Hallkeep, do not stop it yet: it has the right key ring, or it would not have started. Get that out of it first. Where it was given HALLKEEP_KEY_RING_FILE, copy that file from its machine or container. Where it was given HALLKEEP_KEY_RING, it is in the environment that it was started with. docs/signing-key.md says how, under \"The key ring of a copy that runs\". Only when it is in neither, stop every copy, and whatever keeps connections open for it, such as a connection pooler.",
+        connected.iter().map(line).collect::<String>()
     )
 }
 
@@ -402,7 +395,7 @@ fn as_json(found: &LostSealed, is_done: bool) -> Value {
     });
     let connected = found.connected.iter().map(|one| {
         let since = one.since.and_then(|at| at.format(&Rfc3339).ok());
-        json!({ "name": one.name, "address": one.address, "since": since })
+        json!({ "program": one.program, "role": one.role, "came_from": one.came_from, "since": since })
     });
     json!({
         "done": is_done,

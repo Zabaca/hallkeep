@@ -287,25 +287,32 @@ impl Lost {
     }
 }
 
-/// Waits until so many wait for a lock of this kind, as a `psql` sees it.
-async fn until_waiting(psql: &mut PgConnection, kind: &str) {
+/// Where another connection is. Opening the database takes the lock of the setup too, for a moment: so each of these
+/// says more than that.
+const YES_FINDS_A_TABLE_HELD: &str = "state = 'idle in transaction' AND query LIKE 'ROLLBACK TO SAVEPOINT%'
+    AND EXISTS (SELECT FROM pg_locks l WHERE l.pid = a.pid AND locktype = 'advisory' AND granted AND classid = 1751215212)";
+const YES_STANDS_AT_ITS_LAST_STEP: &str = "EXISTS (SELECT FROM pg_locks l
+    WHERE l.pid = a.pid AND locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = 53)";
+const A_COPY_WAITS_AT_THE_SETUP: &str = "EXISTS (SELECT FROM pg_locks l
+    WHERE l.pid = a.pid AND locktype = 'advisory' AND NOT granted AND classid = 1751215212)";
+
+async fn until(psql: &mut PgConnection, place: &str) {
+    let there = format!(
+        "SELECT count(*) FROM pg_stat_activity a WHERE datname = current_database() AND {place}"
+    );
     for _ in 0..1000 {
+        // In a transaction the list stays as it was first seen.
         psql.execute("SELECT pg_stat_clear_snapshot()")
             .await
             .unwrap();
-        let waits = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-            AND wait_event_type = 'Lock' AND wait_event = $1";
-        let waits: i64 = sqlx::query_scalar(waits)
-            .bind(kind)
-            .fetch_one(&mut *psql)
-            .await
-            .unwrap();
-        if waits > 0 {
+        let there = sqlx::query_scalar(sqlx::AssertSqlSafe(there.clone()));
+        let there: i64 = there.fetch_one(&mut *psql).await.unwrap();
+        if there > 0 {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("nobody waits for {kind}");
+    panic!("nobody is there: {place}");
 }
 
 fn says(database: &TestDatabase, ring: &str, arguments: &[&str]) -> (bool, String) {
@@ -415,8 +422,8 @@ async fn a_wrong_key_ring_takes_nothing_out() {
         assert!(!good, "{said}");
         for part in [
             "hallkeep 0",
-            " from ",
-            " since 2",
+            "as the role postgres, from ",
+            ", since 2",
             "HALLKEEP_KEY_RING_FILE",
             "do not stop it yet",
         ] {
@@ -471,7 +478,7 @@ async fn what_was_sealed_since_the_look_gives_all_of_it_up() {
             std::thread::scope(|all| {
                 let yes = all.spawn(|| lost.says(&new, &sure));
                 tokio::runtime::Handle::current().block_on(async {
-                    until_waiting(&mut psql, "relation").await;
+                    until(&mut psql, YES_FINDS_A_TABLE_HELD).await;
                     psql.execute(sqlx::AssertSqlSafe(write)).await.unwrap();
                     psql.execute("COMMIT").await.unwrap();
                 });
@@ -499,11 +506,17 @@ async fn what_was_sealed_since_the_look_gives_all_of_it_up() {
 async fn a_hallkeep_that_starts_meanwhile_waits_and_looks_again() {
     let (old, new) = (line(), line());
     let mut lost = Lost::with(&old, None).await;
+    // It stands still at its last step for as long as this says.
+    lost.run(
+        "CREATE FUNCTION public.stands() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            IF NEW.kind = 'ring_key_lost' THEN PERFORM pg_advisory_xact_lock(53); END IF;
+            RETURN NEW; END $$;
+        CREATE TRIGGER stands BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION public.stands()",
+    )
+    .await;
     lost.leave().await;
     let mut psql = lost.connect_as("psql").await;
-    psql.execute("BEGIN; LOCK TABLE signing_keys IN ROW EXCLUSIVE MODE")
-        .await
-        .unwrap();
+    psql.execute("SELECT pg_advisory_lock(53)").await.unwrap();
     let mut yes = command(
         &lost.server.database,
         &["key-ring", "lost", &name(&old), "--yes"],
@@ -513,13 +526,13 @@ async fn a_hallkeep_that_starts_meanwhile_waits_and_looks_again() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let yes = yes.spawn().unwrap();
-    until_waiting(&mut psql, "relation").await;
+    until(&mut psql, YES_STANDS_AT_ITS_LAST_STEP).await;
     let said = tokio::task::block_in_place(|| {
         std::thread::scope(|all| {
             let starts = all.spawn(|| lost.server.try_to_start());
             tokio::runtime::Handle::current().block_on(async {
-                until_waiting(&mut psql, "advisory").await;
-                psql.execute("COMMIT").await.unwrap();
+                until(&mut psql, A_COPY_WAITS_AT_THE_SETUP).await;
+                psql.execute("SELECT pg_advisory_unlock(53)").await.unwrap();
             });
             starts.join().unwrap()
         })

@@ -177,6 +177,15 @@ async fn lost_and_restored() {
     assert!(!good && said.contains("row-level security"), "{said}");
     let (good, _) = machine.types(&by_itself.replace("--format", "--enable-row-security --format"));
     assert!(good);
+    // The guide's own look at a backup finds that out.
+    let check = in_guide("See that a backup is whole", "sh").remove(0);
+    let empty = machine.good(&check);
+    let numbers = empty
+        .lines()
+        .find(|line| line.contains(" | ") && line.contains(" 0 "));
+    let numbers: Vec<_> = numbers.unwrap().split('|').map(str::trim).collect();
+    assert_eq!(numbers, ["0", "0", ""], "{empty}");
+    println!("-- made by the wrong role it has no rows, and the look at it says so");
     let rows = "pg_restore --data-only --table=person_emails --file=- <hallkeep.dump | grep -c @example.com || true";
     assert_eq!(
         machine.good(rows).trim(),
@@ -197,7 +206,7 @@ async fn lost_and_restored() {
     let bearer = format!("Bearer {}", key.unwrap());
     machine.good(&backup);
     assert_eq!(machine.good(rows).trim(), "2");
-    let whole = machine.good(&in_guide("See that a backup is whole", "sh")[0]);
+    let whole = machine.good(&check);
     let numbers = whole.lines().find(|line| line.contains(" | 20"));
     let numbers: Vec<_> = numbers.unwrap().split('|').map(str::trim).collect();
     assert_eq!(numbers[..2], ["1", "2"], "{whole}");
@@ -212,6 +221,19 @@ async fn lost_and_restored() {
     assert_eq!(gone.status, 200, "{}", gone.body);
     assert_eq!(refresh(&server, &app, &refreshes).await.status, 400);
 
+    let says = in_guide("Say that it was restored", "sh");
+    let (good, said) = machine.types(&says[1]);
+    assert!(!good && said.contains("[database_in_use]"), "{said}");
+    let copies = said
+        .lines()
+        .filter(|line| line.contains("as the role hallkeep, from "));
+    let copies: Vec<_> = copies.collect();
+    assert!(
+        copies.len() == 1 && !copies[0].contains("does not say"),
+        "{said}"
+    );
+    println!("-- refused while Hallkeep runs, which it names");
+
     println!("-- the bad day");
     server.stop();
     nobody_else_is_there(&server).await;
@@ -224,7 +246,6 @@ async fn lost_and_restored() {
     assert_eq!(server.database.value(back).await, "1");
     println!("-- Pat had left, and is a member with a session again");
     nobody_else_is_there(&server).await;
-    let says = in_guide("Say that it was restored", "sh");
     let (good, said) = machine.types(&says[0]);
     assert!(!good && said.contains("[not_sure]"), "{said}");
     let said = machine.good(&says[1]);

@@ -13,10 +13,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::connected::Connected;
 use crate::error::Result;
+use crate::restored::Connected;
 use crate::saml_keys::print_of;
 use crate::scope::{AsPerson, InOrganization, Mode, Settings, System, Tx};
+use crate::setup::SETUP_LOCK;
 use crate::signing::SigningKeyChange;
 
 /// What a sealed value is, with the word for it in the audit log.
@@ -159,6 +160,11 @@ impl LostSealed {
     }
 }
 
+/// Every table with something sealed in it. Nobody reads or writes them meanwhile, and a copy that starts looks at the
+/// first of them over a connection that it keeps: so it has done that and is seen, or it waits.
+const HOLD_SEALED: &str =
+    "key_ring_checks, signing_keys, second_steps, jobs, email_codes, outside_begun,
+    mail_settings, approvals, saml_keys, provisioning, outside_secrets";
 /// How many people are asked for in one trip.
 const AT_ONCE: usize = 500;
 /// What stands at a letter that nobody can open any more.
@@ -177,23 +183,21 @@ impl Store {
         let mode = change.map_or(Mode::OneMoment, |_| Mode::Changes);
         self.run(mode, System::Signing, |mut tx| async move {
             let connected = if change.is_some() {
-                // A copy that starts looks at the marks over a connection that it keeps. So it has done that and is
-                // seen below, or it waits for this.
-                tx.lock("key_ring_checks").await?;
                 // Whoever starts waits for this, and then meets a database that knows its key ring no more.
-                tx.alone().await?
+                sqlx::query("SELECT pg_advisory_xact_lock($1)")
+                    .bind(SETUP_LOCK)
+                    .execute(tx.connection())
+                    .await?;
+                tx.who_is_in_the_way(HOLD_SEALED).await?
             } else {
-                tx.who_else_is_connected().await?
+                tx.who_else_is_connected(true).await?
             };
             let found = LostSealed {
                 connected,
                 ..LostSealed::default()
             };
-            if change.is_some() {
-                if !found.connected.is_empty() {
-                    return Ok((tx.give_up(), Ok(found)));
-                }
-                tx.lock("signing_keys").await?;
+            if change.is_some() && !found.connected.is_empty() {
+                return Ok((tx.give_up(), Ok(found)));
             }
             let mut walk = Walk {
                 judge,

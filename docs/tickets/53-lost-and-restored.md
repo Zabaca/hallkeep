@@ -45,7 +45,8 @@ The lead adds a line here for each thing that somebody notices while an older co
 
 **Decided.**
 
-- The command is refused while anything but a `psql` is connected to the database, and a Hallkeep that starts meanwhile waits for it. It is not made safe beside a running one: what such a one has under way could outlast it.
+- The command is refused while a role is connected that may change Hallkeep's tables, and names it. Not by Hallkeep's own role alone: a copy can serve by another login that switches to it, or as a superuser. A monitor that only reads and a `psql` do not stop it, unless they hold a table. It is not made safe beside a running Hallkeep, which could finish what it began.
+- It locks what decides who gets in against readers too, and looks who is connected after that. So nobody can read what was alive between the look and the end, whether they start or come back.
 - All agents' keys end, not only those that somebody names: a copy cannot tell a key that was ended since from one that was not. So do Hallkeep's signing keys, since one that was stolen and replaced would be published again.
 - Work in the accounts of apps stops until somebody has read a new preview and agreed. Otherwise whoever left since would get their accounts back.
 - Passkeys, passwords, second steps, roles and memberships stay, and so do the keys for SAML: without them nobody could get in, or apps would stop, and nobody knows which are wrong. The command says so, and the guide says how to look.
@@ -66,7 +67,7 @@ The lead adds a line here for each thing that somebody notices while an older co
 
 - **What is sealed** is in eleven columns, and `store`'s `lost_keys` goes through all of them. A test holds its list against the columns of the database, so a new one cannot be forgotten.
 - **A wrong key ring** cannot be told from a lost one by the program. So a look names the ring keys that the database was used with, and a yes has to name exactly those. A script that was made for one key ring costs another nothing. The warning stands beside the command to be given, and a yes that names others is not told the right ones.
-- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. What is connected is judged by the rule of 53a, in `store`'s `connected`: anything but a `psql`. A name for copies that serve, as it was first, missed one behind a pooler and one of an older version.
+- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. What is connected is judged by the rule of 53a, by the same function (`who_is_in_the_way`): anything that may change the tables. It takes the tables first and looks after that. A name for copies that serve, as it was first, missed one behind a pooler and one of an older version.
 - **A copy that starts at that moment** had no connection for some milliseconds after its last look at the key ring. It looks again now, over the connections that it keeps. The names of the missing ring keys are compared inside the transaction, and what was sealed since the look gives all of it up.
 - `signing-key new` takes out only what does not open, so it may run beside one.
 - **An authenticator app that is lost** keeps its place with a secret that nobody has. Without that row somebody would get in with a password alone.

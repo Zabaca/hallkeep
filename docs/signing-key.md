@@ -49,7 +49,7 @@ This is for when the whole key ring is gone, and for when one line of it is. Wha
 
 1. **If a copy of Hallkeep still runs, do not stop it yet.** It has the right key ring, or it would not have started. Get it out of there first: see "The key ring of a copy that runs" below. With it nothing is lost.
 
-   Only when it is in no copy, stop them all (`docker compose stop hallkeep`), and whatever keeps connections to the database open for them, such as a connection pooler. While anything but a `psql` is connected the command refuses, and says what it is, from which address and since when. Make a backup of the database.
+   Only when it is in no copy, stop them all (`docker compose stop hallkeep`), and whatever keeps connections to the database open for them, such as a connection pooler. While anything is connected that could change the database the command refuses, and says what it is, from where and since when. A monitor or a backup that only reads is not in the way. Make a backup of the database.
 
 2. If the whole key ring is gone, make a new one. If you have part of it, use that.
 

@@ -1,10 +1,8 @@
-use std::time::Duration;
-
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use hallkeep_core::{Acting, Organizations};
 use sqlx::postgres::PgConnectOptions;
-use sqlx::{ConnectOptions, Connection, PgPool};
+use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
 
 use super::*;
 use crate::testing::{self, Fixture, TestLogin};
@@ -301,30 +299,86 @@ async fn it_can_be_said_twice() {
     assert_eq!(did.keys, 2);
 }
 
+/// A connection of this login that calls itself so, and has asked something.
+async fn connects(url: &str, name: &str) -> PgConnection {
+    let options: PgConnectOptions = url.parse().unwrap();
+    let options = options.application_name(name);
+    options.connect().await.unwrap()
+}
+
+async fn in_the_way(fixture: &Fixture) -> Vec<Connected> {
+    match say(fixture, false).await {
+        Restored::InUse(others) => others,
+        Restored::Would(_) => Vec::new(),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[tokio::test]
-async fn it_is_refused_while_anything_else_is_connected() {
+async fn it_is_refused_while_anything_is_connected_that_could_serve() {
     let fixture = Fixture::create().await;
     let before = alive(&fixture).await;
-    let other = testing::open(&fixture.database.url()).await;
+    let url = fixture.database.url();
+    let other = testing::open(&url).await;
     other.organizations().await.unwrap();
+    let kept = fixture.database.superuser().await;
+    kept.close().await.unwrap();
     let Restored::InUse(others) = fixture.store.restored(true, now()).await.unwrap() else {
         panic!("another copy is connected");
     };
-    assert!(
-        others.iter().any(|name| name.starts_with("hallkeep ")),
-        "{others:?}"
-    );
+    let one = others.first().unwrap();
+    assert!(one.program.starts_with("hallkeep "), "{others:?}");
+    assert_eq!(one.role, "postgres");
+    assert!(one.came_from.is_some() && one.since.is_some(), "{one:?}");
     assert_eq!(alive(&fixture).await, before);
 }
 
-/// Whoever starts Hallkeep a moment too early does not serve beside it.
+/// A copy from before this had no name, and its login can be another that only switches to Hallkeep's role.
 #[tokio::test]
-async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
+async fn whatever_may_change_something_is_in_the_way_and_who_only_reads_is_not() {
+    let fixture = Fixture::create().await;
+    let (reads, serves) = (
+        TestLogin::create("").await,
+        TestLogin::create("NOINHERIT").await,
+    );
+    let roles = format!(
+        "GRANT pg_read_all_data, pg_monitor TO {}; GRANT hallkeep_app TO {}",
+        reads.name, serves.name
+    );
+    fixture.database.run(roles).await;
+    let mut monitor = connects(&fixture.database.url_as(&reads), "a-monitor").await;
+    let looks = connects(&fixture.database.url(), "psql").await;
+    assert_eq!(in_the_way(&fixture).await, []);
+
+    // It reads, and has not ended its transaction.
+    let reading = "BEGIN; SELECT count(*) FROM hallkeep.sessions";
+    monitor.execute(reading).await.unwrap();
+    let others = in_the_way(&fixture).await;
+    assert!(
+        others.iter().any(|one| one.program == "a-monitor"),
+        "{others:?}"
+    );
+    monitor.execute("COMMIT").await.unwrap();
+
+    let old = connects(&fixture.database.url_as(&serves), "").await;
+    let others = in_the_way(&fixture).await;
+    let found: Vec<_> = others
+        .iter()
+        .map(|one| (&*one.role, &*one.program))
+        .collect();
+    assert_eq!(found, [(&*serves.name, "")]);
+    for one in [monitor, looks, old] {
+        one.close().await.unwrap();
+    }
+}
+
+/// `comes` begins once the look at who is connected is over and before anything has ended for others.
+async fn comes_meanwhile(comes: impl AsyncFn(&Fixture)) {
     let fixture = Fixture::create().await;
     let url = fixture.database.url();
     let kept = fixture.database.superuser().await;
     kept.close().await.unwrap();
-    // As somebody who looks at the database with `psql`, and is in the way of it for a while.
+    // Somebody is in the way of the last step for a while, and of nothing that is looked at before.
     let options: PgConnectOptions = url.parse().unwrap();
     let options = options.application_name("psql");
     let mut holds = options.connect().await.unwrap();
@@ -334,7 +388,7 @@ async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
             WHERE datname = current_database() AND wait_event_type = 'Lock'";
         sqlx::query_scalar(sql).fetch_one(&looks).await.unwrap()
     };
-    let lock = "BEGIN; LOCK TABLE hallkeep.sessions IN SHARE MODE";
+    let lock = "BEGIN; LOCK TABLE hallkeep.audit_log IN ACCESS EXCLUSIVE MODE";
     holds.execute(lock).await.unwrap();
     let has_begun = AtomicBool::new(false);
     let says = async {
@@ -342,24 +396,47 @@ async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
         assert!(matches!(said, Restored::Now(_)));
     };
     let starts = async {
-        testing::until("it waits for the table", async || waiting().await == 1).await;
+        testing::until("it waits for the log", async || waiting().await == 1).await;
         has_begun.store(true, SeqCst);
-        let _store = testing::open(&url).await;
-        let open = "SELECT count(*) FROM sessions WHERE revoked_at IS NULL";
-        assert_eq!(
-            fixture.database.value(open).await,
-            "0",
-            "it serves beside it"
-        );
+        comes(&fixture).await;
     };
     let goes = async {
         testing::until("the other starts", async || has_begun.load(SeqCst)).await;
-        // It has all the time to start that it needs. When it does not wait, it is red above.
+        // It has all the time that it needs. When it does not wait, it is red by what it finds.
         let waits = testing::until("both wait", async || waiting().await == 2);
         let _ = tokio::time::timeout(Duration::from_secs(3), waits).await;
         holds.execute("COMMIT").await.unwrap();
     };
     tokio::join!(says, starts, goes);
+}
+
+const OPEN: &str = "SELECT count(*) FROM sessions WHERE revoked_at IS NULL";
+
+/// Whoever starts Hallkeep a moment too early does not serve beside it.
+#[tokio::test]
+async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
+    comes_meanwhile(async |fixture| {
+        let _store = testing::open(&fixture.database.url()).await;
+        assert_eq!(
+            fixture.database.value(OPEN).await,
+            "0",
+            "it serves beside it"
+        );
+    })
+    .await;
+}
+
+/// One that was never stopped, and had no connection left when the database was exchanged, connects again by itself.
+#[tokio::test]
+async fn a_copy_that_comes_back_meanwhile_reads_nothing_of_before() {
+    comes_meanwhile(async |fixture| {
+        assert_eq!(
+            fixture.database.value(OPEN).await,
+            "0",
+            "it read what was alive"
+        );
+    })
+    .await;
 }
 
 /// The role of `docs/backups.md` sees every organization at once. A program that ran as it would have no walls.
