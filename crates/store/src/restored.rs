@@ -202,7 +202,7 @@ impl Tx<System> {
         // First, or what is queued below for apps that are to be told would end as well.
         let mut tx = self.enter(System::Jobs).await?;
         found.jobs = tx
-            .change(&format!(
+            .rows_changed(&format!(
                 "UPDATE jobs SET done_at = now(),
                     last_error = CASE WHEN kind IN ('send_mail', 'send_own_mail') THEN '{LETTER_LOST}' END
                 WHERE done_at IS NULL AND kind NOT IN ({STILL_DONE})"
@@ -269,7 +269,7 @@ impl Tx<System> {
 }
 
 impl<S> Tx<S> {
-    async fn change(&mut self, sql: &str) -> Result<u64> {
+    async fn rows_changed(&mut self, sql: &str) -> Result<u64> {
         let done = sqlx::query(AssertSqlSafe(sql.to_owned()))
             .execute(self.connection())
             .await?;
@@ -287,11 +287,11 @@ impl Tx<Anywhere> {
             "DELETE FROM outside_begun",
             "DELETE FROM pending_requests",
         ] {
-            found.steps += tx.change(sql).await?;
+            found.steps += tx.rows_changed(sql).await?;
         }
         let mut tx = tx.enter(System::Setup).await?;
         let links = "UPDATE setup_links SET used_at = now() WHERE used_at IS NULL";
-        found.steps += tx.change(links).await?;
+        found.steps += tx.rows_changed(links).await?;
         Ok(tx.anywhere())
     }
 

@@ -324,7 +324,14 @@ async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
     kept.close().await.unwrap();
     // As somebody who looks at the database with `psql`, and is in the way of it for a while.
     let options: PgConnectOptions = url.parse().unwrap();
-    let mut holds = options.application_name("psql").connect().await.unwrap();
+    let options = options.application_name("psql");
+    let mut holds = options.connect().await.unwrap();
+    let looks = PgPool::connect_lazy_with(options);
+    let waiting = async || -> i64 {
+        let sql = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        sqlx::query_scalar(sql).fetch_one(&looks).await.unwrap()
+    };
     let lock = "BEGIN; LOCK TABLE hallkeep.sessions IN SHARE MODE";
     holds.execute(lock).await.unwrap();
     let has_begun = AtomicBool::new(false);
@@ -333,7 +340,7 @@ async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
         assert!(matches!(said, Restored::Now(_)));
     };
     let starts = async {
-        fixture.database.until_one_waits().await;
+        testing::until("it waits for the table", async || waiting().await == 1).await;
         has_begun.store(true, SeqCst);
         let _store = testing::open(&url).await;
         let open = "SELECT count(*) FROM sessions WHERE revoked_at IS NULL";
@@ -346,7 +353,7 @@ async fn a_copy_that_starts_meanwhile_waits_until_all_has_ended() {
     let goes = async {
         testing::until("the other starts", async || has_begun.load(SeqCst)).await;
         // It has all the time to start that it needs. When it does not wait, it is red above.
-        let waits = fixture.database.until_waiting(2, || false);
+        let waits = testing::until("both wait", async || waiting().await == 2);
         let _ = tokio::time::timeout(Duration::from_secs(3), waits).await;
         holds.execute("COMMIT").await.unwrap();
     };

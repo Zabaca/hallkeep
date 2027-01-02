@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Is there a newer `samael` than the one that Cargo.toml pins? It reads a customer's signed answer, and somebody
+# reads its changelog and its closed issues before the next one is taken (ADR 0009, 0010). Fails with one
+# sentence when there is one, and when nobody could be asked. Changes nothing. What runs it each week:
+# .github/workflows/samael.yml.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+
+# Also in the summary of the run, which is what is looked at.
+fail() {
+  echo "scripts/samael-newer: $*" >&2
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$*" >>"$GITHUB_STEP_SUMMARY"
+  exit 1
+}
+
+pinned="$(sed -nE 's/^samael = \{ version = "=([^"]+)".*/\1/p' Cargo.toml)"
+[ -n "$pinned" ] || fail "Cargo.toml no longer pins samael to one version, so nothing is known of what is newer."
+
+# The index that cargo itself reads, a line for each version there is.
+index="$(curl --fail --silent --show-error --retry 3 --max-time 30 https://index.crates.io/sa/ma/samael)" ||
+  fail "crates.io did not say which versions of samael there are."
+# Not one that was taken back, and not one that says of itself that it is not done.
+newest="$(jq -r 'select(.yanked | not) | .vers | select(contains("-") | not)' <<<"$index" | sort -V | tail -1)"
+[ -n "$newest" ] || fail "crates.io named no version of samael."
+
+if [ "$newest" != "$pinned" ] && [ "$(printf '%s\n' "$pinned" "$newest" | sort -V | tail -1)" = "$newest" ]; then
+  fail "There is samael $newest, and we have $pinned: read its changelog and its closed issues before it is taken (ADR 0010)."
+fi
+echo "We have samael $pinned, and there is none newer."

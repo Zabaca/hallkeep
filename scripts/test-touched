@@ -113,6 +113,52 @@ touched docs/backups.md 'loss '
 touched crates/store/src/restored.rs 'loss '
 touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik loss
 
+# A judge of the crate that it changes: what only another program sees. Tests of a crate change nothing that a
+# judge of the image sees. The two spaces are those of the judge's own line.
+for one in crates/authentik/src/client.rs crates/authentik/tests/real.rs docs/moving/login-2026.8.sql \
+  docs/moving/login-2026.11.sql docs/moving/login-remove.sql; do
+  touched "$one" 'authentik  '
+done
+touched docs/moving/README.md 'no:authentik  '
+for one in crates/oidc/src/token.rs crates/keys/src/signing_key.rs crates/core/src/oidc.rs \
+  crates/hallkeep/src/server.rs tests/browser/device.ts compose.yaml Dockerfile conformance/run.ts; do
+  touched "$one" 'conformance  '
+done
+# Of `signin` only what the suite walks through: the rest is pages and words, and the sweep has them.
+for one in src/setup.rs src/sign_in.rs src/sign_out.rs assets/passkey.js templates/setup.html \
+  templates/sign_in.html templates/sign_out.html templates/signed_out.html; do
+  [ -e "crates/signin/$one" ] || wrong "crates/signin/$one is named in scripts/touched, and is not there"
+  touched "crates/signin/$one" 'conformance  '
+done
+for one in crates/signin/src/pages.rs crates/signin/templates/apps.html crates/visits/src/lib.rs \
+  console/src/styles/tokens.css crates/oidc/src/tests.rs crates/keys/vectors/jws.json \
+  crates/store/src/lib.rs; do
+  touched "$one" 'no:conformance  '
+done
+touched crates/store/src/lib.rs 'no:authentik  '
+# A target that no longer compiles is told before the merge when fuzz/ itself is changed.
+touched fuzz/fuzz_targets/saml_answer.rs 'check source fuzz'
+touched fuzz/Cargo.toml 'check source fuzz'
+touched crates/oidc/src/token.rs 'no:check source fuzz'
+# Before a merge authentik is tried in the newest release that is read alone, on `main` in all of them.
+releases="$(sed -nE 's/^    ([0-9]+\.[0-9]+)\) echo "ghcr.io\/goauthentik.*/\1/p' scripts/test-authentik | sort -rV)"
+in_json() { sed 's/.*/"&"/' | paste -sd ',' - | sed 's/,/, /g; s/.*/[&]/'; }
+grep -qF "release: \${{ fromJSON(github.event_name == 'pull_request' && '$(head -1 <<<"$releases" | in_json)' || '$(in_json <<<"$releases")') }}" \
+  .github/workflows/judges.yml || wrong "judges.yml does not try $(head -1 <<<"$releases") before a merge and $(xargs <<<"$releases") on main"
+
+# What the console or another crate takes in or reads from a crate or from elsewhere.
+touched crates/look/cases/accent.json 'check console' 'package(=hallkeep-look)' 'no:check browser'
+for one in caddy/Caddyfile envoy/envoy.yaml nginx/wiki.conf.template traefik/wiki.yaml; do
+  touched "docs/front-check/$one" 'check console' 'console-apps.spec' containers
+done
+touched docs/front-check/README.md 'no:check console'
+# The console has "../README.md" in it, which is not this one.
+touched README.md 'no:check console'
+touched crates/scim/tests/common/mod.rs 'package(=hallkeep)' 'package(=hallkeep-scim)'
+touched crates/look/cases/pictures/photo.jpg 'binary(=look)'
+touched crates/saml-sign-in/src/problem.rs 'package(=hallkeep-mcp)'
+touched crates/authentik/tests/filled/mod.rs 'binary(=moving_real)'
+
 # One that is left out at both ends would be missed by nobody.
 known="$(sed -nE 's/^judges=\((.*)\)$/\1/p' scripts/touched | tr ' ' '\n' | sort)"
 there="$(sed -n '/^jobs:/,$p' .github/workflows/judges.yml | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort)"

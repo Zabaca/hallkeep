@@ -660,6 +660,96 @@ async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
     assert_eq!(to_take().await, (shown, Vec::new()));
 }
 
+/// When the key that signs does not open, whoever stays with the one before gets in as before. An agent has only the note to
+/// go by, so what it says to do leads out, and puts no app on the lost key.
+#[tokio::test]
+async fn a_lost_key_that_signs_is_not_told_as_if_it_kept_everybody_out() {
+    let (api, admin) = start().await;
+    let keys = format!("{SAML}/keys");
+    let sign = |id: &str| format!("{keys}/{id}/sign");
+    api.post(APPS, notes(), &admin).await.good();
+    let both = api.post(&keys, json!({}), &admin).await.good();
+    let [one, two] = [0, 1].map(|at| both["keys"][at]["id"].as_str().unwrap().to_owned());
+    let stay = json!({ "apps_stay": true });
+    api.post(&sign(&two), stay.clone(), &admin).await.good();
+    let mut other = notes();
+    other["name"] = json!("other");
+    other["title"] = json!("Other");
+    other["saml"]["id"] = json!("https://other.example.com");
+    api.post(APPS, other, &admin).await.good();
+    let lost = format!(
+        "SET session_replication_role = replica;
+        UPDATE saml_keys SET private_key = 'sealed' WHERE id = '{two}'"
+    );
+    api.fixture.database.run(lost).await;
+
+    let closed = |of: &Value| {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let closed = notes.filter(|note| note["code"] == "saml_key_closed");
+        closed.cloned().collect::<Vec<_>>()
+    };
+    let login = api.get(SAML, &admin).await.good();
+    let app = api.get(&format!("{APPS}/other"), &admin).await.good();
+    for said in [closed(&login), closed(&app)] {
+        let [note] = said.as_slice() else {
+            panic!("{said:?}")
+        };
+        let detail = note["detail"].as_str().unwrap();
+        assert!(!detail.contains("sign in to an app with SAML"), "{detail}");
+        assert!(
+            detail.contains("before are not touched by it: ") && detail.contains("Notes"),
+            "{detail}"
+        );
+        let fix = note["fix"].as_str().unwrap();
+        assert!(fix.contains(&sign(&one)), "{fix}");
+    }
+    let notes = api.get(&format!("{APPS}/notes"), &admin).await.good();
+    assert_eq!(closed(&notes), Vec::<Value>::new());
+    // Nor does any other note send an app to the lost one.
+    for (of, code) in [(&login, "saml_apps_staying"), (&notes, "saml_app_stays")] {
+        let mut all = of["notes"].as_array().unwrap().iter();
+        let note = all.find(|note| note["code"] == code).unwrap();
+        assert!(!note["fix"].as_str().unwrap().contains(&two), "{note}");
+        assert!(
+            note["fix"].as_str().unwrap().contains("Do not put"),
+            "{note}"
+        );
+        assert!(
+            !note["detail"].as_str().unwrap().contains("the last here"),
+            "{note}"
+        );
+    }
+
+    let app = json!({ "app": "other" });
+    api.post(&sign(&one), app, &admin).await.good();
+    api.post(&sign(&one), stay, &admin).await.good();
+    let left = api.delete(&format!("{keys}/{two}"), &admin).await.good();
+    assert_eq!(left["apps_staying"], json!([]));
+    assert_eq!(left["keys"][0]["id"], one.as_str());
+    assert_eq!(closed(&left), Vec::<Value>::new());
+
+    // Where no app stays with the one before, or that one does not open either, everybody is out, and that is said.
+    let next = api.post(&keys, json!({}), &admin).await.good();
+    let next = next["keys"][1]["id"].as_str().unwrap().to_owned();
+    api.post(&sign(&next), json!({}), &admin).await.good();
+    let lost = async |which: &str| {
+        let lost = format!(
+            "SET session_replication_role = replica;
+            UPDATE saml_keys SET private_key = 'sealed' WHERE {which}"
+        );
+        api.fixture.database.run(lost).await;
+        let login = api.get(SAML, &admin).await.good();
+        closed(&login)[0]["detail"].as_str().unwrap().to_owned()
+    };
+    let everybody = "nobody can sign in to an app with SAML";
+    let one_lost = lost("signs").await;
+    assert!(one_lost.contains(everybody), "{one_lost}");
+    let app = json!({ "app": "notes" });
+    api.post(&sign(&one), app, &admin).await.good();
+    let both_lost = lost("true").await;
+    assert!(both_lost.contains(everybody), "{both_lost}");
+}
+
 /// Whatever is known of a change is said before it as it is said after, and one that is refused is refused
 /// before too.
 #[tokio::test]
