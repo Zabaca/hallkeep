@@ -751,6 +751,18 @@ async fn an_open_invitation_is_taken_with_the_digits() {
     let to = shows(&all, &browser, &at, NEW).await;
     let page = all.asks(&browser, &to, None).await;
     assert!(page.body.contains("as an auditor"), "{}", page.body);
+    // With a first name that is too long, the cursor is there and not in the name that is right.
+    let form = field(&page.body, "form");
+    let long = format!("form={form}&name=Kim+Lind&given_name={}", "a".repeat(201));
+    let wrong = all.asks(&browser, &to, Some(long)).await;
+    assert_eq!(wrong.status, 422, "{}", wrong.body);
+    let marked = wrong.body.split(" data-focus").count() - 1;
+    let (before, _) = wrong.body.split_once(" data-focus").unwrap();
+    let (_, field) = before.rsplit_once("<input ").unwrap();
+    assert!(
+        marked == 1 && field.contains("name=\"given_name\""),
+        "{field}"
+    );
     let done = joins(&all, &browser, &to).await;
     assert!(who(&all, &done).await.is_some(), "{}", done.body);
     assert_eq!(noted(&all, "invitation_accepted").await, "1");

@@ -197,6 +197,12 @@ mod tests {
         };
         let top = format!("{}...\n\n", "N".repeat(80));
         assert!(plain(&long).starts_with(&top), "{}", plain(&long));
+        // A name without a space is as wide as it is long, in a sentence and on the button too.
+        let shown = html(&long, &long.subject).render().unwrap();
+        let (_, all) = shown.split_once("<body").unwrap();
+        let (_, outer) = all.split_once("<div style=\"").unwrap();
+        let outer = outer.split('"').next().unwrap();
+        assert!(outer.contains("overflow-wrap:anywhere"), "{outer}");
     }
 
     /// An organization's title and a person's name are in letters, and add nothing to them.
