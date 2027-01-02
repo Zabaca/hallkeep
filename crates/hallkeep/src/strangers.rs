@@ -1823,6 +1823,23 @@ async fn a_quiet_question_about_nobody_is_counted() {
         assert_eq!(status, 303, "{to}");
     }
 
+    // An app that did not ask quietly is told nothing: whoever it sent reads our page, and has done nothing wrong there.
+    use_up(&all.fixture.store, they.from).await;
+    let mut turned_away = 0;
+    for _ in 0..100 {
+        for loud in [they.sent_by_saml(WIKI, WIKI_AT, ""), by_post("")] {
+            let answer = all.routes.call(loud).await.unwrap();
+            // One more is let through now and then, and sent on.
+            if answer.status() != 303 {
+                assert_eq!(brought(answer).await, Err(later.clone()));
+                turned_away += 1;
+            }
+        }
+        if turned_away >= 5 {
+            break;
+        }
+    }
+    assert!(turned_away >= 5, "nobody is turned away");
     // One that comes as a form is kept as a sign-in is, and so counted as one. Over that limit it is told the same.
     use_up(&all.fixture.store, they.from).await;
     for _ in 0..100 {

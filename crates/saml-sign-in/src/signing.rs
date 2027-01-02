@@ -3,7 +3,8 @@
 //!
 //! Whoever is signed in goes before all who are not, so that no stranger's question takes their turn. Among either,
 //! each organization whose apps are asked for has one turn and then goes behind the others, and in it each who asks.
-//! So nobody's many hold up somebody else's one. Whoever asks stands in one organization at a time, whatever they ask
+//! So nobody's many hold up somebody else's one. They go in rounds, in which nobody has more than [`OF_A_ROUND`] turns:
+//! an organization with many people who each ask once waits for no others who ask again and again. Whoever asks stands in one organization at a time, whatever they ask
 //! for meanwhile, so nobody has more turns for having more organizations.
 
 use std::collections::{HashMap, VecDeque};
@@ -27,6 +28,8 @@ const KEPT: usize = 50;
 /// How many one person has: more than anybody opens at once. With less room it is less, down to one
 /// ([`Line::has_room`]).
 const OF_ONE: usize = 50;
+/// How many turns whoever asks has before everybody else who waits had one: to open an app can take two signatures.
+const OF_A_ROUND: usize = 2;
 /// How many quiet questions are answered at once in the app's own words where there was no room for them, and how soon
 /// there is another one. It is work for whoever asked too much, so there is little of it.
 const EXCUSES: u32 = 50;
@@ -93,9 +96,17 @@ struct Line {
     places: usize,
     of_organization: HashMap<OrganizationId, usize>,
     of_asker: HashMap<Asker, usize>,
-    /// Who waits, in the order of their turns.
-    waiting: VecDeque<(OrganizationId, Askers)>,
+    /// Who waits and still has a turn in this round.
+    now: Ring,
+    /// Who waits for the next one.
+    later: Ring,
+    /// How many turns each had in this round.
+    had: HashMap<Asker, usize>,
 }
+
+/// Who waits, in the order of their turns.
+#[derive(Default)]
+struct Ring(VecDeque<(OrganizationId, Askers)>);
 
 /// Those who wait in one organization, each with all that they wait for.
 type Askers = VecDeque<(Asker, VecDeque<Waiting>)>;
@@ -108,8 +119,9 @@ struct Waiting {
 /// One of the few that sign now. The next one's turn comes when this is dropped.
 struct Turn(Option<Arc<Inner>>);
 
-/// Whoever has one gets their turn, so that of somebody who is signed in is taken before their sign-in is saved: after
-/// that the same request cannot be sent again.
+/// Whoever has one gets their turn in time, unless they asked for many: before them go those who wait, and whoever comes
+/// meanwhile, each [`OF_A_ROUND`] times at most. So that of somebody who is signed in is taken before their sign-in is
+/// saved: after that the same request cannot be sent again.
 pub struct Place {
     inner: Arc<Inner>,
     who: Who,
@@ -156,44 +168,93 @@ impl Line {
     }
 
     fn join(&mut self, who: Who, new: Waiting) {
-        let all = self.waiting.iter_mut();
-        let mut askers = all.flat_map(|(_, askers)| askers);
-        if let Some((_, theirs)) = askers.find(|(one, _)| *one == who.asker) {
-            theirs.push_back(new);
-            return;
+        let theirs = self.now.of(who.asker);
+        match theirs.or_else(|| self.later.of(who.asker)) {
+            Some(theirs) => theirs.push_back(new),
+            None => self.stand(who, VecDeque::from([new])),
         }
-        let new = (who.asker, VecDeque::from([new]));
-        let mut all = self.waiting.iter_mut();
-        match all.find(|(one, _)| *one == who.organization) {
-            Some((_, askers)) => askers.push_back(new),
-            None => self
-                .waiting
-                .push_back((who.organization, VecDeque::from([new]))),
-        }
+    }
+
+    /// Behind the others of this round, or of the next one.
+    fn stand(&mut self, who: Who, theirs: VecDeque<Waiting>) {
+        let had = self.had.get(&who.asker).copied().unwrap_or_default();
+        let ring = match had < OF_A_ROUND {
+            true => &mut self.now,
+            false => &mut self.later,
+        };
+        ring.add(who, theirs);
     }
 
     /// Whose turn it is now, who is not in the line any more then.
     fn next(&mut self) -> Option<Waiting> {
-        let (organization, mut askers) = self.waiting.pop_front()?;
-        let (asker, mut theirs) = askers.pop_front()?;
-        let next = theirs.pop_front();
-        if !theirs.is_empty() {
-            askers.push_back((asker, theirs));
+        // One that always more people come to would have no end for whoever waits for the next.
+        if self.now.0.is_empty() || self.had.len() >= PLACES {
+            self.had.clear();
+            for (organization, askers) in std::mem::take(&mut self.later).0 {
+                for (asker, theirs) in askers {
+                    let who = Who {
+                        organization,
+                        asker,
+                    };
+                    self.now.add(who, theirs);
+                }
+            }
         }
-        if !askers.is_empty() {
-            self.waiting.push_back((organization, askers));
+        let (who, mut theirs) = self.now.next()?;
+        let next = theirs.pop_front();
+        *self.had.entry(who.asker).or_default() += 1;
+        if !theirs.is_empty() {
+            self.stand(who, theirs);
         }
         next
     }
 
     fn leave(&mut self, asker: Asker, number: u64) {
-        for (_, askers) in &mut self.waiting {
+        self.now.leave(asker, number);
+        self.later.leave(asker, number);
+    }
+}
+
+impl Ring {
+    /// What somebody waits for already, in whichever organization.
+    fn of(&mut self, asker: Asker) -> Option<&mut VecDeque<Waiting>> {
+        let mut askers = self.0.iter_mut().flat_map(|(_, askers)| askers);
+        askers
+            .find(|(one, _)| *one == asker)
+            .map(|(_, theirs)| theirs)
+    }
+
+    fn add(&mut self, who: Who, theirs: VecDeque<Waiting>) {
+        let new = (who.asker, theirs);
+        let mut all = self.0.iter_mut();
+        match all.find(|(one, _)| *one == who.organization) {
+            Some((_, askers)) => askers.push_back(new),
+            None => self.0.push_back((who.organization, VecDeque::from([new]))),
+        }
+    }
+
+    /// The first of the first organization, which goes behind the others.
+    fn next(&mut self) -> Option<(Who, VecDeque<Waiting>)> {
+        let (organization, mut askers) = self.0.pop_front()?;
+        let (asker, theirs) = askers.pop_front()?;
+        if !askers.is_empty() {
+            self.0.push_back((organization, askers));
+        }
+        let who = Who {
+            organization,
+            asker,
+        };
+        Some((who, theirs))
+    }
+
+    fn leave(&mut self, asker: Asker, number: u64) {
+        for (_, askers) in &mut self.0 {
             for (_, theirs) in askers.iter_mut().filter(|(one, _)| *one == asker) {
                 theirs.retain(|one| one.number != number);
             }
             askers.retain(|(_, theirs)| !theirs.is_empty());
         }
-        self.waiting.retain(|(_, askers)| !askers.is_empty());
+        self.0.retain(|(_, askers)| !askers.is_empty());
     }
 }
 
@@ -387,6 +448,13 @@ mod tests {
         waiting
     }
 
+    /// One thread runs only some of those that were spawned before it goes on here.
+    async fn all_stand_in_line() {
+        for _ in 0..100 {
+            yield_now().await;
+        }
+    }
+
     /// Everything is as if nobody had ever asked.
     fn is_empty(signing: &Signing) -> bool {
         let lines = signing.0.lock();
@@ -394,7 +462,8 @@ mod tests {
             line.places == 0
                 && line.of_organization.is_empty()
                 && line.of_asker.is_empty()
-                && line.waiting.is_empty()
+                && line.now.0.is_empty()
+                && line.later.0.is_empty()
         };
         lines.working == 0 && is_empty(&lines.signed_in) && is_empty(&lines.strangers)
     }
@@ -451,6 +520,80 @@ mod tests {
         }
     }
 
+    /// Refusal: whoever asked once and has a place gets their turn, although others who have one never stop asking, each
+    /// for an organization of their own. Everybody there goes before them twice at most, however many more they ask for.
+    #[tokio::test]
+    async fn whoever_asked_once_waits_for_nobody_who_asks_again_and_again() {
+        for (loud, each, once) in [(20, 10, 60), (8, 30, 100)] {
+            let signing = Signing::with(1);
+            let signed = Arc::new(Mutex::new(0));
+            let first = signing.0.turn(who(OrganizationId::new(), person())).await;
+            let mut never_stop = Vec::new();
+            for who in (0..loud).map(|_| who(OrganizationId::new(), person())) {
+                for _ in 0..each {
+                    let (signing, signed) = (signing.clone(), signed.clone());
+                    never_stop.push(tokio::spawn(async move {
+                        // It has an end, also where nobody else ever gets a turn.
+                        for _ in 0..1000 {
+                            if let Ok(place) = signing.place_of(who.organization, who.asker) {
+                                let signed = signed.clone();
+                                place
+                                    .sign(move || *signed.lock().unwrap() += 1)
+                                    .await
+                                    .unwrap();
+                            }
+                            yield_now().await;
+                        }
+                    }));
+                }
+            }
+            all_stand_in_line().await;
+            let (office, mut waiting) = (OrganizationId::new(), Vec::new());
+            for _ in 0..once {
+                let place = signing.place_of(office, person()).unwrap();
+                let signed = signed.clone();
+                waiting.push(tokio::spawn(place.sign(move || {
+                    let mut signed = signed.lock().unwrap();
+                    *signed += 1;
+                    *signed
+                })));
+            }
+            all_stand_in_line().await;
+            drop(first);
+            let mut last = 0;
+            for one in waiting {
+                last = last.max(one.await.unwrap().unwrap());
+            }
+            for one in never_stop {
+                one.abort();
+            }
+            assert!(last <= once + loud * OF_A_ROUND, "{last} beside {loud}");
+        }
+    }
+
+    /// And whoever asked for more does not wait for ever while always somebody new comes.
+    #[test]
+    fn a_round_has_an_end() {
+        let (mut line, owner) = (Line::default(), OrganizationId::new());
+        let join = |line: &mut Line, asker, number| {
+            let (give, _) = oneshot::channel();
+            line.join(who(owner, asker), Waiting { number, give });
+        };
+        let me = person();
+        for number in 1..=3 {
+            join(&mut line, me, number);
+        }
+        let mut turns = Vec::new();
+        for turn in 1..2000 {
+            join(&mut line, person(), 0);
+            if line.next().unwrap().number > 0 {
+                turns.push(turn);
+            }
+        }
+        assert_eq!(turns.len(), 3, "{turns:?}");
+        assert!(turns[1] < 5 && turns[2] > PLACES, "{turns:?}");
+    }
+
     /// Refusal: nobody has more turns for having more organizations, or more networks of one site.
     #[tokio::test]
     async fn nobody_has_a_turn_for_each_organization_of_their_own() {
@@ -488,7 +631,7 @@ mod tests {
         // One who left makes room, and is not in the line any more.
         strangers.pop().unwrap().abort();
         yield_now().await;
-        let line = signing.0.lock().strangers.waiting[0].1[0].1.len();
+        let line = signing.0.lock().strangers.now.0[0].1[0].1.len();
         assert_eq!(line, STRANGERS - 1);
         strangers.push(waits(&signing, &order, "late", nobody).await);
 
