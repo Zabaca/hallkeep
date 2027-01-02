@@ -21,7 +21,7 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Tests that are red by chance | hk-piece-25 | PR 311 (branch `tests-by-chance`): one point in its first round, then hk-r297-b |
+| Tests that are red by chance | hk-piece-25: done | PR 311 at a894e487d after its round, with hk-r297-b after PR 319 |
 | What the night of 2 January's mutants found in `store`, tests alone | hk-piece-25: done | PR 319 at 1d4c17913, with hk-r297-b; no guard was broken |
 | 53a: backup, restore and what comes after one | hk-53a | PR 316 at 7949714bb: cleared; goes in when its checks are green. A red one among `restored`, `ending`, `forgetting`, `oidc` is looked at, not run again: hk-r305-a saw one once, its name lost; PR 318 (Home says what is left), on PR 316: hk-r316-b says yes to 9b529f817; five sentences and links in one round (letter `53a-home.md`), then a short look |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 1162bee90 after its round: hk-r306-b says yes, hk-r303-a looks again. Goes in after PR 316 |
