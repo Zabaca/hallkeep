@@ -10,7 +10,7 @@ use std::future::Future;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::approvals::{OUTLASTS, PKCE};
+use crate::approvals::{OUTLASTS, PKCE, TOLD_OF_SIGN_OUT};
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, DomainFailure, Entry,
     EntryFilter, EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, IdsMissing,
@@ -331,11 +331,7 @@ impl App {
         let outlasts = &mut oidc.outlasts_sign_out;
         set.switch(OUTLASTS, outlasts, change.outlasts_sign_out);
         let address = &mut oidc.tell_sign_out_address;
-        set.maybe(
-            "oidc.tell_sign_out_address",
-            address,
-            &change.tell_sign_out_address,
-        );
+        set.maybe(TOLD_OF_SIGN_OUT, address, &change.tell_sign_out_address);
         (becomes, changes)
     }
 }

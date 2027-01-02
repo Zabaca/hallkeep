@@ -18,7 +18,7 @@ use hallkeep_core::{
     AccountDid, AppId, GIVEN_UP_AFTER, Job, MembershipId, OrganizationId, Profile as CoreProfile,
     Work,
 };
-use hallkeep_keys::{KeyRing, Sealed, app_token_place};
+use hallkeep_keys::{KeyRing, OpenError, Sealed, app_token_place};
 use hallkeep_scim::{
     AccountId, Answer, App, AppAccount, Closing, ExternalIds, Fault, List, Listing, Method,
     NotSent, Person, Profile, Request, Sends, Should, Step, Token, Unclear, Waits,
@@ -548,15 +548,20 @@ impl<S: Sends> Accounts<'_, S> {
         }
     }
 
-    /// The app as it is connected. A token that does not open is not waited for: a key ring that lacks a key of this
-    /// database starts no copy, so it is the token that is lost. Whoever runs Hallkeep reads in its log why.
+    /// The app as it is connected. A token that was changed where it is kept is lost, and stops the app. One that needs
+    /// a ring key which this copy lacks is not: a database that has the key starts no copy without it, so this copy is
+    /// behind the others, as in a rotation done out of order, and they can open it. Whoever runs Hallkeep reads in its
+    /// log why.
     fn reached(&self, with: &OwnConnection) -> Result<App, Stop> {
         let place = app_token_place(self.owner, self.app);
         let sealed = Sealed::from_bytes(with.token.0.clone());
         let token = self.ring.open(&place, &sealed).map_err(|error| {
             let app = self.app.as_uuid();
             tracing::error!(code = error.code(), %app, "The token of an app does not open. {error}");
-            Stop::TokenLost
+            match error {
+                OpenError::Damaged => Stop::TokenLost,
+                OpenError::MissingKey { .. } => Stop::from(NotDone::silence(error)),
+            }
         })?;
         let token = std::str::from_utf8(token.expose()).map_err(|_| Fault::UnfitToken)?;
         let is = &with.connection;

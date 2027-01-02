@@ -692,6 +692,9 @@ pub enum Event {
         /// Empty in an entry from before it was written down.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         host: String,
+        /// It lets through a request that brings one of Hallkeep's own headers.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        takes_sent_headers: bool,
     },
     /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
     /// is believed no longer.
@@ -2322,6 +2325,7 @@ mod tests {
                 Event::FrontCheckAdded {
                     app: app.clone(),
                     host: "wiki.example.com".to_owned(),
+                    takes_sent_headers: false,
                 },
                 json!({ "kind": "front_check_added", "app": wiki,
 "host": "wiki.example.com" }),

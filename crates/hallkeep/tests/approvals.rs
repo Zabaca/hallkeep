@@ -1657,6 +1657,86 @@ async fn an_agent_has_an_app_ask_less_only_by_a_persons_yes() {
     assert_eq!(place.get(&at, &agent).await["oidc"]["pkce_required"], false);
 }
 
+/// Refusal R75. What a person narrowed at an app's door is not widened again by another way: by ending the front check
+/// and putting it back, by asking from more places, or by telling the app of no sign-out.
+#[tokio::test]
+async fn an_agent_does_not_widen_the_door_of_an_app_by_another_way() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.server.database.run("TRUNCATE managed").await;
+    let app = place.get("/apps", &agent).await["items"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (at, check) = (format!("/apps/{app}"), format!("/apps/{app}/front-check"));
+    let mut browser = place.signed_in(place.a.admin.person).await;
+    let host = "door.example.com";
+    place.server.database.run("DELETE FROM front_checks").await;
+
+    // A person allows that the app is at this host, with a front check that asks from one network.
+    for (method, path, body) in [
+        (
+            Method::PATCH,
+            &at,
+            json!({ "launch_address": format!("https://{host}/") }),
+        ),
+        (
+            Method::POST,
+            &check,
+            json!({ "host": host, "proxy_networks": ["192.0.2.0/24"] }),
+        ),
+    ] {
+        let asked = place.ask(method, path, Some(body), &agent).await;
+        if asked.status == 202 {
+            let page = browser.get(&asked.page()).await;
+            let said = browser.submit(&asked.page(), sends(&page, "yes")).await;
+            assert_eq!(said.status, 303, "{}", said.body);
+        } else {
+            assert!(asked.status < 300, "{}", asked.body);
+        }
+    }
+
+    let waits = async |method: Method, path: &str, body: Value, words: &str| {
+        let asked = place.ask(method, path, Some(body), &agent).await;
+        assert_eq!(asked.status, 202, "{words}: {}", asked.body);
+        let approval = &asked.body["approval"];
+        assert_eq!(
+            approval["risks"],
+            json!(["changes_sign_in_rules"]),
+            "{}",
+            asked.body
+        );
+        assert!(
+            approval["says"].to_string().contains(words),
+            "{}",
+            asked.body
+        );
+    };
+    let from_more = "is believed from more places";
+    for networks in [json!([]), json!(["192.0.2.0/24", "198.51.100.0/24"])] {
+        let body = json!({ "proxy_networks": networks });
+        waits(Method::PATCH, &check, body, from_more).await;
+    }
+    // Fewer places wait for nobody.
+    let fewer = json!({ "proxy_networks": ["192.0.2.0/25"] });
+    let said = place.ask(Method::PATCH, &check, Some(fewer), &agent).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+
+    // Where it is told of a sign-out: to say it is free, to take it away is not.
+    let told = json!({ "oidc": { "tell_sign_out_address": format!("https://{host}/ended") } });
+    let said = place.ask(Method::PATCH, &at, Some(told), &agent).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let not_told = json!({ "oidc": { "tell_sign_out_address": null } });
+    let words = "not told any more when somebody signs out";
+    waits(Method::PATCH, &at, not_told, words).await;
+
+    let ended = place.ask(Method::DELETE, &check, None, &agent).await;
+    assert!(ended.status < 300, "{}", ended.body);
+    let again = json!({ "host": host, "refuse_sent_headers": false });
+    let words = "one of Hallkeep's own headers is let through";
+    waits(Method::POST, &check, again, words).await;
+}
+
 /// Refusal: whoever a change is about answers it. They read that somebody else does, and nothing waits for
 /// them. Whoever does answer is in the log.
 #[tokio::test]

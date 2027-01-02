@@ -1994,11 +1994,22 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app),
             of(organization)
         ),
-        Event::FrontCheckAdded { app, host, .. } => format!(
-            "Put a front check before the app {} at {}.",
-            of(app),
-            quoted(host)
-        ),
+        Event::FrontCheckAdded {
+            app,
+            host,
+            takes_sent_headers,
+        } => {
+            let headers = if *takes_sent_headers {
+                format!(" {}", settings::SENT_HEADERS_TAKEN)
+            } else {
+                String::new()
+            };
+            format!(
+                "Put a front check before the app {} at {}.{headers}",
+                of(app),
+                quoted(host)
+            )
+        }
         Event::FrontCheckChanged { app, changes } => format!(
             "Change the front check of the app {}. {}",
             of(app),

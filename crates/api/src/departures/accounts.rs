@@ -125,9 +125,9 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
             stopped,
         );
         let open = if is.was_open {
-            "So their account there is still open, as far as Hallkeep knows."
+            "Their account there is still open, as far as Hallkeep knows."
         } else {
-            "So their account there may still be open."
+            "Their account there may still be open."
         };
         said.notes.push(Note::new(
             "app_provisioning_stopped",

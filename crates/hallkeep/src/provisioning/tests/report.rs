@@ -589,6 +589,35 @@ async fn a_token_that_opens_no_more_stops_the_app_and_the_account_is_said_to_be_
     assert_eq!((state(&app), needs), (AccountState::Closed, false));
 }
 
+/// A ring key that this copy lacks is no lost token: a database with it starts no copy that lacks it, so this one is
+/// behind the others. The app goes on, and whoever has the ring key closes the account.
+#[tokio::test]
+async fn a_copy_that_lacks_a_ring_key_stops_no_app_for_the_others() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let id = id_of(&peer, ROBIN).await;
+    let newer = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+    let place = app_token_place(world.fixture.a.organization, world.fixture.a.app);
+    let sealed = newer.seal(&place, TOKEN.as_bytes()).unwrap();
+    let hex: String = sealed
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    world
+        .run(&format!("UPDATE provisioning SET token = '\\x{hex}'"))
+        .await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    assert!(is_open(&peer, &id).await);
+    assert_eq!(world.stopped().await, "on");
+
+    world.connect(world.token()).await;
+    world.hours(&peer).await;
+    assert!(!is_open(&peer, &id).await);
+}
+
 /// The same for what looks for who differs, and for what reads the whole list.
 #[tokio::test]
 async fn whatever_asks_the_app_first_stops_it_when_its_token_opens_no_more() {

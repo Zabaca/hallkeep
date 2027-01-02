@@ -667,7 +667,7 @@ impl Tx<InOrganization> {
             // another token.
             SealedWhat::AppToken => {
                 sqlx::query(
-                    "UPDATE provisioning SET token = $3, stopped = 'token_refused'
+                    "UPDATE provisioning SET token = $3, stopped = 'token_lost'
                     WHERE organization_id = $1 AND app_id = $2",
                 )
                 .bind(self.organization())

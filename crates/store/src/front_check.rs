@@ -246,6 +246,7 @@ impl Tx<InOrganization> {
             let event = Event::FrontCheckAdded {
                 app: app.clone(),
                 host: new.host.clone(),
+                takes_sent_headers: !new.refuse_sent_headers,
             };
             self.record(by.actor(), &event).await?;
         }

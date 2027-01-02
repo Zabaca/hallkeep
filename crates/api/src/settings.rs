@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Change, NEED_APPROVAL, PASSWORD_FOR, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN,
-    SIGN_UP_WAITS, TakenBecause, host_in,
+    SIGN_UP_WAITS, TakenBecause, host_in, reaches_further,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -91,6 +91,9 @@ pub fn either(all: &[String]) -> String {
         all => all.concat(),
     }
 }
+
+/// What a front check does that refuses no visitor for Hallkeep's own headers.
+pub(crate) const SENT_HEADERS_TAKEN: &str = "A request that brings one of Hallkeep's own headers is let through. If its proxy does not remove them, anyone can say that they are somebody else.";
 
 /// What it is, and what it was where that is not said with it.
 fn one(change: &Change) -> (String, Option<String>) {
@@ -258,10 +261,21 @@ fn one(change: &Change) -> (String, Option<String>) {
                 "With refresh tokens, whoever signs out of Hallkeep stays signed in to it.",
             );
         }
-        "refuse_sent_headers" if to == "false" => {
+        "proxy_networks" if reaches_further(from, to) => {
+            let now = match to {
+                "" => "anywhere".to_owned(),
+                _ => to.replace(' ', ", "),
+            };
+            let now = format!("Its proxy is believed from more places than before: from {now}.");
+            return (now, None);
+        }
+        "tell_sign_out_address" if to.is_empty() => {
             return alone(
-                "A request that brings one of Hallkeep's own headers is let through. If its proxy does not remove them, anyone can say that they are somebody else.",
+                "It is not told any more when somebody signs out, so they can stay signed in to it.",
             );
+        }
+        "refuse_sent_headers" if to == "false" => {
+            return alone(SENT_HEADERS_TAKEN);
         }
         "provisioning.closing" if to == "delete" => {
             return alone(

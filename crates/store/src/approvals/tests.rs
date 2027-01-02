@@ -2122,6 +2122,7 @@ fn where_something_led_is_told_as_it_was() {
     let added = Event::FrontCheckAdded {
         app: app(id),
         host: "d.example.com".to_owned(),
+        takes_sent_headers: false,
     };
     let before = "a.example.com b.example.com c.example.com";
     assert_eq!(was(id, vec![added.clone()]), before);

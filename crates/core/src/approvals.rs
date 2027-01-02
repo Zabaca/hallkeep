@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -136,6 +137,23 @@ pub(crate) const PKCE: &str = "oidc.pkce_required";
 pub(crate) const OUTLASTS: &str = "oidc.outlasts_sign_out";
 /// Whether a front check refuses a visitor who sends one of Hallkeep's own headers.
 pub(crate) const REFUSES_HEADERS: &str = "refuse_sent_headers";
+/// Where an app is told that somebody signed out. Empty when it is not told.
+pub(crate) const TOLD_OF_SIGN_OUT: &str = "oidc.tell_sign_out_address";
+/// From where a front check's proxy may ask.
+pub(crate) const NETWORKS: &str = "proxy_networks";
+
+/// Whether a proxy can ask from an address that it could not ask from. Each is a list of networks with a space between
+/// two, and none listed is from anywhere. What cannot be read counts as further.
+pub fn reaches_further(from: &str, to: &str) -> bool {
+    let read = |one: &str| one.parse::<IpNet>().ok();
+    let had: Vec<Option<IpNet>> = from.split_whitespace().map(read).collect();
+    let within = |new: IpNet| had.iter().flatten().any(|had| had.contains(&new));
+    !had.is_empty()
+        && (to.trim().is_empty()
+            || !to
+                .split_whitespace()
+                .all(|new| read(new).is_some_and(within)))
+}
 
 /// The settings of an app by which people are sent somewhere: after signing in, also by SAML, from the list
 /// of their apps, and to where its front check stands. This is how each is called where a change is written
@@ -551,10 +569,20 @@ impl Event {
         let less = |one: &Change| match one.field.as_str() {
             saml::ANSWERS_ANYWAY | OUTLASTS => one.to == "true",
             PKCE | saml::CHECKS_REQUESTS | REFUSES_HEADERS => one.to == "false",
+            NETWORKS => reaches_further(&one.from, &one.to),
+            TOLD_OF_SIGN_OUT => one.to.is_empty(),
             _ => false,
         };
-        matches!(self, Self::AppChanged { changes, .. } | Self::FrontCheckChanged { changes, .. }
-            if changes.iter().any(less))
+        match self {
+            Self::AppChanged { changes, .. } | Self::FrontCheckChanged { changes, .. } => {
+                changes.iter().any(less)
+            }
+            // One that was ended can be put back, and asks then what it is told to.
+            Self::FrontCheckAdded {
+                takes_sent_headers, ..
+            } => *takes_sent_headers,
+            _ => false,
+        }
     }
 
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
@@ -2135,7 +2163,11 @@ mod tests {
             changes: vec![change(field, "wiki.example.com", "evil.example.com")],
         };
         assert_eq!(front("host").risk(), Some(Risk::SendsElsewhere));
-        assert_eq!(front("proxy_networks").risk(), None);
+        let narrowed = Event::FrontCheckChanged {
+            app: app.clone(),
+            changes: vec![change("proxy_networks", "192.0.2.0/24", "192.0.2.0/25")],
+        };
+        assert_eq!(narrowed.risk(), None);
     }
 
     #[test]
@@ -2479,6 +2511,7 @@ mod tests {
         let guard = Event::FrontCheckAdded {
             app: app.clone(),
             host: "evil.example.com".to_owned(),
+            takes_sent_headers: false,
         };
         let did = |people, others, was_given| Did {
             reach: BTreeMap::from([(
@@ -2601,6 +2634,58 @@ mod tests {
             };
             assert_eq!(asked.risk_of(&loosens), less, "{field}");
         }
+    }
+
+    /// Refusal R75. A front check that is put on an app lets headers through only by a person's yes, also where the app
+    /// has the host already and so sends nobody to a new one.
+    #[test]
+    fn a_front_check_that_takes_sent_headers_waits() {
+        let app = at(AppId::new());
+        let host = "door.example.com";
+        let did = |was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    was_given,
+                    hosts: BTreeSet::from([origin_of(host)]),
+                    ..Reach::default()
+                },
+            )]),
+            ..Did::default()
+        };
+        let added = |takes_sent_headers| Event::FrontCheckAdded {
+            app: app.clone(),
+            host: host.to_owned(),
+            takes_sent_headers,
+        };
+        let less = Some(Risk::ChangesSignInRules);
+        assert_eq!(did(true).risk_of(&added(true)), less);
+        assert_eq!(did(true).risk_of(&added(false)), None);
+        assert_eq!(did(false).risk_of(&added(true)), None);
+    }
+
+    /// Refusal R75. A proxy is believed from no more places, and an app is told of sign-outs, without a person's yes.
+    #[test]
+    fn what_reaches_further_and_what_is_told_no_more_ask_less() {
+        for (from, to, further) in [
+            ("192.0.2.0/24", "", true),
+            ("192.0.2.0/24", "192.0.2.0/24 198.51.100.0/24", true),
+            ("192.0.2.0/24", "192.0.0.0/16", true),
+            ("192.0.2.0/24", "2001:db8::/32", true),
+            ("192.0.2.0/24", "not-a-network", true),
+            ("192.0.2.0/24", "192.0.2.0/25", false),
+            ("192.0.2.0/24 198.51.100.0/24", "198.51.100.0/24", false),
+            ("", "192.0.2.0/24", false),
+        ] {
+            assert_eq!(reaches_further(from, to), further, "{from} to {to}");
+        }
+        let told = "https://door.example.com/ended";
+        let changed = |from: &str, to: &str| Event::AppChanged {
+            app: at(AppId::new()),
+            changes: vec![change("oidc.tell_sign_out_address", from, to)],
+        };
+        assert!(changed(told, "").asks_less());
+        assert!(!changed("", told).asks_less());
     }
 
     /// Refusal R26.
