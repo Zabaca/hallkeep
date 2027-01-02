@@ -25,7 +25,7 @@
 | What the night of 2 January's mutants found in `store`, tests alone | hk-piece-25: done | PR 319 at 1d4c17913, with hk-r297-b; no guard was broken |
 | 53a: backup, restore and what comes after one | hk-53a | PR 316 at 7949714bb: cleared; goes in when its checks are green. A red one among `restored`, `ending`, `forgetting`, `oidc` is looked at, not run again: hk-r305-a saw one once, its name lost; PR 318 (Home says what is left), on PR 316: hk-r316-b says yes to 9b529f817; five sentences and links in one round (letter `53a-home.md`), then a short look |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 1162bee90 after its round: hk-r306-b says yes, hk-r303-a looks again. Goes in after PR 316 |
-| 53b, second half: changing keys under load | hk-piece-17: done | PR 315 at 08b898075, on PR 314, with hk-r306-a for a short look |
+| 53b, second half: changing keys under load | hk-piece-17: done | PR 315 at 08b898075: cleared; goes in after PR 314 |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
 
