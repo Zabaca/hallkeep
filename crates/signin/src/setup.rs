@@ -180,6 +180,9 @@ pub fn typed_title(typed: &str) -> Result<String, &'static str> {
         NoTitle::Hidden => {
             "There is a line break in this, a mark that turns the direction of writing, or a character that not every device can show. Type it here instead of pasting it."
         }
+        NoTitle::Piled => {
+            "One letter in this has more marks over or under it than any writing has. Take some of them away."
+        }
     })
 }
 

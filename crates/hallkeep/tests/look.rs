@@ -21,6 +21,8 @@ const PRIVACY: &str = "https://example.com/privacy";
 const NOTED: &str = "iVBORw0KGgoAAAANSUhEUgAAAPAAAABIAQMAAADyAurJAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAADUExURRp/ZFSz2wQAAAAYdEVYdGNvbW1lbnQAbWFkZS1hdC10aGUtZGVza0iDNugAAAAZSURBVEjHY2AYBaNgFIyCUTAKRsEoGBoAAAi4AAG7G+6bAAAAAElFTkSuQmCC";
 /// 100 by 40, another one.
 const PALE: &str = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAQMAAAAyts0AAAAAA1BMVEX09PDY2jBzAAAAD0lEQVQoz2NgGAWjgHgAAAIwAAEse+c0AAAAAElFTkSuQmCC";
+/// 100 by 40, a black bar with nothing behind it.
+const BLACK: &str = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoCAYAAAAIeF9DAAAATklEQVRo3u3RMQ6AMAwEwcD//5zUSDQ0eIuZ2sVZuxYAAADQcX243dNjh/7+1T09gCdBYgSJESRGkBhBYgSJESRGkBhBAAAAAAAAAODdAUFSARZPSwfzAAAAAElFTkSuQmCC";
 
 async fn app(owner: &mut Browser, name: &str) -> Mention<AppId> {
     let short = name.to_lowercase();
@@ -116,6 +118,8 @@ async fn a_colour_that_cannot_be_read_and_a_link_that_is_not_safe_are_refused() 
         ("line", "Write to desk@example.com"),
         ("line", "https://example.com"),
         ("line", "Call 020 7946 0958"),
+        ("line", "Call 020\u{2013}7946\u{2013}0958"),
+        ("line", "Lost? Write to mailto:desk"),
         ("line", &wordy),
     ] {
         let said = owner.patch(LOOK, &json!({ part: sent })).await;
@@ -885,7 +889,24 @@ async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept(
     // The width in the header, far over what is taken.
     wide[16..20].copy_from_slice(&40_000_u32.to_be_bytes());
     for (kind, sent, code) in [
-        ("image/svg+xml", svg.clone(), "content_type_wrong"),
+        // Each under its own kind, and each told as what it is not.
+        ("image/svg+xml", svg.clone(), "picture_refused"),
+        (
+            "image/gif",
+            b"GIF89a\x01\0\x01\0".to_vec(),
+            "picture_refused",
+        ),
+        (
+            "IMAGE/HEIC; x=y",
+            b"\0\0\0\x18ftypheic".to_vec(),
+            "picture_refused",
+        ),
+        (
+            "image/avif",
+            b"\0\0\0\x18ftypavif".to_vec(),
+            "picture_refused",
+        ),
+        ("imagery/gif", file(NOTED), "content_type_wrong"),
         ("text/html", file(NOTED), "content_type_wrong"),
         (
             "multipart/form-data; boundary=x",
@@ -904,14 +925,16 @@ async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept(
         ("image/png", huge, "body_too_long"),
         ("image/png", vec![0; 800 * 1024], "body_too_long"),
     ] {
-        // The limits of a file are said to one that is over them, and what a photo may be with them.
+        // The limits of a file are said to one that is over them.
         let over = sent.len() > 512 * 1024;
         let said = owner.put_file(&own, kind, sent).await;
         assert!((400..500).contains(&said.status), "{kind}: {}", said.body);
         assert_eq!(said.json()["code"], code, "{kind}: {}", said.body);
         let to_do = said.json()["fix"].as_str().unwrap().to_owned();
         assert_eq!(to_do.contains("1024"), over, "{kind}: {}", said.body);
-        assert_eq!(to_do.contains("300 by 400"), over, "{kind}: {}", said.body);
+        if code == "picture_refused" {
+            assert!(!said.body.contains("JSON"), "{kind}: {}", said.body);
+        }
     }
     let said = owner.put(&own, &json!({ "picture": "not base64!" })).await;
     assert_eq!(said.json()["field"], "picture", "{}", said.body);
@@ -934,6 +957,175 @@ async fn a_file_that_is_no_picture_that_is_taken_is_refused_and_nothing_is_kept(
     let last = last.unwrap();
     assert_eq!(last.status, 429, "{}", last.body);
     assert!(last.header("retry-after").parse::<u32>().unwrap() > 0);
+}
+
+/// Black writing with nothing behind it cannot be seen on a dark screen, and nobody who sets it on a light
+/// one would know.
+#[tokio::test]
+async fn whoever_sets_a_picture_is_told_where_it_cannot_be_seen() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let own = format!("{LOOK}/picture");
+    let dark = format!("{own}-dark");
+    let notes = |said: &Page| {
+        assert_eq!(said.status, 200, "{}", said.body);
+        let said = said.json();
+        let notes = said["notes"].as_array().unwrap().clone();
+        let codes = notes
+            .iter()
+            .map(|one| one["code"].as_str().unwrap().to_owned());
+        codes.collect::<Vec<_>>()
+    };
+    let said = owner.put_file(&own, "image/png", file(BLACK)).await;
+    assert_eq!(notes(&said), ["picture_unseen_on_dark"]);
+    assert!(said.body.contains("as the picture for dark screens"));
+    let said = owner.put_file(&dark, "image/png", file(BLACK)).await;
+    assert_eq!(notes(&said), ["picture_unseen_on_dark"]);
+    // With one for dark screens, the other is not shown there.
+    let said = owner.put_file(&dark, "image/png", file(PALE)).await;
+    assert!(notes(&said).is_empty(), "{}", said.body);
+    let said = owner.put_file(&own, "image/png", file(BLACK)).await;
+    assert!(notes(&said).is_empty(), "{}", said.body);
+    let said = owner.put_file(&own, "image/png", file(PALE)).await;
+    assert_eq!(notes(&said), ["picture_unseen_on_light"]);
+    // A photo is made smaller, and seen everywhere.
+    let photo = include_bytes!("../../look/cases/pictures/photo.jpg").to_vec();
+    let said = owner.put_file(&own, "image/jpeg", photo).await;
+    assert!(notes(&said).is_empty(), "{}", said.body);
+    let shown = &said.json()["shown"]["picture"];
+    assert_eq!(
+        (&shown["width"], &shown["height"]),
+        (&json!(108), &json!(144))
+    );
+    assert!(notes(&owner.get(LOOK).await).is_empty());
+}
+
+/// What is refused now can have been stored before. It is shown as it is, and the rest can be changed.
+#[tokio::test]
+async fn a_line_and_a_title_from_before_a_rule_go_on_being_shown() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    set(&mut owner, LOOK, json!({ "line": "Welcome back." })).await;
+    let title = format!("No{}rthwind", "\u{301}".repeat(9));
+    server
+        .database
+        .run(format!(
+            "UPDATE looks SET line = 'Ask at 10.0.0.1/login'; UPDATE organizations SET title = '{title}'"
+        ))
+        .await;
+    let page = server.browser().get("/sign-in").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(page.body.contains("Ask at 10.0.0.1/login"), "{}", page.body);
+    assert!(page.body.contains(&title), "{}", page.body);
+    set(&mut owner, LOOK, json!({ "colour": "#990000" })).await;
+    let is = owner.get(LOOK).await.json();
+    assert_eq!(is["set"]["line"], "Ask at 10.0.0.1/login");
+    for line in ["Ask at 10.0.0.1/login", &title] {
+        let said = owner.patch(LOOK, &json!({ "line": line })).await;
+        assert_eq!(said.status, 422, "{}", said.body);
+        assert_eq!(said.json()["field"], "line", "{}", said.body);
+    }
+}
+
+/// What is exported is taken as it is, also where a rule came after it. Only what is new is held to the rule.
+#[tokio::test]
+async fn an_export_with_a_line_from_before_a_rule_can_be_applied() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let here = "/api/v1/organizations/northwind-dental";
+    set(&mut owner, LOOK, json!({ "line": "Welcome back." })).await;
+    let plan = async |owner: &mut Browser, text: &str| {
+        let plan = json!({ "file": "h.toml", "text": text });
+        owner.post(&format!("{here}/plans"), &plan).await
+    };
+    let piled = format!("No{}rthwind", "\u{301}".repeat(9));
+    for sql in [
+        "UPDATE looks SET line = 'Since 1998\u{2013}2026'".to_owned(),
+        "UPDATE looks SET line = 'Serving 1,000,000 people'".to_owned(),
+        format!("UPDATE looks SET line = 'Hi'; UPDATE organizations SET title = '{piled}'"),
+    ] {
+        server.database.run(sql).await;
+        let export = owner.get(&format!("{here}/export")).await;
+        let text = export.json()["text"].as_str().unwrap().to_owned();
+        let plan = plan(&mut owner, &text).await;
+        assert_eq!(plan.status, 200, "{}", plan.body);
+        assert_eq!(plan.json()["changes"], json!([]), "{}", plan.body);
+    }
+
+    // Each other title and name that a file holds.
+    app(&mut owner, "Wiki").await;
+    let file = "[groups.staff]\ntitle = \"Staff\"\nexternal_id = \"e-1\"\n\
+                [apps.wiki.roles]\neditor = \"Editor\"\n\
+                [apps.wiki.look]\nline = \"Hi\"\n\
+                [outside_logins.\"Work\"]\nkind = \"google\"\nclient_id = \"x.example.com\"\nenabled = false\n";
+    let made = plan(&mut owner, file).await;
+    assert_eq!(made.status, 200, "{}", made.body);
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let done = owner
+        .post(&format!("{here}/plans/{id}/apply"), &json!({}))
+        .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let line = "Since 1998\u{2013}2026";
+    server
+        .database
+        .run(format!(
+            "UPDATE groups SET title = '{piled}', external_id = '{piled}';
+             UPDATE apps SET title = '{piled}';
+             UPDATE roles SET title = '{piled}' WHERE app_id IS NOT NULL;
+             UPDATE outside_logins SET title = '{piled}';
+             UPDATE memberships SET given_name = '{piled}', family_name = '{piled}';
+             UPDATE looks SET line = '{line}'"
+        ))
+        .await;
+    let export = owner.get(&format!("{here}/export")).await;
+    let text = export.json()["text"].as_str().unwrap().to_owned();
+    assert!(text.matches(&piled).count() >= 8, "{text}");
+    let same = plan(&mut owner, &text).await;
+    assert_eq!(same.status, 200, "{}", same.body);
+    assert_eq!(same.json()["changes"], json!([]), "{}", same.body);
+
+    // The colour goes through beside it, and so does another name of the same group and app.
+    let look =
+        |line: &str| format!("[organization.look]\ncolour = \"#990000\"\nline = \"{line}\"\n");
+    let other = plan(&mut owner, &look(line)).await;
+    assert_eq!(other.status, 200, "{}", other.body);
+    let renamed = format!(
+        "[groups.people]\nrenamed_from = \"staff\"\ntitle = \"{piled}\"\n\
+         [apps.pages]\nrenamed_from = \"wiki\"\ntitle = \"{piled}\"\n"
+    );
+    let renamed = plan(&mut owner, &renamed).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
+
+    // One that is refused and is not what is there, at its place in the file.
+    let another = plan(&mut owner, &look("Since 1998\u{2013}2027")).await;
+    assert_eq!(another.status, 422, "{}", another.body);
+    let fault = &another.json()["faults"][0];
+    assert_eq!(fault["field"], "organization.look.line", "{}", another.body);
+    assert_eq!(fault["line"], 3, "{}", another.body);
+    assert!(
+        another.body.contains("from 2026 to 2027"),
+        "{}",
+        another.body
+    );
+    // Without a server nobody can say which it is, so both are told.
+    let path = std::env::temp_dir().join(format!("{}.toml", AppId::new()));
+    std::fs::write(&path, look(line)).unwrap();
+    let (went_well, said) = run(&server.database, &["check", path.to_str().unwrap()]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(went_well, "{said}");
+    assert!(said.contains("refused when it is new"), "{said}");
+    assert!(said.contains("line 3, organization.look.line"), "{said}");
+    // What is there in one place is new in another.
+    for elsewhere in [
+        format!("[groups.desk]\ntitle = \"{piled}\"\n"),
+        format!("[apps.wiki.roles]\nreader = \"{piled}\"\n"),
+        format!("[groups.staff]\ntitle = \"{piled}\u{301}\"\n"),
+        format!("[organization.look]\nline = \"{piled}\"\n"),
+    ] {
+        let said = plan(&mut owner, &elsewhere).await;
+        assert_eq!(said.status, 422, "{elsewhere}: {}", said.body);
+        assert_eq!(said.json()["code"], "file_wrong", "{}", said.body);
+    }
 }
 
 /// A picture on the page where people sign in can say anything, so a person sees it and says yes.
