@@ -378,7 +378,7 @@ async fn the_preview_is_the_sign_in_page_with_nobodys_form_and_no_script() {
         "Use your passkey",
         "Welcome back.",
         "/look/1a7f64.css",
-        ">Help</a>",
+        ">Help<span",
     ] {
         assert!(shown.contains(part), "{part}: {shown}");
     }

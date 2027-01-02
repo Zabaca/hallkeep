@@ -19,7 +19,6 @@
 {% let look = &frame.look %}{% let owner = frame.owner.as_str() %}{% include "says.html" %}
 </div>
 <div class="last">
-{% let look = &frame.look %}{% include "links.html" %}
 <p class="soft small">{% block note %}{% endblock %}</p>
 {% let line = &frame.line %}{% include "line.html" %}
 </div>
@@ -29,6 +28,6 @@
 {% block answer %}{% endblock %}
 </div>
 </div>
-</main>
+{% let look = &frame.look %}{% let owner = frame.owner.as_str() %}{% include "links.html" %}</main>
 </body>
 </html>
