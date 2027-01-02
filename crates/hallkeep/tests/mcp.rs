@@ -727,6 +727,30 @@ async fn a_yes_to_a_file_with_new_apps_says_what_is_left_to_do_in_them() {
                 "{left}"
             );
         }
+        if !has_check {
+            continue;
+        }
+
+        // Once somebody made the key, nobody is sent to make a second, which would end the first.
+        assert!(page.body.contains("ends the one before"), "{}", page.body);
+        let app = if has_apps { "status" } else { "door" };
+        let made = format!(
+            "/api/v1/organizations/{}/apps/{app}/front-check/proxy-key",
+            place.a.organization
+        );
+        let made = admin.post(&made, &json!({})).await;
+        assert_eq!(made.status, 200, "{}", made.body);
+        let page = admin.get(path).await;
+        assert!(!page.body.contains("new-key"), "{}", page.body);
+        assert!(page.body.contains("close nothing until"), "{}", page.body);
+        let list = agent.does("what_is_here", json!({ "what": "waiting" }));
+        let left = &list["changes"][0]["left_to_do_by_hand"];
+        assert_eq!(left["new_front_checks"], json!([theirs(app)]), "{list}");
+        let left = left.to_string();
+        assert!(
+            !left.contains("new-key") && !left.contains("proxy_key_unknown"),
+            "{left}"
+        );
     }
 }
 

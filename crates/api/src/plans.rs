@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::http::{HeaderValue, Method};
-use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef, values};
+use hallkeep_config::{File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef, values};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
     NamesThen, OutsideLoginId, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref,
@@ -716,36 +716,50 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let (issuer, saml) = (call.issuer.clone(), call.saml.clone());
     let read = move || {
         let file = hallkeep_config::read_within(&sent, &name, Some(&issuer), &mut effort);
-        let file = file.map_err(of_faults)?;
-        let doubted = (!file.doubts.is_empty()).then(|| file.clone());
+        let file = match file {
+            Ok(file) => file,
+            Err(faults) => {
+                let wrong = Wrong {
+                    first: faults.first.into_iter().map(of_file).collect(),
+                    count: faults.count,
+                };
+                return Ok((Err(wrong), faults.doubted.map(|doubted| *doubted)));
+            }
+        };
+        let doubted = file.doubted();
         let wanted = with_secrets(file, secrets, &issuer, &*saml)?;
-        let wanted = Wanted {
+        let wanted = wanted.map(|wanted| Wanted {
             allow_remove,
             takes_over,
             let_go,
             once,
             without_ids,
             ..wanted
-        };
+        });
         Ok::<_, Problem>((wanted, doubted))
     };
-    let (place, read) = apart(place, read).await?;
+    let (mut place, read) = apart(place, read).await?;
     drop(waits);
-    let (wanted, doubted) = read?;
-    let place = match doubted {
-        Some(file) => {
-            // What is there from before a rule is no change, and only what is new is held against it.
-            let setup = call.storage.setup(&call.by).await.map_err(not_planned)?;
-            let (place, new) = apart(place, move || file.new_faults(&setup)).await?;
-            if !new.is_empty() {
-                let count = new.len();
-                let first = new.into_iter().take(MOST_FAULTS);
-                return Err(in_file(first.map(of_file).collect(), count));
-            }
-            place
+    let (mut wanted, doubted) = read?;
+    if let Some(doubted) = doubted {
+        // What is there from before a rule is no change, and only what is new is held against it.
+        let setup = call.storage.setup(&call.by).await.map_err(not_planned)?;
+        let (mut effort, waits) = Effort::within(READS_LONGEST);
+        let look = move || {
+            let new = doubted.new_faults(&setup, &mut effort);
+            (!effort.is_over()).then_some(new)
+        };
+        let (again, new) = apart(place, look).await?;
+        drop(waits);
+        place = again;
+        let new = new.ok_or_else(|| not_planned(Failure::TooMuchToRead))?;
+        if !new.is_empty() {
+            let mut wrong = wanted.err().unwrap_or_default();
+            new.into_iter().for_each(|fault| wrong.add(of_file(fault)));
+            wanted = Err(wrong);
         }
-        None => place,
-    };
+    }
+    let wanted = wanted.map_err(Wrong::told)?;
     let plan = call.storage.make_plan(&call.by, &wanted, call.now).await;
     let plan = plan.map_err(not_planned)?;
     can_be_written_to(&call, &plan)?;
@@ -804,15 +818,10 @@ fn with_secrets(
     mut secrets: BTreeMap<String, String>,
     issuer: &str,
     saml: &dyn SamlSetup,
-) -> Result<Wanted, Problem> {
+) -> Result<Result<Wanted, Wrong>, Problem> {
     let (mut hashes, mut certificates) = (BTreeMap::new(), BTreeMap::new());
-    let (mut faults, mut count) = (Vec::new(), 0);
-    let mut wrong = |fault: Fault| {
-        count += 1;
-        if faults.len() < MOST_FAULTS {
-            faults.push(fault);
-        }
-    };
+    let mut faults = Wrong::default();
+    let mut wrong = |fault| faults.add(fault);
     for one in &file.secrets {
         match hash_of(one, secrets.remove(&one.at)) {
             Ok(hash) => {
@@ -862,9 +871,6 @@ fn with_secrets(
             "Leave it out, or refer to it in the file, such as secret = { variable = \"WIKI_SECRET\" }.",
         ));
     }
-    if count > 0 {
-        return Err(in_file(faults, count));
-    }
     // For what needs a secret and has none in the file: one that nobody is shown.
     let mut unknown = BTreeMap::new();
     for kind in [SecretKind::App, SecretKind::ProxyKey] {
@@ -883,13 +889,10 @@ fn with_secrets(
         |one| certificates.get(&one.at).cloned(),
         |one| theirs.get(&one.at).cloned(),
     );
-    let (mut faults, mut count) = (Vec::new(), 0);
+    // Each setting is judged by itself, so a certificate or a secret that was refused makes no other wrong.
     for login in &wanted.outside_logins {
         for (spot, fault) in crate::outside_logins::unfit_in_a_file(login, issuer, saml) {
-            count += 1;
-            if faults.len() < MOST_FAULTS {
-                faults.push(words::at(fault, spot));
-            }
+            faults.add(words::at(fault, spot));
         }
     }
     for app in &wanted.apps {
@@ -899,22 +902,19 @@ fn with_secrets(
         let of = of.map(|saml| (saml, Some("blanks")));
         for (wanted, place) in written.into_iter().chain(of) {
             for (spot, why) in unfit(wanted, saml) {
-                count += 1;
-                if faults.len() < MOST_FAULTS {
-                    let at = match place {
-                        Some(place) => format!("apps.{}.{place}", app.name),
-                        None => format!("apps.{}.saml.{}", app.name, why.field),
-                    };
-                    let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
-                    faults.push(words::at(fault, spot));
-                }
+                let at = match place {
+                    Some(place) => format!("apps.{}.{place}", app.name),
+                    None => format!("apps.{}.saml.{}", app.name, why.field),
+                };
+                let fault = Fault::new(at, Code::ValueWrong, why.detail, AS_THE_APP_SAYS);
+                faults.add(words::at(fault, spot));
             }
         }
     }
-    if count > 0 {
-        return Err(in_file(faults, count));
+    if faults.count > 0 {
+        return Ok(Err(faults));
     }
-    Ok(wanted)
+    Ok(Ok(wanted))
 }
 
 /// The first of these places in the file, and how many more there are.
@@ -996,12 +996,28 @@ fn not_applied(problem: Problem) -> Problem {
     }
 }
 
-/// Those that needed no database.
-fn of_faults(faults: Faults) -> Problem {
-    in_file(
-        faults.first.into_iter().map(of_file).collect(),
-        faults.count,
-    )
+/// What is wrong with a file: the first few in its order, and how many there are. What has no place in it
+/// comes last.
+#[derive(Default)]
+struct Wrong {
+    first: Vec<Fault>,
+    count: usize,
+}
+
+impl Wrong {
+    fn add(&mut self, fault: Fault) {
+        let place = |one: &Fault| (one.line.is_none(), one.line, one.column);
+        let at = self
+            .first
+            .partition_point(|one| place(one) <= place(&fault));
+        self.first.insert(at, fault);
+        self.first.truncate(MOST_FAULTS);
+        self.count += 1;
+    }
+
+    fn told(self) -> Problem {
+        in_file(self.first, self.count)
+    }
 }
 
 fn of_file(fault: hallkeep_config::Fault) -> Fault {
