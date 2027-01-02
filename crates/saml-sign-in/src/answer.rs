@@ -495,7 +495,7 @@ mod tests {
         };
         let most = most_that_fit(10_000, |many| {
             let made = in_groups(many);
-            let made = made.answer(&app, &request, ("a", &nobody), ids, &signer, NOW);
+            let made = made.answer(&app, &request, (&longest, &nobody), ids, &signer, NOW);
             made.is_ok()
         });
         assert!(most > ONCE_NOT_MEASURED);

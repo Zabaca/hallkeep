@@ -1874,20 +1874,38 @@ fn a_quiet_question_without_a_place_tells_nothing_of_the_person() {
         let all = Everything::start().await;
         let person = signed_in(&all, 1).await.remove(0);
         let routes = all.patient_by_saml();
+        let ask = || {
+            let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
+            let cookie = person.parse().unwrap();
+            request.headers_mut().insert("cookie", cookie);
+            routes.call(request)
+        };
+        let saved = async || {
+            let count =
+                "SELECT count(*)::text FROM app_sessions WHERE person_id = md5('one 1')::uuid";
+            let count = all.fixture.database.value(count.to_owned()).await;
+            count.parse::<u32>().unwrap()
+        };
         let mut told = 0;
-        // On a busy machine the app can be out of patience before there is a turn.
-        for _ in 0..20 {
+        // How long ten questions take to come as far as a place is not known here. Too short, and there is one for them
+        // again. Too long, and the app is out of patience before it is told.
+        for longer in 1..=20 {
             let (go_on, wait) = std::sync::mpsc::channel::<()>();
             let busy = tokio::task::spawn_blocking(move || wait.recv());
             let mut asked = JoinSet::new();
-            // Ten more than one person has places for.
-            for _ in 0..60 {
-                let mut request = all.they.sent_by_saml(WIKI, WIKI_AT, "IsPassive=\"true\"");
-                let cookie = person.parse().unwrap();
-                request.headers_mut().insert("cookie", cookie);
-                asked.spawn(routes.call(request));
+            let before = saved().await;
+            // As many as one person has places for, who all wait to be signed for.
+            for _ in 0..50 {
+                asked.spawn(ask());
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            let end = Instant::now() + Duration::from_secs(60);
+            while saved().await < before + 50 {
+                assert!(Instant::now() < end, "they have no places");
+            }
+            for _ in 0..10 {
+                asked.spawn(ask());
+            }
+            tokio::time::sleep(Duration::from_millis(100) * longer).await;
             go_on.send(()).unwrap();
             busy.await.unwrap().unwrap();
             let mut let_in = 0;
