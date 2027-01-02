@@ -196,3 +196,37 @@ export async function pressedAsSoonAs(page: Page, says: string, button: string) 
   const [x, y] = (await at.jsonValue()) as readonly [number, number];
   await page.mouse.click(x, y);
 }
+
+/** Holds back the answer to a POST of `of`, which is made all the same, until it is let come. The first `passed` go through. */
+export async function heldBack(page: Page, of: RegExp, passed = 0) {
+  let left = passed;
+  let made = (_: Record<string, unknown>) => {};
+  const answer = new Promise<Record<string, unknown>>((resolve) => {
+    made = resolve;
+  });
+  let open = () => {};
+  const until = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  await page.route(of, async (route) => {
+    if (route.request().method() !== "POST" || left-- > 0) return route.fallback();
+    const response = await route.fetch();
+    made(await response.json());
+    await until;
+    await route.fulfill({ response });
+  });
+  const letCome = async () => {
+    const came = page.waitForResponse((one) => one.request().method() === "POST" && of.test(one.url()));
+    open();
+    await (await came).finished();
+    await page.waitForTimeout(500);
+  };
+  return { answer, letCome };
+}
+
+/** The page is come back to until it says this. */
+export const comesBackTo = (page: Page, said: Locator) =>
+  expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(said).toBeVisible({ timeout: 300 });
+  }).toPass();

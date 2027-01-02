@@ -52,6 +52,7 @@ export const words = {
       "A link that you make takes the place of the one in the letter, which stops working.",
     making: "Making it…",
     lost: (address: string) => `The link for ${address} was shown before, and is not shown again.`,
+    unseen: (address: string) => `Nobody saw the link for ${address}.`,
     another: "Make a new link",
     link: "invitation link",
     links: "invitation links",

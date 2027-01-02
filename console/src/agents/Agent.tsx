@@ -11,6 +11,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { ready } from "../lib/load.ts";
 import { Happened } from "../log/Happened.tsx";
 import { inReach } from "../people/roles.ts";
+import { useUnseen } from "../save/unseen.ts";
 import { words } from "./Agent.words.ts";
 import { AppList } from "./AppList.tsx";
 import { answered } from "./answered.ts";
@@ -68,7 +69,9 @@ const madeMore = (agent: Shown): boolean => agent.keys.length > ownKeys(agent).l
 const Older = ({ agent }: { agent: Shown }) => {
   const api = useApi();
   const may = useMayChange(agent);
-  const [newest, ...rest] = working(ownKeys(agent));
+  // A key that nobody saw takes the place of none.
+  const unseen = new Set(useUnseen().all.map((one) => ("key" in one ? one.key : undefined)));
+  const [newest, ...rest] = working(ownKeys(agent)).filter((key) => !unseen.has(key.id));
   if (!may || newest === undefined) return null;
   const older = madeInPlace.has(newest.id) ? rest : rest.filter((key) => sameReach(key, newest));
   const [one] = older;
