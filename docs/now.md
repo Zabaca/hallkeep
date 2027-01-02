@@ -22,8 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284: the reader said no; one fix round with hk-piece-6, then hk-r284 looks again |
-| Piece 8 | hk-piece-8 | branch `later-8-agents-log-settings` |
-| Piece 5 (40, 108, 326, 511 but for SAML's answer and an admin's try, 539, 666 at f8e2696b; 384 was gone) | hk-piece-5: done | PR 285 at 69ef67f03, with hk-r285-a and hk-r285-b |
+| Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286 at 80f088c03, with hk-r286 |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
 | Piece 11 | hk-piece-11 | branch `later-11-words-of-the-command`; piece 9 after it and PR 285, piece 7 after PR 280 and 285 |
 
