@@ -80,11 +80,12 @@ fn to_sign_up(code: &CodeToSend, digits: &str) -> Mail {
                 "Someone asked to sign up{to} with this address, and you sign in with it already. Type these digits on the page that asked for them, and they sign you in as who you are. {TYPE}"
             ),
         ),
-        // Somebody who is disabled reads this too, so it promises nobody that they get in.
+        // Somebody who is disabled reads this too, so it promises nobody that they get in; and somebody
+        // of another organization, who can sign up once they are signed in.
         (true, false) => (
             "You are here already".to_owned(),
             format!(
-                "Someone asked to sign up{to} with this address, and it is known here already. So there is nothing to sign up for, and no code in this letter.\n\nIf it was you, open the app again and choose to sign in. If that does not let you in, choose \"I cannot get in\" on the sign-in page. If no letter comes of that either, ask whoever looks after this sign-in.\n\nIf it was not you who asked, do nothing."
+                "Someone asked to sign up{to} with this address, and it is known here already. So there is no code in this letter.\n\nIf it was you, open the app again and choose to sign in. If that does not let you in, choose \"I cannot get in\" on the sign-in page. If no letter comes of that either, ask whoever looks after this sign-in.\n\nIf it was not you who asked, do nothing."
             ),
         ),
     };
