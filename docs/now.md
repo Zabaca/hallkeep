@@ -20,8 +20,9 @@
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up | hk-attack-6b (the first only read) | `attack/6b-*.md` |
 | 51a: the nights of mutants, what decides first | hk-long-1 | branch `51a-mutants` |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
-| Mending 789, 777, 295 | hk-mend-1 | branch `leaver-left-open` |
-| Mending 687, 755 (first half) | hk-mend-2 | branch `agents-and-lost-tokens` |
+| Mending 789, 777, 295 | hk-mend-1 | PR 280, its checks run; then two readers |
+| Mending 687, 755 (first half) | hk-mend-2 | PR 279, with hk-r279-a and hk-r279-b |
+| Pieces 3 and 4 of the list for later | hk-piece-3, hk-piece-4 | branches `later-3-first-start`, `later-4-adding-an-app` |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`). Area 3 is finishing its last gaps now.
 
