@@ -2587,6 +2587,45 @@ async fn second_organization(server: &Server, app: &App) -> String {
     server.database.value(id).await
 }
 
+/// Somebody who is of the other organization alone, and of none of the app's own: what the app does for them
+/// afterwards, and what they see and end themselves, goes by what is open to theirs.
+#[tokio::test]
+async fn somebody_of_the_other_organization_alone_stays_signed_in_sees_the_app_and_signs_out() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    second_organization(&server, &app).await;
+    let leaves = "UPDATE memberships SET ended_at = now()
+        WHERE organization_id = (SELECT organization_id FROM apps)";
+    server.database.run(leaves).await;
+    let offline = "UPDATE oidc_connections SET offline_access = true";
+    server.database.run(offline).await;
+    let path = app.asking(&[("scope", "openid offline_access")]);
+    let code = app.code(&browser.get(&path).await);
+    let tokens = app.tokens(&server, &code).await;
+    let refreshes = async |with: &Value| {
+        let fields = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", with.as_str().unwrap()),
+        ];
+        let fields = fields.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        answered(|| async { send(&mut app.caller(&server), "/oauth/token", &fields).await }).await
+    };
+    let next = refreshes(&tokens["refresh_token"]).await;
+    assert_eq!(next.status, 200, "{}", next.body);
+
+    let apps = browser.get("/apps").await.body;
+    assert!(apps.contains("Wiki"), "{apps}");
+    let own = browser.get("/ways-in").await.body;
+    assert!(own.contains("Opened from it: Wiki."), "{own}");
+
+    let form = browser.get("/sign-out").await.form_token();
+    let out = browser.submit("/sign-out", format!("form={form}")).await;
+    assert_eq!(out.status, 303, "{}", out.body);
+    let last = refreshes(&next.json()["refresh_token"]).await;
+    assert_eq!(refused(&last), (400, "invalid_grant".to_owned()));
+}
+
 #[tokio::test]
 async fn someone_in_two_organizations_chooses_through_which() {
     let server = Server::start().await;
