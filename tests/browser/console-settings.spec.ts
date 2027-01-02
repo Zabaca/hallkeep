@@ -328,6 +328,85 @@ pictures(async ({ look }) => {
   await look("settings-mail", "/settings?open=setting.mail");
 });
 
+test("a code by mail is not offered as a way in where no letter can be sent", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  // As an installation without a mail server answers, and then an organization with one of its own.
+  let through = "nothing";
+  await page.route("**/api/v1/organizations/*/mail", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), through } });
+  });
+  await page.goto(`${home}/settings?open=setting.signin`);
+  await expect(beside(page)).toContainText("There is no mail server here, so no code is sent");
+  await beside(page).getByRole("checkbox", { name: /A code by mail/ }).check();
+  await expect(beside(page)).toContainText("What this does to people");
+  await expect(beside(page)).not.toContainText("People can also sign in with a code by mail.");
+  await expect(beside(page)).toContainText("No code can be sent, so nobody gets in by one.");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await held(page, "code-without-mail", "360-dark", true);
+  // The page is told of no server but theirs, and a code goes through the installation's alone.
+  through = "own";
+  await page.reload();
+  await expect(beside(page)).toContainText("A code goes through the server of whoever runs Hallkeep, not yours.");
+  await beside(page).getByRole("checkbox", { name: /A code by mail/ }).check();
+  await expect(beside(page)).toContainText("What this does to people");
+  await expect(beside(page)).toContainText(
+    "Where whoever runs Hallkeep has a mail server, people can also sign in with a code by mail.",
+  );
+  await held(page, "code-own-mail", "360-dark", true);
+  // The page may be asking once more as the test ends.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("the domains say what became of them, and their failing takes no other setting along", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/settings?open=setting.domains`);
+  const domain = page.getByLabel("Domain", { exact: true });
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  await domain.fill("münchen.example");
+  await add.click();
+  await expect(beside(page)).toContainText("Add it as xn--mnchen-3ya.example.");
+  await domain.fill("xn--mnchen-3ya.example");
+  await add.click();
+  const check = page.getByRole("button", { name: "Check xn--mnchen-3ya.example now" });
+  await check.click();
+  await expect(beside(page)).toContainText(/Not proven\..* Last looked today at \d\d:\d\d\./);
+
+  // Another admin removes it while this page is open.
+  await ask(page, hallkeep, "DELETE", "/domains/xn--mnchen-3ya.example");
+  await page.getByRole("button", { name: "Remove xn--mnchen-3ya.example" }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await domain.fill("lakeside.example");
+  await add.click();
+  await expect(beside(page)).toContainText(
+    "xn--mnchen-3ya.example is not here any more: somebody else removed it.",
+  );
+  await held(page, "domain-gone", "1440");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await held(page, "domain-gone", "360-dark", true);
+  // One that is removed here is not told as somebody else's doing.
+  await page.getByRole("button", { name: "Remove lakeside.example" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove lakeside.example" }).click();
+  await expect(beside(page)).toContainText("No domain yet.");
+  await expect(beside(page)).not.toContainText("lakeside.example is not here");
+
+  await page.route("**/api/v1/organizations/*/domains", (route) => route.abort());
+  await page.goto(`${home}/settings`);
+  const list = page.getByRole("list", { name: "Settings" });
+  await expect(list).toContainText("Could not be read just now");
+  await expect(list).toContainText("How people sign in");
+});
+
 test("a domain is added, proven, lets people join and is removed", async ({
   hallkeep,
   device: _,

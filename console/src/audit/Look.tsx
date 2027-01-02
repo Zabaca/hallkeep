@@ -84,11 +84,10 @@ export const Look = ({
 }: {
   filters: Filters;
   set: Set;
-  /** The log, which is put away while what is typed names nothing in it. */
+  /** The log, which is put away while something is typed: it is not looked through until one is chosen. */
   children: ReactNode;
 }) => {
   const [typed, setTyped] = useState("");
-  const [nothing, setNothing] = useState(false);
   const [asked, setAsked] = useState("");
   const [open, setOpen] = useState(false);
   /** The one thing that is on offer, when there is one and no more. */
@@ -144,11 +143,11 @@ export const Look = ({
         </Button>
       </div>
       {asked !== "" && typed.trim() !== "" && (
-        <Candidates search={asked} onNothing={setNothing} onOnly={setOnly} choose={choose} />
+        <Candidates search={asked} onOnly={setOnly} choose={choose} />
       )}
       {open && <Rest id={rest} filters={filters} set={set} />}
       <Chosen filters={filters} set={set} />
-      {!(nothing && asked !== "" && typed.trim() !== "") && children}
+      {(asked === "" || typed.trim() === "") && children}
     </search>
   );
 };
@@ -157,12 +156,10 @@ export const Look = ({
 const Candidates = ({
   search,
   choose,
-  onNothing,
   onOnly,
 }: {
   search: string;
   choose: (one: Found) => void;
-  onNothing: (nothing: boolean) => void;
   /** Told the one thing that is on offer, when there is no other. */
   onOnly: (one: Found | undefined) => void;
 }) => {
@@ -266,10 +263,6 @@ const Candidates = ({
       : [...all, every.load, who.load].some((one) => one.state === "loading")
         ? { state: "loading" }
         : ready(found);
-  const nothing = load.state === "ready" && found.length === 0;
-  useEffect(() => {
-    onNothing(nothing);
-  }, [nothing, onNothing]);
   const single = load.state === "ready" && found.length === 1 ? found[0] : undefined;
   const key = single?.key;
   // biome-ignore lint/correctness/useExhaustiveDependencies: by its key, not by what made it
@@ -283,22 +276,29 @@ const Candidates = ({
           {items.length === 0 ? (
             <p>{words.nobody}</p>
           ) : (
-            <Lines label={words.found}>
-              {items.map((one) => (
-                <li key={one.key}>
-                  <button type="button" className="link-button theirs" onClick={() => choose(one)}>
-                    {one.before !== "" && `${one.before} `}
-                    <bdi>{one.name}</bdi>
-                    {one.also !== undefined && (
-                      <bdi>
-                        {(one.filter === "about" ? words.andToo : words.aboutToo)(one.also.name)}
-                      </bdi>
-                    )}
-                  </button>
-                  <span className="soft">{one.sort}</span>
-                </li>
-              ))}
-            </Lines>
+            <>
+              <p>{words.choose}</p>
+              <Lines label={words.found}>
+                {items.map((one) => (
+                  <li key={one.key}>
+                    <button
+                      type="button"
+                      className="link-button theirs"
+                      onClick={() => choose(one)}
+                    >
+                      {one.before !== "" && `${one.before} `}
+                      <bdi>{one.name}</bdi>
+                      {one.also !== undefined && (
+                        <bdi>
+                          {(one.filter === "about" ? words.andToo : words.aboutToo)(one.also.name)}
+                        </bdi>
+                      )}
+                    </button>
+                    <span className="soft">{one.sort}</span>
+                  </li>
+                ))}
+              </Lines>
+            </>
           )}
         </div>
       )}
