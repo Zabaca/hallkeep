@@ -24,7 +24,7 @@
 | A small one after PR 303 | hk-piece-9 | branch `after-303`; hk-r303-b reads it |
 | Tests that are red by chance | hk-piece-25: done | PR 311 (branch `tests-by-chance`), with hk-r297-b |
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
-| Piece 22 | hk-piece-20: done; seven small things follow on branch `after-305` | PR 305 at 188eade8f: cleared by both; goes in when its checks are green |
+| A small one after PR 305 | hk-piece-20 | branch `after-305`; hk-r305-a and hk-r305-b read it |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
 | Piece 18 | hk-piece-17: done | PR 306 at f40a71783: cleared by both; goes in when its checks are green |
 | Piece 26 | hk-piece-10: done | PR 309 at 02e95eceb, with hk-r300-b |
