@@ -1267,6 +1267,35 @@ pub(crate) mod tests {
         assert_eq!(fixture.database.value(of_it).await, "0", "none in the log");
     }
 
+    /// Who set a login up, and who tried it, is what the log says. It takes what reading the log takes.
+    #[tokio::test]
+    async fn who_tried_a_login_is_told_to_who_may_read_the_log() {
+        let fixture = Fixture::create().await;
+        let (store, a, login) = (&fixture.store, &fixture.a, fixture.a.outside.id);
+        let admin = inside(store, a, &a.admin).await;
+        let off = store.turn_off_outside_login(&admin, login, &[], now());
+        off.await.unwrap();
+        let is = version(&fixture, login).await;
+        let tried = store.outside_login_tried(&admin, login, is, None, now());
+        assert!(tried.await.unwrap());
+        let operator = Acting::operator(a.organization);
+        for role in Role::ALL {
+            // They come in as a member.
+            if role != Role::Member {
+                let given = store.give_role(&operator, a.member.membership, role);
+                given.await.unwrap();
+            }
+            let by = inside(store, a, &a.member).await;
+            let told = store.who_set_up_outside_login(&by, login).await;
+            let told = told.map(|(_, tried_by)| tried_by.is_some());
+            let expected = match role {
+                Role::Member => Err(NotAllowed::Permission.into()),
+                _ => Ok(true),
+            };
+            assert_eq!(told, expected, "{role:?}");
+        }
+    }
+
     /// Refusal R60: an admin changes it while an owner turns it on, in another copy of the program. Whoever is second is
     /// refused, whichever it is, so that nobody turns on what they did not read.
     #[tokio::test]
