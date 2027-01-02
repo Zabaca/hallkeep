@@ -138,7 +138,7 @@ From 30 days before the first password ends, the console's home says it as well.
 
 ## 5. Bring the groups and the apps
 
-Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. Whoever was brought is one. `hallkeep person invite` sends anybody else a link, and they are a member once they have used it. 
+Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. Whoever was brought is one. `hallkeep person invite` sends anybody else a link, and they are a member once they have used it.
 
 This and all that follows needs a key for your Hallkeep. `hallkeep key create --owner` makes one at Hallkeep's own machine, and prints it once. Give it in `HALLKEEP_KEY`, with the address in `HALLKEEP_SERVER`: `hallkeep profile save` tries both and keeps them.
 
