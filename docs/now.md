@@ -21,13 +21,13 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at 164deb3e5: cleared, one test line changed by the lead and `main` joined; goes in when its checks are green. A small one follows it (letter `after-297.md`) |
+| A small one after PR 297 (letter `after-297.md`) | hk-piece-10 | branch `after-297`; hk-r297-b reads it |
 | Piece 21 | hk-piece-21 | PR 300: hk-r300-b says yes, hk-r300-a no; one fix round with hk-piece-21 (letter `later-21-round.md`), then hk-r300-a and hk-r300-b |
 | Piece 23 (and half of 670) | hk-piece-9: done | PR 303 at 85c39bd86, with hk-r303-a and hk-r303-b |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
 | Piece 22, from the branch `45i-signs`, which no longer joins cleanly | hk-piece-20 | branch `later-22-outside-console`; two readers |
 | The first night of mutants by weight (run 53267550735, 2 January): 81 in `store` that no test nearby notices, 2 that never ended; the program's tests are not asked yet | hk-piece-25, after piece 27 | `lists/mutants-night-2027-01-02.md`: ask the program's tests, `scope.rs` and `sessions.rs` first, then a test, a row or a reason for each |
-| Next, as builders are free: 18 after piece 10; 2 once PR 279 is decided | nobody | |
+| Next, as builders are free: 18; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
