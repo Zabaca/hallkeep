@@ -609,8 +609,8 @@ enum TakenBecauseSent {
     /// The other server uses another one now. Nobody is signed out, and nothing that this one signed counts from then
     /// on.
     Replaced,
-    /// Somebody else may have its key. Each certificate with that key goes with it, and whoever came in by the login
-    /// has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.
+    /// Somebody else may have its key. Each certificate with that key goes with it, and no login of the organization
+    /// takes one with that key again: nobody can take that back. Whoever came in by the login has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.
     KeyMayBeKnown,
 }
 
@@ -884,7 +884,7 @@ fn to_do(
         notes.push(Note::new(
             "certificate_not_used",
             format!("Nothing was signed yet by {}.", unused.join(" or ")),
-            format!("Nobody can try a new certificate before the other server uses it. Compare it with what that server shows. Once \"last_signed_at\" has a time there, take the one from before away with {at}: \"taken_because\" is \"replaced\"."),
+            format!("Nobody can try a new certificate before the other server uses it. Compare it with what that server shows. Once \"signs_people_in\" is true of it, take the one from before away with {at}: \"taken_because\" is \"replaced\"."),
         ));
     } else if words.is_empty() && login.tried_at.is_none() {
         notes.push(not_tried());
@@ -1046,7 +1046,7 @@ fn by_saml(
 }
 
 const TAKEN_BECAUSE: &str = "taken_because";
-const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes, and whoever came in by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
+const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes and none with it is taken again, and whoever came in by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
 
 /// Says of each field that only another kind of login has it.
 fn not_of_this_kind(body: &mut Fields, kind: &OutsideKind) {
@@ -1390,7 +1390,7 @@ fn after_one_went(
         return vec![Note::new(
             "key_was_known",
             format!(
-                "Each certificate with that key is gone. {signs_in} The agents that it let in go on. Apps are told nothing: somebody who is in one stays there until it asks again."
+                "Each certificate with that key is gone, and none with it is taken here again. {signs_in} The agents that it let in go on. Apps are told nothing: somebody who is in one stays there until it asks again."
             ),
             "Look at whom it let in: \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\". Whoever had the key may have come in as any of them, so end their sessions in the apps themselves.",
         )];
@@ -1715,8 +1715,8 @@ impl From<OutsideLoginFailure> for Problem {
             OutsideLoginFailure::KeyComesBack => Fault::new(
                 "saml.certificates",
                 Code::ValueWrong,
-                "A new certificate in the list has the key that somebody else may have.",
-                "Have the other server make another key, and give the certificate of that one.",
+                "A new certificate in the list has a key that somebody else may have. Somebody said so here when a certificate with it was taken away.",
+                "Have the other server make another key, and give the certificate of that one. Its metadata can name the old one for a while: give the new certificate by itself then.",
             )
             .into(),
             OutsideLoginFailure::LastCertificate => Fault::new(

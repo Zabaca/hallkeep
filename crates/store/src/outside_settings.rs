@@ -447,6 +447,7 @@ impl Tx<InOrganization> {
         }
         let mut login = OutsideLoginSettings::new(new.id, new.kind.clone(), now);
         login.apply(&new.set)?;
+        self.takes_no_known_key(&login).await?;
         let ((member, agent), word) = (who(by.actor()), self.on_word_of(by.actor()).await?);
         sqlx::query(
             "INSERT INTO outside_logins
@@ -546,6 +547,7 @@ impl Tx<InOrganization> {
             && !is.on
             && self.is_somebody_connected(login).await?;
         let changes = is.apply_in_use(change, is_connected)?;
+        self.takes_no_known_key(&is).await?;
         let set_up = OutsideLoginNoted::after(&is, &changes, is_connected);
         if InUse::of(&changes, &set_up).is_some_and(InUse::takes_an_owner) {
             self.takes_an_owner(by, role)?;
@@ -563,8 +565,11 @@ impl Tx<InOrganization> {
                 .await?;
         }
         self.save_outside_login(by.actor(), &is, change).await?;
-        if is.on && takes_a_known_key(&changes) {
-            self.new_edition(login).await?;
+        if takes_a_known_key(&changes) {
+            self.keep_known_keys(&is, had.as_deref()).await?;
+            if is.on {
+                self.new_edition(login).await?;
+            }
         }
         let event = Event::OutsideLoginChanged {
             login: was,
@@ -613,6 +618,56 @@ impl Tx<InOrganization> {
             let_in,
         };
         self.record(by.actor(), &event).await?;
+        Ok(())
+    }
+
+    /// Refuses a certificate that is new here when somebody said before that others may have its key. The server goes on
+    /// naming it until somebody changes that there, so it comes back with the next reading of its metadata.
+    async fn takes_no_known_key(&mut self, is: &OutsideLoginSettings) -> Result<()> {
+        let all = is
+            .kind
+            .saml()
+            .map_or(&[][..], |server| &server.certificates);
+        let new = all.iter().filter(|one| one.added_at.is_none());
+        let new: Vec<_> = new.map(|one| one.key.to_vec()).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let is_known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM outside_known_keys
+                WHERE organization_id = $1 AND key_hash::bytea = ANY ($2))",
+        )
+        .bind(self.organization())
+        .bind(new)
+        .fetch_one(self.connection())
+        .await?;
+        if is_known {
+            return Err(OutsideLoginFailure::KeyComesBack.into());
+        }
+        Ok(())
+    }
+
+    /// Writes down the keys of those that went, each once.
+    async fn keep_known_keys(
+        &mut self,
+        is: &OutsideLoginSettings,
+        had: Option<&[TheirCertificate]>,
+    ) -> Result<()> {
+        let stay = is
+            .kind
+            .saml()
+            .map_or(&[][..], |server| &server.certificates);
+        let gone = had.unwrap_or_default().iter();
+        let gone = gone.filter(|one| !stay.iter().any(|stays| stays.key == one.key));
+        let keys: BTreeSet<_> = gone.map(|one| one.key.to_vec()).collect();
+        sqlx::query(
+            "INSERT INTO outside_known_keys (organization_id, key_hash)
+            SELECT $1, key FROM unnest($2::bytea[]) key ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(Vec::from_iter(keys))
+        .execute(self.connection())
+        .await?;
         Ok(())
     }
 

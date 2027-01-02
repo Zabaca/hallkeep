@@ -100,6 +100,7 @@ const TABLES: &[(&str, &[&str])] = &[
     ("taken_accounts", ITS_OWN),
     ("customer_logins", ITS_OWN),
     ("outside_certificates", ITS_OWN),
+    ("outside_known_keys", ITS_OWN),
     ("saml_seen", ITS_OWN),
     ("outside_editions", ITS_OWN),
     ("outside_logins", ITS_OWN),
