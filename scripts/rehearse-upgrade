@@ -39,6 +39,16 @@ before() {
   fail "no commit with other migrations is known here. In a shallow clone: git fetch --unshallow"
 }
 
+# lay_out <commit> <folder>: its source. Cargo takes two checkouts that share a target folder for one, and goes by the
+# time of a file: with the times of the commit, or in the target folder of what is here, it makes one program of two
+# versions. So they have a target folder of their own, and each file is from now.
+build="$PWD/target/upgrade/build"
+lay_out() {
+  rm -rf "$2"
+  mkdir -p "$2"
+  git archive "$1" | tar -x -m -C "$2"
+}
+
 case "${1:-}" in
   --old)
     before
@@ -47,31 +57,27 @@ case "${1:-}" in
   --tests)
     commit="$(git rev-parse --quiet --verify "${2:-}^{commit}")" || fail "there is no commit '${2:-}'"
     source="$PWD/target/upgrade/tests"
-    rm -rf "$source"
-    mkdir -p "$source"
-    git archive "$commit" | tar -x -C "$source"
+    lay_out "$commit" "$source"
     rm -r "${source:?}/$migrations"
     cp -R "$migrations" "$source/$migrations"
     cp crates/store/src/rights.sql "$source/crates/store/src/rights.sql"
     HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
-    export HALLKEEP_TEST_DATABASE_URL CARGO_TARGET_DIR="$PWD/target"
+    export HALLKEEP_TEST_DATABASE_URL CARGO_TARGET_DIR="$build"
     cd "$source"
     exec cargo nextest run --locked --no-fail-fast --package hallkeep-store --package hallkeep --filterset "${3:-all()}"
     ;;
   -*) fail "there is no $1. It takes one commit, or two." ;;
 esac
 
-# built <commit>: its program. Everything is built in one target folder, so what others wrote is built once.
+# built <commit>: its program.
 built() {
   local commit source
   commit="$(git rev-parse --quiet --verify "$1^{commit}")" || fail "there is no commit '$1'"
   source="$PWD/target/upgrade/$commit"
   if [ ! -x "$source/hallkeep" ]; then
-    rm -rf "$source"
-    mkdir -p "$source/source"
-    git archive "$commit" | tar -x -C "$source/source"
-    (cd "$source/source" && CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$OLDPWD/target" cargo build --quiet --locked --package hallkeep) >&2
-    cp target/debug/hallkeep "$source/hallkeep"
+    lay_out "$commit" "$source/source"
+    (cd "$source/source" && CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$build" cargo build --quiet --locked --package hallkeep) >&2
+    cp "$build/debug/hallkeep" "$source/hallkeep"
     rm -rf "$source/source"
   fi
   echo "$source/hallkeep"
@@ -82,7 +88,7 @@ old="$(built "$from")"
 new=
 [ -z "${2:-}" ] || new="$(built "$2")"
 echo "From $(git log -1 --format='%h (%s)' "$from")"
-echo "to ${2:+$(git log -1 --format='%h (%s)' "$2")}${2:-what is here}"
+echo "to $([ -z "$new" ] && echo "what is here" || git log -1 --format='%h (%s)' "$2")"
 
 # The same as compose.yaml has, and its own, since a lock that is waited for is measured.
 image="$(sed -n 's/^    image: \(postgres:.*\)$/\1/p' compose.yaml)"
