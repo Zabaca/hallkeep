@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291 at af60bade4: mended, with hk-r291-a and hk-r291-b again; migration 0094 is in it |
-| Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
+| Piece 25, and the two that were red by chance on 2 January | hk-piece-25: done | PR 296 at f20cb7504, with hk-r296; rows 347, 372, 373, 374, 551, 595, 607, 608, 620, 814 mended, 561 was gone |
 | Piece 9, and two rows of `later.md` marked with it | hk-piece-9: done | PR 293: the reader says yes; one round with hk-piece-9, since "done" is still said where something is left; then hk-r293 |
 | Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14: done | PR 292 at 239dea0e5: hk-r292-b held it for one clause ("nothing to sign up for"), hk-r292-a says yes; the lead took the clause out, with the reader's test, at bd056ff64; merge when green |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
