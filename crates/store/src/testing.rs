@@ -16,9 +16,11 @@ use std::time::Duration;
 use hallkeep_core::{
     Acting, KeyLowered, MembershipId, OrganizationId, OutsideLogin, OutsideLoginId, Permission,
 };
-use sqlx::postgres::{PgConnectOptions, PgPool};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgSslMode};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
@@ -81,6 +83,17 @@ pub async fn until(what: &str, is_so: impl AsyncFn() -> bool) {
 pub async fn within_a_minute<T>(what: &str, done: impl Future<Output = T>) -> T {
     let done = timeout(Duration::from_secs(60), done).await;
     done.unwrap_or_else(|_| panic!("still goes on: {what}"))
+}
+
+/// What a person would read there, without tokens and ids. Those are drawn by lot and spell a short word now
+/// and then, so a text that must not say a short one is searched without them. Left out is every run of twenty
+/// or more letters, digits, `-` and `_`, which no word of a page comes to. A slash ends a run, so that what
+/// stands in a path is still read.
+pub fn without_tokens(text: &str) -> String {
+    let drawn = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_';
+    text.split_inclusive(|letter| !drawn(letter))
+        .filter(|piece| piece.trim_end_matches(|letter| !drawn(letter)).len() < 20)
+        .collect()
 }
 
 /// Takes every turn that there is in the line of a person or an app, until this is dropped.
@@ -152,6 +165,40 @@ pub async fn open(url: &str) -> Store {
         }
     }
     panic!("the test server does not answer");
+}
+
+/// The address of something that stands between Hallkeep and this database, and gives every connection the same name
+/// on its way, as a connection pooler can.
+pub async fn all_by_one_name(url: &str) -> String {
+    let straight: PgConnectOptions = url.parse().expect("the address is one of a database");
+    let to = (straight.get_host().to_owned(), straight.get_port());
+    let listens = TcpListener::bind("127.0.0.1:0").await;
+    let listens = listens.expect("a port is free");
+    let here = listens.local_addr().expect("it has an address");
+    tokio::spawn(async move {
+        while let Ok((from, _)) = listens.accept().await {
+            tokio::spawn(passed_on(from, to.clone()));
+        }
+    });
+    let through = straight.host("127.0.0.1").port(here.port());
+    let through = through.ssl_mode(PgSslMode::Disable);
+    through.to_url_lossy().to_string()
+}
+
+async fn passed_on(mut from: TcpStream, to: (String, u16)) -> std::io::Result<()> {
+    // The first that a connection says is its length, the version, and then names and values.
+    let length = from.read_u32().await?;
+    let mut says = vec![0; usize::try_from(length).expect("it is short") - 4];
+    from.read_exact(&mut says).await?;
+    let key = b"application_name\0";
+    let at = says.windows(key.len()).position(|part| part == key);
+    let at = at.expect("Hallkeep gives a name") + key.len();
+    let name = says.iter_mut().skip(at).take_while(|one| **one != 0);
+    name.for_each(|one| *one = b'p');
+    let mut there = TcpStream::connect(to).await?;
+    there.write_u32(length).await?;
+    there.write_all(&says).await?;
+    copy_bidirectional(&mut from, &mut there).await.map(drop)
 }
 
 /// How many transactions this store and its clones began.
@@ -481,6 +528,23 @@ async fn closed_by_postgres(mut connection: PgConnection) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_person_would_read_is_without_what_was_drawn_by_lot() {
+        let token = "kZFJRaTDcDP2skkUmkP7T1bGYOR1Z4LscyQJbGeJQPM";
+        let text = format!(
+            "<input name=\"form\" value=\"{token}\"><input value=\"Kim\"> \
+            <a href=\"/evil/invitation/hk_invite_{token}\">Wiki</a>"
+        );
+        let read = without_tokens(&text);
+        assert!(
+            !read.contains(token) && !read.contains("hk_invite_"),
+            "{read}"
+        );
+        for kept in ["value=\"Kim\">", "/evil/invitation/", ">Wiki</a>"] {
+            assert!(read.contains(kept), "{kept}: {read}");
+        }
+    }
 
     async fn name_at(options: PgConnectOptions) -> Result<String, sqlx::Error> {
         let mut connection = options.connect().await?;

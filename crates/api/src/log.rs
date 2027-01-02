@@ -1265,6 +1265,9 @@ pub fn did(event: &Event) -> String {
             ),
             None => "restored the database from a backup".to_owned(),
         },
+        Event::RestoreLookedThrough => {
+            "said that all was looked at after the database was restored".to_owned()
+        }
         // Whoever did it is who joined.
         Event::SignedUp {
             app: one, domain, ..

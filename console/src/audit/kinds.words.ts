@@ -180,6 +180,7 @@ export const kinds: Record<string, Kind> = {
   organization_ended: told("The organization was ended"),
   organization_brought_back: told("The organization was brought back"),
   database_restored: told("The database was restored from a backup", "backup"),
+  restore_looked_through: told("All was looked at after a restore", "backup"),
   signed_up: told("Someone signed up to an app", "joined"),
   recovery_link_made: told("A recovery link was made"),
   app_request_refused: told("An app asked wrongly"),

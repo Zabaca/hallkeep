@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Path, State};
+use hallkeep_store::testing::without_tokens;
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -522,7 +523,8 @@ async fn signing_out_after_days_ends_what_the_apps_kept_going() {
             assert_eq!(page.status, 200);
             assert!(page.body.contains("Do you want to sign out?"));
             assert!(page.body.contains("are still signed in"), "{}", page.body);
-            assert!(!page.body.contains("Robin"), "{}", page.body);
+            let read = without_tokens(&page.body);
+            assert!(!read.contains("Robin"), "{}", page.body);
             assert_eq!(browser.get("/oauth/signed-out").await.onward(), "/sign-out");
             assert!(is_open(&server, &one).await);
             let form = format!("form={}", page.form_token());

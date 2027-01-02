@@ -113,9 +113,19 @@ const STILL_DONE: &str =
     "'tell_signed_out', 'end_sign_ins_to_app', 'end_sign_ins_of_session', 'pass_on_asking'";
 
 impl Store {
+    /// What this copy gave its connections as their name, which no other has.
+    pub(crate) fn own_name(&self) -> String {
+        let options = self.pool.connect_options();
+        options
+            .get_application_name()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     /// Ends all that a copy of the database brought back and that can be made anew, or only counts it when `is_sure`
     /// says no. No copy of the program may be connected meanwhile: what is under way in one could outlast this.
     pub async fn restored(&self, is_sure: bool, now: OffsetDateTime) -> Result<Restored> {
+        let own = &self.own_name();
         // Its own transaction, and not tried again once it has begun to wait.
         self.system(System::Operator, |mut tx| async move {
             // Whoever starts Hallkeep now waits behind this, and then finds all of it ended.
@@ -123,7 +133,7 @@ impl Store {
                 .bind(SETUP_LOCK)
                 .execute(tx.connection())
                 .await?;
-            let others = tx.who_is_in_the_way(DECIDE).await?;
+            let others = tx.who_is_in_the_way(own, DECIDE).await?;
             if !others.is_empty() {
                 return Ok((tx.give_up(), Restored::InUse(others)));
             }
@@ -179,14 +189,18 @@ impl Tx<System> {
     /// done and ended with the rest; and whoever connects later waits at the first table, and then reads that all is over.
     ///
     /// `hallkeep key-ring lost` asks the same with other tables.
-    pub(crate) async fn who_is_in_the_way(&mut self, tables: &str) -> Result<Vec<Connected>> {
+    pub(crate) async fn who_is_in_the_way(
+        &mut self,
+        own: &str,
+        tables: &str,
+    ) -> Result<Vec<Connected>> {
         let mut others = Vec::new();
         for look in 0..LOOKS {
             if look > 0 {
                 sleep(WAITS).await;
             }
             let has_all = self.takes_the_tables(tables).await?;
-            others = self.who_else_is_connected(has_all).await?;
+            others = self.who_else_is_connected(own, has_all).await?;
             if has_all && others.is_empty() {
                 return Ok(others);
             }
@@ -216,7 +230,20 @@ impl Tx<System> {
     }
 
     /// Whoever may change what is in the tables. While somebody holds one of them, everybody: it is one of those.
-    pub(crate) async fn who_else_is_connected(&mut self, has_all: bool) -> Result<Vec<Connected>> {
+    ///
+    /// Its own connections are left out by `own`, their name. With another one in its place this cannot tell them
+    /// from those of others, and is refused.
+    pub(crate) async fn who_else_is_connected(
+        &mut self,
+        own: &str,
+        has_all: bool,
+    ) -> Result<Vec<Connected>> {
+        let is_called: String = sqlx::query_scalar("SELECT current_setting('application_name')")
+            .fetch_one(self.connection())
+            .await?;
+        if is_called != own {
+            return Err(Error::Renamed);
+        }
         let table: i64 = sqlx::query_scalar("SELECT 'sessions'::regclass::oid::int8")
             .fetch_one(self.connection())
             .await?;
@@ -231,7 +258,7 @@ impl Tx<System> {
                 min(backend_start) AS since, count(*) AS connections
             FROM pg_stat_activity
             WHERE datname = current_database() AND usename IS NOT NULL AND pid <> pg_backend_pid()
-                AND coalesce(application_name, '') <> current_setting('application_name')
+                AND coalesce(application_name, '') <> $3
                 AND (NOT $1 OR coalesce(application_name, '') <> 'psql' AND EXISTS (
                     SELECT FROM pg_roles r WHERE pg_has_role(usesysid, r.oid, 'MEMBER')
                         AND has_table_privilege(r.oid, $2::int8::oid, 'UPDATE')))
@@ -239,6 +266,7 @@ impl Tx<System> {
         )
         .bind(has_all)
         .bind(table)
+        .bind(own)
         .fetch_all(self.connection())
         .await?;
         self.connection()

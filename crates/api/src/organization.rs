@@ -1664,6 +1664,11 @@ impl From<OrganizationFailure> for Problem {
                 "Only an owner of the organization ends it, signed in, and no key. Nothing was changed.",
                 "Ask an owner of the organization to do it. Whoever runs Hallkeep can too, with \"hallkeep end-organization\".",
             ),
+            OrganizationFailure::RestoreDoneByOwner => Self::new(
+                Code::RestoreDoneByOwner,
+                "Only an owner of the organization says that all was looked at after the restore, signed in, and no key. Nothing was changed.",
+                "See to what is on the list, and ask an owner of the organization to say that it is done.",
+            ),
             OrganizationFailure::NameRemovedByOwner => Self::new(
                 Code::NameRemovedByOwner,
                 "Only an owner of the organization takes out somebody's name, signed in, and no key. Nothing was changed.",

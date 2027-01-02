@@ -664,6 +664,8 @@ const WORDS: &[&str] = &[
     "request_from_elsewhere",
     "request_wrong",
     "requests",
+    "restore_done_by_owner",
+    "restore_looked_through",
     "ring_key_added",
     "ring_key_lost",
     "role",

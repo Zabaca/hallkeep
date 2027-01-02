@@ -1132,6 +1132,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It sends several people a letter once, as for one.",
     ),
     (
+        "end_restore",
+        "An owner says it once after a restore, and it sets nothing.",
+    ),
+    (
         "stop_recovery",
         "It ends what was started once, and sets nothing.",
     ),

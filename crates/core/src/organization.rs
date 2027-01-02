@@ -677,6 +677,8 @@ pub enum OrganizationFailure {
     SeveralApps,
     /// Only an owner who is there ends the organization, or whoever runs Hallkeep.
     EndedByOwner,
+    /// Only an owner who is there says that all was looked at after a restore.
+    RestoreDoneByOwner,
     /// The name that was given to end the organization is not its own.
     EndsAnother,
     /// Only an owner who is there takes out somebody's name, or whoever runs Hallkeep.
