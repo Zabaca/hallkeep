@@ -1,3 +1,124 @@
+# Beside authentik
+
+Taken with `scripts/numbers` on 2027-01-02, on one machine of GitHub's: 4 processors of an AMD EPYC 7763, 16.8 GB, x86-64, Linux 7.0, Docker 29.4.2, Compose 5.1.3. The two never ran at once. Each was measured three times, by turns: a cell has the middle one, and in brackets the lowest and the highest.
+
+| | Hallkeep | authentik |
+|---|---|---|
+| Version | commit `2fa67e4631`, the image that `Dockerfile` builds | 2026.11.1, its image by the digest in the script |
+| Set up by | [`compose.yaml`](../compose.yaml): one program, PostgreSQL 18.7 | [its compose file](https://docs.goauthentik.io/compose.yml): server, worker, PostgreSQL 16.16 |
+| In front | Caddy 2.11.9 | Caddy 2.11.9 |
+| Filled with | 1,000 people (and once 100,000), 50 apps that sign in with OIDC, one group with everybody that has access to all, one app behind the front check | the same, by its own API |
+
+To take them again, on a Linux machine with Docker, 4 processors and 8 GB, where nothing else is at work. It takes some 100 minutes, and leaves the table in `target/numbers/table.md` and each single value in `results.jsonl`:
+
+```
+scripts/numbers
+```
+
+Or on GitHub, by hand: the workflow `numbers`.
+
+**What was set beyond the two documents.** For both: no port of the machine, the proxy inside the network with a certificate of its own, and that proxy trusted to say who is asking. For authentik nothing else: `PG_PASS` and `AUTHENTIK_SECRET_KEY` are made as its documentation says. For Hallkeep: no second step, since authentik asks no more than a password of somebody who set up nothing else. The owner's address is marked as verified, as there is no mail. The people are written into the database, since the API makes none, and all have the password hash that Hallkeep made for the owner.
+
+## Memory of both
+
+MB are millions of bytes. The program is `hallkeep serve`, and for authentik its server and its worker together. The database is PostgreSQL, named apart.
+
+| | Hallkeep, 1,000 | authentik, 1,000 | Hallkeep, 100,000 |
+|---|---|---|---|
+| At rest, program (PSS) | 71 (70 to 71) | 472 (471 to 524) | 70 (70 to 72) |
+| At rest, database (PSS) | 188 (177 to 189) | 83 (83 to 84) | 225 (224 to 228) |
+| At rest, both (PSS) | 258 (248 to 260) | 555 (555 to 607) | 296 (294 to 300) |
+| At rest, program (cgroup) | 31 (30 to 32) | 419 (418 to 471) | 30 (30 to 32) |
+| At rest, database (cgroup) | 173 (161 to 173) | 80 (79 to 80) | 210 (209 to 213) |
+| At rest, both (cgroup) | 203 (192 to 205) | 498 (497 to 550) | 241 (239 to 244) |
+| Most with passwords, program (PSS) | 91 (90 to 91) | 601 (600 to 602) | 90 (90 to 91) |
+| Most with passwords, database (PSS) | 212 (211 to 213) | 109 (107 to 113) | 295 (295 to 295) |
+| Most with sessions, program (PSS) | 91 (90 to 91) | 638 (635 to 644) | 90 (90 to 91) |
+| Most with sessions, database (PSS) | 224 (223 to 226) | 139 (138 to 140) | 309 (309 to 311) |
+
+"At rest" is three minutes after a new start with everything filled and one sign-in after another for some seconds. "Most" is the most that was read during a minute of the sign-ins below.
+
+- **PSS** is what each process holds, a page that several share split among them, the program's own file with it. **cgroup** is what Linux counts for the container without the files it can drop, which is what `docker stats` shows.
+- The plan's goal is under 100 MB at rest for the program: Hallkeep's holds 71 MB by PSS and 31 by cgroup.
+- The database's figure goes by how many connections the program keeps. After sign-ins and the console, each that Hallkeep kept idle held some 20 MB, and each of authentik's 2 to 12 MB.
+- Not said: what is held after a day of work, with many connections open, or while a large file is planned or exported. [Memory](#memory), further down, has seen 300 MB then.
+
+## The images
+
+| Image | MB of files | MB packed (gzip) |
+|---|---|---|
+| Hallkeep | 128 | 45 |
+| authentik (server and worker) | 1,453 | 396 |
+| Hallkeep's database, `postgres:18.7-alpine` | 319 | 119 |
+| authentik's database, `postgres:16-alpine` | 309 | 115 |
+
+The files of the image as one tar (`docker export`), and that packed. Not said: what a pull moves, which goes layer by layer, nor what an image shares with others that are there. Hallkeep's is built from the checkout and is not a release.
+
+## From start to the first sign-in
+
+| Seconds | Hallkeep, 1,000 | authentik, 1,000 | Hallkeep, 100,000 |
+|---|---|---|---|
+| Until it answers | 4.9 (4.9 to 4.9) | 116.9 (110.3 to 128.0) | 4.9 (4.9 to 5.0) |
+| Until the first person is signed in | 6.3 (6.3 to 6.4) | 120.4 (113.3 to 131.4) | 6.3 (6.3 to 6.4) |
+
+From `docker compose up` with the images there and nothing else, to a browser that has gone through the setup page. It is filled in by a script, so a person takes longer with both. Not said: the time to fetch the images, and how long a later start takes. A first start of authentik sets up its database and its usual flows. The 100,000 are filled in after this, so their column is a third measurement of an empty Hallkeep.
+
+## Sign-ins in a second, on one processor
+
+The server and its database are held to one processor together. The proxy and what asks have the other three, and in every turn the one processor was full. Nothing failed.
+
+A sign-in is a person who opens an app and gets its tokens. **With a password** they are new each time. **With a session** they are signed in already: one request for a code, one for the tokens, and nothing is hashed.
+
+| | Hallkeep, 1,000 | authentik, 1,000 | Hallkeep, 100,000 |
+|---|---|---|---|
+| With a password, in a second | 12.4 (12.3 to 12.5) | 1.0 (0.9 to 1.0) | 12.2 (11.5 to 12.6) |
+| half within, ms | 641 (641 to 650) | 8,422 (8,385 to 8,572) | 661 (632 to 694) |
+| 95 of 100 within, ms | 762 (748 to 769) | 11,534 (9,207 to 15,114) | 773 (743 to 822) |
+| of the processor, the database | 0.62 | 0.46 | 0.62 |
+| requests for one | 6 | 10 | 6 |
+| With a session, in a second | 16.4 (16.2 to 16.5) | 5.3 (4.8 to 5.3) | 15.8 (15.8 to 16.5) |
+| half within, ms | 957 (956 to 963) | 2,946 (2,911 to 3,301) | 989 (958 to 992) |
+| 95 of 100 within, ms | 1,213 (1,197 to 1,247) | 3,725 (3,362 to 3,795) | 1,240 (1,173 to 1,258) |
+| of the processor, the database | 0.90 | 0.55 | 0.90 |
+| requests for one | 2 | 2 | 2 |
+
+- **The passwords are not hashed alike,** so the rows with a password say little about the two programs. Hallkeep's hash is argon2id with 19 MiB and 2 passes (`$argon2id$v=19$m=19456,t=2,p=1`), authentik's PBKDF2 with SHA-256 and 1,000,000 rounds (`pbkdf2_sha256$1000000`). Go by the rows with a session.
+- With a session, one sign-in of Hallkeep's took some 55 ms of the processor in its database and 6 ms in the program. One of authentik's took some 100 ms in the database and 85 ms in the program.
+- The times are those of 8 (password) and 16 (session) who ask again as soon as they are answered, so they are mostly waiting for one another, and say nothing of how long one sign-in takes on its own.
+- authentik is asked as its own sign-in page asks it, without loading that page's files.
+- Not said: what more processors give, either of them. authentik has settings for more workers, which were left as they come. Refresh tokens, SAML and passkeys were not measured.
+
+## The front check
+
+| ms, in the middle of 2,000 | Hallkeep, 1,000 | authentik, 1,000 | Hallkeep, 100,000 |
+|---|---|---|---|
+| A request through the front check | 10.38 (10.25 to 10.44) | 11.61 (11.45 to 11.70) | 10.49 (10.10 to 10.92) |
+| The same without it | 0.46 (0.46 to 0.46) | 0.55 (0.50 to 0.55) | 0.47 (0.46 to 0.47) |
+| What it adds | 9.92 (9.79 to 9.98) | 11.05 (10.95 to 11.14) | 10.02 (9.64 to 10.46) |
+
+One person with a session, one request after another, over one connection, to the same app through the same Caddy with the check and without, all processors free. Caddy asks Hallkeep at `/front-check/caddy`, and authentik at its embedded outpost, each as its documentation has it. Not said: how many requests in a second it bears, or what it adds while much else is asked.
+
+## The admin page
+
+| | Hallkeep, 1,000 | authentik, 1,000 | Hallkeep, 100,000 |
+|---|---|---|---|
+| Apps: seconds until one can be read | 0.92 (0.90 to 0.92) | 1.18 (1.12 to 1.55) | 0.92 (0.91 to 0.94) |
+| Apps: kB sent, requests | 237, 26 | 1,265, 221 | 237, 26 |
+| People: seconds until one can be read | 0.95 (0.87 to 0.96) | 1.55 (1.54 to 1.60) | 0.93 (0.89 to 0.96) |
+| People: kB sent, requests | 228, 37 | 1,183, 232 | 228, 37 |
+
+An admin who is signed in opens the list in a browser with an empty cache, on the machine itself, so the network costs nothing: on a slow line the kB and the requests count for more than the seconds here. A kB is 1,000 bytes, as they were received.
+
+## Where authentik is better
+
+Its database holds less: 83 MB at rest against 188 (225 with 100,000 people), 109 under sign-ins with a password against 212 (295), and 139 with a session against 224 (309). Its database image is a little smaller: 309 MB against 319. In nothing else measured here did it come out ahead.
+
+## How far to trust it
+
+The whole script was run a second time, on another of GitHub's machines with the same processor, from the same commit. Of the middle values in the tables above, each came within 8 % of the one here, but two: authentik's 95 of 100 with a password (15.6 s against 11.5) and its apps page (1.56 s against 1.18). Both of these spread widely within one run too.
+
+Times go by the processor. On another kind, set the two columns of one run beside each other, not a run beside this page.
+
 # What a large database costs
 
 Made and measured with `scripts/large` (2026-12-27): 100,000 people, 5,000 organizations, 1,000,000 sessions and 2,000,000 entries of the log. One organization has 40,000 people and a third of the log, one person belongs to 300 organizations, and one app is open to 2,000.

@@ -5,9 +5,6 @@ name: numbers
 
 on:
   workflow_dispatch:
-  # While this is built. Taken out before it is reviewed.
-  push:
-    branches: [52a-numbers]
 
 permissions:
   contents: read
