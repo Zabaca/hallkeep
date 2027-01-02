@@ -1,4 +1,6 @@
 import type { Answer, Api } from "../../../api/client.ts";
+import { ProblemError } from "../../../lib/problem.ts";
+import { words } from "./Certificate.words.ts";
 
 export type Login = Answer<"get", "/saml">;
 export type Key = Login["keys"][number];
@@ -26,6 +28,9 @@ export const newOf = (login: Login): Key | undefined =>
 export const oldOf = (login: Login): Key | undefined =>
   login.keys.find((key) => key.id !== newOf(login)?.id);
 
+/** One that does not open signs nothing, and its certificate is shown to nobody. */
+export const opens = (key: Key): boolean => key.certificate !== null;
+
 /** Whether apps are given the old one, though there is a new one. Those that stay are on the new one then. */
 export const isTurnedBack = (login: Login): boolean =>
   login.keys.length > 1 && activeOf(login)?.id === oldOf(login)?.id;
@@ -48,6 +53,17 @@ export const stageOf = (login: Login): Stage => {
   return isTurnedBack(login) ? "made" : "changed";
 };
 
+/** How it is when something is said of what was done: somebody else can have done more before the page was read again. */
+export interface Now {
+  login: Login;
+  stage: Stage;
+  users: ReturnType<typeof usersOf>;
+}
+
+/** Whether there is one alone, which the page then shows. */
+export const isBelow = ({ login, stage }: Now): boolean =>
+  stage === "one" && login.keys.every(opens);
+
 /** Those that use SAML, by title, and whether each is answered with the old one while there is a new one. */
 export const usersOf = (apps: readonly App[], login: Login): { app: App; isOld: boolean }[] => {
   const staying = new Set(login.apps_staying.map((one) => one.id));
@@ -58,6 +74,21 @@ export const usersOf = (apps: readonly App[], login: Login): { app: App; isOld: 
     .sort((one, other) => one.app.title.localeCompare(other.app.title));
 };
 
+/** The apps that are answered with this key: nobody gets in to them when it does not open, or once it is ended. */
+export const answeredWith = (apps: readonly App[], login: Login, key: Key): App[] => {
+  const isOld = oldOf(login)?.id === key.id;
+  return usersOf(apps, login)
+    .filter((one) => one.isOld === isOld)
+    .map((one) => one.app);
+};
+
+/** Whether the app ever was answered with the old one. One that was added since the new one began never was. */
+export const hadOld = (app: App, login: Login, changed: ReadonlySet<string>): boolean => {
+  const active = activeOf(login);
+  if (active === undefined || isTurnedBack(login) || changed.has(app.id)) return true;
+  return Date.parse(app.created_at) <= Date.parse(active.since);
+};
+
 const DAY = 24 * 60 * 60 * 1_000;
 /** A change that somebody began and left so long ago is told on Home. */
 const LEFT_AFTER = 7 * DAY;
@@ -66,6 +97,8 @@ const ENDS_SOON = 60 * DAY;
 
 export type Owed =
   | { what: "closed"; apps: number }
+  /** The one that signs does not open, and the apps that stay with the other get in. */
+  | { what: "one closed" }
   /** `apps` where only those are answered with it, and `over` once it has ended. */
   | { what: "ends"; at: string; over: boolean; apps: number | undefined }
   /** How many are answered with the old one, where that is known from here. */
@@ -76,7 +109,11 @@ export const owedOf = (login: Login, now = Date.now()): Owed | undefined => {
   const [active, beside] = [activeOf(login), besideOf(login)];
   if (active === undefined) return undefined;
   const staying = login.apps_staying.length;
-  if (active.certificate === null) return { what: "closed", apps: 0 };
+  if (active.certificate === null) {
+    return staying > 0 && beside?.certificate != null
+      ? { what: "one closed" }
+      : { what: "closed", apps: 0 };
+  }
   if (staying > 0 && beside?.certificate === null) return { what: "closed", apps: staying };
   // Each that an app is answered with, the first to end before the other.
   const used = [
@@ -115,10 +152,53 @@ export const goOver = (api: Api, key: Key, app: string) => signWith(api, key, { 
 export const end = (api: Api, key: Key) =>
   api.remove("/saml/keys/{saml_key}", { saml_key: key.id });
 
-/** Every app goes over to another one than this at once, and this one ends. Pressed again, it goes on where it stopped. */
-export const leaveAtOnce = async (api: Api, old: Key) => {
+/** What whoever pressed had read: each app that uses SAML, and those of them that let nobody in after it. */
+export interface Told {
+  all: readonly App[];
+  stop: readonly App[];
+}
+
+/** Each app that uses SAML, as it is now and not as the page has it. */
+const appsNow = async (api: Api): Promise<App[]> => {
+  const all: App[] = [];
+  let after: string | null = null;
+  do {
+    const query: { limit: number; after?: string } = { limit: 200 };
+    if (after !== null) query.after = after;
+    const { value } = await api.get("/apps", {}, query);
+    all.push(...value.items);
+    after = value.next;
+  } while (after !== null);
+  return all.filter((app) => app.saml !== null);
+};
+
+const appsChanged = () => new ProblemError({ code: "saml_apps_changed", ...words.appsChanged });
+
+/** Nothing is done to an app that whoever pressed was not told of: somebody can have added or changed one since. */
+const holdTo = async (api: Api, login: Login, ends: readonly Key[], told: Told): Promise<void> => {
+  const apps = await appsNow(api);
+  const isIn = (those: readonly App[]) => (app: App) => those.some((one) => one.id === app.id);
+  const stop = ends.flatMap((key) => answeredWith(apps, login, key));
+  if (apps.every(isIn(told.all)) && stop.every(isIn(told.stop))) return;
+  throw appsChanged();
+};
+
+/**
+ * Every app goes over to another one than this at once, and this one ends. Pressed again, it goes on where it stopped.
+ * `goes` hears of it before the first change, and not when nothing is done.
+ */
+export const leaveAtOnce = async (api: Api, old: Key, told: Told, goes?: () => void) => {
   let got = await api.get("/saml", {});
-  if (!got.value.keys.some((key) => key.id === old.id)) return got;
+  if (!got.value.keys.some((key) => key.id === old.id)) {
+    goes?.();
+    return got;
+  }
+  // To end this one would leave one that lets nobody in.
+  if (got.value.keys.some((key) => key.id !== old.id && !opens(key))) {
+    throw new ProblemError({ code: "saml_key_closed", ...words.otherShut });
+  }
+  await holdTo(api, got.value, [old], told);
+  goes?.();
   if (activeOf(got.value)?.id === old.id) {
     if (besideOf(got.value) === undefined) got = await api.post("/saml/keys", {}, undefined);
     const other = besideOf(got.value);
@@ -128,4 +208,37 @@ export const leaveAtOnce = async (api: Api, old: Key) => {
     if (other !== undefined && got.value.apps_staying.length > 0) await signWith(api, other, {});
   }
   return end(api, old);
+};
+
+/**
+ * Ends what does not open. The apps that were answered with it go over to the other one, or to a new one where none
+ * opens. Never one that opens again: then whoever runs Hallkeep has put the key ring back, and every app gets in.
+ */
+export const endShut = async (api: Api, shut: readonly Key[], told: Told) => {
+  const got = await api.get("/saml", {});
+  const login = got.value;
+  const still = login.keys.filter((key) => shut.some((one) => one.id === key.id));
+  const [first] = still;
+  if (first === undefined) return got;
+  if (still.some(opens)) throw new ProblemError({ code: "saml_key_opens", ...words.opensAgain });
+  const [active, beside] = [activeOf(login), besideOf(login)];
+  if (still.length < 2 || active === undefined || beside === undefined) {
+    return leaveAtOnce(api, first, told);
+  }
+  // There is room for two, so the one beside goes first. It ends once no app stays with it.
+  await holdTo(api, login, still, told);
+  if (login.apps_staying.length > 0) await signWith(api, active, {});
+  await end(api, beside);
+  return leaveAtOnce(api, active, told);
+};
+
+/** The new one goes again, as long as no app is answered with it. */
+export const takeAway = async (api: Api, next: Key) => {
+  const got = await api.get("/saml", {});
+  const login = got.value;
+  const old = login.keys.find((key) => key.id !== next.id);
+  if (old === undefined || !login.keys.some((key) => key.id === next.id)) return got;
+  if (answeredWith(await appsNow(api), login, next).length > 0) throw appsChanged();
+  if (activeOf(login)?.id === next.id) await signWith(api, old, {});
+  return end(api, next);
 };

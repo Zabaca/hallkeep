@@ -1,4 +1,4 @@
-import type { Answer } from "../../../api/client.ts";
+import type { Answer, Got } from "../../../api/client.ts";
 import { useApi, useOrganization } from "../../../api/organization.ts";
 import { useList } from "../../../api/read.ts";
 import { Handle } from "../../../app/Page.tsx";
@@ -10,8 +10,10 @@ import {
   type App,
   activeOf,
   goOver,
+  hadOld,
   type Key,
   type Login,
+  type Now,
   newOf,
   oldOf,
   type usersOf,
@@ -20,15 +22,27 @@ import { OneCertificate } from "./OneCertificate.tsx";
 
 type Entry = Answer<"get", "/audit-log">["items"][number];
 
+/** What is so of an app now, or that more was changed since. */
+const sayOf = (app: App, isOld: boolean, text: string, done: string) => (now: Now) =>
+  now.stage !== "one" && now.users.some((one) => one.app.id === app.id && one.isOld === isOld)
+    ? text
+    : words.since(done);
+
 /** What was done to the certificate: at which app, when it was one, or to be rid of which. */
 export type Done = (
-  made: Promise<unknown>,
-  says: string,
+  made: Promise<Got<Login>>,
+  says: (now: Now) => string,
   of?: { app?: App; old?: Key },
 ) => Promise<void>;
 
 /** Each app with the certificate that it is answered with, and the way over to the new one and back. */
-export const EachApp = (at: { login: Login; users: ReturnType<typeof usersOf>; done: Done }) =>
+export const EachApp = (at: {
+  login: Login;
+  users: ReturnType<typeof usersOf>;
+  /** Those that whoever is here can open. Not there as long as that is not known. */
+  mine: ReadonlySet<string> | undefined;
+  done: Done;
+}) =>
   useOrganization().may("read_audit_log") ? <WithTimes {...at} /> : <Rows {...at} since={[]} />;
 
 const WithTimes = (at: Omit<Parameters<typeof Rows>[0], "since">) => {
@@ -40,11 +54,13 @@ const WithTimes = (at: Omit<Parameters<typeof Rows>[0], "since">) => {
 const Rows = ({
   login,
   users,
+  mine,
   done,
   since,
 }: {
   login: Login;
   users: ReturnType<typeof usersOf>;
+  mine: ReadonlySet<string> | undefined;
   done: Done;
   since: readonly Entry[];
 }) => {
@@ -52,6 +68,9 @@ const Rows = ({
   const organization = useOrganization();
   const may = organization.may("manage_apps");
   const [active, next, before] = [activeOf(login), newOf(login), oldOf(login)];
+  const changed = new Set(
+    since.flatMap(({ details }) => ("app" in details ? [(details.app as { id: string }).id] : [])),
+  );
   const wentOver = (app: App) =>
     since.find(
       ({ details, at }) =>
@@ -65,6 +84,16 @@ const Rows = ({
     <RestingList className="ruled certificate-apps" aria-label={words.list}>
       {users.map(({ app, isOld }) => {
         const at = isOld ? undefined : wentOver(app);
+        // Who can open it, as far as it can be tried.
+        const [then, after] =
+          app.grants === 0
+            ? [
+                words.changedUntried(app.title, organization.title),
+                words.afterUntried(app.title, organization.title),
+              ]
+            : mine?.has(app.id)
+              ? [words.changed(app.title), words.after(app.title)]
+              : [words.changedByOthers(app.title), words.afterByOthers(app.title)];
         const uses = isOld
           ? words.isOld
           : at === undefined
@@ -103,19 +132,20 @@ const Rows = ({
                       action={() =>
                         done(
                           goOver(api, next, app.id),
-                          app.grants > 0
-                            ? words.changed(app.title)
-                            : words.changedUntried(app.title, organization.title),
+                          sayOf(app, false, then, words.isChanged(app.title)),
                           { app },
                         )
                       }
                     />
                   </li>
-                  <li>{words.after(app.title)}</li>
+                  <li>{after}</li>
                 </ol>
               </details>
             )}
-            {may && !isOld && before !== undefined && before.certificate !== null && (
+            {may && !isOld && !hadOld(app, login, changed) && (
+              <p className="soft">{words.neverOld}</p>
+            )}
+            {may && !isOld && before?.certificate != null && hadOld(app, login, changed) && (
               <>
                 <details className="quiet-details">
                   <summary>{words.needsOld(app.title)}</summary>
@@ -124,7 +154,12 @@ const Rows = ({
                 <ActionButton
                   label={words.back(app.title)}
                   busyLabel={words.goingBack}
-                  action={() => done(goOver(api, before, app.id), words.wentBack(app.title))}
+                  action={() =>
+                    done(
+                      goOver(api, before, app.id),
+                      sayOf(app, true, words.wentBack(app.title), words.isBack(app.title)),
+                    )
+                  }
                 />
               </>
             )}
