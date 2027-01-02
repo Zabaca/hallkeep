@@ -821,3 +821,5 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | `vouch`: another owner counts also when they leave tomorrow or have no way in, so "owner" can mean that nobody gets in; and its name for the person stands without quotes (`links.rs`, `called`) | `another_gets_in`, the stricter rule; `quoted` | PR 287 |
 | A person's page in the console says "given to them, given to them as editor" (`people/Opens.tsx`), as the command did before PR 287 | Once, with the roles | PR 288 |
 | `/console/<an ordinary organization>/organization`, reached only by typing it, shows a page for customers with the names missing | Lead to the first page | PR 288 |
+| An outside login's client secret that is sent alone, without `If-Match`: see whether it can go to a server that whoever sent it did not mean, as a mail password could before PR 290 (not tried). **With piece 20, first** | The same rule as for the mail password | PR 290 |
+| The help of `hallkeep mail change --password-file` does not say that it needs `--host` or `--if-version` since PR 290 (the refusal says it) | A sentence, with piece 9 | PR 290 |
