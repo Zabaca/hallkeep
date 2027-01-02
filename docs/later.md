@@ -810,3 +810,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A mail password alone that waited for a yes over the update to PR 290 reads "Something has changed since", which is not the reason (possible for a day after the update) | Nothing, or a line in the notes of the release | PR 290 |
 | A new key for a helper's agent, which can start recoveries, is made at once and waits for nobody (`Waits.words.ts` says nothing untrue of it) | Decide whether it waits, with piece 2 | PR 286 |
 | "Waits for a yes. Read and answer", on Home and on a customer's first page, is shown also to the one whom the request is about, who may not answer it (`you_may_answer` is `about_you`) | Leave those out of the count in both | PR 288 |
+| The console says "someone" for an invitation that an app's key made; the API names the app since PR 292 (`by_app`) | Read it in the list of invitations | PR 292 |

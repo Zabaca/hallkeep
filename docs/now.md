@@ -26,7 +26,7 @@
 | Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at 3cc2ad3c6: its last round is done, with hk-r288 |
 | Piece 13 (122, 123, 349 at f8e2696b; 49 and 196 were gone) | hk-piece-13: done | PR 290, cleared at b3dd47db6; an older test sent a password without the server's name, which the lead mended; merge when green |
 | Piece 9, and two rows of `later.md` marked with it | hk-piece-9 | branch `later-9-apps-from-a-file` |
-| Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14 | branch `later-14-letters`; two readers |
+| Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14: done | PR 292 at 239dea0e5, with hk-r292-a and hk-r292-b |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
 | Next, as builders are free: 15, 16; 2 once PR 279 is decided | nobody | |
 
