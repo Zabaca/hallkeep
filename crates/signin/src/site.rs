@@ -1,6 +1,7 @@
 //! What is known before a handler runs: the installation, and the browser that asks.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::{FromRequestParts, MatchedPath, Path, Query, Request, State};
 use axum::http::request::Parts;
@@ -41,6 +42,8 @@ struct Visitor {
     browsers: Vec<Arc<RandomToken>>,
     session: Option<RandomToken>,
     typed: Option<Typed>,
+    /// Whether the answer takes away what was typed.
+    typed_is_over: AtomicBool,
 }
 
 /// Handlers take this with `Extension`, or from [`Sent`](crate::steps::Sent) when a page sent
@@ -103,6 +106,21 @@ impl Here {
             answer.headers_mut().append(header::SET_COOKIE, cookie);
         }
         Ok(())
+    }
+
+    /// What was typed goes with this answer, as whoever typed it is in or has left: the next person at this browser
+    /// would read whose address it was.
+    pub fn forget_typed(&self) {
+        if self.visitor.typed.is_some() {
+            self.visitor.typed_is_over.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The same once `person` is in, but for what is theirs: they go on with that after signing in again.
+    fn forget_typed_by_others(&self, person: PersonId) {
+        if self.typed_by(person.as_uuid().as_bytes()).is_none() {
+            self.forget_typed();
+        }
     }
 
     /// The hash of the session's cookie, whether it is still open or not.
@@ -170,6 +188,7 @@ impl Here {
             Ok(session) => session,
             Err(why) => return Ok(Err(why)),
         };
+        self.forget_typed_by_others(person);
         Ok(Ok((session, self.cookie_of(&token)?)))
     }
 
@@ -191,6 +210,9 @@ impl Here {
         let hash = *token.hash().as_bytes();
         let stepped = app.storage.step_up(person, session, proven, hash, at);
         let stepped = stepped.await.map_err(Problem::stored::<S>)?;
+        if stepped.is_some() {
+            self.forget_typed_by_others(person);
+        }
         let cookie = self.cookie_of(&token)?;
         Ok(stepped.map(|session| (session, cookie)))
     }
@@ -264,9 +286,15 @@ pub async fn enter<S: Storage>(
     match prepare(&app, &parts).await {
         Ok((here, new)) => {
             let cookie = here.site.cookies.set(TokenKind::Browser, &here.browser);
+            let (visitor, cookies) = (here.visitor.clone(), here.site.cookies);
             parts.extensions.insert(here);
             let request = Request::from_parts(parts, body);
             let mut response = next.run(request).await;
+            if visitor.typed_is_over.load(Ordering::Relaxed)
+                && let Ok(cookie) = secret_value(&cookies.forget_typed())
+            {
+                response.headers_mut().append(header::SET_COOKIE, cookie);
+            }
             if new && let Ok(cookie) = secret_value(&cookie) {
                 response.headers_mut().append(header::SET_COOKIE, cookie);
             }
@@ -340,6 +368,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
         browsers,
         session: cookies.read(sent(), TokenKind::Session),
         typed: cookies.typed(sent()),
+        typed_is_over: AtomicBool::new(false),
     };
     let site = Site {
         passkeys: Passkeys::of(&issuer, &domain)?,

@@ -28,5 +28,6 @@ export const useAsText = (app: OidcApp, front: Read<Check> | undefined) => {
           }))
         : undefined,
   };
-  return { command: commandOf(text), file: fileOf(text) };
+  const command = commandOf(text);
+  return { command, file: fileOf(text), noCommand: command === undefined };
 };
