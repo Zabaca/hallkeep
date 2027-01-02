@@ -19,12 +19,13 @@ wrong() {
 
 mkdir -p bin scripts crates/store/src crates/scim/src target/night/state
 cp "$script" scripts/mutants-night
-# Whoever it is, it says for how long it was let run, and with what.
-printf '#!/usr/bin/env bash\necho "$2 $7 $(head -1 "$6")" >>target/night/given\n' >bin/timeout
-# Its verdicts are those in the file `says`.
-printf '#!/usr/bin/env bash\ncat says 2>/dev/null || true\n' >scripts/mutants
+# It says with what it was called, and its verdicts are those in the file `says`.
+cat >scripts/mutants <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = --verdicts ]; then cat says; else echo "$4 $(head -1 "$3")" >>target/night/given; fi
+FAKE
 printf '#!/usr/bin/env bash\ncat there-are\n' >bin/cargo
-chmod +x bin/timeout bin/cargo scripts/mutants
+chmod +x bin/cargo scripts/mutants
 echo 'fn one() {}' >crates/store/src/access.rs
 echo 'fn two() {}' >crates/store/src/unheard_of.rs
 echo 'fn three() {}' >crates/scim/src/app.rs
@@ -38,6 +39,7 @@ git add crates
 commit two
 export PATH="$there/bin:$PATH"
 unset GITHUB_STEP_SUMMARY
+export EVERY=0.1
 
 night=target/night
 state="$night/state"
@@ -74,8 +76,7 @@ sample="$(grep -c scim "$night/todo")"
 { [ "$sample" -gt 0 ] && [ "$sample" -lt 30 ]; } || wrong "one in ten of the last tier is asked about, and it is $sample of 100"
 cp "$night/todo" first
 grep -q '^| 1 | 1 | ' "$night.forecast" || wrong "the forecast does not count the first tier: $(cat "$night.forecast")"
-# Three hours are three hours, whatever the clock says, and some of it is for the end.
-[[ "$(cat "$night/given")" =~ ^(9600|95[0-9][0-9])" --near $one"$ ]] || wrong "it was given $(cat "$night/given")"
+[ "$(cat "$night/given")" = "--near $one" ] || wrong "the tests nearby are not asked first: $(cat "$night/given")"
 
 # One of them judged: green, not finished, the others counted and not named, and the next night goes on.
 [ -z "$red" ] || wrong "a night that found nothing and is not finished is red"
@@ -121,6 +122,21 @@ begin
 last="$(grep scim first | head -1)"
 tonight "near $last"
 says "New, in the last tier: no test nearby notices them, and the others are never asked: 1" "it promises what never comes"
+
+# When its time is over nothing of it goes on, or that would break the code while it is tried as it is.
+cp scripts/mutants judges
+cat >scripts/mutants <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = --verdicts ]; then exit; fi
+echo broken >>crates/store/src/access.rs
+set -m
+bash -c 'sleep 3; echo broken >>crates/store/src/access.rs' &
+wait
+FAKE
+RESERVE=180 MINUTES=180 EVERY=1 scripts/mutants-night share 0 1 2>/dev/null || wrong "a machine whose time is over is red"
+sleep 3
+git diff --quiet || wrong "what was cut off goes on, and breaks the code"
+mv judges scripts/mutants
 
 # --- scripts/mutants itself, with something in place of cargo. Each mutant is caught, and two tests were under way.
 cp "$(dirname "$script")/mutants" scripts/mutants
@@ -175,7 +191,6 @@ for fault in does-not-build one-port; do
   # The whole night: red, it says why, and the next one asks again.
   begin
   scripts/mutants-night plan 1 >/dev/null 2>&1
-  printf '#!/usr/bin/env bash\nshift 2\nexec "$@"\n' >bin/timeout
   if MINUTES=180 scripts/mutants-night share 0 1 >/dev/null 2>&1; then wrong "$fault: the machine is green"; fi
   if scripts/mutants-night end >/dev/null; then wrong "$fault: the night is green"; fi
   says "code as it is fails too" "$fault: it does not say that nothing counts"

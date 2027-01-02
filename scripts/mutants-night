@@ -27,7 +27,7 @@ state="$night/state"
 # Until here every pull request had its mutants judged.
 beginning=b218835eb13e87fe320de7679c1e61d0bb7da627
 # Minutes of each machine's for the end, when what was cut off is tried on the code as it is.
-reserve=20
+reserve="${RESERVE:-20}"
 
 # Which mutants come first, and why. The order of the lines is that of the night. A line is the tier, the crate, its
 # files without `.rs` (one that is a folder stands for what is in it, and * for the rest of the crate), and the reason.
@@ -175,19 +175,32 @@ plan() {
   if [ "$machines" -eq 0 ]; then echo "machines=[]"; else echo "machines=[$(seq -s, 0 $((machines - 1)) | sed 's/,$//')]"; fi
 }
 
+# end_all <pid>: it and all that it started. cargo mutants gives what it starts a group of its own, and on
+# 2 January 2027 `timeout` of GitHub's machines left it at work itself: it went on to break lines in the code while
+# that was tried as it is. Each is stopped first, so that it starts nothing more.
+end_all() {
+  local child
+  kill -STOP "$1" 2>/dev/null || return 0
+  for child in $(pgrep -P "$1"); do end_all "$child"; done
+  kill -KILL "$1" 2>/dev/null || true
+}
+
 # judge <names> <--near or --far> <seconds> <i>: adds to what machine i found.
 judge() {
-  local code=0 file
-  # KILL, because of a tool that is asked to stop one would have to know that it gives no verdict then.
-  timeout --signal=KILL "$3" scripts/mutants "$(cat "$state/base")" --names "$1" "$2" --in-place || code=$?
-  # A survivor is no fault of this machine, `end` tells of it. 124 and 137 are the end of its time.
+  local code=0 file pid end=$((SECONDS + $3))
+  scripts/mutants "$(cat "$state/base")" --names "$1" "$2" --in-place &
+  pid=$!
+  while sleep "${EVERY:-5}" && kill -0 "$pid" 2>/dev/null; do
+    [ "$SECONDS" -ge "$end" ] || continue
+    echo "The time is over, so this is cut off." >&2
+    end_all "$pid"
+  done
+  wait "$pid" 2>/dev/null || code=$?
+  # A survivor is no fault of this machine, `end` tells of it. 137 is the end of its time.
   case "$code" in
     0 | 2 | 3) ;;
-    124 | 137)
-      echo "The time is over, so this is cut off." >&2
-      # The line that was broken at that moment still is.
-      git checkout --quiet HEAD -- crates
-      ;;
+    # The line that was broken at that moment still is.
+    137) git checkout --quiet HEAD -- crates ;;
     *) failed="$code" ;;
   esac
   # 4 as well when the code as it is failed too: `end` tells of that.
