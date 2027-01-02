@@ -2358,6 +2358,8 @@ proxy_key = { file = \"proxy.key\" }
         "{done}"
     );
     assert!(!done.contains("status  client id"), "{done}");
+    // No template made it, so none is named.
+    assert!(!done.contains("app templates"), "{done}");
     for show in ["app show wiki", "group show office"] {
         let shown = agent.types(show).good();
         let line = shown.lines().find(|line| line.contains("Set by the file"));

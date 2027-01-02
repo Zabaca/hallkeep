@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use axum::http::Method;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
-    Actor, AgentId, AppId, AppLeft, Departure, Failure, GroupId, KeyLowered, MOST_ENDED_AT_ONCE,
-    MembershipId, Part, Permission, RefusedOne, ReportLine, Reported, SignInsLeft, TOKEN_LASTS,
-    Thing, Through, Tick, Ticking, day_and_time,
+    Actor, AgentId, AppId, AppLeft, ByThem, Departure, Failure, GroupId, KeyLowered,
+    MOST_ENDED_AT_ONCE, MembershipId, Part, Permission, RefusedOne, ReportLine, Reported,
+    SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking, day_and_time,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -256,9 +256,11 @@ pub struct DepartureShown {
     /// The open invitations that they sent, themselves or with a key of theirs. They do nothing until somebody
     /// sends them again.
     invitations: Vec<InvitationLeftShown>,
-    /// The logins by SAML that are on and rest on something that they put there, themselves or through an agent.
-    /// Whoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the
-    /// other server whether each is that server's, and take away what is not.
+    /// The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is
+    /// a certificate or the address where people sign in: ask whoever runs the other server whether each is that
+    /// server's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is
+    /// connected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not
+    /// among them: nobody here runs those servers.
     logins: Vec<LoginLeftShown>,
     /// The configuration files that name them.
     files: Vec<FileNamesShown>,
@@ -481,7 +483,7 @@ pub struct InvitationLeftShown {
     tick: TickableShown,
 }
 
-/// A login that is on and rests on something that they put there.
+/// A login that is on and rests on something that they put there, or may do so.
 #[derive(Serialize, ToSchema)]
 #[schema(as = LoginLeft)]
 pub struct LoginLeftShown {
@@ -495,8 +497,49 @@ pub struct LoginLeftShown {
     /// The fingerprints of the certificates that they added and that are still there.
     #[schema(example = json!(["3F:0A:5C"]))]
     certificates: Vec<String>,
+    /// The other server of a login by OpenID Connect. Null for one by SAML.
+    #[schema(required = true)]
+    server: Option<ServerLeftShown>,
     #[serde(flatten)]
     tick: TickableShown,
+}
+
+/// The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out
+/// whose it is. If it is theirs, or nobody can say, turn the login off with
+/// `POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not
+/// keep them out. If it is the organization's own, have another client secret made there and give it to the login:
+/// whoever set the login up or chose its client may know the one it has.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ServerLeft)]
+pub struct ServerLeftShown {
+    /// The address by which it names itself.
+    #[schema(example = "https://login.northwind.example")]
+    issuer: String,
+    /// Who set the login up, and with that chose the server.
+    set_up: ByThemShown,
+    /// Who chose the client ID.
+    client_set: ByThemShown,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ByThem, example = "by_them")]
+pub enum ByThemShown {
+    ByThem,
+    BySomebodyElse,
+    /// A version of Hallkeep wrote it that did not keep who it was, and the log did not say it. Take it as if it were
+    /// them.
+    NotKnown,
+}
+
+impl From<ByThem> for ByThemShown {
+    fn from(by: ByThem) -> Self {
+        match by {
+            ByThem::Yes => Self::ByThem,
+            ByThem::No => Self::BySomebodyElse,
+            ByThem::NotKnown => Self::NotKnown,
+        }
+    }
 }
 
 /// A part of the report.
@@ -603,6 +646,11 @@ impl DepartureShown {
             title: one.login.name.clone(),
             sign_in_address: one.sign_in_address.clone(),
             certificates: one.certificates.clone(),
+            server: one.server.as_ref().map(|server| ServerLeftShown {
+                issuer: server.issuer.clone(),
+                set_up: server.set_up.into(),
+                client_set: server.client.into(),
+            }),
             tick: tick(ReportLine::Login(one.login.id)),
         });
         let logins: Vec<_> = logins.collect();

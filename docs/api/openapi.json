@@ -3048,6 +3048,15 @@
         ],
         "type": "object"
       },
+      "ByThem": {
+        "enum": [
+          "by_them",
+          "by_somebody_else",
+          "not_known"
+        ],
+        "example": "by_them",
+        "type": "string"
+      },
       "CallerKind": {
         "enum": [
           "agent",
@@ -3882,7 +3891,7 @@
             ]
           },
           "logins": {
-            "description": "The logins by SAML that are on and rest on something that they put there, themselves or through an agent.\nWhoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the\nother server whether each is that server's, and take away what is not.",
+            "description": "The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is\na certificate or the address where people sign in: ask whoever runs the other server whether each is that\nserver's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is\nconnected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not\namong them: nobody here runs those servers.",
             "items": {
               "$ref": "#/components/schemas/LoginLeft"
             },
@@ -5810,6 +5819,17 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "server": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ServerLeft",
+                    "description": "The other server of a login by OpenID Connect. Null for one by SAML."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sign_in_address": {
                 "description": "Where people sign in there, when they chose that. Null when somebody else did.",
                 "example": "https://sso.northwind.example/in",
@@ -5827,12 +5847,13 @@
               "id",
               "title",
               "sign_in_address",
-              "certificates"
+              "certificates",
+              "server"
             ],
             "type": "object"
           }
         ],
-        "description": "A login that is on and rests on something that they put there."
+        "description": "A login that is on and rests on something that they put there, or may do so."
       },
       "Look": {
         "description": "What the sign-in pages show of an organization, or of one of its apps.",
@@ -5847,6 +5868,13 @@
                 "type": "null"
               }
             ]
+          },
+          "notes": {
+            "description": "What to know of a picture that was just set.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
           },
           "set": {
             "$ref": "#/components/schemas/LookParts",
@@ -5867,6 +5895,7 @@
           "app",
           "set",
           "shown",
+          "notes",
           "version"
         ],
         "type": "object"
@@ -5986,7 +6015,7 @@
             ]
           },
           "line": {
-            "description": "One line of plain words, with nothing in it that could be read as a link, an email address or a\nnumber to call. It waits for a person when an agent sends it.",
+            "description": "One line of plain words. What looks like a link, an email address or a number to call is refused. It\nwaits for a person when an agent sends it.",
             "maxLength": 120,
             "type": [
               "string",
@@ -10650,6 +10679,30 @@
         },
         "required": [
           "saml"
+        ],
+        "type": "object"
+      },
+      "ServerLeft": {
+        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out\nwhose it is. If it is theirs, or nobody can say, turn the login off with\n`POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not\nkeep them out. If it is the organization's own, have another client secret made there and give it to the login:\nwhoever set the login up or chose its client may know the one it has.",
+        "properties": {
+          "client_set": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who chose the client ID."
+          },
+          "issuer": {
+            "description": "The address by which it names itself.",
+            "example": "https://login.northwind.example",
+            "type": "string"
+          },
+          "set_up": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who set the login up, and with that chose the server."
+          }
+        },
+        "required": [
+          "issuer",
+          "set_up",
+          "client_set"
         ],
         "type": "object"
       },
@@ -17002,6 +17055,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17118,6 +17178,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17290,6 +17357,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17418,7 +17492,7 @@
         "summary": "Takes away the picture of an app's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
         "operationId": "put_app_look_picture",
         "parameters": [
           {
@@ -17491,6 +17565,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17663,6 +17744,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17791,7 +17879,7 @@
         "summary": "Takes away the picture for dark screens of an app's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
         "operationId": "put_app_look_picture_dark",
         "parameters": [
           {
@@ -17864,6 +17952,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -23077,6 +23172,11 @@
                           ],
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "server": {
+                            "client_set": "by_them",
+                            "issuer": "https://login.northwind.example",
+                            "set_up": "by_them"
+                          },
                           "sign_in_address": "https://sso.northwind.example/in",
                           "ticked": {
                             "at": "2027-01-11T09:00:00Z",
@@ -26794,6 +26894,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -26901,6 +27008,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27064,6 +27178,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27192,7 +27313,7 @@
         "summary": "Takes away the picture of the organization's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
         "operationId": "put_look_picture",
         "parameters": [
           {
@@ -27256,6 +27377,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27419,6 +27547,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27547,7 +27682,7 @@
         "summary": "Takes away the picture for dark screens of the organization's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
         "operationId": "put_look_picture_dark",
         "parameters": [
           {
@@ -27611,6 +27746,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -31513,6 +31655,11 @@
                       ],
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
                       "sign_in_address": "https://sso.northwind.example/in",
                       "ticked": {
                         "at": "2027-01-11T09:00:00Z",
@@ -32210,6 +32357,11 @@
                       ],
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
                       "sign_in_address": "https://sso.northwind.example/in",
                       "ticked": {
                         "at": "2027-01-11T09:00:00Z",

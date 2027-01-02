@@ -571,7 +571,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the sign-in pages of an app show in place of the organization's.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
          */
         put: operations["put_app_look_picture"];
         post?: never;
@@ -595,7 +595,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the sign-in pages of an app show on a dark screen.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.
          */
         put: operations["put_app_look_picture_dark"];
         post?: never;
@@ -1599,7 +1599,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the organization's sign-in pages show.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
          */
         put: operations["put_look_picture"];
         post?: never;
@@ -1623,7 +1623,7 @@ export interface paths {
         get?: never;
         /**
          * Sets the picture that the organization's sign-in pages show on a dark screen.
-         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
+         * @description The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {"picture": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.
          */
         put: operations["put_look_picture_dark"];
         post?: never;
@@ -4048,6 +4048,11 @@ export interface components {
              */
             next: string | null;
         };
+        /**
+         * @example by_them
+         * @enum {string}
+         */
+        ByThem: "by_them" | "by_somebody_else" | "not_known";
         /** @enum {string} */
         CallerKind: "agent" | "person";
         /**
@@ -4367,9 +4372,11 @@ export interface components {
              */
             log_since: string | null;
             /**
-             * @description The logins by SAML that are on and rest on something that they put there, themselves or through an agent.
-             *     Whoever has the key to a certificate of one can come in as anybody who is connected to it. Ask whoever runs the
-             *     other server whether each is that server's, and take away what is not.
+             * @description The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is
+             *     a certificate or the address where people sign in: ask whoever runs the other server whether each is that
+             *     server's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is
+             *     connected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not
+             *     among them: nobody here runs those servers.
              */
             logins: components["schemas"]["LoginLeft"][];
             person: components["schemas"]["PersonLeft"];
@@ -5331,7 +5338,7 @@ export interface components {
              */
             send?: boolean;
         };
-        /** @description A login that is on and rests on something that they put there. */
+        /** @description A login that is on and rests on something that they put there, or may do so. */
         LoginLeft: components["schemas"]["TickableShown"] & {
             /**
              * @description The fingerprints of the certificates that they added and that are still there.
@@ -5345,6 +5352,7 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            server: components["schemas"]["ServerLeft"] | null;
             /**
              * @description Where people sign in there, when they chose that. Null when somebody else did.
              * @example https://sso.northwind.example/in
@@ -5356,6 +5364,8 @@ export interface components {
         /** @description What the sign-in pages show of an organization, or of one of its apps. */
         Look: {
             app: components["schemas"]["Short"] | null;
+            /** @description What to know of a picture that was just set. */
+            notes: components["schemas"]["Note"][];
             /** @description What is set here. */
             set: components["schemas"]["LookParts"];
             /**
@@ -5422,8 +5432,8 @@ export interface components {
             /** @description Each address begins with https:// and has no name or password in it. */
             help_address?: string | null;
             /**
-             * @description One line of plain words, with nothing in it that could be read as a link, an email address or a
-             *     number to call. It waits for a person when an agent sends it.
+             * @description One line of plain words. What looks like a link, an email address or a number to call is refused. It
+             *     waits for a person when an agent sends it.
              */
             line?: string | null;
             privacy_address?: string | null;
@@ -8009,6 +8019,24 @@ export interface components {
         /** @description The same as for the change itself. */
         SamlToCheck: {
             saml: components["schemas"]["SamlToChange"];
+        };
+        /**
+         * @description The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out
+         *     whose it is. If it is theirs, or nobody can say, turn the login off with
+         *     `POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not
+         *     keep them out. If it is the organization's own, have another client secret made there and give it to the login:
+         *     whoever set the login up or chose its client may know the one it has.
+         */
+        ServerLeft: {
+            /** @description Who chose the client ID. */
+            client_set: components["schemas"]["ByThem"];
+            /**
+             * @description The address by which it names itself.
+             * @example https://login.northwind.example
+             */
+            issuer: string;
+            /** @description Who set the login up, and with that chose the server. */
+            set_up: components["schemas"]["ByThem"];
         };
         /** @description One setting of the app. */
         SettingInApp: {
@@ -13144,6 +13172,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13235,6 +13270,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13397,6 +13439,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13547,6 +13596,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13709,6 +13765,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -13859,6 +13922,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -17928,6 +17998,11 @@ export interface operations {
                      *               ],
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *               "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "server": {
+                     *                 "client_set": "by_them",
+                     *                 "issuer": "https://login.northwind.example",
+                     *                 "set_up": "by_them"
+                     *               },
                      *               "sign_in_address": "https://sso.northwind.example/in",
                      *               "ticked": {
                      *                 "at": "2027-01-11T09:00:00Z",
@@ -21164,6 +21239,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21253,6 +21335,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21413,6 +21502,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21561,6 +21657,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21721,6 +21824,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -21869,6 +21979,13 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "set": {
                      *         "colour": "#1a7f64",
                      *         "help_address": "https://example.com/help",
@@ -25387,6 +25504,11 @@ export interface operations {
                      *           ],
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "server": {
+                     *             "client_set": "by_them",
+                     *             "issuer": "https://login.northwind.example",
+                     *             "set_up": "by_them"
+                     *           },
                      *           "sign_in_address": "https://sso.northwind.example/in",
                      *           "ticked": {
                      *             "at": "2027-01-11T09:00:00Z",
@@ -25907,6 +26029,11 @@ export interface operations {
                      *           ],
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "server": {
+                     *             "client_set": "by_them",
+                     *             "issuer": "https://login.northwind.example",
+                     *             "set_up": "by_them"
+                     *           },
                      *           "sign_in_address": "https://sso.northwind.example/in",
                      *           "ticked": {
                      *             "at": "2027-01-11T09:00:00Z",

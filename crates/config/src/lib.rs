@@ -11,7 +11,8 @@ pub mod values;
 pub mod write;
 
 pub use read::{
-    CertificateText, Code, Fault, Faults, File, Kept, SecretKind, SecretRef, read, read_within,
+    CertificateText, Code, Doubt, Fault, Faults, File, Kept, SecretKind, SecretRef, read,
+    read_within,
 };
 pub use schema::schema;
 pub use write::write;

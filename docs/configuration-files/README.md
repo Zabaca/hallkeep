@@ -44,7 +44,7 @@ host = "status.example.com"
 proxy_key = { variable = "STATUS_PROXY_KEY" }
 ```
 
-- **An app that Hallkeep knows** takes a template and what it asks for, and the template says the rest: `template = "grafana"` and `blanks = { app_url = "https://grafana.example.com" }` under `[apps.grafana]`. `hallkeep app templates` lists them. What the file says beside it counts before the template, and a plan shows the app as it will be. **A template counts when the app is made and never after.** For an app that is there, `template` and `blanks` change nothing and the plan says so: the file manages what it says itself. So write into the file what is to be kept, or take `hallkeep export`, which writes the app out in full.
+- **An app that Hallkeep knows** takes a template and what it asks for, and the template says the rest: `template = "grafana"` and `blanks = { app_url = "https://grafana.example.com" }` under `[apps.grafana]`. `hallkeep app templates` lists them, and `hallkeep app templates grafana` says what to put where in the app itself, which a file does not do. What the file says beside it counts before the template, and a plan shows the app as it will be. **A template counts when the app is made and never after.** For an app that is there, `template` and `blanks` change nothing and the plan says so: the file manages what it says itself. So write into the file what is to be kept, or take `hallkeep export`, which writes the app out in full.
 - **An app that uses SAML** has a table for that, and nothing of OpenID Connect and no front check beside it:
 
   ```toml
@@ -163,7 +163,7 @@ With `--json`, `empty` says whether the organization is as the file says already
 
 People and their invitations, keys and agents, and what one organization offers to another. They are given once, end by themselves or need someone else's answer, so there is no state to keep in a file. No plan puts anybody out of the organization: `hallkeep person end` does.
 
-The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`.
+The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`. A title or a line that is there already is taken as it is, also where a newer Hallkeep would refuse it as a new one; `hallkeep check`, which asks no server, names those.
 
 Who owns the organization that is made for those who sign up to an app is not in one. Where each makes their own, an export has `own = true` without `keeps_apart`: it changes nothing there, and whoever applies it elsewhere says that themselves.
 

@@ -225,7 +225,8 @@ async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 fn no_such(named: &str) -> Problem {
     let detail = format!("There is no template called \"{}\".", shortened(named));
-    let fix = "\"GET /api/v1/organizations/{organization}/templates\" lists them.";
+    let listed = "\"GET /api/v1/organizations/{organization}/templates\" lists them.";
+    let fix = templates::meant_by(named, listed);
     faulty(vec![Fault::new("template", Code::ValueWrong, detail, fix)])
 }
 
@@ -370,9 +371,7 @@ fn not_made(template: &templates::Template, why: NotMade) -> Problem {
     match why {
         NotMade::Cannot(why) => {
             let detail = format!("Hallkeep cannot connect {} yet. {why}", template.title);
-            let fix =
-                "Leave \"template\" out, if the app can also do OpenID Connect in another way.";
-            faulty(vec![fault("template", &detail, fix)])
+            faulty(vec![fault("template", &detail, templates::NOT_BY_IT)])
         }
         NotMade::Blanks(faults) => {
             let faults = faults

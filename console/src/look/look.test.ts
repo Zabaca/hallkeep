@@ -13,6 +13,7 @@ const none = {
 const look = (set: Partial<Look["set"]>): Look => ({
   app: null,
   set: { ...none, ...set },
+  notes: [],
   shown: { ...none, ...set },
   version: 1,
 });

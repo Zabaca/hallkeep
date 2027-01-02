@@ -1,18 +1,19 @@
 //! Exporting, planning and applying configuration files (ticket 16). Its commands stand beside
 //! the others: `Command` in `commands` flattens this one.
 
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use hallkeep_config::{EXAMPLE, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
+use hallkeep_config::{EXAMPLE, Fault, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
 use hallkeep_core::plain_or;
 use serde_json::{Map, Value, json};
 
 use crate::place::Place;
 use crate::problem::{Exit, Problem};
 use crate::profiles::Profiles;
-use crate::run::{Done, Said, named, notes};
+use crate::run::{ALL, Done, Said, named, notes};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, text, time};
 
@@ -137,7 +138,10 @@ pub async fn run(
             let ask = Ask::post(&path, json!({})).again(
                 "Send the same again. A plan is applied once, so this either does it now or says that it was done.",
             );
-            Ok(Said::new(server().await?.ask(ask).await?, applied))
+            let server = server().await?;
+            let mut done = server.ask(ask).await?;
+            made_from(&server, &mut done).await;
+            Ok(Said::new(done, applied))
         }
         ConfigFiles::Export { file, .. } => {
             let answer = server().await?.ask(Ask::get(&["export"])).await?;
@@ -255,17 +259,19 @@ fn read(file: &Path, text: &str, name: &str, issuer: Option<&str>) -> Result<Fil
 
 /// In the form in which the server says it.
 fn wrong(file: &Path, faults: &Faults) -> Problem {
-    let told = faults.first.iter().map(|fault| {
-        json!({
-            "field": fault.at,
-            "line": fault.spot.line,
-            "column": fault.spot.column,
-            "code": fault.code.as_str(),
-            "detail": fault.detail,
-            "fix": fault.fix,
-        })
-    });
+    let told = faults.first.iter().map(told);
     in_file(file, told.collect(), faults.count)
+}
+
+fn told(fault: &Fault) -> Value {
+    json!({
+        "field": fault.at,
+        "line": fault.spot.line,
+        "column": fault.spot.column,
+        "code": fault.code.as_str(),
+        "detail": fault.detail,
+        "fix": fault.fix,
+    })
 }
 
 fn in_file(file: &Path, faults: Vec<Value>, count: usize) -> Problem {
@@ -293,7 +299,9 @@ fn check(file: &Path, issuer: Option<&str>) -> Done {
         json!({ "at": one.at, kind: from })
     });
     let secrets: Vec<_> = secrets.collect();
-    let answer = json!({ "file": shown(file), "secrets": secrets });
+    // Only the server knows what is there already.
+    let doubts: Vec<_> = read.doubts.iter().map(|one| told(&one.fault)).collect();
+    let answer = json!({ "file": shown(file), "secrets": secrets, "only_if_there": doubts });
     Ok(Said::new(answer, |answer| {
         let mut said = format!(
             "Nothing is wrong with {}. What it changes, and whether everyone in it is there, \"hallkeep plan\" says.",
@@ -311,6 +319,21 @@ fn check(file: &Path, issuer: Option<&str>) -> Done {
                 name => format!("the variable {name}"),
             };
             said.push_str(&format!("\n  {}  {from}", text(one, "/at")));
+        }
+        let doubts = items(answer, "/only_if_there");
+        if !doubts.is_empty() {
+            said.push_str(
+                "\n\nThis is taken only where it is there already, and refused when it is new:",
+            );
+        }
+        for one in doubts {
+            said.push_str(&format!(
+                "\n  line {}, {}: {} {}",
+                text(one, "/line"),
+                text(one, "/field"),
+                text(one, "/detail"),
+                text(one, "/fix")
+            ));
         }
         said
     }))
@@ -463,6 +486,46 @@ fn planned(plan: &Value) -> String {
     )
 }
 
+/// Puts beside each new app the template that it was made from, which only the app says. The plan is applied
+/// by now, so where this cannot be looked up it is left out, and nothing has failed.
+async fn made_from(server: &Server, done: &mut Value) {
+    if items(done, "/new_apps").is_empty() {
+        return;
+    }
+    let Ok(all) = server.list(|| Ask::get(&["apps"]), ALL).await else {
+        return;
+    };
+    let new = done.get_mut("new_apps").and_then(Value::as_array_mut);
+    for one in new.into_iter().flatten() {
+        let app = items(&all, "/items")
+            .iter()
+            .find(|app| app["name"] == one["app"]);
+        if let (Some(app), Some(one)) = (app, one.as_object_mut()) {
+            one.insert("template".to_owned(), app["template"].clone());
+        }
+    }
+}
+
+/// Where it is said what to put where in the new apps with OpenID Connect that templates made.
+fn by_templates(new: &[Value]) -> String {
+    if new.iter().any(|one| one.get("template").is_none()) {
+        return "\n\nOf an app that a template made, \"hallkeep app templates NAME\" says what to put where in it, where NAME is that of the template.".to_owned();
+    }
+    let named = new.iter().map(|one| text(one, "/template"));
+    let named: BTreeSet<_> = named.filter(|name| !name.is_empty()).collect();
+    if named.is_empty() {
+        return String::new();
+    }
+    let commands = named.iter().map(|name| {
+        let word = plain_or(name, "NAME");
+        format!("\n  hallkeep app templates {word}")
+    });
+    format!(
+        "\n\nWhat has to be so in the app first, and what to put where in it:{}",
+        commands.collect::<String>()
+    )
+}
+
 fn applied(plan: &Value) -> String {
     let file = text(plan, "/file");
     let mut said = if items(plan, "/changes").is_empty() {
@@ -482,6 +545,7 @@ fn applied(plan: &Value) -> String {
         let (app, id) = (text(app, "/app"), text(app, "/client_id"));
         said.push_str(&format!("\n  {app}  client id {id}"));
     }
+    said.push_str(&by_templates(new));
     said.push_str(&notes(plan));
     said
 }

@@ -39,7 +39,9 @@ const them = {
       "Removing their accounts inside apps: the report lists them. If they have an app through another organization too, it is the same account. Ask them before you remove it. An app's own session goes on until it ends it, and for up to five minutes one that checks tokens by itself may accept them.",
     keys: (agents: string) => `Making new keys for what runs with those of ${agents}.`,
     logins: (logins: string) =>
-      `Looking at what they put into ${logins}: whoever has the key to a certificate there can come in as anybody who is connected.`,
+      `Looking at what they put into ${logins}: it may still be in their hands.`,
+    loginsUnknown: (logins: string) =>
+      `Finding out whose server ${logins} leads to: Hallkeep does not know who chose it.`,
     files: (files: string) =>
       `Taking them out of ${files}: its next plan is refused while it names them.`,
     planned: (files: string) =>
@@ -95,7 +97,9 @@ const you: typeof them = {
       "Somebody has to remove your accounts inside apps. Where you have an app through another organization too, it is the same account. Say so before it is removed. An app's own session goes on until it ends it, and for up to five minutes one that checks tokens by itself may accept you.",
     keys: (agents) => `Somebody has to make new keys for what runs with those of ${agents}.`,
     logins: (logins) =>
-      `Somebody has to look at what you put into ${logins}: whoever has the key to a certificate there can come in as anybody who is connected.`,
+      `Somebody has to look at what you put into ${logins}: it may still be in your hands.`,
+    loginsUnknown: (logins) =>
+      `Somebody has to find out whose server ${logins} leads to: Hallkeep does not know who chose it.`,
     files: (files) =>
       `Somebody has to take you out of ${files}: its next plan is refused while it names you.`,
     planned: (files) =>
