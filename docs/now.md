@@ -21,12 +21,13 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297: hk-r297-b says no to fbcb79e3f; the last round, with hk-piece-10 (letter `later-10-common-parts.md`), then hk-r297-b; held if it still blocks |
-| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: both say yes; goes in when its checks are green |
-| Piece 17 | hk-piece-17: done | PR 298 at 16a831785: hk-r298-a says yes, hk-r298-b looks again |
-| Piece 21 | hk-piece-21 | branch `later-21-moving`; two readers |
-| Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25 | branch `times-in-turns`; the lead reads it |
-| Next, as builders are free: 22, 23; 18 after piece 10; 2 once PR 279 is decided | nobody | |
+| Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at 53564284c: its last round is done, with hk-r297-b; held if it still blocks. A small one follows it (letter `after-297.md`) |
+| Piece 21 | hk-piece-21: done | PR 300 at 2235ed85f: hk-r300-b says yes, with two points for one round (letter `later-21-round.md`), sent when hk-r300-a has reported |
+| Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25: done | PR 302 at 084395ae9: read by the lead, cleared; goes in when its checks are green (Docker Hub was away once). |
+| Piece 23 | hk-piece-9 | branch `later-23-accounts`; two readers for 728 |
+| Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
+| Piece 22, from the branch `45i-signs`, which no longer joins cleanly | hk-piece-20 | branch `later-22-outside-console`; two readers |
+| Next, as builders are free: 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
@@ -45,13 +46,13 @@
 
 **The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
 
-**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0094 (0013, 0035 and 0075 stay empty). **Next free: 0095**. A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
+**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0094 (0013, 0035 and 0075 stay empty). **Next free: 0096** (0095 is piece 23's: an index on `jobs`). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
 
 **What a login by a customer's SAML rests on (45).** A change to `crates/saml`, `fuzz`, `Cargo.toml` or the lock files makes these hours count for the state before it: `saml_answer` 58.5 million inputs, `saml_signed` 10 million, `saml_their_metadata` 208 million (fuzz 52679018551 and 52763829744), none with a find, and `xmlsec1` hashed the very bytes that were read in all 704 answers that were taken. Before the first release with it: an older copy that still serves does not know the rules of the switch, so none is turned on until every copy is new.
 
 **To keep in mind**
 - A failed browser test leaves its recording (`gh run download <run> -n failures-<n>`). Look at the evidence first: of five that were red once in one day, four had a cause, and one was a real fault in Safari.
-- Red once, with hk-piece-25: `journeys/asking.spec.ts:155` in Firefox at 360 px (PR 301, which touches nothing of it): a tick in the form for a new key was lost as the list of apps came in.
+- `journeys/asking.spec.ts:155` can be red by chance until its row in `later.md` is mended: a line of the console moves under the hand (`agents/Narrow.tsx`).
 - Red once, cause not known: `onward.spec.ts:209` in Firefox (the browser went away while Playwright closed the context; 130 runs were green), and `console.spec.ts:74`, which hung for 30 s.
 - A test that takes turns until none is left has an end of its own (`all_turns`, `until`, `within_a_minute` in `store/src/testing.rs`), and `scripts/guarded` ends one that takes too much memory: on 26 December one took 180 GB and the machine with it.
 - The claim `organization` costs one warning in the OpenID suite, kept on purpose, since many apps read only the ID token.

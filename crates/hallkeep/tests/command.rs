@@ -2217,7 +2217,15 @@ async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
         "{said}"
     );
     assert!(!said.contains(secret), "{said}");
-    owner.types(&format!("{alone} --host 127.0.0.1")).good();
+    // Its port can have changed as well.
+    let said = owner.types(&format!("{alone} --host 127.0.0.1"));
+    let said = said.bad(7, "request_wrong");
+    assert!(
+        said.contains("--port") && said.contains("with --if-version "),
+        "{said}"
+    );
+    let named = format!("{alone} --host 127.0.0.1 --port 2525");
+    owner.types(&named).good();
     let said = owner.types("mail change --login=").good();
     assert!(said.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{said}");
     assert!(

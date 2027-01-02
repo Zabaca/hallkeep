@@ -1417,6 +1417,8 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
         a.admin.membership.to_string(),
         a.member.membership.to_string(),
     );
+    // A key that somebody made who had signed in by something else goes on, and the rule says so.
+    let agent = api.admin(a).await;
     let sets = async |by: &As, owners: Value| {
         let body = json!({ "methods": ["outside_login"], "owners_with_passkey": owners });
         let asked = Asked {
@@ -1477,6 +1479,7 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
     assert!(refused.status >= 400, "{}", refused.text);
     let named = api.console(a.admin.person).await;
     api.get("/api/v1/organizations/org-a", &named).await.good();
+    api.get("/api/v1/organizations/org-a", &agent).await.good();
 }
 
 /// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
@@ -5773,7 +5776,7 @@ async fn few_letters_try_a_mail_server_without_a_login() {
     assert!(refused.json()["fix"].as_str().unwrap().contains("login"));
     assert_eq!(refused.problem(), "too_many_letters");
     let login = json!({
-        "host": "smtp.example.com", "login": "hallkeep", "password": "correct-horse-battery",
+        "host": "smtp.example.com", "port": 465, "login": "hallkeep", "password": "correct-horse-battery",
     });
     let with = api.patch(&mail, login, &agent).await.good();
     assert_eq!(with["notes"], json!([]));
@@ -5822,7 +5825,7 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
         ),
         (
             json!({
-                "host": "smtp.example.com", "security": "none", "login": "a", "password": "b",
+                "host": "smtp.example.com", "port": 465, "security": "none", "login": "a", "password": "b",
             }),
             "request_wrong",
             "security",
@@ -5857,7 +5860,7 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     }
     // Another password for the same login, and another sender.
     let change = json!({
-        "host": "smtp.example.com", "password": format!("{secret}-2"), "sender": "other@example.com",
+        "host": "smtp.example.com", "port": 465, "password": format!("{secret}-2"), "sender": "other@example.com",
     });
     let changed = api.patch(&mail, change, &agent).await;
     assert_eq!(changed.header("etag"), etag(first + 1));
@@ -5905,7 +5908,7 @@ async fn a_mail_password_goes_to_no_server_that_whoever_sent_it_did_not_name() {
     api.delete(&mail, &agent).await.good();
     let set = async |host: &str| {
         let whole = json!({
-            "host": host, "login": "hallkeep", "password": "the first one",
+            "host": host, "port": 465, "login": "hallkeep", "password": "the first one",
             "sender": "login@example.com",
         });
         api.patch(&mail, whole, &agent).await
@@ -5951,9 +5954,34 @@ async fn a_mail_password_goes_to_no_server_that_whoever_sent_it_did_not_name() {
     assert_eq!(wrong["faults"].as_array().unwrap().len(), 1, "{wrong}");
     assert_eq!(kept().await, before);
 
-    // By its name it goes there, and nowhere else.
-    let named = json!({ "password": secret, "host": "smtp.example.com" });
+    // Its name alone says nothing of the port, which can be another one by now too.
+    let port =
+        json!({ "port": 2525, "login": "hallkeep", "password": "b", "host": "smtp.example.com" });
+    api.patch(&mail, port, &agent).await.good();
+    let before = kept().await;
+    for body in [
+        json!({ "password": secret, "host": "smtp.example.com" }),
+        json!({ "password": secret, "host": "smtp.example.com", "security": "tls" }),
+    ] {
+        for refused in [
+            api.patch(&mail, body.clone(), &agent).await,
+            at("*", body.clone()).await,
+        ] {
+            assert_eq!(refused.json()["field"], "port", "{}", refused.text);
+            assert_eq!(refused.problem(), "request_wrong", "{body}");
+            assert!(refused.text.contains("2525") && !refused.text.contains(secret));
+        }
+    }
+    assert_eq!(kept().await, before);
+
+    // By its name and port it goes there, and nowhere else.
+    let named = json!({ "password": secret, "host": "smtp.example.com", "port": 465 });
     let named = api.patch(&mail, named, &agent).await;
+    let to =
+        "SELECT details->'changes'->-1->>'to' FROM audit_log WHERE kind = 'mail_settings_changed'
+        ORDER BY id DESC LIMIT 1";
+    let to = api.fixture.database.value(to).await;
+    assert_eq!(to, "given for smtp.example.com:465");
     let now = etag(version(&named));
     assert_eq!(named.good()["server"]["host"], "smtp.example.com");
     let there = at(&now, json!({ "password": "another one" })).await.good();
@@ -5971,11 +5999,19 @@ async fn two_admins_can_name_the_same_mail_server_for_the_first_time() {
     let api = Api::start().await;
     let agent = api.admin(&api.fixture.a).await;
     let mail = format!("{HERE}/mail");
-    for version in [None, Some("\"0\"")] {
+    let first = json!({ "host": "smtp.example.com", "sender": "login@example.com" });
+    let with_password = json!({
+        "host": "smtp.example.com", "sender": "login@example.com", "login": "hallkeep", "password": "a",
+    });
+    for (version, body, second) in [
+        (None, &first, Some(200)),
+        (Some("\"0\""), &first, Some(412)),
+        // Its port is the usual one only where there was no server: somebody can have named another meanwhile.
+        (None, &with_password, None),
+    ] {
         api.delete(&mail, &agent).await.good();
-        let first = json!({ "host": "smtp.example.com", "sender": "login@example.com" });
         let name = async || {
-            let request = api.request(&Method::PATCH, &mail, &agent).json(&first);
+            let request = api.request(&Method::PATCH, &mail, &agent).json(body);
             let request = match version {
                 Some(version) => request.header("if-match", version),
                 None => request,
@@ -5985,8 +6021,11 @@ async fn two_admins_can_name_the_same_mail_server_for_the_first_time() {
         let (one, other) = tokio::join!(name(), name());
         let mut both = [one.status, other.status];
         both.sort_unstable();
-        let second = if version.is_some() { 412 } else { 200 };
-        assert_eq!(both, [200, second], "{} {}", one.text, other.text);
+        assert_eq!(both[0], 200, "{} {}", one.text, other.text);
+        match second {
+            Some(second) => assert_eq!(both[1], second, "{} {}", one.text, other.text),
+            None => assert_ne!(both[1], 200, "{} {}", one.text, other.text),
+        }
     }
 }
 

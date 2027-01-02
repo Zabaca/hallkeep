@@ -234,7 +234,7 @@ impl Waiting {
                     &self.here,
                     &self.way.place,
                     &self.came.going,
-                    without_the_account(app, &self.here),
+                    without_the_account(app, &self.here, &self.way.login.settings.title),
                     reference,
                 );
                 return show_as(StatusCode::FORBIDDEN, &page);

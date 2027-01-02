@@ -102,7 +102,7 @@ export const OnlyOutside = ({ rules, read }: { rules: Rules; read: Read<Rules> }
                 ? [counts.notSaid(apart.address_not_said)]
                 : []),
             ];
-    return [...counted, text.atOnce(name), ...app];
+    return [...counted, text.atOnce(name), text.agents, ...app];
   };
 
   const shown = lines();

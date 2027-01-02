@@ -813,8 +813,8 @@ async fn an_exported_file_says_what_is_not_in_it() {
     let over = || json!({ "takes_over": "main" });
     let owner = api.owner().await;
     let mail = format!("{HERE}/mail");
-    let server = json!({ "host": "smtp.example.com", "sender": "login@example.com", "login": "hallkeep",
-        "password": "correct-horse-battery" });
+    let server = json!({ "host": "smtp.example.com", "port": 465, "sender": "login@example.com",
+        "login": "hallkeep", "password": "correct-horse-battery" });
     api.patch(&mail, server, &owner).await.good();
     let text = api.exported(&owner).await;
     for part in [
