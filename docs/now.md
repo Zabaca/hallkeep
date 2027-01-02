@@ -21,7 +21,7 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291 at 2388dcec6, with hk-r291-a and hk-r291-b; migration 0094 is in it |
+| The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291 at 2388dcec6: hk-r291-b says yes, and that the words do not say what ends such a login (turn it off; a new secret does not) and that the trips test has no such login in it; hk-r291-a still reads; migration 0094 is in it |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
 | Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at 3cc2ad3c6, cleared; merge when green |
 | Piece 13 (122, 123, 349 at f8e2696b; 49 and 196 were gone) | hk-piece-13: done | PR 290, cleared at b3dd47db6; an older test sent a password without the server's name, which the lead mended; merge when green |
