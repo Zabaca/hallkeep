@@ -7,10 +7,10 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, AsWhoTheyAre, Decision, Home, HomePlace, JustShown, Mention, Method, Missing, Next,
-    OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused, Role, RulesRow,
-    Session, SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access, decide_inside_each,
-    recovered_lately,
+    AppId, AsWhoTheyAre, AskedState, Decision, Home, HomePlace, JustShown, Mention, Method,
+    Missing, Next, OrganizationId, OwnMeans, PendingRequest, PersonId, Proven, Reason, Refused,
+    Role, RulesRow, Session, SetUp, Show, SignedInBy, Takes, TakesPeople, Try, decide_access,
+    decide_inside_each, recovered_lately,
 };
 use hallkeep_keys::reference_of;
 use serde::Deserialize;
@@ -311,7 +311,7 @@ pub async fn apps<S: Storage>(
     // Not for someone who came through an outside login, which the recovery is none of.
     let recovered = home.recovered_at.filter(|_| session.has_own_sign_in());
     let recovered = recovered_lately(recovered, now);
-    let asks = app.own_asks(&session, &home.apps, now).await?;
+    let asks = app.own_asks(&session, &home, now).await?;
     let mut frame = Frame::of(&here);
     frame.look = home.look.clone();
     show(&AppsPage {
@@ -440,15 +440,19 @@ pub async fn no_access<S: Storage>(
         .home(&session)
         .await
         .map_err(Problem::stored::<S>)?;
-    // Asking goes to those whom they belong to, or to the one that the app named alone. Where that is nobody, the
-    // page of an app that takes people has no button for it.
+    // Asking goes to those whom they belong to, or to the one that the app named alone. Where that one is not theirs
+    // there is no button for it. Where nothing is named, only the page of an app that takes people says by it that they
+    // belong nowhere: on the other they would read which of the reasons it was (refusal R33).
     let is_asked = |place: &HomePlace| asked.named().is_none_or(|named| named == place.id);
-    let reaches_nobody = takes_people.is_some() && !home.places.iter().any(is_asked);
+    let reaches =
+        (takes_people.is_none() && asked.named().is_none()) || home.places.iter().any(is_asked);
     let ask = ask.flatten().map(|ask| Ask {
         is_beside: takes_people.as_ref().is_some_and(ToThem::leads_on),
-        may: ask.may && !reaches_nobody,
-        ..ask
+        ..ask.that_reaches(reaches)
     });
+    // An app that takes people has said already what they can do, and has nothing to add where they never asked.
+    let ask =
+        ask.filter(|ask| ask.reaches || takes_people.is_none() || ask.state != AskedState::Never);
     // Where an address is what is missing, that is said already.
     let is_next = matches!(&why, NoAccess::Next(next, _) if *next != Next::SetUp(SetUp::Address));
     let mut to_show = home.to_show.into_iter();
