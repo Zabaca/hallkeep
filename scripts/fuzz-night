@@ -197,14 +197,21 @@ share() {
       rm -rf "${state:?}/${target##*/}"
       cp -R "$target" "$state/"
     done
-    awk -F'\t' -v round="$round" '$7 < round' "$night/results.$share" >"$night/before"
-    mv "$night/before" "$night/results.$share"
+    # A machine that was lost has none of the rounds before.
+    if [ -f "$night/results.$share" ]; then
+      awk -F'\t' -v round="$round" '$7 < round' "$night/results.$share" >"$night/before"
+      mv "$night/before" "$night/results.$share"
+    fi
   else
-    rm -rf "$night/log" "$night/results.$share"
+    rm -rf "$night/log" "$night/results.$share" "$night/found"
   fi
+  # From here on also a run that is cancelled has something to put away. What an earlier round found stays until
+  # the target has been tried again.
+  mkdir -p "$night/log" "$night/found"
+  : >>"$night/results.$share"
   host="$(rustc "+$nightly" -vV | sed -n 's/^host: //p')"
-  rm -rf "$night/found"
-  mkdir -p "$night/found"
+  # What the lock file names is what is built, and counted for. `cargo fuzz` cannot be told so itself.
+  cargo "+$nightly" fetch --locked --quiet --manifest-path fuzz/Cargo.toml
   # What does not compile is no find.
   cargo "+$nightly" fuzz build --target "$host"
   local seconds=$((MINUTES * 60 / $(wc -l <"$night/targets")))
@@ -251,6 +258,8 @@ end() {
     while read -r target; do
       # What did not run tonight keeps what it had.
       if [ -d "$night/found/$target" ]; then
+        # A round that was cut short has not seen to this.
+        rm -f "$night/found/$target"/finds/slow-unit-*
         rm -rf "${state:?}/$target"
         cp -R "$night/found/$target" "$state/$target"
       fi
@@ -263,7 +272,8 @@ end() {
       mkdir -p "$night/finds/$target"
       cp "$state/$target/finds"/* "$night/finds/$target/"
       options="$(about "$target" options | paste -sd ' ' -)"
-      printf '\n### %s fails since %s\n\nTo run again what it fails for:\n\n```sh\n' "$target" "$(cat "$state/$target/since")"
+      printf '\n### %s fails since %s\n\nTo run again what it fails for:\n\n```sh\n' "$target" \
+        "$(cat "$state/$target/since" 2>/dev/null || echo "a run that was cut short")"
       echo "ASAN_OPTIONS=symbolize=0 cargo +nightly fuzz run $target target/fuzz-night/finds/$target/*${options:+ -- $options}"
       printf '```\n'
     done <"$night/targets"

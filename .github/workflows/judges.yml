@@ -221,8 +221,8 @@ jobs:
           name: conformance
           path: conformance/results
 
-  # A real authentik, filled and read, in both releases that Hallkeep reads: does anybody get into
-  # something they could not open there?
+  # A real authentik, filled and read: does anybody get into something they could not open there? On main in
+  # both releases that Hallkeep reads, before a merge in the newest alone, since each takes its time.
   authentik:
     if: ${{ !cancelled() && contains(fromJSON(inputs.which), 'authentik') }}
     runs-on: ubuntu-latest
@@ -232,7 +232,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        release: ['2026.11', '2026.8']
+        release: ${{ fromJSON(github.event_name == 'pull_request' && '["2026.11"]' || '["2026.11", "2026.8"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
