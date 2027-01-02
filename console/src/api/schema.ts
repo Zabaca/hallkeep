@@ -8009,8 +8009,8 @@ export interface components {
             saml: components["schemas"]["SamlToChange"];
         };
         /**
-         * @description The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so look whose it
-         *     is. Whoever set the login up or chose its client may know the client secret: give the login another one.
+         * @description The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out
+         *     whose it is. Whoever set the login up or chose its client may know the client secret: give the login another one.
          */
         ServerLeft: {
             /** @description Who chose the client ID. */

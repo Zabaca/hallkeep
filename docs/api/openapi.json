@@ -10658,7 +10658,7 @@
         "type": "object"
       },
       "ServerLeft": {
-        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so look whose it\nis. Whoever set the login up or chose its client may know the client secret: give the login another one.",
+        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out\nwhose it is. Whoever set the login up or chose its client may know the client secret: give the login another one.",
         "properties": {
           "client_set": {
             "$ref": "#/components/schemas/ByThem",
