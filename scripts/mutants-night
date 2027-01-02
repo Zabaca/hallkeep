@@ -117,7 +117,7 @@ forecast() {
       split($0, path, "/"); crate = path[2]; t = tier[$0]; count[t, FILENAME ~ /far$/ ? "far" : "near"]++
       from = n[crate, "near"] >= 5 ? crate : "all"
       near = n[from, "near"] ? s[from, "near"] / n[from, "near"] : 75
-      left = n[from, "near"] ? n[from, "left"] / n[from, "near"] : 0.05
+      left = n[from, "near"] ? n[from, "left"] / n[from, "near"] : 0.11
       far = n["all", "far"] ? s["all", "far"] / n["all", "far"] : 2100
       if (FILENAME ~ /far$/) rest[t] += far
       else { first[t] += near; if (t < 4) rest[t] += left * far }
@@ -133,7 +133,7 @@ forecast() {
       night = (machines ? machines : 1) * (minutes - reserve) / 60
       printf "\nOn %d machines for %d minutes each that is %.0f nights, and then %.0f. ", machines, minutes, all / 3600 / night + 0.5, then / 3600 / night + 0.5
       if (n["all", "near"]) printf "It is worked out from %d mutants that were timed, %d of them by all tests.\n", n["all", "near"], n["all", "far"]
-      else print "Nothing was timed yet, so this is a guess from the nights of 30 December and 1 January."
+      else print "Nothing was timed yet, so this is a guess from the runs of 30 December to 2 January."
     }' "$state/times" "$night/placed" "$night/todo" "$night/far"
 }
 
