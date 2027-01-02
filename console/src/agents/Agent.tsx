@@ -8,15 +8,18 @@ import { useOpen } from "../frame/use-open.ts";
 import { Advanced } from "../kit/Advanced.tsx";
 import { Button } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
+import { ready } from "../lib/load.ts";
 import { Happened } from "../log/Happened.tsx";
 import { inReach } from "../people/roles.ts";
 import { words } from "./Agent.words.ts";
 import { AppList } from "./AppList.tsx";
+import { answered } from "./answered.ts";
 import { words as area } from "./area.words.ts";
 import { doing, endsSoon, type Key, lessened, mostOf, sameReach, working } from "./does.ts";
 import { madeInPlace } from "./keys.ts";
 import { Unasked } from "./Unasked.tsx";
 import { whenUsed } from "./used.ts";
+import { Waits } from "./Waits.tsx";
 import "./agents.css";
 
 type Shown = Answer<"get", "/agents/{agent}">;
@@ -110,9 +113,15 @@ const Did = ({ id }: { id: string }) =>
 const Lately = ({ id }: { id: string }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, { actor: id }, 5);
+  const asked = useRead("/approvals", {}, { limit: 200 });
+  const { load } = log;
+  const said =
+    load.state === "ready" && asked.load.state === "ready"
+      ? ready(answered(load.value, asked.load.value.items, organization.caller.id))
+      : load;
   return (
     <Section title={words.did}>
-      <Happened of={log} none={words.nothingYet} />
+      <Happened of={{ ...log, load: said }} none={words.nothingYet} />
       {log.load.state === "ready" && log.load.value.length > 0 && (
         <p>
           <a href={`${addressIn(organization.name, "audit-log")}?who=agent.${id}`}>{words.all}</a>
@@ -237,6 +246,7 @@ const May = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) => {
           )}
         </p>
       )}
+      {changes && waits !== null && <Waits off={!waits} />}
       {most !== undefined && lessened(most) && <p>{words.lessened}</p>}
     </>
   );
@@ -279,7 +289,7 @@ const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) =
   const date = theDate(last.expires_at);
   return (
     <>
-      <p>{used === undefined ? words.never : words.used(whenUsed(used))}</p>
+      <p>{used === undefined ? words.never(count) : words.used(whenUsed(used))}</p>
       {count > 1 && <p>{words.several(count)}</p>}
       {count === 1 && !endsSoon(last.expires_at) && <p>{words.ends(date)}</p>}
       {endsSoon(last.expires_at) && <p>{count > 1 ? words.newestSoon(date) : words.soon(date)}</p>}

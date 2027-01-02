@@ -17,6 +17,13 @@ export const words = {
   provenUntil: (when: string) => `Proven until ${when}, unless the record is found again.`,
   notLooked: "Not looked at yet.",
   notProven: "Not proven.",
+  looked: (when: string) => `Last looked ${when}.`,
+  /** Of one that was on this page and is not in what was read since. */
+  gone: (domain: string) =>
+    `${domain} is not here any more: somebody else removed it. Nobody new joins by it.`,
+  /** Letters that DNS writes in another way, which is how it is to be given. */
+  asDns: (written: string) =>
+    `This has letters that DNS writes in another way. Add it as ${written}.`,
   found: {
     here: (when: string) => `The record was last there ${when}.`,
     no_record: "There is no TXT record at this name.",

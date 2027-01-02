@@ -2,9 +2,9 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Actor, AppId, FailedLetter, GroupId, INVITATION_LASTS, Invitation, InvitationFailure,
-    InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
-    LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId, Named,
+    Actor, AppId, FailedLetter, GroupId, HadMailbox, INVITATION_LASTS, Invitation,
+    InvitationFailure, InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
+    LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId,
     NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS, Permission, Role, Sending, Thing,
     Through, Whose, could_be_a_link, cut_title, day_and_time,
 };
@@ -647,13 +647,8 @@ pub fn write<S>(
     }
 }
 
-/// `left` is whoever belonged here with this address before.
-fn made(
-    one: Invitation,
-    link: Link,
-    before: bool,
-    left: Option<Named<MembershipId>>,
-) -> InvitationMade {
+/// `left` is whoever belonged here with this address before, or with one of the same mailbox.
+fn made(one: Invitation, link: Link, before: bool, left: Option<HadMailbox>) -> InvitationMade {
     let is_by_hand = one.sending == Sending::ByHand;
     let note = match (is_by_hand, before) {
         (true, _) if link.kept_back => Note::new(
@@ -678,9 +673,14 @@ fn made(
         ),
     };
     let begins_again = left.map(|left| {
+        let with = if left.address.eq_ignore_ascii_case(&one.address) {
+            "with this address".to_owned()
+        } else {
+            format!("with {}, whose mail comes to the same mailbox,", quoted(&left.address))
+        };
         Note::new(
             "begins_again",
-            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.name)),
+            format!("{} belonged here {with} and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.who.name)),
             if is_by_hand {
                 "If it is the same person, tell them to sign in as they did then. Otherwise close the old account in each app that knows people by their address before they join: it may give it to them. Other apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
             } else {
@@ -699,7 +699,7 @@ fn made(
 async fn who_left<S: Storage>(
     call: &Call<S>,
     address: &str,
-) -> Result<Option<Named<MembershipId>>, Problem> {
+) -> Result<Option<HadMailbox>, Problem> {
     let left = call.storage.who_left(&call.by, address).await;
     left.map_err(failed)
 }

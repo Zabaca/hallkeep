@@ -11,13 +11,25 @@ export const words = {
     changes: "Changes everything but who is an owner.",
     all: "Changes everything, also who is an owner.",
   },
+  /** What became of what it asked for, after the line of the asking. */
+  asked: {
+    waits: () => "Still waiting",
+    approved: (who: string) => `${who} said yes`,
+    refused: (who: string) => `${who} said no`,
+    expired: () => "Nobody answered in time",
+    outdated: () => "It could not be done any more as it was asked",
+    agent_gone: () => "It was dropped",
+    already: "It was so already",
+    somebody: "Somebody",
+    you: "You",
+  },
   /** The apps stand after it, each by itself: an app's title is not Hallkeep's to say. */
   apps: "It changes only these apps:",
   rest: "It reads all the rest.",
   noApps:
     "The apps that it was to change are gone, so it changes none. It reads what its role reads.",
   waits: "What is risky waits until a person says yes.",
-  noWait: "Nothing waits for a person: that is turned off.",
+  noWait: "Waiting for a yes is turned off, so it does most risky things at once.",
   noWaitChange: "Change it in Settings",
   lessened:
     "Its key does less than its role, because whoever made it may do less than before. A new key gets the role back.",
@@ -29,7 +41,8 @@ export const words = {
     askAdmin: "An admin can make it a new key.",
   },
   used: (when: string) => `Last used ${when}.`,
-  never: "Not used yet.",
+  never: (keys: number) =>
+    keys > 1 ? "Its keys have not been used yet." : "The key it has now has not been used yet.",
   ends: (date: string) => `Its key works until ${date}.`,
   soon: (date: string) => `Its key works until ${date}. Make a new one before then.`,
   several: (n: number) => `It has ${n} keys that work.`,
