@@ -33,6 +33,7 @@ export const AfterOneWent = ({ of: { others = [], unread, rest } }: { of: After 
   </>
 );
 
+/** Each opens in a tab of its own: nothing says this again, and there may be another one to go to. */
 const Still = ({ at, then }: { at: Others; then: string }) => {
   const settings = addressIn(useOrganization().name, "settings");
   if (at.length === 0) return null;
@@ -43,7 +44,9 @@ const Still = ({ at, then }: { at: Others; then: string }) => {
         {at.map(({ id, title }, place) => (
           <Fragment key={id}>
             {place > 0 && (place === at.length - 1 ? words.and : ", ")}
-            <a href={`${settings}?open=${thingId("outside", id)}`}>{title}</a>
+            <a href={`${settings}?open=${thingId("outside", id)}`} target="_blank" rel="noopener">
+              {title}
+            </a>
           </Fragment>
         ))}
         {then}

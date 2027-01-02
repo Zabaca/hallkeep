@@ -571,8 +571,15 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await expect(panel).toContainText("still at Dentists, where nobody comes in while it is off.");
   await expect(panel.getByText("still at Dentists")).toBeInViewport();
   await shown(page, "saml-known-elsewhere");
-  // Its name leads there, where nothing is said of what went here.
+  // Its name leads there in a tab of its own, so that what is said here stays.
+  const opened = page.waitForEvent("popup");
   await panel.getByRole("link", { name: "Dentists" }).click();
+  const inItsOwn = beside(await opened);
+  await expect(inItsOwn.getByRole("heading", { name: "Dentists" })).toBeVisible();
+  await expect(inItsOwn).not.toContainText("still at");
+  await (await opened).close();
+  await expect(panel).toContainText("still at Dentists");
+  await page.goto(`${home}/settings?open=outside.${(await dentists.json()).id}`);
   await expect(panel.getByRole("heading", { name: "Dentists" })).toBeVisible();
   await expect(panel).not.toContainText("still at");
   // Its metadata names that one and a new one, and not another that is here. Nothing goes by that, with somebody
