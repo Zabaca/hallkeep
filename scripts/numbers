@@ -1,0 +1,1327 @@
+#!/usr/bin/env python3
+"""Numbers beside authentik (ticket 52). What came of it, and what each number does not say: docs/numbers.md.
+
+    scripts/numbers                    all of it: Hallkeep and authentik in turn, then Hallkeep with 100,000 people
+    scripts/numbers hallkeep           one of them alone, and the same for `authentik` and `large`
+    scripts/numbers table <folder>     the table of what was measured there
+
+Needs Linux, Docker with Compose 2.24 or newer, python3, openssl, git and the network, 4 processors and
+8 GB of memory. Nothing else should be at work on the machine. About two hours. Everything runs in containers
+with names of their own, which are gone afterwards, and no port of the machine is used.
+
+Each server runs with its database as its own documentation sets it up, behind the same proxy (Caddy), one
+after the other and never both at once. The load and the browser run in one more container. For the sign-ins
+in a second the server and its database are held to one processor, and what asks to the others.
+
+Environment: ROUNDS (3), PEOPLE (1000), LARGE (100000), APPS (50), SETTLE (180, seconds of quiet before
+memory at rest is read), LOAD (60, seconds of each load), OUT (target/numbers), HALLKEEP_IMAGE (one that is
+built already, otherwise it is built from this checkout), KEEP=1 (leave the containers when something fails).
+"""
+
+import base64
+import hashlib
+import html
+import json
+import multiprocessing
+import os
+import platform
+import re
+import secrets
+import shutil
+import ssl
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.parse
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException, HTTPSConnection
+
+# ---------------------------------------------------------------------------------------------------------------
+# What is measured, and against what.
+
+AUTHENTIK_TAG = "2026.11.1"
+# As scripts/test-authentik has it, by what is in it.
+AUTHENTIK_DIGEST = "sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d"
+AUTHENTIK_COMPOSE = "https://docs.goauthentik.io/compose.yml"
+CADDY = "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+PLAYWRIGHT = "1.66.1"
+BROWSER = (
+    f"mcr.microsoft.com/playwright/python:v{PLAYWRIGHT}-noble"
+    "@sha256:1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2"
+)
+
+LOGIN = "https://login.example.com"  # Hallkeep
+AUTH = "https://auth.example.com"  # authentik
+WIKI = "https://wiki.example.com"  # an app without a sign-in, behind the front check
+PLAIN = "https://plain.example.com"  # the same app through the same proxy, and nothing asked
+ORGANIZATION = "northwind-dental"
+OWNER = "robin@example.com"
+CALLBACK = "https://{}.example.com/callback"
+
+# How many sign in at the same moment.
+BY_PASSWORD = 8
+BY_SESSION = 16
+
+
+def setting(name, otherwise):
+    return int(os.environ.get(name) or otherwise)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Inside the containers: a client that signs people in, the load, the browser and the memory.
+
+
+class Refused(Exception):
+    """A server did not do what was expected of it."""
+
+
+class Client:
+    """One person's browser, without pages: cookies and redirects, and an address that it says it is at."""
+
+    connections = threading.local()
+
+    def __init__(self, visitor=None):
+        self.cookies = {}
+        self.visitor = visitor
+
+    def request(self, method, url, body=None, headers=None):
+        parts = urllib.parse.urlsplit(url)
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        sent = {"User-Agent": "hallkeep-numbers", "Accept": "text/html,application/xhtml+xml,*/*"}
+        if self.visitor:
+            sent["X-Forwarded-For"] = self.visitor
+        jar = self.cookies.get(parts.netloc, {})
+        if jar:
+            sent["Cookie"] = "; ".join(f"{name}={value}" for name, value in jar.items())
+        sent.update(headers or {})
+        kept = self.connections.__dict__
+        for tried in (1, 2):
+            connection = kept.get(parts.netloc)
+            if connection is None:
+                context = ssl.create_default_context()
+                context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+                connection = kept[parts.netloc] = HTTPSConnection(parts.netloc, timeout=120, context=context)
+            try:
+                connection.request(method, path, body=body, headers=sent)
+                response = connection.getresponse()
+                text = response.read().decode("utf-8", "replace")
+                break
+            except (HTTPException, OSError):
+                connection.close()
+                del kept[parts.netloc]
+                if tried == 2:
+                    raise
+        for cookie in response.headers.get_all("set-cookie") or []:
+            name, _, rest = cookie.partition("=")
+            value = rest.split(";")[0]
+            jar = self.cookies.setdefault(parts.netloc, {})
+            if value in ("", '""'):
+                jar.pop(name, None)
+            else:
+                jar[name] = value
+        return response.status, response.headers, text
+
+    def follow(self, url, until=lambda url: False, method="GET", body=None, headers=None):
+        """Goes where it is sent: by a redirect, or by a page that goes on by itself. Stops at an address that
+        `until` knows, without asking it."""
+        status, text = 0, ""
+        for _ in range(20):
+            if until(url):
+                return url, status, text
+            status, answered, text = self.request(method, url, body, headers)
+            method, body, headers = "GET", None, None
+            if status in (301, 302, 303, 307, 308):
+                to = urllib.parse.urljoin(url, answered["location"])
+            else:
+                refresh = re.search(r'http-equiv="refresh" content="0;url=([^"]*)"', text)
+                if status != 200 or not refresh:
+                    return url, status, text
+                to = urllib.parse.urljoin(url, html.unescape(refresh.group(1)))
+            url = to
+        raise Refused(f"it goes on without an end, last to {url.split('?')[0]}")
+
+
+def expect(status, text, url, *wanted):
+    if status not in (wanted or (200,)):
+        said = re.sub(r"<[^>]*>", " ", text)
+        raise Refused(f"{status} at {url.split('?')[0]}: {' '.join(said.split())[:300]}")
+
+
+class App:
+    def __init__(self, name, client_id, client_secret):
+        self.name, self.client_id, self.client_secret = name, client_id, client_secret
+        self.callback = CALLBACK.format(name)
+
+    def authorize(self, server):
+        verifier = secrets.token_urlsafe(40)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        path = "/oauth/authorize" if server == "hallkeep" else "/application/o/authorize/"
+        asked = urllib.parse.urlencode(
+            {
+                "client_id": self.client_id,
+                "redirect_uri": self.callback,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "state": secrets.token_urlsafe(12),
+                "nonce": secrets.token_urlsafe(12),
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+        )
+        return f"{LOGIN if server == 'hallkeep' else AUTH}{path}?{asked}", verifier
+
+
+def hallkeep_password(client, url, text, address, password, until):
+    """From the page that asks who they are, with their password."""
+    asked = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    page = f"{LOGIN}/sign-in/password" + ("?" + urllib.parse.urlencode(asked, doseq=True) if asked else "")
+    url, status, text = client.follow(page)
+    expect(status, text, url)
+    form = re.search(r'<form method="post" action="[^"]*/sign-in/password">(.*?)</form>', text, re.S)
+    if not form:
+        raise Refused("there is no form for a password")
+    fields = {
+        name: html.unescape(value)
+        for name, value in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form.group(1))
+    }
+    fields.update(address=address, password=password)
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": LOGIN,
+        "Sec-Fetch-Site": "same-origin",
+    }
+    return client.follow(
+        f"{LOGIN}/sign-in/password", until, "POST", urllib.parse.urlencode(fields), headers
+    )
+
+
+def authentik_flow(client, page, username, password):
+    """One of authentik's flows, by the calls that its own page makes, until it says where to go on. The page
+    itself has been loaded already."""
+    parts = urllib.parse.urlsplit(page)
+    slug = parts.path.rstrip("/").split("/")[-1]
+    executor = f"{AUTH}/api/v3/flows/executor/{slug}/?" + urllib.parse.urlencode({"query": parts.query})
+    url, status, text = client.follow(executor)
+    for _ in range(12):
+        expect(status, text, url)
+        step = json.loads(text)
+        component = step.get("component")
+        if component == "xak-flow-redirect":
+            return urllib.parse.urljoin(AUTH, step["to"])
+        answer = {"component": component}
+        if component == "ak-stage-identification":
+            answer["uid_field"] = username
+            if step.get("password_fields"):
+                answer["password"] = password
+        elif component == "ak-stage-password":
+            answer["password"] = password
+        elif component == "ak-stage-consent":
+            answer["token"] = step.get("token", "")
+        else:
+            raise Refused(f"authentik asks for {component}: {text[:300]}")
+        headers = {
+            "Content-Type": "application/json",
+            "Origin": AUTH,
+            "Referer": page,
+            "X-authentik-CSRF": client.cookies.get("auth.example.com", {}).get("authentik_csrf", ""),
+        }
+        url, status, text = client.follow(executor, method="POST", body=json.dumps(answer), headers=headers)
+    raise Refused("the flow has no end")
+
+
+def to_the_app(server, client, start, until, person, password):
+    """From `start` to an address that `until` knows, signing in on the way when that is asked."""
+    username, address = person, f"{person}@example.com"
+    url, status, text = client.follow(start, until)
+    for _ in range(6):
+        if until(url):
+            return url
+        path = urllib.parse.urlsplit(url).path
+        if server == "hallkeep" and path.startswith("/sign-in"):
+            url, status, text = hallkeep_password(client, url, text, address, password, until)
+        elif server == "authentik" and path.startswith("/if/flow/"):
+            url, status, text = client.follow(authentik_flow(client, url, username, password), until)
+        else:
+            expect(status, text, url)
+            return url
+    raise Refused(f"it does not get there, last at {url.split('?')[0]}")
+
+
+def sign_in(server, client, app, person, password):
+    """Opens `app`: a code, and for it the tokens. With a session there, no password is asked."""
+    start, verifier = app.authorize(server)
+    back = to_the_app(server, client, start, lambda url: url.startswith(app.callback), person, password)
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(back).query).get("code")
+    if not code:
+        raise Refused(f"no code came back: {back.split('?', 1)[-1][:200]}")
+    token = f"{LOGIN}/oauth/token" if server == "hallkeep" else f"{AUTH}/application/o/token/"
+    asked = {
+        "grant_type": "authorization_code",
+        "code": code[0],
+        "redirect_uri": app.callback,
+        "client_id": app.client_id,
+        "client_secret": app.client_secret,
+        "code_verifier": verifier,
+    }
+    status, _, text = client.request(
+        "POST", token, urllib.parse.urlencode(asked), {"Content-Type": "application/x-www-form-urlencoded"}
+    )
+    expect(status, text, token)
+    if "id_token" not in json.loads(text):
+        raise Refused("no ID token")
+
+
+def visitor(number):
+    # Addresses that are set aside for measurements (198.18.0.0/15), each for one sign-in.
+    return f"198.{18 + (number >> 16 & 1)}.{number >> 8 & 255}.{number & 255}"
+
+
+def loading(process, asked, from_when, until_when, results):
+    """One process of the load, with its share of those who ask."""
+    ok, failed, error, lock = [], [0], [""], threading.Lock()
+    apps = [App(*one) for one in asked["apps"]]
+    people, password, server = asked["people"], asked["password"], asked["server"]
+
+    def one(number):
+        turn = number * 100_000
+        kept = None
+        while time.time() < until_when:
+            turn += 1
+            person = f"person{secrets.randbelow(people) + 1}"
+            app = apps[secrets.randbelow(len(apps))]
+            try:
+                if asked["way"] == "password":
+                    client = Client(visitor(turn))
+                else:
+                    if kept is None:
+                        kept = Client(visitor(turn))
+                        sign_in(server, kept, app, person, password)
+                    client = kept
+                began = time.time()
+                sign_in(server, client, app, person, password)
+                ended = time.time()
+                # Those that end in the window, also when they began before it: one can take longer than it.
+                if from_when <= ended <= until_when:
+                    with lock:
+                        ok.append(ended - began)
+            except Exception as raised:  # noqa: BLE001: whatever it is, it is counted and the first one told
+                kept = None
+                if time.time() >= from_when:
+                    with lock:
+                        failed[0] += 1
+                        error[0] = error[0] or f"{type(raised).__name__}: {raised}"[:500]
+                time.sleep(0.2)
+
+    share = [number for number in range(asked["at_once"]) if number % asked["processes"] == process]
+    threads = [threading.Thread(target=one, args=(number + 1,)) for number in share]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    results.put((ok, failed[0], error[0]))
+
+
+def load(asked):
+    asked["processes"] = max(1, min(asked["processes"], asked["at_once"]))
+    from_when = time.time() + asked["warm"]
+    until_when = from_when + asked["seconds"]
+    results = multiprocessing.Queue()
+    processes = [
+        multiprocessing.Process(target=loading, args=(number, asked, from_when, until_when, results))
+        for number in range(asked["processes"])
+    ]
+    for process in processes:
+        process.start()
+    got = [results.get() for _ in processes]
+    for process in processes:
+        process.join()
+    times = sorted(one for ok, _, _ in got for one in ok)
+    return {
+        "ok": len(times),
+        "failed": sum(failed for _, failed, _ in got),
+        "error": next((error for _, _, error in got if error), ""),
+        "per_second": len(times) / asked["seconds"],
+        "p50_ms": 1000 * times[len(times) // 2] if times else None,
+        "p95_ms": 1000 * times[len(times) * 95 // 100] if times else None,
+        "from": from_when,
+        "until": until_when,
+    }
+
+
+def front(asked):
+    """What the front check adds to a request: the same app through the same proxy with it and without, by turns."""
+    client = Client(visitor(1))
+    server = asked["server"]
+    there = lambda url: False  # noqa: E731: it goes on until a page answers
+    at = to_the_app(server, client, f"{WIKI}/", there, "person1", asked["password"])
+    for _ in range(4):
+        url, status, text = client.follow(f"{WIKI}/")
+        if status == 200 and text == "the app\n":
+            break
+        to_the_app(server, client, url, there, "person1", asked["password"])
+    else:
+        raise Refused(f"the app is not reached: {status} at {url.split('?')[0]}, after {at.split('?')[0]}")
+    times = {WIKI: [], PLAIN: []}
+    for turn in range(asked["requests"] + 100):
+        for address in (WIKI, PLAIN) if turn % 2 else (PLAIN, WIKI):
+            began = time.perf_counter()
+            status, _, text = client.request("GET", f"{address}/")
+            took = time.perf_counter() - began
+            if status != 200 or text != "the app\n":
+                raise Refused(f"{status} from {address}")
+            if turn >= 100:
+                times[address].append(took)
+    checked, plain = (1000 * statistics.median(times[one]) for one in (WIKI, PLAIN))
+    return {"checked_ms": checked, "plain_ms": plain, "added_ms": checked - plain}
+
+
+def api(url, token, body=None, method=None):
+    client = Client()
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    method = method or ("GET" if body is None else "POST")
+    status, _, text = client.request(method, url, None if body is None else json.dumps(body), headers)
+    expect(status, text, url, 200, 201, 204)
+    return json.loads(text) if text else None
+
+
+def found(value, key):
+    """The first `key` anywhere in what an answer holds."""
+    if isinstance(value, dict):
+        if key in value:
+            return value[key]
+        value = list(value.values())
+    if isinstance(value, list):
+        for one in value:
+            there = found(one, key)
+            if there is not None:
+                return there
+    return None
+
+
+def fill_hallkeep(asked):
+    """A group, the apps, and an app behind the front check. The people are written into the database."""
+    base = f"{LOGIN}/api/v1/organizations/{ORGANIZATION}"
+    key = asked["key"]
+    group = api(f"{base}/groups", key, {"name": "staff", "title": "Staff"})
+    apps = []
+    for number in range(1, asked["apps"] + 1):
+        name = f"app-{number}"
+        made = api(
+            f"{base}/apps",
+            key,
+            {"name": name, "title": f"App {number}", "oidc": {"redirect_addresses": [CALLBACK.format(name)]}},
+        )
+        apps.append((name, found(made, "client_id"), found(made, "client_secret")))
+        api(f"{base}/access", key, {"app": name, "group": "staff"})
+    api(f"{base}/apps", key, {"name": "wiki", "title": "Wiki", "oidc": {"public": True}})
+    proxy = api(f"{base}/apps/wiki/front-check", key, {"host": "wiki.example.com"})
+    api(f"{base}/access", key, {"app": "wiki", "group": "staff"})
+    return {"apps": apps, "group": found(group, "id"), "proxy_key": found(proxy, "proxy_key")}
+
+
+def fill_authentik(asked):
+    """The same by authentik's own API: a group, the people with their password, the apps, and the front check."""
+    token = asked["token"]
+    base = f"{AUTH}/api/v3"
+
+    def first(path, **wanted):
+        listed = api(f"{base}/{path}{'&' if '?' in path else '?'}page_size=200", token)["results"]
+        for one in listed:
+            if all(one.get(name) == value for name, value in wanted.items()):
+                return one
+        raise Refused(f"authentik has no {wanted} in {path}")
+
+    # Made by authentik after it starts, which can take a while.
+    for _ in range(120):
+        try:
+            flows = {
+                slug: first(f"flows/instances/?slug={slug}", slug=slug)["pk"]
+                for slug in ("default-provider-authorization-implicit-consent", "default-provider-invalidation-flow")
+            }
+            signing = first("crypto/certificatekeypairs/?has_key=true", name="authentik Self-signed Certificate")["pk"]
+            mappings = [
+                first("propertymappings/provider/scope/", managed=f"goauthentik.io/providers/oauth2/scope-{scope}")["pk"]
+                for scope in ("openid", "email", "profile")
+            ]
+            break
+        except Refused:
+            time.sleep(2)
+    else:
+        raise Refused("authentik did not make its usual flows and keys")
+
+    group = api(f"{base}/core/groups/", token, {"name": "staff"})["pk"]
+
+    def person(number):
+        name = f"person{number}"
+        made = api(
+            f"{base}/core/users/",
+            token,
+            {"username": name, "name": f"Person {number}", "email": f"{name}@example.com", "groups": [group]},
+        )
+        api(f"{base}/core/users/{made['pk']}/set_password/", token, {"password": asked["password"]})
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(person, range(1, asked["people"] + 1)))
+
+    common = {
+        "authorization_flow": flows["default-provider-authorization-implicit-consent"],
+        "invalidation_flow": flows["default-provider-invalidation-flow"],
+    }
+
+    def application(name, title, provider):
+        made = api(f"{base}/core/applications/", token, {"name": title, "slug": name, "provider": provider})
+        api(f"{base}/policies/bindings/", token, {"target": made["pk"], "group": group, "order": 0})
+
+    apps = []
+    for number in range(1, asked["apps"] + 1):
+        name = f"app-{number}"
+        provider = api(
+            f"{base}/providers/oauth2/",
+            token,
+            {
+                "name": name,
+                **common,
+                "client_type": "confidential",
+                "grant_types": ["authorization_code"],
+                "redirect_uris": [{"matching_mode": "strict", "url": CALLBACK.format(name)}],
+                "signing_key": signing,
+                "property_mappings": mappings,
+            },
+        )
+        application(name, f"App {number}", provider["pk"])
+        apps.append((name, provider["client_id"], provider["client_secret"]))
+    provider = api(
+        f"{base}/providers/proxy/",
+        token,
+        {"name": "wiki", **common, "mode": "forward_single", "external_host": WIKI},
+    )
+    application("wiki", "Wiki", provider["pk"])
+    outpost = first("outposts/instances/", managed="goauthentik.io/outposts/embedded")
+    config = dict(outpost["config"], authentik_host=f"{AUTH}/")
+    api(
+        f"{base}/outposts/instances/{outpost['pk']}/",
+        token,
+        {"providers": [provider["pk"]], "config": config},
+        "PATCH",
+    )
+    # The outpost takes it in after a moment.
+    for _ in range(120):
+        status, _, _ = Client().request("GET", f"{WIKI}/outpost.goauthentik.io/start?rd={WIKI}/")
+        if status == 302:
+            break
+        time.sleep(1)
+    else:
+        raise Refused("the outpost does not take the front check")
+    return {"apps": apps, "version": api(f"{base}/admin/version/", token)["version_current"]}
+
+
+def wait(asked):
+    """Until it answers what a sign-in begins with, or, with nothing there yet, what authentik's setup begins with."""
+    deadline = time.time() + asked.get("seconds", 600)
+    if asked["server"] == "hallkeep":
+        url, shown = f"{LOGIN}/oauth/keys", '"keys"'
+    else:
+        flow = asked.get("flow", "default-authentication-flow")
+        url = f"{AUTH}/api/v3/flows/executor/{flow}/?query="
+        shown = '"ak-stage-prompt"' if flow == "initial-setup" else '"ak-stage-identification"'
+    last = "nothing"
+    while time.time() < deadline:
+        try:
+            client = Client()
+            if asked.get("flow") == "initial-setup":
+                # Its setup is shown to whoever came by its front door.
+                client.follow(f"{AUTH}/")
+            url_, status, text = client.follow(url)
+            if status == 200 and shown in text:
+                return {"at": time.time()}
+            last = f"{status} {text[:200]}"
+        except (HTTPException, OSError, Refused) as raised:
+            last = str(raised)
+        time.sleep(0.5)
+    raise Refused(f"{url} does not answer: {last}")
+
+
+def with_browser(state, work):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(args=["--ignore-certificate-errors"])
+        context = browser.new_context(ignore_https_errors=True, storage_state=state)
+        page = context.new_page()
+        page.set_default_timeout(120_000)
+        try:
+            return work(context, page)
+        except Exception:
+            said = " ".join(page.locator("body").inner_text().split())[:600]
+            print(f"the page said: {said} at {page.url.split('?')[0]}", file=sys.stderr)
+            raise
+        finally:
+            browser.close()
+
+
+def set_up_hallkeep(asked):
+    """The first person takes the setup link and makes a passkey, which signs them in."""
+
+    def work(context, page):
+        device = context.new_cdp_session(page)
+        device.send("WebAuthn.enable")
+        device.send(
+            "WebAuthn.addVirtualAuthenticator",
+            {
+                "options": {
+                    "protocol": "ctap2",
+                    "transport": "internal",
+                    "hasResidentKey": True,
+                    "hasUserVerification": True,
+                    "isUserVerified": True,
+                    "automaticPresenceSimulation": True,
+                }
+            },
+        )
+        page.goto(asked["link"])
+        page.get_by_label("Your organization's name").fill("Northwind Dental")
+        page.get_by_label("Your name").fill("Robin Vega")
+        page.get_by_label("Your email address").fill(OWNER)
+        page.get_by_role("button", name="Make your passkey").press("Enter")
+        page.wait_for_url(f"**/console/{ORGANIZATION}**")
+        signed_in = time.time()
+        context.storage_state(path="/tmp/admin.json")
+        return {"at": signed_in}
+
+    return with_browser(None, work)
+
+
+def set_owner_password(asked):
+    """So that there is one hash of Hallkeep's own making, which the people who are written in get too."""
+
+    def work(context, page):
+        page.goto(f"{LOGIN}/ways-in/password")
+        page.get_by_label("Your new password").fill(asked["password"])
+        page.get_by_role("button", name="Set it").click()
+        page.wait_for_url(f"{LOGIN}/ways-in**", wait_until="load")
+        page.wait_for_function("!location.pathname.endsWith('/password')")
+        context.storage_state(path="/tmp/admin.json")
+        return {}
+
+    return with_browser("/tmp/admin.json", work)
+
+
+def set_up_authentik(asked):
+    """The first person sets the password of authentik's admin, as its documentation says, which signs them in."""
+
+    def work(context, page):
+        page.goto(f"{AUTH}/")
+        page.locator('input[name="email"]').fill(OWNER)
+        page.locator('input[name="password"]').fill(asked["password"])
+        page.locator('input[name="password_repeat"]').fill(asked["password"])
+        page.locator('button[type="submit"]').click()
+        page.wait_for_url(lambda url: "/if/user/" in url or "/if/admin/" in url)
+        signed_in = time.time()
+        context.storage_state(path="/tmp/admin.json")
+        csrf = next(one["value"] for one in context.cookies() if one["name"] == "authentik_csrf")
+        headers = {"X-authentik-CSRF": csrf, "Referer": f"{AUTH}/", "Origin": AUTH}
+        made = page.request.post(
+            f"{AUTH}/api/v3/core/tokens/", data={"identifier": "numbers", "intent": "api"}, headers=headers
+        )
+        if not made.ok:
+            raise Refused(f"no token: {made.status} {made.text()[:300]}")
+        key = page.request.get(f"{AUTH}/api/v3/core/tokens/numbers/view_key/").json()["key"]
+        return {"at": signed_in, "token": key}
+
+    return with_browser(None, work)
+
+
+def admin_page(asked):
+    """From an empty cache to the page of the admin that lists something, and all that was sent for it."""
+
+    def work(context, page):
+        counted = {"bytes": 0, "requests": 0}
+        network = context.new_cdp_session(page)
+        network.send("Network.enable")
+
+        def finished(event):
+            counted["bytes"] += event["encodedDataLength"]
+            counted["requests"] += 1
+
+        network.on("Network.loadingFinished", finished)
+        began = time.monotonic()
+        page.goto(asked["url"], wait_until="commit")
+        # The whole word, so that "App 1" is not "App 10".
+        page.get_by_text(re.compile(rf"\b{re.escape(asked['shows'])}\b")).first.wait_for(state="visible")
+        seconds = time.monotonic() - began
+        page.wait_for_load_state("networkidle")
+        return {"seconds": seconds, "kb": counted["bytes"] / 1000, "requests": counted["requests"]}
+
+    return with_browser("/tmp/admin.json", work)
+
+
+def sample(containers):
+    """Once a second and a half, what each process of the containers holds, and what Linux counts for each
+    container. It runs with the processes and the cgroups of the machine in view."""
+    names = dict(one.split("=", 1) for one in containers)
+    while True:
+        said = {name: {"processes": [], "pss": 0} for name in names.values()}
+        groups = {}
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                group = open(f"/proc/{pid}/cgroup").read().strip()
+                name = next((name for container, name in names.items() if container in group), None)
+                if name is None:
+                    continue
+                rollup = open(f"/proc/{pid}/smaps_rollup").read()
+                command = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            pss = int(re.search(r"^Pss:\s+(\d+)", rollup, re.M).group(1)) * 1024
+            said[name]["processes"].append([" ".join(command.split())[:60], pss])
+            said[name]["pss"] += pss
+            groups[name] = group.split("::", 1)[-1]
+        for name, group in groups.items():
+            there = "/sys/fs/cgroup" + group
+            try:
+                stat = dict(line.split() for line in open(f"{there}/memory.stat"))
+                said[name]["cgroup"] = int(open(f"{there}/memory.current").read()) - int(stat["inactive_file"])
+                used = dict(line.split() for line in open(f"{there}/cpu.stat"))
+                said[name]["cpu"] = int(used["usage_usec"]) / 1e6
+            except OSError:
+                pass
+        print(json.dumps({"at": time.time(), "of": said}), flush=True)
+        time.sleep(0.5)
+
+
+INSIDE = {
+    "wait": wait,
+    "load": load,
+    "front": front,
+    "fill-hallkeep": fill_hallkeep,
+    "fill-authentik": fill_authentik,
+    "set-up-hallkeep": set_up_hallkeep,
+    "set-owner-password": set_owner_password,
+    "set-up-authentik": set_up_authentik,
+    "admin-page": admin_page,
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# On the machine.
+
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+SCRIPT = os.path.realpath(__file__)
+NAME = f"hallkeep-numbers-{os.getpid()}"
+DRIVER = f"hallkeep-numbers-driver:{PLAYWRIGHT}"
+
+
+def sh(*command, given=None, env=None, quiet=False, check=True):
+    done = subprocess.run(
+        command,
+        input=given,
+        env={**os.environ, **(env or {})},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if check and done.returncode != 0:
+        shown = "" if quiet else f":\n{done.stdout[-3000:]}{done.stderr[-6000:]}"
+        raise Refused(f"{' '.join(command[:6])} ... ended with {done.returncode}{shown}")
+    return done.stdout
+
+
+def say(words):
+    print(f"[{time.strftime('%H:%M:%S')}] {words}", flush=True)
+
+
+def inside(command, **asked):
+    """Runs one of the commands above in the driver. What is secret goes in by its input."""
+    done = sh("docker", "exec", "-i", NAME, "python3", "/numbers", "in", command, given=json.dumps(asked))
+    return json.loads(done.strip().splitlines()[-1])
+
+
+class Results:
+    def __init__(self, folder):
+        os.makedirs(folder, exist_ok=True)
+        self.folder = folder
+        self.file = os.path.join(folder, "results.jsonl")
+
+    def keep(self, server, people, turn, name, value):
+        with open(self.file, "a") as file:
+            file.write(json.dumps({"server": server, "people": people, "round": turn, "name": name, "value": value}) + "\n")
+
+    def all(self):
+        with open(self.file) as file:
+            return [json.loads(line) for line in file]
+
+
+class Sampler:
+    """The memory of the containers of a stack, for as long as it is open."""
+
+    def __init__(self, containers):
+        self.containers = containers
+        self.name = f"{NAME}-sampler"
+
+    def __enter__(self):
+        sh(
+            "docker", "run", "--detach", "--name", self.name, "--privileged", "--pid=host", "--cgroupns=host",
+            "--volume", f"{SCRIPT}:/numbers:ro", DRIVER, "python3", "/numbers", "sample",
+            *(f"{container}={name}" for name, container in self.containers.items()),
+        )  # fmt: skip
+        return self
+
+    def __exit__(self, *_):
+        said = sh("docker", "logs", self.name)
+        sh("docker", "rm", "--force", "--volumes", self.name)
+        self.samples = [json.loads(line) for line in said.splitlines() if line.startswith("{")]
+
+    def of(self, name, what, among=None):
+        among = self.samples if among is None else among
+        return [one["of"][name][what] for one in among if what in one["of"][name] and one["of"][name][what]]
+
+
+class Stack:
+    """A server with its database and the proxy in front, as a compose project of its own."""
+
+    def __init__(self, server, people):
+        self.server, self.people = server, people
+        self.project = f"{NAME}-{server}"
+        self.folder = tempfile.mkdtemp(prefix="hallkeep-numbers-")
+        self.env = {"COMPOSE_PROJECT_NAME": self.project}
+        self.pinned = False
+
+    # Every service of the server itself, and its database.
+    def services(self):
+        return ["hallkeep", "postgres"] if self.server == "hallkeep" else ["server", "worker", "postgresql"]
+
+    def database(self):
+        return "postgres" if self.server == "hallkeep" else "postgresql"
+
+    def write(self, name, text):
+        with open(os.path.join(self.folder, name), "w") as file:
+            file.write(text)
+
+    def compose(self, *words, env=None, **how):
+        files = ["--file", os.path.join(self.folder, "compose.yaml")] if self.server == "authentik" else [
+            "--file", os.path.join(HERE, "compose.yaml")
+        ]  # fmt: skip
+        files += ["--file", os.path.join(self.folder, "beside.yaml")]
+        if self.pinned:
+            files += ["--file", os.path.join(self.folder, "pinned.yaml")]
+        return sh("docker", "compose", *files, "--project-directory", self.folder, *words, env={**self.env, **(env or {})}, **how)
+
+    def caddyfile(self):
+        if self.server == "hallkeep":
+            upstream = "hallkeep:8080"
+            # As docs/front-check/caddy/Caddyfile has it.
+            wiki = """
+    route {
+        request_header -Hallkeep*
+        request_header Connection Upgrade
+        handle /_hallkeep/* {
+            reverse_proxy hallkeep:8080 {
+                header_up Hallkeep-Proxy-Key "{$PROXY_KEY}"
+            }
+        }
+        handle {
+            forward_auth hallkeep:8080 {
+                uri /front-check/caddy
+                header_up Hallkeep-Proxy-Key "{$PROXY_KEY}"
+                copy_headers Hallkeep-Person Hallkeep-Name Hallkeep-Email Hallkeep-Groups Hallkeep-Roles Hallkeep-Organization Hallkeep-Organization-Name Hallkeep-Token
+            }
+            reverse_proxy localhost:8081
+        }
+    }"""
+        else:
+            upstream = "server:9000"
+            # As authentik's documentation of forward auth with Caddy has it.
+            wiki = """
+    route {
+        reverse_proxy /outpost.goauthentik.io/* server:9000
+        forward_auth server:9000 {
+            uri /outpost.goauthentik.io/auth/caddy
+            copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Entitlements X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+            trusted_proxies private_ranges
+        }
+        reverse_proxy localhost:8081
+    }"""
+        return f"""{{
+    local_certs
+    skip_install_trust
+    servers {{
+        trusted_proxies static private_ranges
+    }}
+}}
+{LOGIN if self.server == "hallkeep" else AUTH} {{
+    reverse_proxy {upstream}
+}}
+{WIKI} {{{wiki}
+}}
+{PLAIN} {{
+    reverse_proxy localhost:8081
+}}
+:8081 {{
+    respond "the app
+"
+}}
+"""
+
+    def proxy(self):
+        names = "[login.example.com, auth.example.com, wiki.example.com, plain.example.com]"
+        return f"""  proxy:
+    image: {CADDY}
+    environment:
+      PROXY_KEY: ${{PROXY_KEY:-none}}
+    volumes: ["{self.folder}/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    networks:
+      default:
+        aliases: {names}
+"""
+
+    def prepare(self):
+        cpus = f"1-{os.cpu_count() - 1}"
+        pinned = "".join(f"  {one}:\n    cpuset: \"0\"\n" for one in self.services())
+        self.write("pinned.yaml", f"services:\n{pinned}  proxy:\n    cpuset: \"{cpus}\"\n")
+        self.write("Caddyfile", self.caddyfile())
+        if self.server == "hallkeep":
+            # compose.yaml as it is, with an address of https and the proxy in front of it.
+            image = self.env["HALLKEEP_IMAGE"] = hallkeep_image()
+            self.write(
+                "beside.yaml",
+                f"""services:
+  hallkeep:
+    build: !reset null
+    image: {image}
+    environment:
+      HALLKEEP_PUBLIC_ADDRESS: {LOGIN}
+      # Docker's own networks, where the proxy is. authentik trusts the same unless it is told otherwise.
+      HALLKEEP_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    ports: !reset []
+  key-ring:
+    build: !reset null
+    image: {image}
+{self.proxy()}""",
+            )
+        else:
+            # Its documented compose file, and the two secrets made as its documentation says.
+            compose = sh("curl", "--fail", "--silent", "--show-error", "--location", AUTHENTIK_COMPOSE)
+            if f"AUTHENTIK_TAG:-{AUTHENTIK_TAG}" not in compose:
+                raise Refused(f"{AUTHENTIK_COMPOSE} is no longer that of {AUTHENTIK_TAG}: look at what changed")
+            self.write("compose.yaml", compose)
+            password = sh("openssl", "rand", "-base64", "36").strip()
+            key = sh("openssl", "rand", "-base64", "60").replace("\n", "")
+            self.write(
+                ".env",
+                f"PG_PASS={password}\nAUTHENTIK_SECRET_KEY={key}\nAUTHENTIK_TAG={AUTHENTIK_TAG}@{AUTHENTIK_DIGEST}\n",
+            )
+            self.write("beside.yaml", f"services:\n  server:\n    ports: !reset []\n{self.proxy()}")
+
+    def container(self, service):
+        return self.compose("ps", "--quiet", service).strip()
+
+    def containers(self):
+        return {one: self.container(one) for one in self.services()}
+
+    def sql(self, statements, variables=()):
+        user = "hallkeep" if self.server == "hallkeep" else "authentik"
+        words = [item for name, value in variables for item in ("--set", f"{name}={value}")]
+        return self.compose(
+            "exec", "-T", self.database(), "psql", "--username", user, "--dbname", user, "--quiet", "--tuples-only",
+            "--no-align", "--set", "ON_ERROR_STOP=1", *words, given=statements,
+        ).strip()  # fmt: skip
+
+    def down(self):
+        if os.environ.get("KEEP") and sys.exc_info()[0]:
+            say(f"left: the project {self.project} and {self.folder}")
+            return
+        self.compose("down", "--volumes", "--remove-orphans", check=False)
+        # authentik's worker writes as root into the folders beside its compose file.
+        sh("docker", "run", "--rm", "--volume", f"{self.folder}:/gone", "--entrypoint", "sh", CADDY,
+           "-c", "rm -rf /gone/* /gone/.env", check=False)  # fmt: skip
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+IMAGE = {}
+
+
+def hallkeep_image():
+    if "hallkeep" not in IMAGE:
+        given = os.environ.get("HALLKEEP_IMAGE")
+        if not given:
+            say("building Hallkeep's image from this checkout")
+            sh("docker", "build", "--tag", "hallkeep-numbers:here", HERE)
+        IMAGE["hallkeep"] = given or "hallkeep-numbers:here"
+    return IMAGE["hallkeep"]
+
+
+def driver(network):
+    sh("docker", "rm", "--force", "--volumes", NAME, check=False)
+    sh("docker", "run", "--detach", "--name", NAME, "--network", network, "--shm-size", "1g",
+       "--volume", f"{SCRIPT}:/numbers:ro", DRIVER, "sleep", "infinity")  # fmt: skip
+
+
+MB = 1_000_000
+
+
+def memory(results, stack, turn, when, sampler, among=None):
+    """The program and the database apart, by what each process holds and by what Linux counts. At rest the
+    middle of what was read, under load the most that the program held at one moment."""
+    database = stack.database()
+    program = [one for one in stack.services() if one != database]
+    for what in ("pss", "cgroup"):
+        for part, names in (("program", program), ("database", [database])):
+            sums = [
+                sum(one["of"][name][what] for name in names)
+                for one in (sampler.samples if among is None else among)
+                if all(one["of"][name].get(what) for name in names)
+            ]
+            if not sums:
+                raise Refused(f"no memory was read of {names}")
+            value = statistics.median(sums) if when == "rest" else max(sums)
+            results.keep(stack.server, stack.people, turn, f"{when}_{what}_{part}_mb", value / MB)
+
+
+def measure(results, server, people, turn):
+    apps = setting("APPS", 50)
+    settle, seconds = setting("SETTLE", 180), setting("LOAD", 60)
+    password = secrets.token_urlsafe(24)
+    keep = lambda name, value: results.keep(server, people, turn, name, value)  # noqa: E731
+    stack = Stack(server, people)
+    try:
+        say(f"{server}, {people} people, round {turn}: starting")
+        stack.prepare()
+        stack.compose("pull", "--quiet", "--ignore-buildable", check=False)
+        stack.compose("create", "--quiet-pull")
+        driver(f"{stack.project}_default")
+
+        # From start to the first sign-in, with nothing there.
+        began = time.time()
+        stack.compose("up", "--detach", "--quiet-pull")
+        if server == "hallkeep":
+            link = None
+            while not link:
+                said = stack.compose("exec", "-T", "hallkeep", "hallkeep", "setup-link", check=False)
+                link = re.search(r"https://\S+/setup/\S+", said)
+                if time.time() - began > 300:
+                    raise Refused("there is no setup link")
+                time.sleep(0 if link else 0.5)
+            ready = time.time()
+            first = inside("set-up-hallkeep", link=link.group(0))
+        else:
+            ready = inside("wait", server=server, flow="initial-setup")["at"]
+            first = inside("set-up-authentik", password=password)
+        keep("start_to_answers_s", ready - began)
+        keep("start_to_signed_in_s", first["at"] - began)
+        say(f"  signed in {first['at'] - began:.1f} s after the start")
+
+        began = time.time()
+        if server == "hallkeep":
+            inside("wait", server=server)
+            key = stack.compose("exec", "-T", "hallkeep", "hallkeep", "key", "create", "--owner", "--json", quiet=True)
+            key = found(json.loads(key), "secret")
+            # A password alone, as authentik's sign-in asks no more of someone who set up nothing else. By the
+            # database: a key that asks for less than before waits for a person to allow it.
+            stack.sql("""UPDATE hallkeep.organizations SET rules = '{"second_step": false}'""")
+            # Nobody can show here that an address is theirs, as there is no mail, and a password needs that.
+            stack.sql("UPDATE hallkeep.person_emails SET verified_at = now()")
+            inside("set-owner-password", password=password)
+            filled = inside("fill-hallkeep", key=key, apps=apps)
+            organization = stack.sql(f"SELECT id FROM hallkeep.organizations WHERE name = '{ORGANIZATION}'")
+            stack.sql(PEOPLE_SQL, [("people", people), ("organization", organization), ("group", filled["group"])])
+            stack.env["PROXY_KEY"] = filled["proxy_key"]
+        else:
+            filled = inside("fill-authentik", token=first["token"], people=people, apps=apps, password=password)
+            keep("version", filled["version"])
+        stack.sql("VACUUM ANALYZE")
+        keep("fill_s", time.time() - began)
+        say(f"  filled with {people} people and {apps} apps in {time.time() - began:.0f} s")
+        hashes = stack.sql(
+            "SELECT hash FROM hallkeep.passwords LIMIT 1"
+            if server == "hallkeep"
+            else "SELECT d.password FROM authentik_stages_password_passworddevice d "
+            "JOIN authentik_core_user u ON u.id = d.user_id WHERE u.username = 'person1'"
+        )
+        # The kind and what it costs, without the salt and the hash.
+        keep("password_hash", "$".join(hashes.split("$")[:4 if server == "hallkeep" else 2]))
+        keep("postgres", stack.sql("SHOW server_version"))
+
+        # At rest, started anew with all of it there, and signed in to once.
+        stack.compose("restart", *stack.services())
+        stack.compose("up", "--detach", "proxy")
+        inside("wait", server=server)
+        once = inside(
+            "load", server=server, way="password", apps=filled["apps"], people=people, password=password,
+            at_once=1, processes=1, warm=0, seconds=8,
+        )  # fmt: skip
+        if not once["ok"]:
+            raise Refused(f"nobody got in: {once['error']}")
+        time.sleep(settle)
+        with Sampler(stack.containers()) as sampler:
+            time.sleep(20)
+        memory(results, stack, turn, "rest", sampler)
+        keep("processes", {name: sampler.samples[-1]["of"][name]["processes"] for name in stack.services()})
+        say("  memory at rest read")
+
+        keep("front", inside("front", server=server, password=password, requests=2000))
+        say("  front check timed")
+        pages = (
+            (f"{LOGIN}/console/{ORGANIZATION}/apps", "App 1", f"{LOGIN}/console/{ORGANIZATION}/people", "Person 1"),
+            (f"{AUTH}/if/admin/#/core/applications", "App 1", f"{AUTH}/if/admin/#/identity/users", "person1"),
+        )[server == "authentik"]
+        for name, url, shows in (("apps", *pages[:2]), ("people", *pages[2:])):
+            keep(f"page_{name}", inside("admin-page", url=url, shows=shows))
+        say("  admin pages timed")
+
+        # One processor for the server and its database, the others for the proxy and for who asks.
+        stack.pinned = True
+        stack.compose("up", "--detach", "--force-recreate", *stack.services(), "proxy")
+        sh("docker", "update", "--cpuset-cpus", f"1-{os.cpu_count() - 1}", NAME)
+        inside("wait", server=server)
+        for way, at_once in (("password", BY_PASSWORD), ("session", BY_SESSION)):
+            with Sampler(stack.containers()) as sampler:
+                got = inside(
+                    "load", server=server, way=way, apps=filled["apps"], people=people, password=password,
+                    at_once=at_once, processes=os.cpu_count() - 1, warm=15, seconds=seconds,
+                )  # fmt: skip
+            among = [one for one in sampler.samples if got["from"] <= one["at"] <= got["until"]]
+            used = 0.0
+            for name in stack.services():
+                cpu = sampler.of(name, "cpu", among)
+                used += (cpu[-1] - cpu[0]) / (among[-1]["at"] - among[0]["at"])
+            got["processors_used"] = used
+            if not got["ok"]:
+                raise Refused(f"nobody got in by {way}: {got['failed']} failed, {got['error']}")
+            keep(f"load_{way}", got)
+            memory(results, stack, turn, f"load_{way}", sampler)
+            say(f"  {way}: {got['per_second']:.1f} sign-ins a second, {got['failed']} failed {got['error']}")
+    except Exception:
+        traceback.print_exc()
+        keep("failed", traceback.format_exc()[-1500:])
+        shown = stack.compose("logs", "--no-color", "--tail", "40", check=False)
+        # The log of a program that starts holds a setup link.
+        print(re.sub(r"(/setup/|/recover/|/invitation/)\S+", r"\1...", shown)[-8000:], flush=True)
+        raise
+    finally:
+        stack.down()
+        sh("docker", "rm", "--force", "--volumes", NAME, f"{NAME}-sampler", check=False)
+
+
+PEOPLE_SQL = """
+SET search_path = hallkeep, public;
+CREATE TEMP TABLE new AS SELECT uuidv7() AS person, uuidv7() AS membership, 'Person ' || n AS name,
+    'person' || n || '@example.com' AS address FROM generate_series(1, :people) n;
+INSERT INTO people (id, name, created_at) SELECT person, name, now() FROM new;
+INSERT INTO person_emails (id, person_id, address, verified_at, created_at)
+    SELECT uuidv7(), person, address, now(), now() FROM new;
+-- The hash that Hallkeep made of the owner's password, so all have that password, hashed as it hashes.
+INSERT INTO passwords (person_id, hash, changed_at)
+    SELECT person, (SELECT hash FROM passwords LIMIT 1), now() FROM new;
+INSERT INTO memberships (id, organization_id, person_id, name, address, address_said, created_at)
+    SELECT membership, :'organization', person, name, address, true, now() FROM new;
+INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT :'organization', membership,
+        (SELECT id FROM roles WHERE organization_id = :'organization' AND key = 'member' AND app_id IS NULL) FROM new;
+INSERT INTO group_members (organization_id, group_id, membership_id)
+    SELECT :'organization', :'group', membership FROM new;
+"""
+
+
+def image_sizes(results, images):
+    """The files of each image as one tar, and that packed. The same however Docker keeps its images."""
+    for server, name in images:
+        if not sh("docker", "image", "ls", "--quiet", name, check=False).strip():
+            sh("docker", "pull", "--quiet", name)
+        container = sh("docker", "create", name).strip()
+        size, packed, packer = 0, 0, zlib.compressobj(6, zlib.DEFLATED, 31)
+        with subprocess.Popen(["docker", "export", container], stdout=subprocess.PIPE) as exported:
+            for piece in iter(lambda: exported.stdout.read(1 << 20), b""):
+                size += len(piece)
+                packed += len(packer.compress(piece))
+        sh("docker", "rm", "--volumes", container)
+        if exported.returncode != 0:
+            raise Refused(f"docker export of {name} failed")
+        packed += len(packer.flush())
+        value = {"server": server, "name": name.split("@")[0], "mb": size / MB, "packed_mb": packed / MB}
+        results.keep("machine", 0, 0, "image", value)
+
+
+def machine(results):
+    model = re.search(r"model name\s*:\s*(.*)", open("/proc/cpuinfo").read())
+    total = re.search(r"MemTotal:\s*(\d+)", open("/proc/meminfo").read())
+    results.keep(
+        "machine",
+        0,
+        0,
+        "machine",
+        {
+            "processor": model.group(1) if model else platform.processor(),
+            "processors": os.cpu_count(),
+            "memory_gb": round(int(total.group(1)) * 1024 / 1e9, 1),
+            "kernel": platform.release(),
+            "architecture": platform.machine(),
+            "docker": sh("docker", "version", "--format", "{{.Server.Version}}").strip(),
+            "compose": sh("docker", "compose", "version", "--short").strip(),
+            "hallkeep": sh("git", "-C", HERE, "rev-parse", "--short=10", "HEAD", check=False).strip(),
+            "authentik": AUTHENTIK_TAG,
+            "caddy": CADDY.split("@")[0],
+            "rounds": setting("ROUNDS", 3),
+            "load_seconds": setting("LOAD", 60),
+            "settle_seconds": setting("SETTLE", 180),
+        },
+    )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The table.
+
+
+def middle(values, digits):
+    values = [one for one in values if one is not None]
+    if not values:
+        return "not measured"
+    shown = lambda one: f"{one:,.{digits}f}"  # noqa: E731
+    return f"{shown(statistics.median(values))} ({shown(min(values))} to {shown(max(values))})"
+
+
+ROWS = (
+    ("Memory at rest, program, MB (PSS)", "rest_pss_program_mb", 0),
+    ("Memory at rest, database, MB (PSS)", "rest_pss_database_mb", 0),
+    ("Memory at rest, program, MB (cgroup)", "rest_cgroup_program_mb", 0),
+    ("Memory at rest, database, MB (cgroup)", "rest_cgroup_database_mb", 0),
+    ("Most under sign-ins with a password, program, MB (PSS)", "load_password_pss_program_mb", 0),
+    ("Most under sign-ins with a password, database, MB (PSS)", "load_password_pss_database_mb", 0),
+    ("Most under sign-ins with a session, program, MB (PSS)", "load_session_pss_program_mb", 0),
+    ("Most under sign-ins with a session, database, MB (PSS)", "load_session_pss_database_mb", 0),
+    ("From start until it answers, s", "start_to_answers_s", 1),
+    ("From start to the first sign-in, s", "start_to_signed_in_s", 1),
+    ("Sign-ins a second with a password, one processor", ("load_password", "per_second"), 1),
+    ("... half of them within, ms", ("load_password", "p50_ms"), 0),
+    ("... 95 of 100 within, ms", ("load_password", "p95_ms"), 0),
+    ("... failed", ("load_password", "failed"), 0),
+    ("... processors used of the one", ("load_password", "processors_used"), 2),
+    ("Sign-ins a second with a session there, one processor", ("load_session", "per_second"), 1),
+    ("... half of them within, ms", ("load_session", "p50_ms"), 0),
+    ("... 95 of 100 within, ms", ("load_session", "p95_ms"), 0),
+    ("... failed", ("load_session", "failed"), 0),
+    ("... processors used of the one", ("load_session", "processors_used"), 2),
+    ("A request through the front check, ms", ("front", "checked_ms"), 2),
+    ("The same request without it, ms", ("front", "plain_ms"), 2),
+    ("What the front check adds, ms", ("front", "added_ms"), 2),
+    ("Admin page with the apps until it shows them, s", ("page_apps", "seconds"), 2),
+    ("... sent for it, kB", ("page_apps", "kb"), 0),
+    ("... requests", ("page_apps", "requests"), 0),
+    ("Admin page with the people until it shows them, s", ("page_people", "seconds"), 2),
+    ("... sent for it, kB", ("page_people", "kb"), 0),
+    ("... requests", ("page_people", "requests"), 0),
+)
+
+
+def table(folder):
+    kept = Results(folder).all()
+    columns = sorted(
+        {(one["server"], one["people"]) for one in kept if one["server"] != "machine"},
+        key=lambda one: (one[1] > setting("PEOPLE", 1000), one[0] != "hallkeep", one[1]),
+    )
+    names = {"hallkeep": "Hallkeep", "authentik": "authentik"}
+    lines = ["| | " + " | ".join(f"{names[server]}, {people:,} people" for server, people in columns) + " |"]
+    lines.append("|---" * (len(columns) + 1) + "|")
+    of = lambda column, name: [  # noqa: E731
+        one["value"] for one in kept if (one["server"], one["people"]) == column and one["name"] == name
+    ]
+    for words, name, digits in ROWS:
+        cells = []
+        for column in columns:
+            if isinstance(name, tuple):
+                cells.append(middle([one[name[1]] for one in of(column, name[0])], digits))
+            else:
+                cells.append(middle(of(column, name), digits))
+        lines.append(f"| {words} | " + " | ".join(cells) + " |")
+    for name, words in (("password_hash", "Password hash"), ("postgres", "Postgres"), ("version", "Release")):
+        cells = [" and ".join(sorted({str(value) for value in of(column, name)})) or "" for column in columns]
+        lines.append(f"| {words} | " + " | ".join(f"`{cell}`" if cell else "" for cell in cells) + " |")
+
+    lines += ["", "| Image | MB of files | MB packed (gzip) |", "|---|---|---|"]
+    for one in (one["value"] for one in kept if one["name"] == "image"):
+        lines.append(f"| {one['server']}: `{one['name']}` | {one['mb']:,.0f} | {one['packed_mb']:,.0f} |")
+
+    lines += ["", "Processes at rest, in the first round, MB (PSS):", ""]
+    for column in columns:
+        seen = of(column, "processes")
+        if not seen:
+            continue
+        lines.append(f"- {names[column[0]]}, {column[1]:,} people:")
+        for service, processes in seen[0].items():
+            shown = ", ".join(f"`{command}` {pss / MB:.0f}" for command, pss in sorted(processes, key=lambda one: -one[1]))
+            lines.append(f"  - {service} ({len(processes)}): {shown}")
+
+    for one in (one["value"] for one in kept if one["name"] == "machine"):
+        lines += ["", "Machine and versions: " + ", ".join(f"{name} {value}" for name, value in one.items()) + "."]
+    failed = [one for one in kept if one["name"] == "failed"]
+    for one in failed:
+        lines += ["", f"**Failed:** {one['server']}, {one['people']:,} people, round {one['round']}."]
+    return "\n".join(lines) + "\n"
+
+
+def main(words):
+    if words[:1] == ["in"]:
+        print(json.dumps(INSIDE[words[1]](json.load(sys.stdin))))
+        return
+    if words[:1] == ["sample"]:
+        sample(words[1:])
+        return
+    if words[:1] == ["table"]:
+        print(table(words[1]), end="")
+        return
+    what = words[0] if words else "all"
+    if what not in ("all", "hallkeep", "authentik", "large") or len(words) > 1:
+        sys.exit(__doc__)
+    if platform.system() != "Linux":
+        sys.exit("scripts/numbers: memory is read from Linux itself. Run it on a Linux machine with Docker.")
+    if os.cpu_count() < 4:
+        sys.exit("scripts/numbers: it needs 4 processors, one for the server and the rest for who asks.")
+    results = Results(os.environ.get("OUT") or os.path.join(HERE, "target", "numbers"))
+    if os.path.exists(results.file):
+        os.remove(results.file)
+    sh("docker", "build", "--tag", DRIVER, "-", given=f"FROM {BROWSER}\nRUN pip install --no-cache-dir --break-system-packages playwright=={PLAYWRIGHT}\n")
+    machine(results)
+    rounds, people, large = setting("ROUNDS", 3), setting("PEOPLE", 1000), setting("LARGE", 100_000)
+    turns = []
+    for turn in range(1, rounds + 1):
+        if what in ("all", "hallkeep"):
+            turns.append(("hallkeep", people, turn))
+        if what in ("all", "authentik"):
+            turns.append(("authentik", people, turn))
+    if what in ("all", "large"):
+        turns += [("hallkeep", large, turn) for turn in range(1, rounds + 1)]
+    failed = 0
+    for one in turns:
+        try:
+            measure(results, *one)
+        except Exception:  # noqa: BLE001: what was measured is kept, and the others are still measured
+            failed += 1
+    images = []
+    if what in ("all", "hallkeep", "large"):
+        images += [("Hallkeep", hallkeep_image())]
+        postgres = re.search(r"image: (postgres:\S+)", open(os.path.join(HERE, "compose.yaml")).read())
+        images += [("Hallkeep's database", postgres.group(1))]
+    if what in ("all", "authentik"):
+        images += [("authentik (server and worker)", f"ghcr.io/goauthentik/server:{AUTHENTIK_TAG}@{AUTHENTIK_DIGEST}")]
+        images += [("authentik's database", "postgres:16-alpine")]
+    image_sizes(results, images)
+    said = table(results.folder)
+    with open(os.path.join(results.folder, "table.md"), "w") as file:
+        file.write(said)
+    print(said)
+    if failed:
+        sys.exit(f"scripts/numbers: {failed} of {len(turns)} rounds failed.")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

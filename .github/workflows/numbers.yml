@@ -1,0 +1,51 @@
+# The numbers of docs/numbers.md, taken again when somebody asks: Hallkeep and authentik on one machine, one after
+# the other (scripts/numbers). Started by hand alone, as it takes a machine for hours and nothing waits for it.
+# Actions are pinned by commit, as in touched.yml.
+name: numbers
+
+on:
+  workflow_dispatch:
+  # While this is built. Taken out before it is reviewed.
+  push:
+    branches: [52a-numbers]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: numbers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  numbers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image from the cache of main, so that the hours go into measuring. The script builds it itself when
+      # it is not given one.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: hallkeep-numbers:here
+          cache-from: type=gha,scope=image-${{ runner.arch }}
+      # While this is built: small and once, to see that every step works.
+      - run: scripts/numbers
+        env:
+          HALLKEEP_IMAGE: hallkeep-numbers:here
+          ROUNDS: '1'
+          PEOPLE: '50'
+          LARGE: '2000'
+          SETTLE: '15'
+          LOAD: '20'
+      - run: cat target/numbers/table.md >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: numbers
+          path: target/numbers
