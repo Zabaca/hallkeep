@@ -1432,7 +1432,8 @@ impl Tx<InOrganization> {
 
     /// What the link says of the app that it brings.
     async fn brought_app(&mut self, link: &[u8]) -> Result<Option<(AppId, BroughtApp)>> {
-        let row: Option<(Uuid, String, Option<String>, Option<Called>, bool)> = sqlx::query_as(
+        type Row = (Uuid, String, Option<String>, Option<Called>, bool);
+        let row: Option<Row> = sqlx::query_as(
             "SELECT a.id, a.title::text, o.owner_title::text, r.title::text, a.disabled_at IS NULL
             FROM invitations i
             JOIN app_organizations o ON o.app_id = i.gives_app
@@ -3880,6 +3881,51 @@ pub(crate) mod tests {
                 "{address}"
             );
             assert_eq!(left(address).await.is_some(), was_here, "{address}");
+        }
+    }
+
+    /// Whoever invites reads of each address that leads to the same mailbox, the very one first, and never of somebody
+    /// who is still here or belongs elsewhere.
+    #[tokio::test]
+    async fn whoever_had_the_mailbox_is_told_to_whoever_invites() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        for (member, address) in [
+            (&a.member, "robin.ito@googlemail.com"),
+            (&a.member, "r.ito@example.com"),
+            (&a.ended, "robinito+home@gmail.com"),
+            (&b.ended, "elsewhere@gmail.com"),
+        ] {
+            let id = member.membership;
+            let set = format!("UPDATE memberships SET address = '{address}' WHERE id = '{id}'");
+            fixture.database.run(set).await;
+        }
+        let had = async |address: &str| {
+            let left = store.who_left(&by, address).await.unwrap();
+            left.map(|left| (left.who.id, left.address))
+        };
+        let (member, ended) = (a.member.membership, a.ended.membership);
+        let is = |who, address: &str| Some((who, address.to_owned()));
+        let home = "robinito+home@gmail.com";
+        // One is still here, and the other left.
+        assert_eq!(had("robinito@gmail.com").await, is(ended, home));
+        assert_eq!(had("r.ito@example.com").await, None);
+        let gone = store.end_membership(&by, member, now()).await;
+        gone.unwrap();
+        let old = "robin.ito@googlemail.com";
+        assert_eq!(had("robinito@gmail.com").await, is(member, old));
+        assert_eq!(had("RobinIto+home@gmail.com").await, is(ended, home));
+        assert_eq!(
+            had("r.ito+x@example.com").await,
+            is(member, "r.ito@example.com")
+        );
+        for other in [
+            "elsewhere@gmail.com",
+            "rito@example.com",
+            "robinito@example.com",
+        ] {
+            assert_eq!(had(other).await, None, "{other}");
         }
     }
 

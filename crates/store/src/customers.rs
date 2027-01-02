@@ -3421,7 +3421,7 @@ pub(crate) mod tests {
                 brings_role(&fixture, new.id, role).await;
             }
             let says = store.invited([link; 32], now()).await.unwrap().unwrap();
-            let brought = says.app.map(|app| (app.title, app.owner_title));
+            let brought = says.app.map(|app| (app.of.title, app.of.owner_title));
             let title = |sql: String| fixture.database.value(sql);
             let app = title(format!("SELECT title FROM apps WHERE id = '{}'", a.app)).await;
             let owner = format!(

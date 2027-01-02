@@ -864,6 +864,7 @@ mod tests {
                     has_left: false,
                     was_here: false,
                     app: None,
+                    opens: Vec::new(),
                     customer_of: None,
                     by_mail,
                     takes: BTreeSet::from([method]),
