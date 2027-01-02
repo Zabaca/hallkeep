@@ -208,6 +208,7 @@ const WORDS: &[&str] = &[
     "cut",
     "database_busy",
     "database_interrupted",
+    "database_restored",
     "database_unavailable",
     "deactivate",
     "delete",

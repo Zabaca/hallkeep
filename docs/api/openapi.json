@@ -2442,6 +2442,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "approvals": {
+            "description": "How many approvals that waited.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "approved": {
             "type": "boolean"
           },
@@ -2613,6 +2619,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "invitations": {
+            "description": "How many open invitations.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "joins": {
             "description": "Whether people with an address at that domain can join without being invited.",
             "type": "boolean"
@@ -2620,6 +2632,17 @@
           "key": {
             "description": "The id of the key.",
             "format": "uuid",
+            "type": "string"
+          },
+          "keys": {
+            "description": "How many keys of agents.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "known_until": {
+            "description": "The newest thing that the backup knew of, when the database was restored from one. What came after the backup\nis missing here.",
+            "format": "date-time",
             "type": "string"
           },
           "line": {
@@ -2733,6 +2756,12 @@
               "string",
               "null"
             ]
+          },
+          "sign_ins": {
+            "description": "How many sign-ins to apps of this organization ended with that, as the next three.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "since": {
             "description": "Since when that key had stood beside the one that signed.",
@@ -2981,6 +3010,7 @@
               "look_changed",
               "organization_ended",
               "organization_brought_back",
+              "database_restored",
               "outside_login_added",
               "outside_login_changed",
               "outside_login_tried",
@@ -23210,6 +23240,7 @@
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
+                "database_restored",
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
@@ -23501,6 +23532,7 @@
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
+                "database_restored",
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",

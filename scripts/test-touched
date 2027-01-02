@@ -109,7 +109,9 @@ touched tests/saml/gitlab.yaml 'check source' 'no:saml  '
 touched crates/saml/src/lib.rs 'saml  '
 touched crates/core/src/saml.rs 'no:saml  '
 touched crates/front-check/src/lib.rs containers
-touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik
+touched docs/backups.md 'loss '
+touched crates/store/src/restored.rs 'loss '
+touched .github/workflows/judges.yml next-postgres saml outside scim dependencies journeys containers conformance authentik loss
 
 # A judge of the crate that it changes: what only another program sees. Tests of a crate change nothing that a
 # judge of the image sees. The two spaces are those of the judge's own line.

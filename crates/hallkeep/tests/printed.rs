@@ -226,6 +226,7 @@ crates/signin/templates/trial.html: hallkeep app show {{ name }}
 crates/signin/templates/trial.html: hallkeep explain --person YOUR-ADDRESS --app {{ name }}
 crates/signin/templates/trial.html: hallkeep try {{ name }}
 crates/hallkeep/src/forgetting.rs: hallkeep saml take-id {} --person {}
+crates/hallkeep/src/restored.rs: hallkeep end-organization {name}
 "#;
 
 /// The files that say something, without tests and what is made of the API's description.
