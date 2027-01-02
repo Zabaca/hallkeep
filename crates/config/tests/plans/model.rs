@@ -99,6 +99,7 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
             last_signed_at: None,
             last_tried_by: None,
             signs_people_in: false,
+            key_may_be_known: false,
         })
     };
     Ok(file.with_hashes(hash, |_| [0xee; 32], |one| Some(certificate(one)), theirs))

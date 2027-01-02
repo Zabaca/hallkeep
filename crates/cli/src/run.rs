@@ -148,6 +148,12 @@ fn whoami(me: &Value) -> String {
     said
 }
 
+fn takes_known(login: &str, fingerprint: &str) -> String {
+    format!(
+        "Take it away with \"hallkeep outside-login remove-certificate {login} {fingerprint} --because key-may-be-known\"."
+    )
+}
+
 /// What the server adds to an answer. For some there are better words here, where commands are what
 /// someone types.
 pub(crate) fn notes(answer: &Value) -> String {
@@ -188,13 +194,21 @@ pub(crate) fn notes(answer: &Value) -> String {
                 text(answer, "/id")
             ),
             "key_at_others" if answer.get("key_still_at").is_some() => {
-                let there = items(answer, "/key_still_at").iter().map(|one| {
-                    format!(
-                        "\"hallkeep outside-login show {0}\" says its fingerprint, and \"hallkeep outside-login remove-certificate {0} FINGERPRINT --because key-may-be-known\" takes it away.",
-                        text(one, "/id")
-                    )
-                });
+                let there = items(answer, "/key_still_at").iter();
+                let there = there.map(|one| takes_known(&text(one, "/id"), &text(one, "/certificates/0")));
                 there.collect::<Vec<_>>().join(" ")
+            }
+            "known_key_here" => {
+                let all = items(answer, "/saml/certificates").iter();
+                let known: Vec<_> = all.filter(|one| one["key_may_be_known"] == true).collect();
+                // One of each key is enough, since the others with it go too.
+                let goes_before = |at: usize, one: &Value| {
+                    let same = items(one, "/same_key_as");
+                    known.iter().take(at).any(|other| same.contains(&other["fingerprint"]))
+                };
+                let each = known.iter().enumerate().filter(|(at, one)| !goes_before(*at, one));
+                let each = each.map(|(_, one)| takes_known(&text(answer, "/id"), &text(one, "/fingerprint")));
+                format!("{} Where no other one stays and the login is on, add the server's new one first, or turn the login off.", each.collect::<Vec<_>>().join(" "))
             }
             "key_was_known" => format!(
                 "Look at whom it let in with \"hallkeep outside-login let-in {}\". Whoever had the key may have come in as any of them, so end their sessions in the apps themselves.",
@@ -1877,6 +1891,22 @@ mod tests {
 
     /// Everything that the API says of how it is connected, and nothing of OpenID Connect, with which nobody
     /// could connect it.
+    #[test]
+    fn one_command_is_said_for_each_known_key() {
+        let one = |fingerprint: &str, is_known: bool, same: &[&str]| json!({ "fingerprint": fingerprint, "key_may_be_known": is_known, "same_key_as": same });
+        let said = notes(&json!({
+            "id": "L",
+            "saml": { "certificates": [
+                one("AA", true, &["BB"]), one("BB", true, &["AA"]), one("CC", false, &[]), one("DD", true, &[]),
+            ] },
+            "notes": [{ "code": "known_key_here", "detail": "Still there.", "fix": "" }],
+        }));
+        for (fingerprint, times) in [("AA", 1), ("BB", 0), ("CC", 0), ("DD", 1)] {
+            let takes = format!("remove-certificate L {fingerprint} --because key-may-be-known");
+            assert_eq!(said.matches(&takes).count(), times, "{said}");
+        }
+    }
+
     #[test]
     fn an_app_with_saml_is_shown_as_one() {
         let app = json!({

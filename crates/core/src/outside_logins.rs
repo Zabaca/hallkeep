@@ -223,6 +223,10 @@ pub struct TheirCertificate {
     /// Whether that shows that it is the server's: somebody came in by it, or whoever is an owner now tried it. An
     /// admin's own try shows nothing, since they may have put it there themselves.
     pub signs_people_in: bool,
+    /// Somebody said in this organization that others may have its key, when a certificate with it was taken away at
+    /// another login. False until it is saved, and of one that a file is written from.
+    #[serde(default)]
+    pub key_may_be_known: bool,
 }
 
 /// What to change of such a server. What is None stays as it is.
@@ -1594,6 +1598,7 @@ mod tests {
             last_signed_at: None,
             last_tried_by: None,
             signs_people_in: false,
+            key_may_be_known: false,
             added_by: None,
         }
     }

@@ -6,8 +6,10 @@ import {
   fromMetadata,
   isOfWhoLeft,
   lastDay,
+  markedInstead,
   NOTHING_SAID,
   type Server,
+  stillAt,
   theirs,
   toRead,
   turnsOn,
@@ -33,6 +35,7 @@ const certificate = (
   is_authority: false,
   last_signed_at: null,
   signs_people_in: false,
+  key_may_be_known: false,
 });
 
 const server: Server = {
@@ -115,6 +118,16 @@ describe("a login by SAML", () => {
 });
 
 // Refusal R69: whoever turns one on is shown what the last try says nothing for, and says that it stays.
+test("whoever takes another one than the marked one away for its key is told so", () => {
+  const marked = { ...certificate("BB"), key_may_be_known: true };
+  const it = { ...server, certificates: [certificate("AA"), marked] };
+  expect(markedInstead(it, certificate("AA"), "key_may_be_known")).toEqual(["BB"]);
+  expect(markedInstead(it, certificate("AA"), "replaced")).toEqual([]);
+  expect(markedInstead(it, certificate("AA"), "")).toEqual([]);
+  expect(markedInstead(it, marked, "key_may_be_known")).toEqual([]);
+  expect(markedInstead(server, certificate("AA"), "key_may_be_known")).toEqual([]);
+});
+
 test("saving metadata takes no certificate away, and takes none anew whose key others may have", () => {
   const read = (fingerprint: string, key_may_be_known = false) => ({
     fingerprint,
@@ -136,6 +149,36 @@ test("saving metadata takes no certificate away, and takes none anew whose key o
   expect(of(read("BB"), read("DD")).all).toEqual(["AA", "BB", "pem of DD"]);
   expect(of(read("CC", true))).toMatchObject({ taken: [], leftOut: ["CC"], all: ["AA", "BB"] });
   expect(fromMetadata(login({ saml: null }), [read("DD")]).all).toEqual(["pem of DD"]);
+});
+
+test("one that stays though its server does not name it is said with its key when others may have that", () => {
+  const marked = { ...certificate("BB"), key_may_be_known: true };
+  const it = { ...server, certificates: [certificate("AA"), marked, certificate("CC")] };
+  const named = { fingerprint: "DD", pem: "", ends_at: "", key_may_be_known: false };
+  const found = fromMetadata(login({ saml: it }), [named]);
+  expect(found.stillThere).toEqual(["BB"]);
+  expect(found.notNamed).toEqual(["AA", "CC"]);
+});
+
+test("another login is named for as long as it has a certificate with that key", () => {
+  const at = (id: string, title: string, ...certificates: string[]) => ({
+    id,
+    title,
+    enabled: true,
+    certificates,
+  });
+  const others = [at("1", "Dentists", "AA", "ZZ"), at("2", "Labs", "BB"), at("3", "Gone", "AA")];
+  const now = (id: string, ...has: string[]) =>
+    login({
+      id,
+      title: `Now ${id}`,
+      enabled: false,
+      saml: { ...server, certificates: has.map((one) => certificate(one)) },
+    });
+  expect(stillAt(others, [now("1", "CC", "AA"), now("2", "AA")])).toEqual([
+    { ...at("1", "Now 1", "AA", "ZZ"), enabled: false },
+  ]);
+  expect(stillAt(others, [now("2", "BB"), login({ id: "1", saml: null })])).toHaveLength(1);
 });
 
 describe("turning a login by SAML on", () => {

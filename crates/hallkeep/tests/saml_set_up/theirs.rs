@@ -258,17 +258,24 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         DELETE FROM outside_certificates c USING outside_logins l
             WHERE l.id = c.login_id AND l.title = 'Dentists' AND c.certificate <> 'anew'";
     api.fixture.database.run(anew.to_owned()).await;
+    let dentists = format!("{LOGINS}/{}", other["id"].as_str().unwrap());
+    let before = api.get(&dentists, &admin).await.good();
+    let anew = before["saml"]["certificates"][0]["fingerprint"]
+        .as_str()
+        .unwrap();
+    assert!(before["saml"]["certificates"][0]["key_may_be_known"] == false);
+    assert!(anew != is_there && !note(&before, "known_key_here"));
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
     let mut notes = gone["notes"].as_array().unwrap().iter();
     let told = notes.find(|one| one["code"] == "key_at_others").unwrap();
     let detail = told["detail"].as_str().unwrap();
     assert!(
-        detail.contains("is still at \"Dentists\", where nobody"),
+        detail.contains(&format!("is still at \"Dentists\" ({anew}), where nobody")),
         "{detail}"
     );
     assert!(!detail.contains("Northwind account"), "{detail}");
-    let still = json!([{ "id": other["id"], "title": "Dentists", "enabled": false }]);
+    let still = json!([{ "id": other["id"], "title": "Dentists", "enabled": false, "certificates": [anew] }]);
     assert_eq!(gone["key_still_at"], still);
     assert!(
         api.get(&at, &admin)
@@ -277,9 +284,29 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
             .get("key_still_at")
             .is_none()
     );
-    let other = format!("{LOGINS}/{}", other["id"].as_str().unwrap());
-    let other = api.get(&other, &admin).await.good();
-    assert_eq!(other["saml"]["certificates"].as_array().unwrap().len(), 1);
+    // That login says it of itself from then on, in the list of them too.
+    let marked = api.get(&dentists, &admin).await.good();
+    assert_eq!(marked["saml"]["certificates"][0]["key_may_be_known"], true);
+    assert!(note(&marked, "known_key_here"), "{marked}");
+    let all = api.get(LOGINS, &admin).await.good();
+    let mut all = all["logins"].as_array().unwrap().iter();
+    let listed = all.find(|one| one["title"] == "Dentists").unwrap();
+    assert_eq!(listed["saml"], marked["saml"]);
+    // Whoever takes another one away for that reason reads that this one is still there.
+    let good = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        SELECT organization_id, id, 'good', sha256('good'::bytea), now() + interval '1 year'
+            FROM outside_logins WHERE title = 'Dentists'";
+    api.fixture.database.run(good.to_owned()).await;
+    let wrong = json!({ "saml": { "certificates": [anew], "taken_because": "key_may_be_known" } });
+    let wrong = api.patch(&dentists, wrong, &admin).await.good();
+    assert_eq!(wrong["saml"]["certificates"].as_array().unwrap().len(), 1);
+    let mut notes = wrong["notes"].as_array().unwrap().iter();
+    let still = notes.find(|one| one["code"] == "known_key_here").unwrap();
+    let detail = still["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(&format!("Still there: {anew}.")),
+        "{detail}"
+    );
     assert_eq!(gone["saml"]["certificates"], json!([]));
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
 
