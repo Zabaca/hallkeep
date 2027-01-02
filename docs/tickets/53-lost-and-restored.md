@@ -61,6 +61,16 @@ The lead adds a line here for each thing that somebody notices while an older co
 - An organization that was brought back since, and whose 30 days are over in the backup, is saved by a statement for a superuser in the guide, which a test runs. There is no command for it.
 - The fresh agent that restores from the docs alone ("Done when") has not been done.
 
+**After two readings (2 January 2027).** One restored by the guide alone, one read the code.
+
+- A second run ends all that came since, once Hallkeep was used again. The guide said that it changes nothing.
+- The public halves of the signing keys stay, as with every key that goes, so that an app's old ID token still says whom to sign out. They check nothing else.
+- Functions of Hallkeep that write with its owner's rights are closed to every other role at each start, in databases from before too. A role that can only read could run them.
+- A full disk is answered at once, with one line in the log. It was tried again for ten seconds.
+- Keys are looked up at one moment, and that moment is now after the wait for this command and not before it.
+- Whoever holds the audit log is named. The command waited ten seconds for them and then said that the database is away.
+- A name that an app with SAML was told after the backup is free again. Tried: somebody else who has that address by now is let into the account. Hallkeep cannot know the name, so the command names the apps and the guide says what to look at.
+
 ## Result of 53b, the first half: a lost key ring or signing key
 
 `hallkeep key-ring lost` and `hallkeep signing-key new` do what the SQL in `docs/signing-key.md` did, and the guide leads through them. Changing ring keys and signing keys under load is a pull request of its own.

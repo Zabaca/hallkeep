@@ -110,7 +110,7 @@ fn counts(found: &CameBack) -> [(&'static str, &'static str, u64); 10] {
         ),
         (
             "signing_keys",
-            "signing keys of Hallkeep: it makes a new one as it starts",
+            "signing keys of Hallkeep: it makes a new one as it starts, and an app that keeps the old one has to be started again",
             found.signing_keys,
         ),
     ]
@@ -189,6 +189,12 @@ fn about(one: &ToLookAt) -> String {
             when(*since)
         ));
     }
+    if !one.saml_apps.is_empty() {
+        said.push_str(&format!(
+            "\n  Apps with SAML know each person by a name or an address, and Hallkeep has forgotten which it told them since: {}. Before a name or an address goes to somebody else, look in the app whose account it is, or they get into that.",
+            one.saml_apps.join(", ")
+        ));
+    }
     if !one.outside_logins.is_empty() {
         said.push_str(&format!(
             "\n  Outside logins that are on: {}.",
@@ -212,6 +218,7 @@ fn shown(found: &CameBack, now: OffsetDateTime) -> Value {
             "accounts_left_alone": one.accounts_held,
             "saml_certificate": certificate.map(|(sha256, since)| json!({ "sha256": sha256, "since": when(*since) })),
             "outside_logins": one.outside_logins,
+            "saml_apps": one.saml_apps,
         })
     });
     let over = found.ended.iter().map(|one| {

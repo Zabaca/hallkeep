@@ -245,6 +245,10 @@ async fn lost_and_restored() {
         WHERE m.name = 'Pat Lee' AND m.ended_at IS NULL AND s.revoked_at IS NULL";
     assert_eq!(server.database.value(back).await, "1");
     println!("-- Pat had left, and is a member with a session again");
+    let lost = in_guide("After a restore", "sh").remove(0);
+    let lost = machine.good(&lost.replace("TIME", "2020-01-01"));
+    assert!(lost.contains("membership_ended"), "{lost}");
+    println!("-- the lost database says so");
     nobody_else_is_there(&server).await;
     let (good, said) = machine.types(&says[0]);
     assert!(!good && said.contains("[not_sure]"), "{said}");
