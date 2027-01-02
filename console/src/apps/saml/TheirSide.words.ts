@@ -6,6 +6,14 @@ export const words = {
   reading: "Reading…",
   filled: "Filled in. Look at the addresses: people are sent there, with who they are.",
   nothing: "Paste the file's text or the link first.",
+  webPage: "This is a web page, and not the metadata.",
+  certificate: "This is a certificate, and not the metadata.",
+  privateKey: "This is a private key, and not the metadata. Hallkeep has not sent it anywhere.",
+  json: "This is JSON, and not the metadata.",
+  whereIs:
+    "Paste the file or the link that the app's settings for signing in call its metadata, or type the values here yourself.",
+  linksWebPage: "The link gives a web page, such as a page to sign in, and not the metadata.",
+  openSignedIn: "Open the link yourself, signed in to the app, and paste the file's text.",
   instead: (app: string) =>
     `Have ${app} ask for emailAddress or persistent, in its own settings, and read its file again.`,
 } as const;

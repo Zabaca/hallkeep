@@ -16,6 +16,7 @@ export const words = {
     from === "permanent_id"
       ? "It asks for an ID that never changes."
       : "It takes an email address.",
+  anyName: "It takes any kind of name.",
   instead:
     "Have the app ask for emailAddress or persistent, in its own settings, and read it again. If it cannot be told to, there is a setting for that under Advanced.",
   signs:
