@@ -568,9 +568,47 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
   await expect(panel).toContainText("Another login that has one already keeps it");
   await page.getByRole("button", { name: "Take it away" }).click();
-  await expect(panel).toContainText('still at "Dentists", so whoever has the key can come in there');
-  await expect(panel.getByText("still at \"Dentists\"")).toBeInViewport();
+  await expect(panel).toContainText("still at Dentists, where nobody comes in while it is off.");
+  await expect(panel.getByText("still at Dentists")).toBeInViewport();
   await shown(page, "saml-known-elsewhere");
+  // Its name leads there in a tab of its own, so that what is said here stays.
+  const opened = page.waitForEvent("popup");
+  await panel.getByRole("link", { name: "Dentists" }).click();
+  const inItsOwn = beside(await opened);
+  await expect(inItsOwn.getByRole("heading", { name: "Dentists" })).toBeVisible();
+  await expect(inItsOwn).not.toContainText("still at");
+  await (await opened).close();
+  await expect(panel).toContainText("still at Dentists");
+  await page.goto(`${home}/settings?open=outside.${(await dentists.json()).id}`);
+  await expect(panel.getByRole("heading", { name: "Dentists" })).toBeVisible();
+  await expect(panel).not.toContainText("still at");
+  // Its metadata names that one and a new one, and not another that is here. Nothing goes by that, with somebody
+  // connected to it too: whoever wants one gone says so at the certificate, with the reason.
+  const { id: theirs } = await dentists.json();
+  const old = pair("old").cert;
+  const both = await page.request.patch(`${at}/${theirs}`, {
+    headers,
+    data: { saml: { certificates: [known, old] } },
+  });
+  expect(both.ok(), await both.text()).toBe(true);
+  await hallkeep.database`INSERT INTO outside_people
+      (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+    SELECT gen_random_uuid(), l.organization_id, m.person_id, l.id, l.issuer, 'a', now(), true
+    FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.id = ${theirs}::uuid LIMIT 1`;
+  await page.reload();
+  const named = metadata(pair("new").cert).replace(THEM, "https://dentists.example");
+  const where = /<md:KeyDescriptor.*<\/md:KeyDescriptor>/;
+  await fill.fill(named.replace(where, (good) => `${where.exec(metadata(known))?.[0]}${good}`));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText("Still there: ");
+  await expect(panel).toContainText("this login goes on believing it");
+  await expect(panel).toContainText("These stay too, though they are not in there: ");
+  await expect(panel).not.toContainText("Left out: ");
+  await shown(page, "saml-still-there");
+  await page.getByRole("button", { name: "Save it" }).first().click();
+  await expect(panel.getByRole("heading", { name: "Try it" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /^Take away / })).toHaveCount(3);
+  await page.goto(`${home}/settings?open=outside.${id}`);
   await page.reload();
   await fill.fill(metadata(known));
   await page.getByRole("button", { name: "Read it" }).click();

@@ -160,7 +160,7 @@ impl From<Maker> for ActorShown {
 }
 
 /// Something to know about the answer, with what to do about it.
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[schema(example = json!({
     "code": "nobody_has_access",
     "detail": "Nobody can open this app yet.",

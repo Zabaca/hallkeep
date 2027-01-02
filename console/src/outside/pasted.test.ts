@@ -199,6 +199,42 @@ test("a key that says nothing of what it is gets into no field of one line", () 
   }
 });
 
+test("a key behind an address, or in its path, gets into no field either", () => {
+  const sealed = "xK8+1/Zb".repeat(20);
+  for (const key of [...keys.map((key) => bare(key).replaceAll("\n", "")), sealed]) {
+    for (const before of [
+      "https://",
+      "https://sso.example.com/",
+      "https://sso.example.com/saml/",
+    ]) {
+      for (const form of [`${before}${key}`, `${before}${encodeURIComponent(key)}`]) {
+        expect([form, mayBeKey(form)]).toEqual([form, true]);
+        expect(refused(() => typedIn(form))).toBeDefined();
+        expect(refused(() => metadataIn(form))).toBeDefined();
+      }
+    }
+  }
+  // Of a key under a password, a piece in which no letter is one that no address has.
+  expect(mayBeKey(`https://sso.example.com/${`${"xK81Zb".repeat(6)}/`.repeat(3)}`)).toBe(true);
+  const whole = bare(keys[0] ?? "").replaceAll("\n", "");
+  expect(mayBeKey(`https://sso.example.com/?key=${whole}`)).toBe(true);
+  for (const link of [
+    `https://sso.example.com/${"northwind/dental/of/many/places/".repeat(6)}saml`,
+    `https://sso.example.com/${"Northwind/exk1fcia6d6EMsf331d8/".repeat(6)}saml`,
+    `https://sso.example.com/${"3f786850e387550fdab836ed7e6dc881de23001b".repeat(3)}/saml`,
+    `https://sso.example.com/saml?app=${"xK81Zb".repeat(30)}`,
+    `https://sso.example.com/saml/${"xK81Zb".repeat(7)}`,
+    // Ids that read almost like the beginning of one.
+    `https://sso.example.com/idp?token=MEwCxy${"Zb81".repeat(10)}`,
+    "https://sso.example.com/idp?token=N3MH8G4rCijTBAayuSac8mfW1uULJERaxpN2gChZnWvabcdef",
+    "https://sso.example.com/clients/MEwGzgaeDgtQcFQi5gPpnaWv/and/more/words/after/it",
+    "https://login.example.com/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/federationmetadata/2007-06/federationmetadata.xml?appid=0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+  ]) {
+    expect([link, mayBeKey(link)]).toEqual([link, false]);
+    expect(metadataIn(link)).toEqual({ address: link });
+  }
+});
+
 test("of a certificate its own lines go, and nothing that stood beside them", () => {
   expect(certificateIn(` ${certificate}\n`)).toBe(certificate);
   expect(certificateIn(`subject=CN = sso\n${certificate}\nsomething else`)).toBe(certificate);
