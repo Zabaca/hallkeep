@@ -1385,6 +1385,27 @@ mod tests {
         some.run(&mut connection).await.unwrap();
     }
 
+    /// 0097 came to main while 0096 was with its readers. Neither rests on the other.
+    #[tokio::test]
+    async fn the_keys_that_are_known_come_after_a_step_with_a_higher_number_too() {
+        let login = TestLogin::create("").await;
+        let tables = "SELECT string_agg(concat_ws(' ', table_name, column_name, data_type), E'\\n'
+            ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema = 'hallkeep'";
+        let mut found = Vec::new();
+        for is_late in [false, true] {
+            let database = TestDatabase::create_for(&login).await;
+            let url = database.url_as(&login);
+            if is_late {
+                migrate_only(|one| one.version != 96, &url).await;
+                assert!(!database.value(tables).await.contains("outside_known_keys"));
+            }
+            open(&url).await.unwrap();
+            found.push(database.value(tables).await);
+        }
+        assert!(found[0].contains("outside_known_keys"));
+        assert_eq!(found[0], found[1]);
+    }
+
     /// Two branches had their numbers before either was done, and the higher one was done first. Whoever ran
     /// that version gets the lower one with the next, and has then what everybody has.
     #[tokio::test]

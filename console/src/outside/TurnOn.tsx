@@ -11,7 +11,7 @@ import { ready } from "../lib/load.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Outside.words.ts";
-import { type Login, whereItLeads } from "./outside.ts";
+import { customersOf, type Login, whereItLeads } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
 import { Believed } from "./SamlBelieved.tsx";
 import { NOTHING_SAID, type Said, turnsOn, unsaid } from "./saml.ts";
@@ -74,10 +74,13 @@ export const TurnOn = ({ login, read }: { login: Login; read: Read<Login> }) => 
         />
         <p>{words.on.believed}</p>
         {connected !== undefined && connected > 0 && <p>{words.on.before(connected)}</p>}
+        {login.customers_of.length > 0 && <p>{words.customers.on(customersOf(login))}</p>}
         {is !== undefined && !second && !is.methods.includes("outside_login") && (
           <p>{words.on.rulesTake}</p>
         )}
-        {rules.load.state === "failed" && <ProblemView problem={rules.load.problem} />}
+        {rules.load.state === "failed" && (
+          <ProblemView problem={rules.load.problem} onRetry={rules.load.retry} />
+        )}
         {second && (
           <p>
             {words.on.second}{" "}

@@ -1571,6 +1571,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         let whole = OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -1583,6 +1584,7 @@ mod tests {
             on: true,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         let told_whole = json!({
             "kind": "open_id", "issuer": "https://login.example.com", "client_id": "hallkeep",

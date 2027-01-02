@@ -14,7 +14,7 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -39,7 +39,7 @@ use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
 use crate::turns::{Asker, Turns, WAITS};
-use crate::when::When;
+use crate::when::{When, day};
 use crate::{App, Storage, coming, outside_saml};
 
 const AT: &str = "/outside/try";
@@ -76,6 +76,10 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
         )
         .route("/outside/go/{login}", get(coming::go::<S, O>))
         .route("/outside/back/{login}", get(back::<S, O>))
+        .route(
+            "/outside/account/{id}/instead",
+            post(coming::instead::<S, O>),
+        )
         .layer(Extension(Arc::new(Others {
             sends,
             servers: Mutex::default(),
@@ -314,6 +318,7 @@ pub struct BySaml {
     pub is_address: bool,
     /// The fingerprint of the certificate that signed.
     pub signed: String,
+    pub signed_until: Option<LastDay>,
     /// All the others there are. Whoever has the key to one comes in as anybody.
     pub others: Vec<Unsigned>,
 }
@@ -327,6 +332,22 @@ pub struct Unsigned {
     pub last: Option<When>,
     /// So in whose try that was stands beside it. None for somebody who signed in.
     pub tried_by: Option<String>,
+    pub until: LastDay,
+}
+
+/// The last day of a certificate. Answers by it are taken after that too, so nothing else says that it is over.
+pub struct LastDay {
+    pub day: When,
+    pub is_over: bool,
+}
+
+impl LastDay {
+    pub fn of(ends_at: &OffsetDateTime, now: OffsetDateTime) -> Self {
+        Self {
+            day: day(ends_at),
+            is_over: *ends_at <= now,
+        }
+    }
 }
 
 /// Who somebody unknown would be here.

@@ -7437,6 +7437,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "signs_people_in": {
+            "description": "Whether that shows that it is the server's: somebody came in by it, or an owner tried it. False when it never\nsigned, or when it was last an admin's own try. When a certificate is `replaced`, one of these has to stay that\nsigned after it, where the owners would have no other way in.",
+            "example": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -7449,7 +7454,8 @@
           "in_last_try",
           "same_key_as",
           "is_authority",
-          "last_signed_at"
+          "last_signed_at",
+          "signs_people_in"
         ],
         "type": "object"
       },
@@ -7626,7 +7632,7 @@
           "certificates": {
             "description": "Those that it says it signs with.",
             "items": {
-              "$ref": "#/components/schemas/SamlCertificate"
+              "$ref": "#/components/schemas/OutsideLoginMetadataCertificate"
             },
             "type": "array"
           },
@@ -7652,6 +7658,27 @@
           "certificates"
         ],
         "type": "object"
+      },
+      "OutsideLoginMetadataCertificate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SamlCertificate"
+          },
+          {
+            "properties": {
+              "key_may_be_known": {
+                "description": "Somebody said here that others may have its key. No login of the organization takes it anew, so leave it out of\nwhat you send: with it, the others are refused too.",
+                "example": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "key_may_be_known"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A certificate in the metadata of another login server."
       },
       "OutsideLoginOnlyWith": {
         "description": "A claim that the other server has to have signed, with this text, or nobody comes in.",
@@ -7906,6 +7933,13 @@
           "connected": {
             "description": "Of a change of one by `saml` that was off: true when somebody was connected to it, or an agent went on that it\nlet in.",
             "type": "boolean"
+          },
+          "customers_of": {
+            "description": "The titles of the apps to whose customers it was open. Absent when there were none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "issuer": {
             "description": "Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.",
@@ -29216,7 +29250,8 @@
                             "is_authority": false,
                             "is_new": false,
                             "last_signed_at": null,
-                            "same_key_as": []
+                            "same_key_as": [],
+                            "signs_people_in": false
                           }
                         ],
                         "last_try": {
@@ -29377,7 +29412,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29511,7 +29547,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29695,6 +29732,7 @@
                     {
                       "ends_at": "2032-01-09T12:00:00Z",
                       "fingerprint": "AB:CD:EF",
+                      "key_may_be_known": false,
                       "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                     }
                   ],
@@ -29871,7 +29909,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30083,7 +30122,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30260,7 +30300,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30492,7 +30533,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30713,7 +30755,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -31051,7 +31094,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -31286,7 +31330,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {

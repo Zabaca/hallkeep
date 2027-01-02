@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { commandOf, type Login, stageOf, summary, whatIsSet } from "./outside.ts";
+import {
+  commandOf,
+  customersOf,
+  type Login,
+  sameServer,
+  stageOf,
+  summary,
+  whatIsSet,
+} from "./outside.ts";
 
 const login = (over: Partial<Login>): Login => ({
   id: "a",
@@ -72,5 +80,35 @@ describe("an outside login", () => {
       "example.com",
       "People who are here or invited",
     ]);
+  });
+
+  test("that leads to the same server as another one is known before it is added", () => {
+    const at = (id: string, issuer: string) => login({ id, kind: "open_id", issuer, title: id });
+    const there = [login({ id: "g" }), at("b", "https://login.example.com/")];
+    // One of which it is not known yet what its server calls itself is the same as none.
+    there.push(login({ id: "s", kind: "saml", issuer: null }));
+    const found = (one: Parameters<typeof sameServer>[0], issuer: string | null) =>
+      sameServer(one, there, issuer)?.id;
+    expect(found({ kind: "google" }, null)).toBe("g");
+    expect(found({ kind: "github" }, null)).toBeUndefined();
+    expect(found({ kind: "open_id" }, " https://login.example.com ")).toBe("b");
+    expect(found({ kind: "open_id" }, "https://login.example.org")).toBeUndefined();
+    expect(found({ kind: "open_id" }, "")).toBeUndefined();
+    expect(found({ kind: "saml" }, null)).toBeUndefined();
+    expect(found({ kind: "saml" }, "")).toBeUndefined();
+    there.push(login({ id: "n", kind: "saml", issuer: "urn:a/" }));
+    expect(found({ kind: "saml" }, "urn:a/")).toBe("n");
+    expect(found({ kind: "saml" }, "urn:a")).toBeUndefined();
+    // By SAML the same name is another server, and no login is the same as itself.
+    expect(found({ kind: "saml" }, "https://login.example.com/")).toBeUndefined();
+    expect(found({ id: "b", kind: "open_id" }, "https://login.example.com/")).toBeUndefined();
+  });
+
+  test("names the apps to whose customers it is open", () => {
+    const app = (title: string) => ({ id: title, name: title.toLowerCase(), title });
+    expect(customersOf(login({}))).toBe("");
+    expect(customersOf(login({ customers_of: [app("Notes"), app("Wiki")] }))).toBe(
+      "Notes and Wiki",
+    );
   });
 });

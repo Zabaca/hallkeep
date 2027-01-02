@@ -220,6 +220,9 @@ pub struct TheirCertificate {
     pub last_signed_at: Option<OffsetDateTime>,
     /// In whose try that was. None for somebody who came to sign in.
     pub last_tried_by: Option<Named<MembershipId>>,
+    /// Whether that shows that it is the server's: somebody came in by it, or whoever is an owner now tried it. An
+    /// admin's own try shows nothing, since they may have put it there themselves.
+    pub signs_people_in: bool,
 }
 
 /// What to change of such a server. What is None stays as it is.
@@ -297,11 +300,9 @@ impl TheirSaml {
             (false, Some(TakenBecause::KeyMayBeKnown)) => {
                 let is_known = |one: &TheirCertificate| gone.iter().any(|gone| gone.key == one.key);
                 let mut becomes = certificates.unwrap_or_default();
-                if becomes
-                    .iter()
-                    .any(|one| one.added_at.is_none() && is_known(one))
-                {
-                    return Err(OutsideLoginFailure::KeyComesBack);
+                let mut new = becomes.iter().filter(|one| one.added_at.is_none());
+                if let Some(back) = new.find(|one| is_known(one)) {
+                    return Err(OutsideLoginFailure::KeyComesBack(back.fingerprint));
                 }
                 becomes.retain(|one| !is_known(one));
                 Some(becomes)
@@ -616,6 +617,9 @@ pub struct OutsideLoginNoted {
     /// Whether none of the certificates that stayed when others went had ever signed anything.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub none_signed: bool,
+    /// The apps to whose customers it was open, as they were called.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub customers_of: Vec<String>,
 }
 
 impl OutsideLoginNoted {
@@ -647,6 +651,11 @@ impl From<&OutsideLoginSettings> for OutsideLoginNoted {
             on: login.on,
             connected: false,
             none_signed: false,
+            customers_of: login
+                .customers_of
+                .iter()
+                .map(|app| app.title.clone())
+                .collect(),
         }
     }
 }
@@ -847,7 +856,7 @@ pub enum OutsideLoginFailure {
     /// It says why, and takes none away.
     NoneTaken,
     /// Another certificate is to come with the key that somebody else may have.
-    KeyComesBack,
+    KeyComesBack([u8; 32]),
     /// It is on, and would take no answers any more.
     LastCertificate,
     /// Without it no owner could come in any more.
@@ -1044,6 +1053,13 @@ pub trait OutsideLogins: Storage {
         &self,
         by: &Acting,
     ) -> impl Future<Output = Result<Vec<OutsideLoginSettings>, Self::Error>> + Send;
+
+    /// Which of these keys somebody here said that others may have: no login takes a certificate with one anew.
+    fn known_keys(
+        &self,
+        by: &Acting,
+        keys: Vec<[u8; 32]>,
+    ) -> impl Future<Output = Result<Vec<[u8; 32]>, Self::Error>> + Send;
 
     /// Makes one that is turned off.
     fn add_outside_login(
@@ -1278,7 +1294,7 @@ mod tests {
             (
                 vec![&two, &same_key],
                 Some(KeyMayBeKnown),
-                Err(KeyComesBack),
+                Err(KeyComesBack([5; 32])),
             ),
             (vec![&two, &same_key], Some(Replaced), Ok(vec![3, 5])),
             (vec![&new], Some(KeyMayBeKnown), Ok(vec![4])),
@@ -1577,6 +1593,7 @@ mod tests {
             added_at: None,
             last_signed_at: None,
             last_tried_by: None,
+            signs_people_in: false,
             added_by: None,
         }
     }

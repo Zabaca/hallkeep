@@ -101,6 +101,8 @@ struct JoinPage {
     is_back: bool,
     wrong_name: Option<&'static str>,
     typed: Typed,
+    /// Who is signed in here now, and is signed out with the yes.
+    signed_in: Option<String>,
 }
 
 impl JoinPage {
@@ -416,6 +418,13 @@ async fn may_join<S: Storage>(
     let name = invited.as_ref().and_then(|one| one.name.clone());
     let name = name.or_else(|| is.came.name_there.clone());
     let step = code.map_or("join".to_owned(), |code| format!("join/{code}"));
+    let signed_in = match is.here.session(app).await? {
+        Some(session) => {
+            let means = app.storage.own_means(session.person).await;
+            Some(means.map_err(Problem::stored::<S>)?.name)
+        }
+        None => None,
+    };
     let page = JoinPage {
         frame: Frame::of(&is.here),
         at: is.step(&step),
@@ -429,6 +438,7 @@ async fn may_join<S: Storage>(
         is_back,
         wrong_name: None,
         typed: Typed::default(),
+        signed_in,
     };
     Ok(Ok((by, page)))
 }
