@@ -22,9 +22,8 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25: done | PR 296: the reader holds it for 608 alone (the retry takes every 503); one round with hk-piece-25, then hk-r296; rows 347, 372, 373, 374, 551, 595, 607, 608, 620, 814 mended, 561 was gone |
-| The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9, once PR 294 is in | nobody has begun |
+| The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9 | branch `files-told-at-once`; one reader |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at b449170dc: hk-r297-a says no, hk-r297-b yes; one fix round with hk-piece-10 (letter `later-10-common-parts.md`), then both again |
-| Piece 15 | hk-piece-15: done | PR 294 at 949a4808e, cleared; merge when green; then its first two rows of `later.md` with the small one after PR 293 |
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20 | branch `later-20-outside-logins`; two readers; R76 if it needs one |
 | Piece 17 | hk-piece-17 | branch `later-17-saml-many`; two readers |
 | Next, as builders are free: 21; 18 after piece 10; 2 once PR 279 is decided | nobody | |
