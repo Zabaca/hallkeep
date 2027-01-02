@@ -33,7 +33,7 @@ HALLKEEP_LISTEN=127.0.0.1:8080 HALLKEEP_PUBLIC_ADDRESS=http://localhost:5173 hal
 
 What is filled in is kept in the tab until it is saved, so a session that ends loses nothing. **Never put a secret in a field.** Give a thing's form a `name` with its id in it.
 
-**Nothing is changed in another's name.** Somebody else can sign in from another tab, so `api/client.ts` asks who is signed in before every change (`session/who.ts`) and sends nothing for another person; the page stays until whoever is there says what to do. A change is two requests of the 100 at once for that reason.
+**Nothing is changed in another's name.** Somebody else can sign in from another tab, so `api/client.ts` asks who is signed in before every change (`session/who.ts`) and sends nothing for another person, nor where `/me` no longer names anybody; the page stays, and a read that is refused to them takes nothing off it (`api/read.ts`), until whoever is there says what to do. Signing in leaves the page, so a dialog says what to copy first. A change is two requests of the 100 at once for that reason. A list that is sent one line at a time stops at `somebody_else` and `not_sent`, as `people/Add.tsx` does.
 
 **What is shown once** is a `SecretOnce`, and `styles/shared.css` never hides it, or what holds it, behind something that is still loading.
 

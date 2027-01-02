@@ -146,6 +146,9 @@ test("where the other one has more to show before they are named, nothing goes w
   await expect(dialog(page)).toContainText("thrown away if somebody else signs in");
   await expect(name).toHaveValue("Night shift");
   expect(await groupsCalled(hallkeep, "Night shift")).toBe(0);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await held(page, "common-unsaid", "360-dark");
   await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
   await expect(name).toHaveValue("Night shift");
 
