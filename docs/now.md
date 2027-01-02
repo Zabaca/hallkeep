@@ -21,14 +21,14 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291 at 2388dcec6, with hk-r291-a and hk-r291-b; migration 0094 is in it |
+| The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291: one reader said no; one fix round with hk-mend-1 (letter `leaver-openid-logins.md`), then hk-r291-a and hk-r291-b look again; migration 0094 is in it |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
-| Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at af408e107: mended, with hk-r288 again |
-| Piece 13 (122, 123, 349 at f8e2696b; 49 and 196 were gone) | hk-piece-13: done | PR 290, cleared at b3dd47db6; an older test sent a password without the server's name, which the lead mended; merge when green |
-| Piece 9, and two rows of `later.md` marked with it | hk-piece-9 | branch `later-9-apps-from-a-file` |
-| Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14 | branch `later-14-letters`; two readers |
+| Piece 9, and two rows of `later.md` marked with it | hk-piece-9: done | PR 293: the reader says yes; one round with hk-piece-9, since "done" is still said where something is left; then hk-r293 |
+| Piece 14, and the row of `later.md` on the name pages of signing up | hk-piece-14: done | PR 292 at 239dea0e5, with hk-r292-a and hk-r292-b |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10 | branch `later-10-common-parts`; two readers |
-| Next, as builders are free: 15, 16; 2 once PR 279 is decided | nobody | |
+| Piece 15 | hk-piece-15 | branch `later-15-look-pictures`; one reader |
+| Piece 16 | hk-piece-16 | branch `later-16-look-view`; one reader |
+| Next, as builders are free: 17 after PR 292 (both have `tries.rs`), 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 

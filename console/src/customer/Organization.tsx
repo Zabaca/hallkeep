@@ -45,7 +45,7 @@ const Ending = () => {
   const from = organization.customerOf?.from ?? "";
   return (
     <Section title={words.end.title}>
-      <p>{words.end.what(title)}</p>
+      <p>{words.end.what(title, from)}</p>
       <p>{words.end.stays(title, app, from)}</p>
       <div className="buttons">
         <a
