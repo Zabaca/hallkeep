@@ -20,7 +20,6 @@
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
 | 51a: the nights of mutants, what decides first | hk-long-1 | PR 281: the reader said no; one fix round with hk-long-1, then hk-r281 looks again |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
-| Mending 789, 777, 295 | hk-mend-1 | PR 280 at a1f784a07, cleared by both; its `library` check was red by chance (a port) and runs again; merge when green |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284: the reader said no; one fix round with hk-piece-6, then hk-r284 looks again |
 | Piece 8 | hk-piece-8 | branch `later-8-agents-log-settings` |
