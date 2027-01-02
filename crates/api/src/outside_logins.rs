@@ -433,6 +433,11 @@ struct TheirCertificateShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true, example = json!(null))]
     last_signed_at: Option<OffsetDateTime>,
+    /// Whether that shows that it is the server's: somebody came in by it, or an owner tried it. False when it never
+    /// signed, or when it was last an admin's own try. When a certificate is `replaced`, one of these has to stay that
+    /// signed after it, where the owners would have no other way in.
+    #[schema(example = false)]
+    signs_people_in: bool,
 }
 
 /// What a try shows of a certificate.
@@ -791,6 +796,7 @@ impl BySamlShown {
                     .collect(),
                 is_authority: setup.is_authority(&one.der),
                 last_signed_at: one.last_signed_at,
+                signs_people_in: one.signs_people_in,
             }
         });
         let certificates = certificates.collect();
@@ -1936,6 +1942,7 @@ mod tests {
             added_at: None,
             last_signed_at: Some(NOW),
             last_tried_by: None,
+            signs_people_in: true,
             added_by: None,
         }
     }

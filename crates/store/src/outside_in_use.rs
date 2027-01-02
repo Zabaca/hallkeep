@@ -33,6 +33,7 @@ pub(crate) fn certificate(of: u8, key: u8) -> TheirCertificate {
         added_at: None,
         last_signed_at: None,
         last_tried_by: None,
+        signs_people_in: false,
         added_by: None,
     }
 }
@@ -477,6 +478,12 @@ async fn no_admin_takes_the_owners_way_in_with_its_certificate() {
             database.run(sql).await;
         };
         signs(&format!("'{}'", a.admin.membership)).await;
+        let shows = async || {
+            let is = tried.is().await;
+            let mut all = is.kind.saml().unwrap().certificates.iter();
+            all.find(|one| one.der == [2]).unwrap().signs_people_in
+        };
+        assert!(!shows().await, "{because:?}");
         let no_owner = failed(OutsideLoginFailure::NoOwnerLeft);
         assert_eq!(tried.does(&admin, &second).await, no_owner, "{because:?}");
 
@@ -486,6 +493,7 @@ async fn no_admin_takes_the_owners_way_in_with_its_certificate() {
             TakenBecause::KeyMayBeKnown => "NULL".to_owned(),
         };
         signs(&by).await;
+        assert!(shows().await, "{because:?}");
         assert_eq!(
             tried.does(&admin, &second).await.unwrap(),
             [2],

@@ -139,30 +139,34 @@ const latest = (all: readonly Certificate[]) => Math.max(...all.map(signedAt));
 
 /**
  * What is left once this certificate is taken away, by the rule that the API has for the owners' way in. A key that may
- * be known goes with every certificate that has it. `isUnsigned` says that no key that stays has signed, and `isOlder`
- * that a key that goes signed after all that stay last did: the server can still be signing with it. That is told of a
- * key that may be known too, though the API takes it away all the same: nobody else is there to say it. Whose try a
- * certificate signed the page does not know, so it promises nothing.
+ * be known goes with every certificate that has it. A key stays as long as one certificate has it, and one of those has
+ * to show that it is the server's (`signs_people_in`), with a signature later than those of every key that goes, or
+ * the server can still be signing with one of them. That is told of a key that may be known too, though the API takes
+ * it away all the same: nobody else is there to say it.
+ *
+ * `isUnsigned` says that nothing that stays has ever signed, `isOlder` that what goes signed after all that stays last
+ * did, and `isUnshown` that it signed since, but not so that it shows anything.
  */
 export const afterTaking = (
   login: Login,
   one: Certificate,
   because: "replaced" | "key_may_be_known" | "",
-): { isEmpty: boolean; isUnsigned: boolean; isOlder: boolean } => {
+): { isEmpty: boolean; isUnsigned: boolean; isOlder: boolean; isUnshown: boolean } => {
   const all = login.saml?.certificates ?? [];
   const isKnown = because === "key_may_be_known";
   const goes = (other: Certificate) =>
     other.fingerprint === one.fingerprint || (isKnown && keyOf(other) === keyOf(one));
   const keys = new Set(all.filter((other) => !goes(other)).map(keyOf));
-  if (keys.size === 0) return { isEmpty: true, isUnsigned: false, isOlder: false };
-  // A key stays as long as one certificate has it, and what any of them signed counts for it.
-  const stays = latest(all.filter((other) => keys.has(keyOf(other))));
+  const fine = { isEmpty: false, isUnsigned: false, isOlder: false, isUnshown: false };
+  if (keys.size === 0) return { ...fine, isEmpty: true };
+  const stays = all.filter((other) => keys.has(keyOf(other)));
   const gone = latest(all.filter((other) => !keys.has(keyOf(other))));
-  const never = stays === Number.NEGATIVE_INFINITY;
-  return {
-    isEmpty: false,
+  if (stays.some((other) => other.signs_people_in && signedAt(other) > gone)) return fine;
+  if (latest(stays) === Number.NEGATIVE_INFINITY) {
     // Of a login that is off, to which nothing was ever signed, there is nothing to tell yet.
-    isUnsigned: never && (login.enabled || latest(all) !== Number.NEGATIVE_INFINITY),
-    isOlder: !never && gone >= stays,
-  };
+    const hasSigned = latest(all) !== Number.NEGATIVE_INFINITY;
+    return { ...fine, isUnsigned: login.enabled || hasSigned };
+  }
+  const isOlder = gone >= latest(stays);
+  return { ...fine, isOlder, isUnshown: !isOlder };
 };

@@ -232,11 +232,18 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         WHERE login_id = '{id}'"
     );
     api.fixture.database.run(twin).await;
+    let signs = "UPDATE outside_certificates SET last_signed_at = now() WHERE certificate = 'twin'";
+    api.fixture.database.run(signs.to_owned()).await;
     let two = api.get(&at, &admin).await.good();
     let two = two["saml"]["certificates"].as_array().unwrap();
     let twins: Vec<_> = two.iter().map(|one| &one["fingerprint"]).collect();
     assert_eq!(two[0]["same_key_as"], json!([twins[1]]));
     assert_eq!(two[1]["same_key_as"], json!([twins[0]]));
+    let by_time = two
+        .iter()
+        .all(|one| one["signs_people_in"] == !one["last_signed_at"].is_null());
+    let signing = two.iter().filter(|one| one["signs_people_in"] == true);
+    assert!(by_time && signing.count() == 1, "{two:?}");
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
     assert_eq!(gone["saml"]["certificates"], json!([]));

@@ -220,6 +220,9 @@ pub struct TheirCertificate {
     pub last_signed_at: Option<OffsetDateTime>,
     /// In whose try that was. None for somebody who came to sign in.
     pub last_tried_by: Option<Named<MembershipId>>,
+    /// Whether that shows that it is the server's: somebody came in by it, or whoever is an owner now tried it. An
+    /// admin's own try shows nothing, since they may have put it there themselves.
+    pub signs_people_in: bool,
 }
 
 /// What to change of such a server. What is None stays as it is.
@@ -1577,6 +1580,7 @@ mod tests {
             added_at: None,
             last_signed_at: None,
             last_tried_by: None,
+            signs_people_in: false,
             added_by: None,
         }
     }

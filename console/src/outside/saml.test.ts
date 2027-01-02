@@ -29,6 +29,7 @@ const certificate = (
   same_key_as: [],
   is_authority: false,
   last_signed_at: null,
+  signs_people_in: false,
 });
 
 const server: Server = {
@@ -206,7 +207,14 @@ describe("turning a login by SAML on", () => {
 });
 
 describe("what is left when a certificate goes", () => {
-  const signed = { ...certificate("AA"), last_signed_at: "2027-01-10T12:00:00Z" };
+  const last = (name: string, at: string) => ({
+    ...certificate(name),
+    last_signed_at: at,
+    signs_people_in: true,
+  });
+  /** An admin's own try was the last that it signed. */
+  const tried = (name: string, at: string) => ({ ...last(name, at), signs_people_in: false });
+  const signed = last("AA", "2027-01-10T12:00:00Z");
   const of = (certificates: Certificate[], twins: string[] = []) => {
     const others = (one: string) => twins.filter((other) => other !== one);
     const all = certificates.map((one) => ({
@@ -216,10 +224,10 @@ describe("what is left when a certificate goes", () => {
     const saml = { ...server, certificates: all };
     return { login: login({ saml }), of: (n: number) => all[n] as Certificate };
   };
-  const unsigned = { isEmpty: false, isUnsigned: true, isOlder: false };
-  const fine = { isEmpty: false, isUnsigned: false, isOlder: false };
-  const older = { isEmpty: false, isUnsigned: false, isOlder: true };
-  const last = (name: string, at: string) => ({ ...certificate(name), last_signed_at: at });
+  const fine = { isEmpty: false, isUnsigned: false, isOlder: false, isUnshown: false };
+  const unsigned = { ...fine, isUnsigned: true };
+  const older = { ...fine, isOlder: true };
+  const unshown = { ...fine, isUnshown: true };
 
   test("where only one that never signed stays, nobody may come in by it", () => {
     const two = of([signed, certificate("BB")]);
@@ -232,9 +240,8 @@ describe("what is left when a certificate goes", () => {
     expect(afterTaking(two.login, two.of(0), "")).toEqual(fine);
     expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(fine);
     expect(afterTaking(two.login, two.of(0), "key_may_be_known")).toEqual({
+      ...fine,
       isEmpty: true,
-      isUnsigned: false,
-      isOlder: false,
     });
   });
 
@@ -271,5 +278,16 @@ describe("what is left when a certificate goes", () => {
     expect(afterTaking(two.login, two.of(0), "replaced")).toEqual(fine);
     const on = { ...two.login, enabled: true };
     expect(afterTaking(on, two.of(0), "replaced")).toEqual(unsigned);
+  });
+
+  test("an admin's own try shows nothing for what stays", () => {
+    const newer = of([signed, tried("BB", "2027-01-11T12:00:00Z")]);
+    expect(afterTaking(newer.login, newer.of(0), "replaced")).toEqual(unshown);
+    expect(afterTaking(newer.login, newer.of(0), "key_may_be_known")).toEqual(unshown);
+    const before = of([signed, tried("BB", "2027-01-09T12:00:00Z")]);
+    expect(afterTaking(before.login, before.of(0), "replaced")).toEqual(older);
+    // What goes counts by its signature, whoever's try it was.
+    const swapped = of([tried("AA", "2027-01-10T12:00:00Z"), last("BB", "2027-01-09T12:00:00Z")]);
+    expect(afterTaking(swapped.login, swapped.of(0), "replaced")).toEqual(older);
   });
 });

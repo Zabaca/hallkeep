@@ -6179,6 +6179,13 @@ export interface components {
              * @example []
              */
             same_key_as: string[];
+            /**
+             * @description Whether that shows that it is the server's: somebody came in by it, or an owner tried it. False when it never
+             *     signed, or when it was last an admin's own try. When a certificate is `replaced`, one of these has to stay that
+             *     signed after it, where the owners would have no other way in.
+             * @example false
+             */
+            signs_people_in: boolean;
         };
         /**
          * @description Why a certificate is taken away.
@@ -23150,7 +23157,8 @@ export interface operations {
                      *                 "is_authority": false,
                      *                 "is_new": false,
                      *                 "last_signed_at": null,
-                     *                 "same_key_as": []
+                     *                 "same_key_as": [],
+                     *                 "signs_people_in": false
                      *               }
                      *             ],
                      *             "last_try": {
@@ -23307,7 +23315,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23426,7 +23435,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23747,7 +23757,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23884,7 +23895,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24105,7 +24117,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24307,7 +24320,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24509,7 +24523,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24812,7 +24827,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -25028,7 +25044,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {

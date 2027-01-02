@@ -141,6 +141,8 @@ export const words = {
       "Your server has signed with this one since it last signed with what stays. If it still does, nobody may come in by this login until it uses what stays.",
     knownOlder:
       "Take it away all the same. Your server has signed with it since it last signed with what stays, so have your server use what stays: until it does, nobody may come in by this login.",
+    staysUnshown:
+      "Nothing shows that your server uses what stays: nobody came in by it lately, and no owner tried it. An owner can try the login before this one goes.",
     onlyOwnerAdds:
       "No certificate would be left, and people are connected to this login, so only an owner can put one back.",
   },

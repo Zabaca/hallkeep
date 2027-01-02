@@ -7400,6 +7400,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "signs_people_in": {
+            "description": "Whether that shows that it is the server's: somebody came in by it, or an owner tried it. False when it never\nsigned, or when it was last an admin's own try. When a certificate is `replaced`, one of these has to stay that\nsigned after it, where the owners would have no other way in.",
+            "example": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -7412,7 +7417,8 @@
           "in_last_try",
           "same_key_as",
           "is_authority",
-          "last_signed_at"
+          "last_signed_at",
+          "signs_people_in"
         ],
         "type": "object"
       },
@@ -29113,7 +29119,8 @@
                             "is_authority": false,
                             "is_new": false,
                             "last_signed_at": null,
-                            "same_key_as": []
+                            "same_key_as": [],
+                            "signs_people_in": false
                           }
                         ],
                         "last_try": {
@@ -29274,7 +29281,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29408,7 +29416,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29768,7 +29777,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29980,7 +29990,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30157,7 +30168,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30389,7 +30401,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30610,7 +30623,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30948,7 +30962,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -31183,7 +31198,8 @@
                         "is_authority": false,
                         "is_new": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
