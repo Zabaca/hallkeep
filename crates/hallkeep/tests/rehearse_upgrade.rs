@@ -29,7 +29,7 @@ const HERE: &str = "/api/v1/organizations/northwind-dental";
 const MEANWHILE: usize = 50;
 /// So many are in the app all the time.
 const AT_WORK: usize = 4;
-/// What an agent looks through.
+/// What an agent looks through, as far as the older version has it.
 const LISTS: [&str; 11] = [
     "people",
     "groups",
@@ -44,6 +44,11 @@ const LISTS: [&str; 11] = [
     "rules",
 ];
 
+/// The file that Postgres has each table in. It is another once the table was written anew, and then whoever began to
+/// read before that finds the table empty.
+const FILES: &str = "SELECT json_object_agg(relname, pg_relation_filenode(oid)) FROM pg_class
+    WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'";
+
 fn setting(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -53,6 +58,7 @@ struct Admin {
     owner: Browser,
     agent: Browser,
     app: Listens,
+    lists: Vec<&'static str>,
 }
 
 impl Admin {
@@ -110,7 +116,7 @@ impl Admin {
         });
         let gone = gone.await;
         assert!(gone.status < 300, "{}", gone.body);
-        for list in LISTS {
+        for list in &self.lists {
             let list = format!("{HERE}/{list}");
             let read = load.at(&mut self.agent, "an agent reads", async |browser| {
                 browser.get(&list).await
@@ -136,10 +142,11 @@ impl Admin {
 /// Somebody works in the app, which asks for new tokens without a pause. So however short a time nobody is answered,
 /// it is seen.
 async fn works_in_the_app(load: &Load, mut browser: Browser) {
-    let mut token = load.signs_in(&browser).await.refresh;
+    let who = load.signs_in(&browser).await;
+    let mut token = who.refresh;
     while !load.is_over.load(Ordering::Relaxed) {
         let again = load.refreshes(&mut browser, &token).await;
-        assert_eq!(again.status, 200, "{}", again.body);
+        assert_eq!(again.status, 200, "person{}: {}", who.person, again.body);
         again.json()["refresh_token"]
             .as_str()
             .unwrap()
@@ -232,10 +239,19 @@ async fn an_update_while_people_sign_in() {
     assert!(good, "{said}");
     let key: Value = serde_json::from_str(&said).unwrap();
     let bearer = format!("Bearer {}", key["secret"].as_str().unwrap());
+    let mut agent = running.server.browser().with("authorization", &bearer);
+    running.copies[0].base.clone_into(&mut agent.base);
+    let mut lists = Vec::new();
+    for list in LISTS {
+        if agent.get(&format!("{HERE}/{list}")).await.code() != "route_not_found" {
+            lists.push(list);
+        }
+    }
     let admin = Admin {
         owner: running.owner.clone(),
-        agent: running.server.browser().with("authorization", &bearer),
+        agent,
         app,
+        lists,
     };
     let load = running.load.clone();
     running.work.spawn(async move {
@@ -267,6 +283,8 @@ async fn an_update_while_people_sign_in() {
     }
     let done = "SELECT max(version) FROM _sqlx_migrations";
     let before = running.value(done).await;
+    let files: BTreeMap<String, String> =
+        serde_json::from_str(&running.value(FILES).await).unwrap();
 
     let mut parts = vec![("Two copies of the old version", Instant::now())];
     running.so_many_more(MEANWHILE).await;
@@ -313,6 +331,13 @@ async fn an_update_while_people_sign_in() {
         "Told to try again, since a copy did as much as it could: {}",
         running.busy.load(Ordering::Relaxed)
     );
+    let after: BTreeMap<String, String> =
+        serde_json::from_str(&running.value(FILES).await).unwrap();
+    let anew = files
+        .iter()
+        .filter(|(table, file)| after.get(*table) != Some(*file));
+    let anew: Vec<_> = anew.map(|(table, _)| table.as_str()).collect();
+    println!("Tables that were written anew: {}", anew.join(" "));
     let warned = running.server.warned();
     println!("What the copies warned of: {}", warned.len());
     for line in warned.iter().take(20) {

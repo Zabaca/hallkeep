@@ -98,6 +98,8 @@ mod turns;
 mod waiting;
 #[cfg(test)]
 mod walls;
+#[cfg(test)]
+mod written_anew;
 
 pub use domains::{DOMAINS_DUE_AT_A_TIME, Due as DueDomain};
 pub use ending::MaybeTwoPeople;
