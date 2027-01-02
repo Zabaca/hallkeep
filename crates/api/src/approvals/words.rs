@@ -269,7 +269,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::AppChanged { app, .. } if event.replaces_every_address() => {
             format!("Replace every address of {}", short(&app.title))
         }
-        Event::AppChanged { app, .. } => {
+        Event::AppChanged { app, .. } | Event::FrontCheckChanged { app, .. } => {
             format!("Change how people sign in to {}", short(&app.title))
         }
         Event::AccountsAgreed { app, part, .. } => match part {
@@ -3210,6 +3210,37 @@ mod tests {
                 Risk::ChangesSignInRules,
                 "Change how people sign in to \"Wiki\"",
                 "Change the app \"Wiki\" (wiki). If it asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it.",
+            ),
+            (
+                changed("saml.checks_requests", "true", "false"),
+                Risk::ChangesSignInRules,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). A request to sign in to it is taken from then on without the app having signed it.",
+            ),
+            (
+                changed("oidc.pkce_required", "true", "false"),
+                Risk::ChangesSignInRules,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). It gets people in without proving that it began the sign-in itself (PKCE).",
+            ),
+            (
+                changed("oidc.outlasts_sign_out", "false", "true"),
+                Risk::ChangesSignInRules,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). With refresh tokens, whoever signs out of Hallkeep stays signed in to it.",
+            ),
+            (
+                Event::FrontCheckChanged {
+                    app: app("Wiki"),
+                    changes: vec![Change {
+                        field: "refuse_sent_headers".to_owned(),
+                        from: "true".to_owned(),
+                        to: "false".to_owned(),
+                    }],
+                },
+                Risk::ChangesSignInRules,
+                "Change how people sign in to \"Wiki\"",
+                "Change the front check of the app \"Wiki\" (wiki). A request that brings one of Hallkeep's own headers is let through. If its proxy does not remove them, anyone can say that they are somebody else.",
             ),
             (
                 changed("saml.answers_anyway", "true", "false"),

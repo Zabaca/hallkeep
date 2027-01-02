@@ -207,6 +207,7 @@ impl<S: Sends> Accounts<'_, S> {
                 ))
             }
             Err(Stop::NotDone(why)) => Err(why),
+            Err(Stop::TokenLost) => self.stop(&with, Stopped::TokenLost).await.map(drop),
             Err(Stop::Again | Stop::NotAsAgreed | Stop::TooMany) => {
                 Err(NotDone::doubt(Fault::Different))
             }

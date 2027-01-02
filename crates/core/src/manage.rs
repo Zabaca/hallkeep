@@ -10,6 +10,7 @@ use std::future::Future;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::approvals::{OUTLASTS, PKCE};
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, DomainFailure, Entry,
     EntryFilter, EntryId, ExplainFailure, ForGood, FrontCheckFailure, GroupId, HadBy, IdsMissing,
@@ -308,7 +309,7 @@ impl App {
             return (becomes, changes);
         };
         let pkce = &mut oidc.pkce_required;
-        set.switch("oidc.pkce_required", pkce, change.pkce_required);
+        set.switch(PKCE, pkce, change.pkce_required);
         let addresses = &mut oidc.redirect_addresses;
         set.list(
             "oidc.redirect_addresses",
@@ -328,7 +329,7 @@ impl App {
         let offline = &mut oidc.offline_access;
         set.switch("oidc.offline_access", offline, change.offline_access);
         let outlasts = &mut oidc.outlasts_sign_out;
-        set.switch("oidc.outlasts_sign_out", outlasts, change.outlasts_sign_out);
+        set.switch(OUTLASTS, outlasts, change.outlasts_sign_out);
         let address = &mut oidc.tell_sign_out_address;
         set.maybe(
             "oidc.tell_sign_out_address",

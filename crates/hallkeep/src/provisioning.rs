@@ -165,6 +165,8 @@ enum Stop {
     NotAsAgreed,
     /// As many were deleted in a day as go without a person's word.
     TooMany,
+    /// The key ring does not open the app's token.
+    TokenLost,
     Fault(Fault),
     NotDone(NotDone),
 }
@@ -357,6 +359,9 @@ impl<S: Sends> Accounts<'_, S> {
                     let why = of_the_app(fault).unwrap_or(Stopped::NotScim);
                     self.stop(&with, why).await?;
                 }
+                Err(Stop::TokenLost) => {
+                    self.stop(&with, Stopped::TokenLost).await?;
+                }
                 Err(Stop::Again | Stop::NotAsAgreed | Stop::TooMany) => {
                     return Err(NotDone::doubt(Fault::Different));
                 }
@@ -437,6 +442,7 @@ impl<S: Sends> Accounts<'_, S> {
                     false
                 }
                 Err(Stop::NotDone(why)) => return Err(why),
+                Err(Stop::TokenLost) => self.stops(job, &to, Stopped::TokenLost).await?,
                 Err(Stop::Fault(fault)) => self.met(job, &to, fault).await?,
             };
             if is_over {
@@ -478,6 +484,11 @@ impl<S: Sends> Accounts<'_, S> {
         }
     }
 
+    /// Stops the whole app, and ends the work on this one person. What is left undone is found when it goes on.
+    async fn stops(&self, job: &Job, to: &ToSettle, why: Stopped) -> Result<bool, NotDone> {
+        Ok(self.stop(&to.with, why).await? && self.end(job, to, None).await?)
+    }
+
     /// What comes of a fault. The answer is no when it is to be looked at anew.
     async fn met(&self, job: &Job, to: &ToSettle, fault: Fault) -> Result<bool, NotDone> {
         if let Some(later) = later(fault) {
@@ -500,8 +511,7 @@ impl<S: Sends> Accounts<'_, S> {
             return given_up.await.map_err(NotDone::silence);
         }
         if let Some(why) = self.of_the_app(&to.with, fault).await? {
-            // What is left undone is found when it goes on.
-            return Ok(self.stop(&to.with, why).await? && self.end(job, to, None).await?);
+            return self.stops(job, to, why).await;
         }
         let settled = Settled {
             side: to.should.side(),
@@ -538,11 +548,16 @@ impl<S: Sends> Accounts<'_, S> {
         }
     }
 
-    /// The app as it is connected.
+    /// The app as it is connected. A token that does not open is not waited for: a key ring that lacks a key of this
+    /// database starts no copy, so it is the token that is lost. Whoever runs Hallkeep reads in its log why.
     fn reached(&self, with: &OwnConnection) -> Result<App, Stop> {
         let place = app_token_place(self.owner, self.app);
         let sealed = Sealed::from_bytes(with.token.0.clone());
-        let token = self.ring.open(&place, &sealed).map_err(NotDone::silence)?;
+        let token = self.ring.open(&place, &sealed).map_err(|error| {
+            let app = self.app.as_uuid();
+            tracing::error!(code = error.code(), %app, "The token of an app does not open. {error}");
+            Stop::TokenLost
+        })?;
         let token = std::str::from_utf8(token.expose()).map_err(|_| Fault::UnfitToken)?;
         let is = &with.connection;
         Ok(App::new(

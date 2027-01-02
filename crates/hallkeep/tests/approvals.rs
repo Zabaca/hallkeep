@@ -1598,6 +1598,65 @@ async fn an_app_with_saml_from_a_file_is_made_by_a_persons_yes() {
     assert_eq!(place.server.database.value(keys).await, "1");
 }
 
+/// Refusal R75. An agent that has an app ask less of whoever signs in waits for a person, by the API and by a file, and
+/// whoever is asked reads what is asked no more. Nothing of it is there before the yes.
+#[tokio::test]
+async fn an_agent_has_an_app_ask_less_only_by_a_persons_yes() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.server.database.run("TRUNCATE managed").await;
+    let app = place.get("/apps", &agent).await["items"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (at, check) = (format!("/apps/{app}"), format!("/apps/{app}/front-check"));
+    let without = "proving that it began the sign-in itself";
+    let outlasts = "whoever signs out of Hallkeep stays signed in to it";
+    let headers = "one of Hallkeep's own headers is let through";
+    for (path, body, words) in [
+        (
+            &at,
+            json!({ "oidc": { "pkce_required": false } }),
+            without,
+        ),
+        (
+            &at,
+            json!({ "oidc": { "outlasts_sign_out": true } }),
+            outlasts,
+        ),
+        (&check, json!({ "refuse_sent_headers": false }), headers),
+    ] {
+        let before = place.get(path, &agent).await;
+        let asked = place.ask(Method::PATCH, path, Some(body), &agent).await;
+        let approval = &asked.body["approval"];
+        assert_eq!(
+            approval["risks"],
+            json!(["changes_sign_in_rules"]),
+            "{}",
+            asked.body
+        );
+        assert!(
+            approval["says"].to_string().contains(words),
+            "{}",
+            asked.body
+        );
+        assert_eq!(place.get(path, &agent).await, before);
+    }
+
+    let text = format!("[apps.{app}]\npkce_required = false\n");
+    let plan = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = place.post("/plans", plan, &agent).await;
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let asked = place.post(&apply, json!({}), &agent).await;
+    let mut browser = place.signed_in(place.a.admin.person).await;
+    let page = browser.get(&asked.page()).await;
+    assert!(page.body.contains(without), "{}", page.body);
+    assert_eq!(place.get(&at, &agent).await["oidc"]["pkce_required"], true);
+    let said = browser.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
+    assert_eq!(place.get(&at, &agent).await["oidc"]["pkce_required"], false);
+}
+
 /// Refusal: whoever a change is about answers it. They read that somebody else does, and nothing waits for
 /// them. Whoever does answer is in the log.
 #[tokio::test]

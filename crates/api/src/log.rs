@@ -959,9 +959,9 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             let agent = agent.as_ref();
             agent.map(|agent| format!("give the agent {} a key", agent.name))
         }
-        ("changes_sign_in_rules", _, _, Some(app)) => Some(format!(
-            "let people in to {app} who do not sign in as it asks"
-        )),
+        ("changes_sign_in_rules", _, _, Some(app)) => {
+            Some(format!("have less asked of whoever signs in to {app}"))
+        }
         ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
         ("opens_to_others", _, _, app) => {
             let app = app.unwrap_or_else(|| "an app".to_owned());

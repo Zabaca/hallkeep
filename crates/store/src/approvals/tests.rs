@@ -276,10 +276,13 @@ enum Try {
     ReplaceAddresses,
     NewProxyKey,
     EndFrontCheck,
+    WithoutPkce,
+    /// A visitor's headers that only Hallkeep should send.
+    TakeSentHeaders,
 }
 
 impl Try {
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 28] = [
         Self::MakeAdmin,
         Self::MakeOwner,
         Self::MakeAdminsKey,
@@ -306,6 +309,8 @@ impl Try {
         Self::ReplaceAddresses,
         Self::NewProxyKey,
         Self::EndFrontCheck,
+        Self::WithoutPkce,
+        Self::TakeSentHeaders,
     ];
 
     fn risks(self) -> BTreeSet<Risk> {
@@ -313,7 +318,9 @@ impl Try {
             Self::MakeAdmin => &[Risk::MakesAdmin],
             Self::MakeOwner => &[Risk::MakesOwner],
             Self::MakeAdminsKey | Self::AnotherKey | Self::KeyForOneApp => &[Risk::MakesKey],
-            Self::LoosenRules => &[Risk::ChangesSignInRules],
+            Self::LoosenRules | Self::WithoutPkce | Self::TakeSentHeaders => {
+                &[Risk::ChangesSignInRules]
+            }
             Self::ShortenLog => &[Risk::ShortensLog],
             Self::Offer | Self::TurnOn => &[Risk::OpensToOthers],
             Self::Accept => &[Risk::TakesInApp],
@@ -553,6 +560,22 @@ impl Place {
             }
             Try::NewProxyKey => store.new_proxy_key(by, &app, None, [9; 32]).await.map(drop),
             Try::EndFrontCheck => store.end_front_check(by, &app, None).await.map(drop),
+            Try::WithoutPkce => {
+                let without = AppChange {
+                    pkce_required: Some(false),
+                    ..AppChange::default()
+                };
+                let changed = store.change_app(by, &app, None, &without, at).await;
+                changed.map(drop)
+            }
+            Try::TakeSentHeaders => {
+                let takes = FrontCheckChange {
+                    refuse_sent_headers: Some(false),
+                    ..FrontCheckChange::default()
+                };
+                let changed = store.change_front_check(by, &app, None, &takes).await;
+                changed.map(drop)
+            }
             Try::MoveFrontCheck => {
                 let elsewhere = FrontCheckChange {
                     host: Some("evil.example.com".to_owned()),

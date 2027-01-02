@@ -136,7 +136,7 @@ pub enum RiskShown {
     HandsLink,
     /// An agent gets a key that changes something.
     MakesKey,
-    /// Everybody signs in by other rules, or nobody by an outside login any more. Or an app that uses SAML lets people in who did not sign in as it asks.
+    /// Everybody signs in by other rules, or nobody by an outside login any more. Or an app asks less of whoever comes to it: it does without PKCE or without signed requests, outlasts a sign-out, takes headers that only Hallkeep should send, or lets people in who did not sign in as it asks.
     ChangesSignInRules,
     /// An app is opened to another organization, or more people can sign up to it by themselves.
     OpensToOthers,

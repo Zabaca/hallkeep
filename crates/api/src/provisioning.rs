@@ -1235,6 +1235,11 @@ fn untried(why: Untried) -> Problem {
         }
         Untried::Token => ("token", "No app has such a token. Nothing was saved."),
         Untried::Stops(why) => match why {
+            // It was given a moment ago, so this is none that anybody meets.
+            Stopped::TokenLost => (
+                "token",
+                "Hallkeep cannot read this token. Nothing was saved.",
+            ),
             Stopped::TokenRefused => ("token", "The app refuses this token. Nothing was saved."),
             Stopped::NotAllowed => (
                 "token",
@@ -1761,9 +1766,12 @@ pub(crate) fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
 }
 
 /// Why nothing more is asked of an app, and what to do.
-fn stopped(why: Stopped) -> (&'static str, &'static str) {
+pub(crate) fn stopped(why: Stopped) -> (&'static str, &'static str) {
     let detail = match why {
         Stopped::TokenRefused => "The app refuses the token, so nothing more is asked of it.",
+        Stopped::TokenLost => {
+            "Hallkeep cannot open the app's token any more, which it keeps encrypted, so nothing more is asked of the app."
+        }
         Stopped::NotAllowed => {
             "The token may not look after accounts in the app, so nothing more is asked of it."
         }
@@ -1779,6 +1787,9 @@ fn stopped(why: Stopped) -> (&'static str, &'static str) {
     let fix = match why {
         Stopped::TokenRefused | Stopped::NotAllowed => {
             "Make a new token in the app, with the right to look after accounts, and give it here."
+        }
+        Stopped::TokenLost => {
+            "Give the token again: the one from the app if you still have it, or a new one from there with the right to look after accounts."
         }
         Stopped::AddressRefused | Stopped::Redirect | Stopped::NotScim => {
             "Copy the address for SCIM from the app's settings, whole."

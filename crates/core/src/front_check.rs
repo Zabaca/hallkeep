@@ -4,6 +4,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
+use crate::approvals::REFUSES_HEADERS;
 use crate::manage::Setter;
 use crate::{
     Acting, AppId, AppSessionId, Change, Granted, Made, Mention, Once, OrganizationId, PersonId,
@@ -108,7 +109,7 @@ impl FrontCheck {
         let networks = &mut becomes.proxy_networks;
         set.list("proxy_networks", networks, &change.proxy_networks);
         let refuse = &mut becomes.refuse_sent_headers;
-        set.switch("refuse_sent_headers", refuse, change.refuse_sent_headers);
+        set.switch(REFUSES_HEADERS, refuse, change.refuse_sent_headers);
         (becomes, changes)
     }
 }

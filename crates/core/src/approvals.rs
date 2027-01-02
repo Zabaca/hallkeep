@@ -48,8 +48,8 @@ pub enum Risk {
     HandsLink,
     /// Another agent, or the same one, gets a key that changes what an admin can change.
     MakesKey,
-    /// Everybody signs in by other rules, or by an outside login no longer, or an app that asks for more than the rules
-    /// is not held to it any more.
+    /// Everybody signs in by other rules, or by an outside login no longer, or an app asks less of whoever comes to it:
+    /// see [`Event::asks_less`].
     ChangesSignInRules,
     /// An app of the organization is opened to another one, or is on again there, or anybody can sign up to it.
     OpensToOthers,
@@ -129,6 +129,13 @@ impl Risk {
 
 /// Where an app has people sent once they are signed in, with a space between two of them.
 const REDIRECTS: &str = "oidc.redirect_addresses";
+
+/// Whether an app has to prove that it began the sign-in itself.
+pub(crate) const PKCE: &str = "oidc.pkce_required";
+/// Whether an app's refresh token goes on working when the person signs out.
+pub(crate) const OUTLASTS: &str = "oidc.outlasts_sign_out";
+/// Whether a front check refuses a visitor who sends one of Hallkeep's own headers.
+pub(crate) const REFUSES_HEADERS: &str = "refuse_sent_headers";
 
 /// The settings of an app by which people are sent somewhere: after signing in, also by SAML, from the list
 /// of their apps, and to where its front check stands. This is how each is called where a change is written
@@ -533,10 +540,18 @@ impl Event {
         })
     }
 
-    /// Whether an app lets people in from now on who did not sign in as it asks.
+    /// Whether an app lets people in from now on who did not sign in as it asks, or less is asked at the door to it, or
+    /// it keeps somebody who has signed out.
+    ///
+    /// Whoever adds a setting to an app or its connection says here whether one of its values asks less.
     pub fn asks_less(&self) -> bool {
-        let less = |one: &Change| one.field == saml::ANSWERS_ANYWAY && one.to == "true";
-        matches!(self, Self::AppChanged { changes, .. } if changes.iter().any(less))
+        let less = |one: &Change| match one.field.as_str() {
+            saml::ANSWERS_ANYWAY | OUTLASTS => one.to == "true",
+            PKCE | saml::CHECKS_REQUESTS | REFUSES_HEADERS => one.to == "false",
+            _ => false,
+        };
+        matches!(self, Self::AppChanged { changes, .. } | Self::FrontCheckChanged { changes, .. }
+            if changes.iter().any(less))
     }
 
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
@@ -693,7 +708,10 @@ impl Event {
             | Self::FrontCheckEnded { .. } => true,
             Self::AppChanged { changes, .. } => {
                 let held = |change: &Change| {
-                    saml::HELD.contains(&change.field.as_str())
+                    // Requests that are not looked at any more stop nobody.
+                    let checks_no_more =
+                        change.field == saml::CHECKS_REQUESTS && change.to == "false";
+                    saml::HELD.contains(&change.field.as_str()) && !checks_no_more
                         || change.field == saml::ANSWERS_ANYWAY && change.to != "true"
                 };
                 self.replaces_every_address() || changes.iter().any(held)
@@ -1041,8 +1059,10 @@ impl Did {
         // Who somebody is at an app is asked about before anybody has it, too. So is what becomes of their
         // accounts, which can be there for longer than anybody here has had the app.
         if risk == Risk::ChangesAppAccounts
-            || !matches!(event, Event::AppChanged { .. })
-                && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
+            || !matches!(
+                event,
+                Event::AppChanged { .. } | Event::FrontCheckChanged { .. }
+            ) && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
         {
             return Some(risk);
         }
@@ -2522,6 +2542,51 @@ mod tests {
         }
     }
 
+    /// Refusal R75. Each setting of an app that asks less of whoever comes waits once somebody was given the app, and the
+    /// same setting the other way round does not.
+    #[test]
+    fn an_app_that_asks_less_waits() {
+        let app = at(AppId::new());
+        let did = |people, was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    people,
+                    was_given,
+                    ..Reach::default()
+                },
+            )]),
+            ..Did::default()
+        };
+        let less = Some(Risk::ChangesSignInRules);
+        for (field, of_front_check, asks, asks_less) in [
+            ("oidc.pkce_required", false, "true", "false"),
+            ("oidc.outlasts_sign_out", false, "false", "true"),
+            ("refuse_sent_headers", true, "true", "false"),
+        ] {
+            let event = |from: &str, to: &str| {
+                let (app, changes) = (app.clone(), vec![change(field, from, to)]);
+                if of_front_check {
+                    Event::FrontCheckChanged { app, changes }
+                } else {
+                    Event::AppChanged { app, changes }
+                }
+            };
+            let (loosens, tightens) = (event(asks, asks_less), event(asks_less, asks));
+            assert!(loosens.asks_less() && !tightens.asks_less(), "{field}");
+            assert_eq!(did(0, false).risk_of(&loosens), None, "{field}");
+            for did in [did(1, false), did(0, true), did(11, true), Did::default()] {
+                assert_eq!(did.risk_of(&loosens), less, "{field}");
+                assert_eq!(did.risk_of(&tightens), None, "{field}");
+            }
+            let asked = Asked {
+                risks: less.into_iter().collect(),
+                ..Asked::unreadable()
+            };
+            assert_eq!(asked.risk_of(&loosens), less, "{field}");
+        }
+    }
+
     /// Refusal R26.
     #[test]
     fn what_waits_of_an_app_with_saml() {
@@ -2583,7 +2648,7 @@ mod tests {
             (one("saml.id", "wiki", "other"), None, stops),
             (one("saml.certificates", "AB", "AC"), None, stops),
             (one("saml.checks_requests", "false", "true"), None, stops),
-            (one("saml.checks_requests", "true", "false"), None, stops),
+            (one("saml.checks_requests", "true", "false"), less, less),
             (one("saml.signed", "both", "answer"), None, stops),
             (one("saml.answers_anyway", "false", "true"), less, less),
             (one("saml.answers_anyway", "true", "false"), None, stops),

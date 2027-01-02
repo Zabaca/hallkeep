@@ -235,6 +235,27 @@ fn one(change: &Change) -> (String, Option<String>) {
                 "Nobody gets in without the way to sign in and the kind of name that it asks for.",
             );
         }
+        // These say what is asked no more. The other way round is told as any setting is.
+        "saml.checks_requests" if to == "false" => {
+            return alone(
+                "A request to sign in to it is taken from then on without the app having signed it.",
+            );
+        }
+        "pkce_required" if to == "false" => {
+            return alone(
+                "It gets people in without proving that it began the sign-in itself (PKCE).",
+            );
+        }
+        "outlasts_sign_out" if on => {
+            return alone(
+                "With refresh tokens, whoever signs out of Hallkeep stays signed in to it.",
+            );
+        }
+        "refuse_sent_headers" if to == "false" => {
+            return alone(
+                "A request that brings one of Hallkeep's own headers is let through. If its proxy does not remove them, anyone can say that they are somebody else.",
+            );
+        }
         "provisioning.closing" if to == "delete" => {
             return alone(
                 "Whoever is to have no account in it any more has theirs deleted there, with whatever the app deletes along with it.",
@@ -628,7 +649,7 @@ mod tests {
                 "saml.checks_requests",
                 "true",
                 "false",
-                "A request that it did not sign is refused: no. Before: yes.",
+                "A request to sign in to it is taken from then on without the app having signed it.",
             ),
             (
                 "saml.answers_anyway",

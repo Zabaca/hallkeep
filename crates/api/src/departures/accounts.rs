@@ -6,7 +6,7 @@ use hallkeep_core::{AccountState, AppLeft};
 use time::OffsetDateTime;
 
 use super::AccountLeft;
-use crate::provisioning::{AccountShown, why};
+use crate::provisioning::{AccountShown, stopped, why};
 use crate::shown::Note;
 
 /// Whoever asks, as far as it says what is told of the apps.
@@ -117,10 +117,22 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
         ));
     }
     if is.is_stopped && state == AccountState::NotSure {
+        let (why, fix) = is.stopped_by.map_or(
+            (
+                "Nothing more is asked of the app.",
+                "Put its connection right.",
+            ),
+            stopped,
+        );
+        let open = if is.was_open {
+            "So their account there is still open, as far as Hallkeep knows."
+        } else {
+            "So their account there may still be open."
+        };
         said.notes.push(Note::new(
             "app_provisioning_stopped",
-            "Nothing more is asked of the app, so their account there may still be open.",
-            "Look in the app, or put its connection right.",
+            format!("{why} {open}"),
+            format!("{fix} Until then, look in the app."),
         ));
     }
     if is.was_looked_after {
