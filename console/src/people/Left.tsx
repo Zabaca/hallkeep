@@ -268,7 +268,10 @@ const Report = ({
             </Lines>
           </details>
         )}
-        {(agents.length > 0 || report.invitations.length > 0 || files > 0) && (
+        {(agents.length > 0 ||
+          report.invitations.length > 0 ||
+          report.logins.length > 0 ||
+          files > 0) && (
           <Lines label={words.hand.title}>
             {report.keys.map((key) => {
               const same = report.keys.filter((one) => one.agent.id === key.agent.id);
@@ -295,6 +298,25 @@ const Report = ({
                   {words.hand.see}
                 </button>
                 <Done report={report} of={one} what={words.done.invitation(one.address)} />
+              </li>
+            ))}
+            {report.logins.map((one) => (
+              <li key={one.id} className="outcome">
+                <p>
+                  {words.hand.login(
+                    one.title,
+                    one.certificates.length,
+                    one.sign_in_address !== null,
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => show(thingId("outside", one.id))}
+                >
+                  {words.hand.seeLogin}
+                </button>
+                <Done report={report} of={one} what={words.done.login(one.title)} />
               </li>
             ))}
             {report.files.map((named) => (

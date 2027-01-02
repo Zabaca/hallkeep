@@ -32,7 +32,8 @@
 {% if invited.was_here && !outside.is_empty() %}<p class="other">If you signed in here only with one of these, join with that.</p>
 {% call by_outside(false) %}{% endcall %}
 {% endif %}<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I am new here, or cannot sign in that way any more</a></p>
-{% else %}{% if self.was_somebody() %}<p class="big">No app here will know you from before.</p>
+{% else %}{% if self.was_somebody() %}<p class="big">Here you begin as somebody new.</p>
+<p>An app that knows people by their address may take you for whoever had this one before, and open their account. If that is not yours, tell whoever invited you.</p>
 {% endif %}{% if outside.is_empty() %}{% call begin() %}{% endcall %}
 {% else if invited.takes_passkey() || invited.takes_password() %}{% call begin() %}{% endcall %}
 {% call by_outside(false) %}{% endcall %}
