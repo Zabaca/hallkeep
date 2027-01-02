@@ -28,6 +28,7 @@ import { words as topWords } from "./Top.words.ts";
 import { Try } from "./Try.tsx";
 import { words as tryWords } from "./Try.words.ts";
 import { useAsText } from "./use-as-text.ts";
+import { useIsHere } from "./use-is-here.ts";
 import { useUsers } from "./use-users.ts";
 import { useWatch } from "./use-watch.ts";
 import { Who } from "./Who.tsx";
@@ -108,6 +109,7 @@ const All = ({ read, app, front }: Parts) => {
   const [nobody] = useState(app.grants === 0);
   const [again, setAgain] = useState<Again>();
   const [just, setJust] = useState(() => fresh.has(app.id));
+  const [isWhoHere, whoIsHere] = useIsHere();
   // Said on this visit, and not on the next.
   useEffect(() => () => void fresh.delete(app.id), [app.id]);
   const watch = useWatch(app.id);
@@ -218,6 +220,7 @@ const All = ({ read, app, front }: Parts) => {
         notLookedUp={app.lacking_names_not_looked_up}
         step={stepOf("who")}
         calm={unsaved}
+        onHere={whoIsHere}
       />
     ),
     connect: connection,
@@ -263,25 +266,30 @@ const All = ({ read, app, front }: Parts) => {
           onConnect={() => setJust(true)}
         />
       )}
-      {shown.map((part) => parts[part])}
-      <SignUpLine app={app.id} />
-      {may && <Accounts app={app} />}
-      {may && <AppLookLine app={app.id} />}
-      {organization.may("read_audit_log") && (
-        <Section title={words.lately}>
-          <Lately app={app.id} />
-        </Section>
-      )}
-      <Settings
-        read={read}
-        app={app}
-        front={front}
-        end={may && <Ends read={read} app={app} users={users} />}
-      />
-      {asText !== undefined && (
-        <div>
-          <CopyAs {...asText} />
-        </div>
+      {(isWhoHere ? shown : shown.slice(0, shown.indexOf("who") + 1)).map((part) => parts[part])}
+      {/* What stands under who may open it comes once that is all here, so that nothing moves. */}
+      {isWhoHere && (
+        <>
+          <SignUpLine app={app.id} />
+          {may && <Accounts app={app} />}
+          {may && <AppLookLine app={app.id} />}
+          {organization.may("read_audit_log") && (
+            <Section title={words.lately}>
+              <Lately app={app.id} />
+            </Section>
+          )}
+          <Settings
+            read={read}
+            app={app}
+            front={front}
+            end={may && <Ends read={read} app={app} users={users} />}
+          />
+          {asText !== undefined && (
+            <div>
+              <CopyAs {...asText} />
+            </div>
+          )}
+        </>
       )}
     </>
   );

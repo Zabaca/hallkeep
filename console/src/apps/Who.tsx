@@ -28,7 +28,10 @@ export const Who = ({
   calm,
   lacking,
   notLookedUp,
+  onHere,
 }: {
+  /** Said once all of it has come: it grows until then, and would move whatever stood under it. */
+  onHere: () => void;
   app: string;
   title: string;
   /** Who of those who may lacks a first or a last name, where the app needs them. */
@@ -60,6 +63,12 @@ export const Who = ({
     opens.load.state === "ready" &&
     opens.load.value.length === 1 &&
     opens.load.value[0]?.person.id === organization.caller.id;
+  /** Whether people and groups are offered before anything is typed, which are still to be read then. */
+  const suggests = may && given !== undefined && roles.state === "ready" && (nobody || onlyYou);
+  const isRead = [access.load, opens.load, roles].every((one) => one.state !== "loading");
+  useEffect(() => {
+    if (isRead && !suggests) onHere();
+  }, [isRead, suggests, onHere]);
 
   return (
     <Section
@@ -136,6 +145,7 @@ export const Who = ({
               given={given}
               // Offered before anything is typed only while there is nobody to speak of.
               suggest={nobody || onlyYou}
+              onOffered={onHere}
             />
           )}
         </Loaded>
@@ -213,11 +223,13 @@ const LetIn = ({
   roles,
   given,
   suggest,
+  onOffered,
 }: {
   app: string;
   roles: AppRole[];
   given: Given[];
   suggest: boolean;
+  onOffered: () => void;
 }) => {
   const [chosen, setChosen] = useState<string>();
   // One that was removed meanwhile is no role to let anybody in with.
@@ -253,6 +265,7 @@ const LetIn = ({
           // What they typed to find this one is done with. What they typed since is not.
           onGiven={() => setTyped((now) => (now === typed ? "" : now))}
           attempt={refused.attempt}
+          onOffered={onOffered}
         />
       )}
     </div>
@@ -266,6 +279,7 @@ const Candidates = ({
   search,
   onGiven,
   attempt,
+  onOffered,
 }: {
   app: string;
   role: AppRole | undefined;
@@ -273,6 +287,7 @@ const Candidates = ({
   search: string;
   onGiven: () => void;
   attempt: ReturnType<typeof useRefused>["attempt"];
+  onOffered: () => void;
 }) => {
   const api = useApi();
   const { caller } = useOrganization();
@@ -282,6 +297,10 @@ const Candidates = ({
     search === "" ? { limit: OFFERED + given.length } : { search, limit: MOST },
   );
   const people = useRead("/people", {}, search === "" ? { limit: 1 } : { search, limit: MOST });
+  const isRead = groups.load.state !== "loading" && people.load.state !== "loading";
+  useEffect(() => {
+    if (isRead) onOffered();
+  }, [isRead, onOffered]);
 
   const give = (to: { group: string } | { person: string }, name: string) => ({
     label: role === undefined ? words.give : words.giveAs(role.title),
