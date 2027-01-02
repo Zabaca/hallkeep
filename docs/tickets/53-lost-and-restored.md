@@ -59,3 +59,19 @@ The lead adds a line here for each thing that somebody notices while an older co
 - Hallkeep does not send its audit log anywhere by itself. The guide says to take it out with `hallkeep audit --export`.
 - An organization that was brought back since, and whose 30 days are over in the backup, is saved by a statement for a superuser in the guide, which a test runs. There is no command for it.
 - The fresh agent that restores from the docs alone ("Done when") has not been done.
+
+## Result of 53a, Home (2 January 2027)
+
+**Built.** Home says that Hallkeep was restored, when, the newest thing that the backup knew of, and what is left to look at, each with who can see to it and a link, until an owner says that it is done. `GET /restore` and `POST /restore/done` in the API. What came back is said once, in `core` (`CameAlong`), for the command, the API and Home. No migration: the restore and the owner's word are both entries of the organization's own log.
+
+**Decided.**
+
+- It is read by whoever may read the audit log (owner, admin, helper, auditor, and agents with such a role). The log says already that there was a restore, the list names nobody, and most of it is an admin's to mend: an owner alone with it would have to pass it on.
+- Only an owner who is signed in says that it is done, as with ending an organization. No agent does, also not one with an owner's key, since only people know what happened after the backup.
+- The certificate for SAML, outside logins, agents and accounts are on the list only where there is such a thing to look at now.
+
+**Left.**
+
+- It is said for as long as the audit log keeps the restore, which is 30 days at the least.
+- A customer's admin has no Home in the console, so a customer's organization has it in the API alone.
+- No tool of the agents' server (MCP) reads it yet. An agent reads it by the API.

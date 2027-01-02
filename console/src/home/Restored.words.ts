@@ -30,6 +30,7 @@ export const words = {
   look: "Look at it",
   done: "Yes, all of it was looked at",
   saying: "Saying so…",
-  doneMeans: "This list is then gone from Home for everybody. The audit log keeps who said it.",
+  doneMeans:
+    "Say so once all of it was looked at. This list is then gone from Home for everybody, and the audit log keeps who said it.",
   byOwner: "An owner says when all of it was looked at. Until then this stays here.",
 } as const;

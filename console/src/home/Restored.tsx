@@ -19,13 +19,13 @@ export const Restored = ({ of, onDone }: { of: Read<Restore>; onDone: () => unkn
   const { restored_at, known_until, to_look_at } = of.load.value;
   if (restored_at === null) return null;
   return (
-    <section className="home-owed stack-tight" aria-label={words.title}>
+    <section className="home-owed home-restored stack-tight" aria-label={words.title}>
       <h2>{words.title}</h2>
       <p>{words.since(restored_at, known_until)}</p>
       <p>{words.left}</p>
       <Lines label={words.title}>
         {to_look_at.map((one) => (
-          <li key={one.code} className="outcome">
+          <li key={one.code}>
             <p>
               {one.what} <span className="soft">{one.who}</span>
             </p>

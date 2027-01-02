@@ -1,4 +1,6 @@
-import { held, listTitle, northwind, title } from "./console.ts";
+import type { Page } from "@playwright/test";
+import { ask, held, listTitle, northwind, title } from "./console.ts";
+import { Device } from "./device.ts";
 import { expect, test } from "./hallkeep.ts";
 
 test("what happened stays as the list, and one thing after another is opened from it", async ({
@@ -202,4 +204,68 @@ test("what waits in an app is named, with a button where it is to be tried again
   await expect(page.getByRole("button", { name: "Try again in Wiki" })).toHaveCount(0);
   await page.getByRole("button", { name: "Try again in Chat" }).click();
   await expect(page.getByText("in Chat wait")).toHaveCount(0);
+});
+
+// Refusal R76: an admin sees to it, and cannot say that it is done.
+test("after a restore Home says what is left to look at, until an owner says that it is done", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  const told = (at: Page) => at.getByRole("region", { name: "Restored from a backup" });
+  const settled = (at: Page) => expect(at.getByRole("heading", { name: "What happened" })).toBeVisible();
+  await page.goto(home);
+  await settled(page);
+  await expect(told(page)).toHaveCount(0);
+
+  await hallkeep.database`INSERT INTO audit_log (id, organization_id, kind, actor, details)
+    SELECT gen_random_uuid(), id, 'database_restored', 'operator', '{"known_until": "2027-01-01T09:30:00Z",
+      "sign_ins": 4, "keys": 3, "invitations": 2, "approvals": 1}' FROM organizations`;
+  await page.reload();
+  await expect(told(page)).toContainText("The newest thing in the backup is from");
+  await expect(told(page).getByRole("listitem").first()).toContainText("Whoever has left since");
+  await expect(title(page)).toHaveText(/to do$/);
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [360, 1440]) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      await held(page, "home-restored", `${width}-${colorScheme}`, true);
+    }
+  }
+
+  // Each link leads to a page that is there, and what it opens as well.
+  const links = told(page).getByRole("link");
+  const pages = await links.evaluateAll((all) => all.map((one) => (one as HTMLAnchorElement).href));
+  expect(pages.length).toBeGreaterThan(5);
+  for (const one of pages) {
+    const answer = await page.goto(one);
+    expect(answer?.status(), one).toBe(200);
+    await expect(title(page), one).not.toHaveText(/nothing|not found|is not here/i);
+  }
+
+  const context = await browser.newContext();
+  const theirs = await context.newPage();
+  await Device.in(context, theirs);
+  await ask(page, hallkeep, "POST", "/invitations", { address: "pat@example.com" });
+  await theirs.goto(await hallkeep.mailbox.invitation("pat@example.com"));
+  await theirs.getByLabel("Your name").fill("Pat Moss");
+  await theirs.getByLabel("Your name").press("Enter");
+  await expect(theirs).toHaveURL(/\/apps$/);
+  const [pat] = await hallkeep.database`SELECT id FROM memberships WHERE name = 'Pat Moss'`;
+  await ask(page, hallkeep, "POST", `/people/${pat?.id}/roles`, { role: "admin" });
+  await theirs.goto(home);
+  await expect(told(theirs)).toContainText("An owner says when all of it was looked at.");
+  await expect(told(theirs).getByRole("button")).toHaveCount(0);
+  await context.close();
+
+  await page.goto(home);
+  await told(page).getByRole("button", { name: "Yes, all of it was looked at" }).click();
+  await expect(told(page)).toHaveCount(0);
+  await expect(page.locator(".log").first()).toContainText("said that all was looked at after the restore");
+  await page.reload();
+  await settled(page);
+  await expect(told(page)).toHaveCount(0);
 });
