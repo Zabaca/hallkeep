@@ -28,7 +28,7 @@
 | Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at 70eb3638c, with hk-r288 |
 | Piece 13 | hk-piece-13 | branch `later-13-api` |
 | Next, as builders are free: 10 (begins with the row "Of these first, with piece 10"), 9 after PR 287, 14 | nobody | |
-| Piece 7, and `later.md`'s row on earlier addresses | hk-piece-7 | branch `later-7-invitations`; migration 0095; two readers |
+| Piece 7 (138, 139, 293, 479, 701 at f8e2696b, and two rows of `later.md`: "app turned off" of PR 214, earlier addresses; 57, 66, 616, 665 were gone, says the builder) | hk-piece-7: done | PR 289 at 8333d5897, with hk-r289-a and hk-r289-b; R33 and its test are changed |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
@@ -47,7 +47,7 @@
 
 **The private trial (27)** runs 914fc25 since 01:14 UTC, 31 December, with a real Grafana beside its old ways in: 58 migrations at once, tried on a copy of its database first, 22 s, and no call unanswered. No migration that is on `main` may change any more. It may call nothing outside and has no mail server, so logins by other servers, accounts in other apps and letters cannot be tried there yet.
 
-**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0093 (0013, 0035 and 0075 stay empty). **Next free: 0096** (0094 is `leaver-openid-logins`', 0095 `later-7-invitations`', each if it needs one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
+**Numbers, given out by the lead here and nowhere else.** Migrations on `main`: to 0034, 0036 to 0074, 0076 to 0093 (0013, 0035 and 0075 stay empty). **Next free: 0095** (0094 is `leaver-openid-logins`', if it needs one). A version never begins at 1 again. Two that make one function anew go one on the other, and the higher number is the later one. One that makes a table with something of an organization in it makes the two policies for removal as well (0050 names the tables up to 0049 only) and gives it a line in `TABLES` of `ending.rs`. Refusals: **next free R76** (R74 is on `main`, R75 stands in PR 279).
 
 **What a login by a customer's SAML rests on (45).** A change to `crates/saml`, `fuzz`, `Cargo.toml` or the lock files makes these hours count for the state before it: `saml_answer` 58.5 million inputs, `saml_signed` 10 million, `saml_their_metadata` 208 million (fuzz 52679018551 and 52763829744), none with a find, and `xmlsec1` hashed the very bytes that were read in all 704 answers that were taken. Before the first release with it: an older copy that still serves does not know the rules of the switch, so none is turned on until every copy is new.
 
