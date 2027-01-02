@@ -23,7 +23,7 @@
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | The small one after PR 293 and PR 294: the rows marked "Next after" them | hk-piece-9: done | PR 299 at 217a1ed39: hk-r299 says yes; goes in when its checks are green, and its three rows leave `later.md` |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at fbcb79e3f: both said yes, its last short round is done, with hk-r297-b |
-| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: hk-r301-b says yes, hk-r301-a still reads |
+| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: both say yes; goes in when its checks are green |
 | Piece 17 | hk-piece-17: done | PR 298 at 16a831785: hk-r298-a says yes, hk-r298-b looks again |
 | Piece 21 | hk-piece-21 | branch `later-21-moving`; two readers |
 | Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25 | branch `times-in-turns`; the lead reads it |
