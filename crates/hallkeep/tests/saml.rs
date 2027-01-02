@@ -1255,7 +1255,7 @@ async fn no_app_reads_what_somebody_is_called_at_another_organization() {
 
     let said = app.answer(&browser.get(&app.asking("", "")).await).said;
     assert!(said.contains(">Here<"), "{said}");
-    for not in ["Roberta", "Elsewhere", "Robin", "Name=\"first\""] {
+    for not in ["Roberta", "Elsewhere", ">Robin", "Name=\"first\""] {
         assert!(!said.contains(not), "{not}: {said}");
     }
 
@@ -1271,7 +1271,7 @@ async fn no_app_reads_what_somebody_is_called_at_another_organization() {
     server.database.run(through).await;
     let said = app.answer(&browser.get(&app.asking("", "")).await).said;
     assert!(said.contains(">Elsewhere<"), "{said}");
-    for not in ["Robin", ">Here<", "Roberta", "Name=\"first\""] {
+    for not in [">Robin", ">Here<", "Roberta", "Name=\"first\""] {
         assert!(!said.contains(not), "{not}: {said}");
     }
 }

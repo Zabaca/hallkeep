@@ -176,6 +176,7 @@ async fn look(
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
     use std::net::{IpAddr, Ipv4Addr};
 
     use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ProtocolConfig};
@@ -236,13 +237,22 @@ mod tests {
         said.to_vec().ok()
     }
 
+    /// One port for both. A number that is free for UDP can be another's for TCP, such as another test's.
+    async fn both() -> (UdpSocket, TcpListener, u16) {
+        for _ in 0..100 {
+            let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = udp.local_addr().unwrap().port();
+            match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+                Ok(tcp) => return (udp, tcp, port),
+                Err(error) => assert_eq!(error.kind(), ErrorKind::AddrInUse),
+            }
+        }
+        panic!("no port is free for both")
+    }
+
     /// A name server on this machine, and what asks it.
     async fn asking(says: Says) -> Records {
-        let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let port = udp.local_addr().unwrap().port();
-        let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-            .await
-            .unwrap();
+        let (udp, tcp, port) = both().await;
         let by_udp = says.clone();
         tokio::spawn(async move {
             let mut asked = [0; 512];

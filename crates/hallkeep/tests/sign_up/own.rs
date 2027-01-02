@@ -1,5 +1,6 @@
 //! Whoever signs up makes an organization of their own (ticket 41, part 4), or goes into one that they are invited to.
 
+use hallkeep_store::testing::without_tokens;
 use serde_json::json;
 
 use super::known::{ROBIN, press, send, sent_by};
@@ -234,7 +235,7 @@ async fn a_letter_says_no_title_of_theirs_that_reads_as_a_link() {
     place.is_invited_to(&mut kim, title, ROBIN).await;
     let letter = place.letter(ROBIN, 0).await;
     for says in ["evil", "555"] {
-        assert!(!letter.contains(says), "{says}: {letter}");
+        assert!(!without_tokens(&letter).contains(says), "{says}: {letter}");
     }
     let says = "is a customer of Northwind Dental's app Notes.";
     assert!(letter.contains(says), "{letter}");

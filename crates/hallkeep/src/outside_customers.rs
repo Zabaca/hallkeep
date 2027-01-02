@@ -162,6 +162,9 @@ async fn a_customers_account_goes_on_to_the_app_after_the_question() {
     let done = press(&all, &browser, &at, &page.body, "instead").await;
     let on = format!("href=\"{ISSUER}/oauth/authorize?request={request}\">Go on to Wiki");
     assert!(done.body.contains(&on), "{}", done.body);
+    // The page goes there by itself too.
+    let going = format!("content=\"0;url={ISSUER}/oauth/authorize?request={request}\"");
+    assert!(done.body.contains(&going), "{}", done.body);
     assert_eq!(who(&all, &done).await, Some(b(&all)));
     assert_eq!(all.fixture.database.value(ended).await, "true");
 }

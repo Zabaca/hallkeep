@@ -2,6 +2,7 @@
 
 use super::super::support::helper::everything;
 use super::*;
+use hallkeep_store::testing::without_tokens;
 
 /// Something that was signed, or that was made only to be measured (dated 1970), as it is or as it is sent.
 const SIGNED: [&str; 6] = [
@@ -753,7 +754,8 @@ async fn an_app_with_saml_is_tried_by_those_who_look_after_it() {
         let mut new = world.server.browser();
         let sign_in = new.get(link).await.onward();
         assert!(sign_in.starts_with("/sign-in?request="), "{sign_in}");
-        assert!(!new.get(&sign_in).await.body.contains("Wiki"));
+        let read = without_tokens(&new.get(&sign_in).await.body);
+        assert!(!read.contains("Wiki"), "{read}");
         let done = new.sign_in(&sign_in, &mut world.passkey).await.onward();
         assert!(done.starts_with("/saml/tried?request="), "{done}");
         let page = new.get(&done).await;

@@ -83,6 +83,17 @@ pub async fn within_a_minute<T>(what: &str, done: impl Future<Output = T>) -> T 
     done.unwrap_or_else(|_| panic!("still goes on: {what}"))
 }
 
+/// What a person would read there, without tokens and ids. Those are drawn by lot and spell a short word now
+/// and then, so a text that must not say a short one is searched without them. Left out is every run of twenty
+/// or more letters, digits, `-` and `_`, which no word of a page comes to. A slash ends a run, so that what
+/// stands in a path is still read.
+pub fn without_tokens(text: &str) -> String {
+    let drawn = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_';
+    text.split_inclusive(|letter| !drawn(letter))
+        .filter(|piece| piece.trim_end_matches(|letter| !drawn(letter)).len() < 20)
+        .collect()
+}
+
 /// Takes every turn that there is in the line of a person or an app, until this is dropped.
 pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
     let caller = Some(Caller::Unknown);
@@ -481,6 +492,23 @@ async fn closed_by_postgres(mut connection: PgConnection) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_person_would_read_is_without_what_was_drawn_by_lot() {
+        let token = "kZFJRaTDcDP2skkUmkP7T1bGYOR1Z4LscyQJbGeJQPM";
+        let text = format!(
+            "<input name=\"form\" value=\"{token}\"><input value=\"Kim\"> \
+            <a href=\"/evil/invitation/hk_invite_{token}\">Wiki</a>"
+        );
+        let read = without_tokens(&text);
+        assert!(
+            !read.contains(token) && !read.contains("hk_invite_"),
+            "{read}"
+        );
+        for kept in ["value=\"Kim\">", "/evil/invitation/", ">Wiki</a>"] {
+            assert!(read.contains(kept), "{kept}: {read}");
+        }
+    }
 
     async fn name_at(options: PgConnectOptions) -> Result<String, sqlx::Error> {
         let mut connection = options.connect().await?;
