@@ -37,6 +37,7 @@ A key for named apps still reads all that its role reads.
 | sign with another key for SAML, for every app at once or for one of them, once somebody was given such an app | it lets nobody in until it has the new certificate. To begin with a key while the apps that are there stay with theirs waits for nobody: nothing changes for them |
 | change what people are called at an app that uses SAML, or what it is told of them, once somebody was given it | the app takes them for somebody else, or gives them other rights |
 | let people in to an app that uses SAML also where it asks for a second step, for another way to sign in or for another kind of name than they have, once somebody was given it | the app asked for more than your own rules do, and no longer gets it |
+| have an app do without PKCE, without signed requests where it uses SAML, outlast a sign-out, be told of a sign-out no more or somewhere else, or take headers that only Hallkeep should send; and have its proxy believed from more places, or end a front check that names them; once somebody was given it | less is asked of whoever comes to it |
 | add an app under a SAML id that another app has or had, or give an app such an id | whoever has a name at the one is taken for the same person at the other |
 | give somebody an id at an app that belonged to somebody else | they open what was theirs |
 | take an app or a role in it from the people of another organization | their own admins have not asked for it |

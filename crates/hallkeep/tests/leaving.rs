@@ -419,6 +419,33 @@ async fn whoever_leaves_is_out_everywhere_that_the_report_says_so_and_no_further
     // Nothing is left out.
     assert_eq!(report["unread"], json!([]), "{report}");
 
+    // The token of that app opens no more, so nobody is closed out of it. The report says so, and what to do.
+    let lost = "SET session_replication_role = replica; DELETE FROM silent_lines;
+        UPDATE provisioning SET token = '\\x01' WHERE app_id = (SELECT id FROM apps WHERE name = 'crm');
+        UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND kind = 'close_account'";
+    server.database.run(lost).await;
+    for _ in 0..LOOKS {
+        report = owner.get(&report_at).await.json();
+        if of(&report, "crm")["account"] != "being_closed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let lost = of(&report, "crm");
+    assert_eq!(lost["account"], "not_sure", "{report}");
+    let notes = lost["account_notes"].as_array().unwrap();
+    let note = notes
+        .iter()
+        .find(|note| note["code"] == "app_provisioning_stopped");
+    let note = note.unwrap_or_else(|| panic!("{report}"));
+    let (detail, fix) = (note["detail"].to_string(), note["fix"].to_string());
+    assert!(detail.contains("cannot open the app's token"), "{detail}");
+    assert!(detail.contains("account there is still open"), "{detail}");
+    assert!(fix.contains("Give the token again"), "{fix}");
+    assert!(is_open(&crm, SAM));
+    let home = owner.get(&format!("{HERE}/provisioning")).await;
+    assert!(home.body.contains("Give the token again"), "{}", home.body);
+
     // Nobody else lost anything.
     for app in [&tickets, &crm] {
         assert!(is_open(app, STAYS));

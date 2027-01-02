@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use hallkeep_core::provisioning::Stopped;
 use hallkeep_core::{AccountNow, AccountState, AppLeft, MembershipId, Part, Role};
 use sqlx::AssertSqlSafe;
 use sqlx::types::Json;
@@ -22,7 +23,7 @@ pub(super) fn accounts_sql(apps: &str) -> String {
             "SELECT a.id AS app_id,
     p.app_id IS NOT NULL AS is_connected,
     p.agreed_at IS NOT NULL AS is_agreed,
-    p.stopped IS NOT NULL AS is_stopped,
+    p.stopped,
     coalesce(p.closing = 'delete', false) AS deletes,
     coalesce(p.ways ->> 'external_ids' = 'not_kept', false) AS keeps_no_id,
     EXISTS (SELECT FROM accounts_once_known o
@@ -64,7 +65,8 @@ pub(super) struct AccountRow {
     app_id: Uuid,
     is_connected: bool,
     is_agreed: bool,
-    is_stopped: bool,
+    /// A word of a later version is a reason that is not known here.
+    stopped: Option<String>,
     deletes: bool,
     keeps_no_id: bool,
     was_known: bool,
@@ -144,6 +146,8 @@ fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
         is_only_off: false,
         keeps_no_id: false,
         is_stopped: false,
+        stopped_by: None,
+        was_open: false,
         was_looked_after: false,
         ids: Vec::new(),
         sought: None,
@@ -178,7 +182,7 @@ fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
         } else {
             AccountState::NoneKnown
         }
-    } else if row.is_stopped {
+    } else if row.stopped.is_some() {
         AccountState::NotSure
     } else {
         AccountState::BeingClosed
@@ -206,7 +210,9 @@ fn account(row: &AccountRow, leaving: Option<Role>) -> Option<AccountNow> {
         waits,
         is_only_off,
         keeps_no_id: row.keeps_no_id,
-        is_stopped: row.is_stopped,
+        is_stopped: row.stopped.is_some(),
+        stopped_by: row.stopped.as_deref().and_then(Stopped::from_word),
+        was_open: row.is_open,
         was_looked_after: row.was_known && !row.has_row,
         ids: row.several.clone(),
         asks_first,

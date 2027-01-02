@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Change, NEED_APPROVAL, PASSWORD_FOR, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN,
-    SIGN_UP_WAITS, TakenBecause, host_in,
+    SIGN_UP_WAITS, TakenBecause, host_in, reaches_further,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -91,6 +91,9 @@ pub fn either(all: &[String]) -> String {
         all => all.concat(),
     }
 }
+
+/// What a front check does that refuses no visitor for Hallkeep's own headers.
+pub(crate) const SENT_HEADERS_TAKEN: &str = "A request that brings one of Hallkeep's own headers is let through. If its proxy does not remove them, anyone can say that they are somebody else.";
 
 /// What it is, and what it was where that is not said with it.
 fn one(change: &Change) -> (String, Option<String>) {
@@ -241,6 +244,46 @@ fn one(change: &Change) -> (String, Option<String>) {
             return alone(
                 "Nobody gets in without the way to sign in and the kind of name that it asks for.",
             );
+        }
+        // These say what is asked no more. The other way round is told as any setting is.
+        "saml.checks_requests" if to == "false" => {
+            return alone(
+                "A request to sign in to it is taken from then on without the app having signed it.",
+            );
+        }
+        "pkce_required" if to == "false" => {
+            return alone(
+                "It gets people in without proving that it began the sign-in itself (PKCE).",
+            );
+        }
+        "outlasts_sign_out" if on => {
+            return alone(
+                "With refresh tokens, whoever signs out of Hallkeep stays signed in to it.",
+            );
+        }
+        "proxy_networks" if reaches_further(from, to) => {
+            let now = match to {
+                "" => "anywhere".to_owned(),
+                _ => to.replace(' ', ", "),
+            };
+            let now = format!("Its proxy is believed from more places than before: from {now}.");
+            return (now, None);
+        }
+        "tell_sign_out_address" if to.is_empty() && !from.is_empty() => {
+            return alone(
+                "It is not told any more when somebody signs out, so they can stay signed in to it.",
+            );
+        }
+        "tell_sign_out_address" if !from.is_empty() => {
+            let now = format!(
+                "It is told at {} that somebody signed out, and no longer at {}. If nothing there ends their sign-in, they can stay signed in to it.",
+                quoted(to),
+                quoted(from)
+            );
+            return (now, None);
+        }
+        "refuse_sent_headers" if to == "false" => {
+            return alone(SENT_HEADERS_TAKEN);
         }
         "provisioning.closing" if to == "delete" => {
             return alone(
@@ -649,7 +692,7 @@ mod tests {
                 "saml.checks_requests",
                 "true",
                 "false",
-                "A request that it did not sign is refused: no. Before: yes.",
+                "A request to sign in to it is taken from then on without the app having signed it.",
             ),
             (
                 "saml.answers_anyway",

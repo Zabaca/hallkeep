@@ -43,7 +43,7 @@ This is for when the whole key ring is gone, and for when one line of it is. Wha
 **What stops:** all of the above, and everything else that was sealed with what is lost. The command counts it and says for each what makes it go again:
 
 - Authenticator apps of people. Nobody is let in with a password alone instead: they use a passkey or a recovery code, or an admin starts a recovery.
-- Passwords of mail servers, tokens with which Hallkeep looks after the accounts in an app, and the secrets of outside logins. An admin enters each again.
+- Passwords of mail servers, tokens with which Hallkeep looks after the accounts in an app, and the secrets of outside logins. An admin enters each again. Until an app has its token again nobody is closed out of it, which Home and the reports on leaving say.
 - Letters that were waiting, codes that were just sent, and requests of agents that waited for a yes. They are begun again.
 - The keys for SAML, one for each organization with such apps. Nobody signs in to those apps until each has the new certificate.
 
