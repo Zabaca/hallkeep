@@ -7,11 +7,11 @@ mod ids;
 
 use std::collections::BTreeMap;
 
-use hallkeep_authentik::Reading;
+use hallkeep_authentik::{Reading, Why};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, SHELLS, Source, one_word};
 use hallkeep_core::{
-    ComesIn, HereAlready, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId, SignIns,
-    day_and_time,
+    ComesIn, HereAlready, KeptId, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId,
+    SignIns, day_and_time,
 };
 use hallkeep_keys::text_print;
 use hallkeep_store::{SetupError, Store};
@@ -79,6 +79,7 @@ pub async fn ask(
     });
     let by_letter = by_letter.count();
     let reminder = source.has_database().then(|| reminder(&reading));
+    let programs = programs(&reading);
     let next = next(asked, source, to, new.id);
     if json {
         let asked = json!({
@@ -88,6 +89,7 @@ pub async fn ask(
             "come": list.people.len(),
             "stay": list.stay.len(),
             "need_a_letter": by_letter,
+            "programs": programs,
             "then": next,
             "reminder": reminder,
         });
@@ -110,8 +112,34 @@ pub async fn ask(
         format!("Once they have said yes, this brings them, until then too:\n\n  {next}"),
     ];
     said.extend(about(&next));
+    said.extend(programs_said(&programs));
     said.extend(reminder);
     Ok(said.join("\n\n"))
+}
+
+/// The service accounts there, which are neither among those who come nor among those who stay.
+fn programs(reading: &Reading) -> Vec<&str> {
+    let left = reading.moving.left.iter();
+    let left = left.filter(|one| one.why == Why::Program);
+    left.map(|one| one.called.as_str()).collect()
+}
+
+/// Nobody reads through a hundred: authentik makes one for each outpost.
+fn programs_said(all: &[&str]) -> Option<String> {
+    const NAMED: usize = 8;
+    let more = match all.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let named: Vec<_> = all.iter().take(NAMED).copied().collect();
+    (!all.is_empty()).then(|| {
+        format!(
+            "{} there, in neither number, since nobody signs in with one: {}{more}. {}",
+            many(all.len(), "service account is", "service accounts are"),
+            named.join(", "),
+            Why::Program.fix()
+        )
+    })
 }
 
 /// What to type after the yes. Neither the token nor a password is in it.
@@ -171,6 +199,8 @@ async fn read(
     list.set_ids_here(&kept);
     let until = store.no_ids_until(to.id).await.map_err(stored)?;
     list.set_no_ids_until(&until, &kept);
+    held_against_those_here(&mut list, &reading, store, to, &kept).await?;
+    list.ask_no_more(&store.said_to_be_one(to.id).await.map_err(stored)?);
     if list.people.is_empty() {
         let mut why: Vec<_> = list.stay.iter().map(|one| one.why).collect();
         why.dedup();
@@ -189,6 +219,21 @@ async fn read(
         ));
     }
     Ok((reading, list))
+}
+
+/// Whether an app there has the short name of another one here.
+async fn held_against_those_here(
+    list: &mut MoveList,
+    reading: &Reading,
+    store: &Store,
+    to: &Mention<OrganizationId>,
+    kept: &[KeptId],
+) -> Result<(), Problem> {
+    let there = reading.moving.apps.iter();
+    let there = there.filter_map(|(id, app)| Some((id.0.clone(), app.connection.signs_in_by()?)));
+    let here = store.how_apps_sign_in(to.id).await.map_err(stored)?;
+    list.set_perhaps_another(&here, &there.collect(), kept);
+    Ok(())
 }
 
 /// The login is there until somebody removes it, also when this failed on the way.
@@ -313,6 +358,9 @@ mod tests {
                 nobody_knows: Vec::new(),
                 no_ids_until: None,
                 open_to_others: false,
+                lack_ids: 0,
+                perhaps_another: None,
+                called_here: None,
             }],
             let_past: Vec::new(),
             unused_days: 90,

@@ -138,7 +138,7 @@ fn what_stops_the_move_comes_before_all_else() {
     println!("{said}");
     let at = |part: &str| said.find(part).unwrap_or_else(|| panic!("{part}\n{said}"));
     let order = [
-        "3 people who come, 1 group and 2 apps. Nothing was changed there.",
+        "3 people who can sign in, 1 group and 2 apps. Nothing was changed there.",
         "Settle this in authentik first",
         "robin@example.com",
         "CAN OPEN IT THERE",
