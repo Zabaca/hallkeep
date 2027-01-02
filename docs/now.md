@@ -21,7 +21,6 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286 at 91709772d: cleared but for one sentence, which the lead put as the reader worded it; merge when green |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1: done | PR 291 at 2388dcec6, with hk-r291-a and hk-r291-b; migration 0094 is in it |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
 | Piece 12 (541, 542, 697, 698 at f8e2696b, 700 in part; 447 was gone; 659 left) | hk-piece-12: done | PR 288 at af408e107: mended, with hk-r288 again |
