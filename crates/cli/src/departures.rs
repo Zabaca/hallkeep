@@ -450,7 +450,7 @@ fn servers(report: &Value) -> Option<String> {
         .collect();
     (!rows.is_empty()).then(|| {
         format!(
-            "These logins are on, and whoever runs the other server decides who comes in by them. Look whose server it is. Whoever set a login up may know its client secret: make another one there, and give it with \"hallkeep outside-login change\".\n\n{}",
+            "These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. Whoever set a login up may know its client secret: make another one there, and give it with \"hallkeep outside-login change\".\n\n{}",
             table(["LOGIN", "SERVER", "WHO", "ID"], rows)
         )
     })
@@ -617,7 +617,7 @@ LOGIN      WHAT                                    ID
 Northwind  the address https://sso.example.com/in  a-login
 Northwind  the certificate 3F:0A                   a-login
 
-These logins are on, and whoever runs the other server decides who comes in by them. Look whose server it is. Whoever set a login up may know its client secret: make another one there, and give it with \"hallkeep outside-login change\".
+These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. Whoever set a login up may know its client secret: make another one there, and give it with \"hallkeep outside-login change\".
 
 LOGIN    SERVER                     WHO             ID
 Partner  https://login.example.com  they set it up  b-login

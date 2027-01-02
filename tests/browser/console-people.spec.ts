@@ -844,9 +844,9 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("Taking them out of hallkeep.toml");
   await expect(page_).toContainText("Looking in old.toml for them");
   await expect(page_).toContainText(
-    "Looking at what they put into Northwind account and Partner account: it decides who comes in there",
+    "Looking at what they put into Northwind account and Partner account: it may still be in their hands.",
   );
-  await expect(page_).toContainText("Looking whose server Old account leads to: Hallkeep does not");
+  await expect(page_).toContainText("Finding out whose server Old account leads to: Hallkeep does not");
   // Where Hallkeep will ask first, it does not say that it closes.
   await expect(page_).toContainText("Their accounts in Chat stay open until somebody says yes");
   await expect(page_).not.toContainText("Hallkeep closes their accounts");

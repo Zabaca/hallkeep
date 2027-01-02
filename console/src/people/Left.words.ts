@@ -110,7 +110,7 @@ export const words = {
             : client === "by_them"
               ? "They chose its client, and Hallkeep does not know who set it up."
               : "Hallkeep does not know who set it up.";
-      return `${login} is on, and leads to ${server}. ${who} Whoever runs that server decides who comes in by it: look whose it is. They may know its client secret too, so make another one there and give it to the login.`;
+      return `${login} is on, and leads to ${server}. ${who} Whoever runs that server decides who comes in by it: find out whose it is. They may know its client secret too, so make another one there and give it to the login.`;
     },
     seeLogin: "Open the login",
     see: "Open the invitation",

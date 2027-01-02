@@ -2817,7 +2817,7 @@ mod tests {
         let report = store.end_membership(&by, me, now()).await.unwrap();
         let asked = trips.load(Ordering::SeqCst) - before;
         assert_eq!(report.unread, BTreeSet::new());
-        // It is 54 each time, however busy the machine is: about half of them make a statement ready that this
+        // It is 54 each time, however busy the machine is, with those that make a statement ready which this
         // connection has not had yet. Whoever needs more than these few looks first for a question to go along with.
         assert!(asked <= 57, "{asked}");
     }

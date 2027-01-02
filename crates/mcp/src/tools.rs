@@ -1964,7 +1964,7 @@ fn login_left(one: &Value) -> Value {
     if !issuer.is_empty() {
         return json!({
             "login": login,
-            "what": "It is on, and whoever runs the other server decides who comes in by it. Look whose server it is. Whoever set it up may know its client secret: have another one made there and given to the login.",
+            "what": "It is on, and whoever runs the other server decides who comes in by it. Find out whose server it is. Whoever set it up may know its client secret: have another one made there and given to the login.",
             "server": theirs(issuer),
             "it_was_set_up": own(text(one, "/server/set_up")),
             "its_client_was_chosen": own(text(one, "/server/client_set")),
