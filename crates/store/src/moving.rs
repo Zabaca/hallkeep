@@ -9,8 +9,8 @@ use hallkeep_core::{
     AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, Failure, HereAlready,
     IdAtApp, IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets,
     MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
-    OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing, Through, WhyLoginStays,
-    WhyStays, can_be_called, who_waits_in_vain,
+    OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, SignsInBy, Thing, Through,
+    WhyLoginStays, WhyStays, can_be_called, is_back_address, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -321,6 +321,42 @@ impl Store {
             });
             let named = named.collect();
             Ok((tx, named))
+        })
+        .await
+    }
+
+    /// The apps that are here, by their short names: what each is called and how it signs people in.
+    pub async fn how_apps_sign_in(
+        &self,
+        of: OrganizationId,
+    ) -> Result<BTreeMap<String, (String, SignsInBy)>> {
+        self.in_organization(of, |mut tx| async move {
+            let apps: Vec<(String, String, Option<Vec<String>>, Option<String>)> = sqlx::query_as(
+                "SELECT a.name::text, coalesce(a.title::text, ''), c.redirect_addresses,
+                    (SELECT f.host FROM front_checks f
+                        WHERE f.organization_id = a.organization_id AND f.app_id = a.id)
+                FROM apps a
+                LEFT JOIN oidc_connections c ON c.organization_id = a.organization_id AND c.app_id = a.id
+                WHERE a.organization_id = $1",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let apps = apps.into_iter().map(|(name, title, addresses, host)| {
+                let addresses = addresses.map(|mut all| {
+                    all.retain(|address| !is_back_address(address));
+                    all
+                });
+                let by = match (addresses, host) {
+                    (None, _) => SignsInBy::Saml,
+                    // One can have both. Its own addresses say more.
+                    (Some(none), Some(host)) if none.is_empty() => SignsInBy::FrontCheck(host),
+                    (Some(addresses), _) => SignsInBy::Oidc(addresses),
+                };
+                (name, (title, by))
+            });
+            let apps = apps.collect();
+            Ok((tx, apps))
         })
         .await
     }
@@ -1342,6 +1378,7 @@ impl Tx<InOrganization> {
             told,
             of: came.len(),
             before_access,
+            not_before: self.closed_lately(Some(app)).await?.remove(&app.as_uuid()),
         };
         Ok(Some(ids).filter(|ids| ids.is_something()))
     }
@@ -2654,6 +2691,7 @@ pub(crate) mod tests {
                 told,
                 of: 2,
                 before_access: false,
+                not_before: None,
             };
             Err(Failure::IdsNotKept(named.clone(), ids).into())
         };
@@ -2703,6 +2741,7 @@ pub(crate) mod tests {
             told: 0,
             of: 2,
             before_access: false,
+            not_before: None,
         });
         assert_eq!(secret(&person, false).await, Ok(one_of_two));
         assert_eq!(secret(&person, true).await, Ok(None));

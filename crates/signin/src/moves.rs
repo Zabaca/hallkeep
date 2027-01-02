@@ -7,6 +7,7 @@ use std::fmt::Display;
 use askama::Template;
 use axum::extract::rejection::FormRejection;
 use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
@@ -20,7 +21,7 @@ use time::OffsetDateTime;
 
 use crate::approvals::{ago, failed, long, path_of, stored_or_missing};
 use crate::pages::{Frame, show};
-use crate::problem::Problem;
+use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
 use crate::when::moment;
 use crate::{App, Storage};
@@ -34,6 +35,14 @@ const AT: &str = "/moves";
 const FOLDED: usize = 200;
 /// How many stand on one page. A longer list has pages of its own.
 const ON_A_PAGE: usize = 500;
+
+/// For its owner, and nobody else.
+const OF_ANOTHER_VERSION: Told = Told {
+    status: StatusCode::GONE,
+    code: "move_of_another_version",
+    title: "Hallkeep was updated since this page was made",
+    detail: "The page now tells you more than it did then, so the old one counts no longer, also if you said yes to it. Nobody is copied by it. Ask whoever runs the move to have the list read again: you then get a new page.",
+};
 
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
@@ -155,7 +164,7 @@ impl<S: Storage> App<S> {
         let list = serde_json::from_str(&shown.shown).ok();
         let list: MoveList = list
             .filter(|list: &MoveList| list.page == MoveList::PAGE)
-            .ok_or(Problem::NotFound)?;
+            .ok_or(&OF_ANOTHER_VERSION)?;
         let frame = Frame::of(here);
         let around = Around {
             old: host(&list.from).to_owned(),

@@ -342,7 +342,7 @@ async fn whoever_still_is_as_the_owner_read_them_comes_with_what_they_had() {
     there.server.database.run(older).await;
     let (exit, said) = there.types(&with);
     assert!(exit == 6 && said.contains("move_changed"), "{said}");
-    assert_eq!(there.owner.0.get(&path).await.status, 404);
+    assert_eq!(there.owner.0.get(&path).await.status, 410);
     let back = "SET session_replication_role = replica;
         UPDATE moves m SET shown = kept.shown FROM kept WHERE kept.id = m.id; DROP TABLE kept";
     there.server.database.run(back).await;
@@ -1131,7 +1131,7 @@ async fn a_yes_to_the_page_of_another_version_brings_nobody() {
         );
         there.server.database.run(of_another).await;
         let status = there.owner.0.get(&path).await.status;
-        assert_eq!(status, if is_ours { 200 } else { 404 }, "{page}");
+        assert_eq!(status, if is_ours { 200 } else { 410 }, "{page}");
         let (exit, said) = there.types(&format!("--move {id}"));
         let is_refused = exit == 6 && said.contains("move_changed");
         assert_eq!(

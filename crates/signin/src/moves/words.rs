@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use hallkeep_core::{
     AppComes, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, KeptOtherwise, MoveList,
-    OwnerWaits, PersonComes, Rules, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut, WhyStays,
-    day_and_time,
+    OwnerWaits, PerhapsAnother, PersonComes, Rules, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds,
+    WhyShut, WhyStays, day_and_time,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -350,13 +350,19 @@ pub(super) fn read(list: &MoveList, around: &Around) -> Read {
     }
 }
 
+/// Something has to be put right at the old login before anything more is copied for the app.
+fn is_unsettled(why: WhyNoIds) -> bool {
+    matches!(
+        why,
+        WhyNoIds::Fails | WhyNoIds::LoginCanChange | WhyNoIds::LoginNotTold
+    )
+}
+
 /// Whether an app that is moved would know nobody, by what is known now.
 fn knows_nobody(list: &MoveList, app: &AppComes) -> bool {
     match &app.ids {
-        IdsOf::Nobody(why) => matches!(
-            why,
-            WhyNoIds::Fails | WhyNoIds::LoginCanChange | WhyNoIds::LoginNotTold
-        ),
+        // Whoever has one from an earlier yes is among these, since nobody can hold it against one of today.
+        IdsOf::Nobody(why) => is_unsettled(*why) && app.kept_otherwise.is_empty(),
         _ => app.open_there > 0 && list.who_loses(app).count() == app.open_there,
     }
 }
@@ -575,7 +581,7 @@ fn why_stays(why: WhyStays) -> (&'static str, &'static str, &'static str) {
         WhyStays::SameLogin => (
             "signs in with a name that reads like another's",
             "sign in with a name that reads like another's",
-            "An app could take one of them for the other.",
+            "An app could take one of them for the other. They need another name there, also if the other one has left here: the name stays taken.",
         ),
         WhyStays::AddressNotSaid => (
             "has not confirmed their address here",
@@ -896,7 +902,8 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             && list.who_loses(app).next().is_none()
             && list.knows_by_the_one_here(app).next().is_none()
             && app.no_ids_until.is_none()
-            && !app.open_to_others;
+            && !app.open_to_others
+            && app.perhaps_another.is_none();
         // Of one that nobody can open yet it would sound as if they could.
         if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
             good.push(Line {
@@ -905,8 +912,20 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                 ..Line::default()
             });
         }
-        items.extend(app.no_ids_until.map(|until| no_ids_before(app, until)));
-        items.extend(app.open_to_others.then(|| no_ids_while_open(app)));
+        items.extend(
+            app.perhaps_another
+                .as_ref()
+                .map(|one| perhaps_another(app, one)),
+        );
+        items.extend(
+            app.no_ids_until
+                .map(|until| no_ids_before(app, ids.len(), until)),
+        );
+        items.extend(
+            app.open_to_others
+                .then(|| no_ids_while_open(app, ids.len())),
+        );
+        items.extend(no_more_ids(app));
         items.extend(kept_otherwise(app));
         items.extend(without(list, app));
         items.extend(nobody_knows(list, app));
@@ -961,7 +980,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         let item = item(&format!("logins-{at}"), lines, |_| {
             format!("{} {is} also told a sign-in name", titles(&apps))
         })?;
-        let item = item.then("For each person it stays the one from the old login, for good. An app can know people by it, so it has to be their own.");
+        let item = item.then("For each person it stays the one from the old login, and never changes again once the app was told it. An app can know people by it, so it has to be their own.");
         Some(match wrote {
             None => item,
             Some(wrote) => item
@@ -1113,7 +1132,7 @@ fn logins_that_stay(list: &MoveList) -> Option<Item> {
                 )
             }
             WhyLoginStays::Taken => {
-                "somebody else has the one from the old login, or nearly the same".to_owned()
+                "somebody else has the one from the old login, or nearly the same, or had it here and left: then only another name at the old login helps".to_owned()
             }
             WhyLoginStays::TheyWriteIt => {
                 "can change the one at the old login themselves".to_owned()
@@ -1246,11 +1265,36 @@ fn kept_otherwise(app: &AppComes) -> impl Iterator<Item = Item> {
     both.chain(right)
 }
 
+/// An app was here before under the short name of this one, and shares no address with it.
+fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
+    let title = &app.title;
+    let name = app.name.as_deref().unwrap_or(&app.app);
+    let item = Item {
+        says: format!("Is {title} at the old login the same app as {} here?", one.title),
+        ..Item::default()
+    }
+    .then(format!(
+        "Both have the short name \"{name}\", and nothing shows that they are one app. The one at the old login {}. The one here {}.",
+        one.there.says(),
+        one.here.says()
+    ));
+    if one.get_ids == 0 {
+        return item.then("This yes copies nothing for it, so it makes nobody somebody else there. Tell whoever runs the move if these are two apps.");
+    }
+    item.then("It is the same app if it moved to another address, or was added here by hand for this move: if people find the same things in it at both addresses. Then this is right.")
+        .then(format!(
+            "If they are two apps, do not say yes. The one here would be told of {} by what the other app knows them by. Whoever opens it could be taken for somebody else there and see that person's things, or find none of their own. Whoever opened it from here before stays who they are.",
+            people(one.get_ids)
+        ))
+        .then("Then have whoever runs the move give the one here another short name, and have the list read again.")
+        .mark(Mark::BeforeYes)
+}
+
 /// It goes by the closing alone, and says so of the app whoever came from there.
-fn no_ids_before(app: &AppComes, until: OffsetDateTime) -> Item {
+fn no_ids_before(app: &AppComes, all: usize, until: OffsetDateTime) -> Item {
     let (title, until) = (&app.title, day_and_time(until));
     Item {
-        says: format!("What {title} knows people by is not copied before {until}"),
+        says: format!("{} is not copied before {until}", what_it_knows(app, all)),
         ..Item::default()
     }
     .then("It was open to another organization a short while ago, and who opened it from there cannot be seen here.")
@@ -1262,10 +1306,10 @@ fn no_ids_before(app: &AppComes, until: OffsetDateTime) -> Item {
 }
 
 /// It is so for everybody alike, and says nothing of who came from there.
-fn no_ids_while_open(app: &AppComes) -> Item {
+fn no_ids_while_open(app: &AppComes, all: usize) -> Item {
     let title = &app.title;
     Item {
-        says: format!("What {title} knows people by is not copied while it is open to another organization"),
+        says: format!("{} is not copied while it is open to another organization", what_it_knows(app, all)),
         ..Item::default()
     }
     .then("Who opened it from there cannot be seen here.")
@@ -1274,6 +1318,32 @@ fn no_ids_while_open(app: &AppComes) -> Item {
     ))
     .open()
     .mark(Mark::BeforeSwitch)
+}
+
+/// Of an app for which an earlier yes copied something, and this one nothing.
+fn no_more_ids(app: &AppComes) -> Option<Item> {
+    let IdsOf::Nobody(why) = &app.ids else {
+        return None;
+    };
+    let title = &app.title;
+    (is_unsettled(*why) && !app.kept_otherwise.is_empty()).then(|| {
+        Item {
+            says: format!("For {title} nothing more is copied than an earlier yes did"),
+            ..Item::default()
+        }
+        .then(format!("It would take whoever came since then for somebody new. {title} must not be switched before this is put right: whoever runs the move finds below what to do."))
+        .mark(Mark::BeforeSwitch)
+    })
+}
+
+/// What an app knows them by, or some of them.
+fn what_it_knows(app: &AppComes, all: usize) -> String {
+    let who = if app.lack_ids < all {
+        people(app.lack_ids)
+    } else {
+        "people".to_owned()
+    };
+    format!("What {} knows {who} by", app.title)
 }
 
 /// Those whom an app would not know again, when it knows others.
@@ -1296,7 +1366,8 @@ fn without(list: &MoveList, app: &AppComes) -> Option<Item> {
     )?;
     let item = item.then("The app would take them for somebody new, and they would not find there what they have in it today.");
     // Of whoever is named beside them nobody can say it yet.
-    let item = if is_in_doubt(list, app) || app.no_ids_until.is_some() || app.open_to_others {
+    let is_in_doubt = is_in_doubt(list, app) || app.perhaps_another.is_some();
+    let item = if is_in_doubt || app.no_ids_until.is_some() || app.open_to_others {
         item
     } else {
         item.then("Everybody else will find their own things again.")
@@ -1324,7 +1395,7 @@ fn nobody_knows(list: &MoveList, app: &AppComes) -> Option<Item> {
         },
     )?;
     Some(
-        item.then("The old login's record says that they did, or does not say. Whoever wrote another person's there would find that person's things in this app, for good.")
+        item.then("The old login's record says that they did, or does not say. Whoever wrote another person's there would find that person's things in this app. That can be put right only until the app was told it.")
             .then("Look whether what stands beside each name is their own. If one is not, do not say yes, and tell whoever runs the move.")
             .mark(Mark::BeforeYes),
     )
@@ -1435,6 +1506,15 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
             add(
                 format!("{title}: no id is kept for some people"),
                 vec!["Two people have the same id for it, or ids that differ only in capitals, or an id has a letter that no app can be told. Change that in authentik.".to_owned()],
+            );
+        }
+        if app.perhaps_another.is_some() {
+            let name = app.name.as_deref().unwrap_or(&app.app);
+            add(
+                format!("{title}: another app may have its short name here"),
+                vec![format!(
+                    "If they are two apps, give the one here another short name with \"hallkeep app change {name} --name\" and the new one, before you apply any file: app-{name}.toml would give the one here the addresses of the other. Then have the list read again. Files that name the old one have to be changed too."
+                )],
             );
         }
         let mut lose = list.who_loses(app);

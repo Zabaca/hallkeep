@@ -63,7 +63,7 @@ function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
     // `MoveList::PAGE`: a list of another page is not shown.
-    page: 4,
+    page: 5,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),

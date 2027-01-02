@@ -71,6 +71,8 @@ fn list(count: usize) -> MoveList {
             nobody_knows: Vec::new(),
             no_ids_until: None,
             open_to_others: false,
+            lack_ids: 0,
+            perhaps_another: None,
         }],
         let_past: Vec::new(),
         unused_days: 90,

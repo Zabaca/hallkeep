@@ -23,7 +23,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::ids::{self, Ids};
-use super::{at_the_machine, many, not_opened, reminder, stored, written};
+use super::{at_the_machine, held_against_those_here, many, not_opened, reminder, stored, written};
 use crate::config::DatabaseSetting;
 use crate::keys::Opened;
 
@@ -208,6 +208,8 @@ pub async fn bring(
     let meets = store.who_meets(to.id, &reading.asks_about()).await;
     let mut now = reading.list(&agreed.from, &meets.map_err(stored)?, agreed.unused_days);
     now.set_came_before(store.who_came_from_there(to.id).await.map_err(stored)?);
+    let kept_before = store.ids_kept(to.id).await.map_err(stored)?;
+    held_against_those_here(&mut now, &reading, store, to, &kept_before).await?;
     let move_in = MoveIn {
         store,
         ring: &opened.ring(),

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_cli::{Exit, Problem};
 use hallkeep_core::{
     AppComes, IdAtApp, KeptId, KeptOtherwise, MoveId, MoveList, MoveRefused, OrganizationId,
-    PersonComes, Ref, WhyNoId, day_and_time,
+    PerhapsAnother, PersonComes, Ref, WhyNoId, day_and_time,
 };
 use hallkeep_store::Store;
 use serde_json::{Value, json};
@@ -52,6 +52,8 @@ pub struct AtApp<'a> {
     /// Those of whom one is kept that is not, or not surely, the one that authentik tells today.
     otherwise: Vec<KeptOtherwise>,
     compare: Vec<(&'a PersonComes, &'a str)>,
+    /// What is here may be another app than the one there.
+    perhaps_another: Option<&'a PerhapsAnother>,
 }
 
 struct WhyNone {
@@ -179,6 +181,12 @@ impl<'a> Ids<'a> {
             wrote_logins: if is_told { self.wrote_logins } else { 0 },
             otherwise,
             compare,
+            perhaps_another: self
+                .now
+                .apps
+                .iter()
+                .find(|one| one.app == app.app && is_here)
+                .and_then(|one| one.perhaps_another.as_ref()),
         })
     }
 
@@ -283,6 +291,9 @@ fn none_was_to_come(app: &AppComes) -> Option<Tried> {
     }))
 }
 
+/// An owner read it before the yes, unless the app came after that.
+const ANOTHER_APP: &str = "If it is the same app at another address, this is right. If they are two, whoever opens the one here could be taken for somebody else in it: let nobody open it from here, and do what docs/moving says under \"Two apps with one short name\".";
+
 /// What to do about an id that is another by now.
 fn put_right(one: &KeptOtherwise) -> &'static str {
     if one.told {
@@ -316,6 +327,9 @@ impl AtApp<'_> {
             "told_sign_in_name_they_wrote": self.wrote_logins,
             "not_kept": self.not.iter().map(Named::json).collect::<Vec<_>>(),
             "compare": compare.collect::<Vec<_>>(),
+            "perhaps_another": self.perhaps_another.map(|one| json!({
+                "title": one.title, "here": one.here, "there": one.there, "fix": ANOTHER_APP,
+            })),
         });
         let none = self.none.as_ref();
         let none = none.map(|one| json!({ "code": one.code, "detail": one.why, "fix": one.fix }));
@@ -336,11 +350,23 @@ impl AtApp<'_> {
                 "{called}: no more ids are kept than the {} from before, of {}. {why} {fix}\n  Whoever has none it takes for somebody new.",
                 self.kept, self.of
             ),
-            None if self.otherwise.is_empty() && self.other_logins + self.wrote_logins == 0 => {
+            None if self.otherwise.is_empty()
+                && self.other_logins + self.wrote_logins == 0
+                && self.perhaps_another.is_none() =>
+            {
                 format!("{called}: it knows {} of {} again.", self.kept, self.of)
             }
             None => format!("{called}: an id is kept of {} of {}.", self.kept, self.of),
         };
+        if let Some(one) = self.perhaps_another {
+            said += &format!(
+                "\nIt may be another app than {} at authentik: both have this short name, and they share no address. The one there {}. The one here, {}, {}. {ANOTHER_APP}",
+                self.app.title,
+                one.there.says(),
+                one.title,
+                one.here.says()
+            );
+        }
         if self.wrote_logins > 0 {
             said += &format!(
                 "\nIt is also told a sign-in name, and {} theirs themselves, as said above. Before you switch this app, look whether it is their own.",
