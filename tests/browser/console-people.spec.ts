@@ -904,16 +904,32 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText(/Ended on \d+ \w+ \d{4} at \d\d:\d\d by /);
   await expect(page_).toContainText(/Hallkeep told it on \d+ \w+ \d{4} at/);
   await expect(page_).not.toContainText(/\btoday\b|\bby you\b/);
+  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await expect(page_).toContainText(`The times here are in the time zone ${zone}.`);
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
   await expect(page.getByRole("button", { name: "Print this report" })).toBeHidden();
   await expect(page.getByRole("navigation").first()).toBeHidden();
   await expect(page_).toContainText("so there may be more.");
   await expect(page.locator(".leaf:has(.report)")).toHaveCSS("position", "static");
   await page.screenshot({ path: test.info().outputPath("printed.png"), fullPage: true });
+  // A box of these that crosses a page is printed with lines over each other.
+  const boxes = page.locator(".leaf-inner:has(.report), .leaf-inner:has(.report) *:visible");
+  const cut = await boxes.evaluateAll((all) =>
+    all
+      .filter((one) => one.getBoundingClientRect().height > 200)
+      .filter((one) => /flex|grid/.test(getComputedStyle(one).display))
+      .map((one) => `${one.tagName} ${one.className}`),
+  );
+  expect(cut).toEqual([]);
   await page.emulateMedia({ media: null, colorScheme: null });
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   await expect(last).toBeHidden();
   await expect(page_).toContainText("Ended today at");
+  await expect(page_).not.toContainText("in the time zone");
+  // To look at: what Chromium really prints.
+  for (const format of ["A4", "Letter"]) {
+    await page.pdf({ path: test.info().outputPath(`report-${format}.pdf`), format });
+  }
 });
 
 test("what could not be read is not said to be nothing", async ({
@@ -1164,6 +1180,86 @@ test("who may not read the log is told so, and whoever is back is not said to be
   await page.reload();
   await expect(beside(page)).toContainText("They are here again, since today at");
   await expect(beside(page)).not.toContainText("They can no longer sign in");
+});
+
+test("nobody is told to remove an account that they may use, or that could not be read", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const ana = people.get("Ana Duarte") as string;
+  await ask(page, hallkeep, "DELETE", `/people/${ana}`);
+  const now = new Date().toISOString();
+  const apps = [leftApp("Wiki", { last_opened_at: now }), leftApp("Books")];
+  const remove = /Remove their account there/;
+  await changed(page, ana, () => ({ apps, unread: [] }));
+  await page.goto(`${home}/people?open=person.${ana}`);
+  await expect(beside(page)).toContainText(remove);
+
+  await page.unrouteAll();
+  await changed(page, ana, () => ({ apps, unread: ["accounts"] }));
+  await page.reload();
+  await expect(beside(page)).toContainText("it may be one that they keep. Look there, and ask them");
+  await expect(beside(page)).toContainText("Ask them about theirs before that address is invited again");
+  await expect(beside(page)).not.toContainText("Close it there");
+  await expect(beside(page)).not.toContainText(remove);
+  await shown(page, "left-unread-accounts");
+
+  await page.unrouteAll();
+  await changed(page, ana, (report) => ({
+    apps,
+    unread: [],
+    person: { ...report.person, is_here: true, back_since: now },
+  }));
+  await page.reload();
+  await expect(beside(page)).toContainText("They may use their account there again. Ask them before");
+  await expect(beside(page)).not.toContainText(remove);
+  await expect(beside(page)).not.toContainText("next the old account");
+  await shown(page, "left-and-back");
+});
+
+test("a date that was held is the last owner's to take back, and nobody's with another owner", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const me = await (await page.request.get(`${hallkeep.address}/api/v1/me`)).json();
+  const id = me.organizations[0].caller_id as string;
+  let others: unknown[] = [];
+  await page.route(`**/people/${id}`, async (route) => {
+    const answer = await route.fetch();
+    const person = await answer.json();
+    const by = { kind: "person", id: crypto.randomUUID(), name: "Kim Park" };
+    const leaving = { at: new Date().toISOString(), by, held: true, own: false };
+    await route.fulfill({ response: answer, json: { ...person, leaving } });
+  });
+  // What would end is asked of somebody who may leave: this is the only owner, whom Hallkeep refuses it.
+  const ana = people.get("Ana Duarte") as string;
+  await page.route(`**/people/${id}/departure*`, async (route) => {
+    const url = route.request().url().replace(id, ana);
+    await route.fulfill({ response: await route.fetch({ url }) });
+  });
+  await page.route("**/people?*role=owner*", async (route) => {
+    const answer = await route.fetch();
+    const list = await answer.json();
+    await route.fulfill({ response: answer, json: { ...list, items: [...list.items, ...others] } });
+  });
+  await page.goto(`${home}/people?open=person.${id}`);
+  const back = page.getByRole("button", { name: "Take the date back" });
+  await expect(back).toBeVisible();
+  const onDate = page.getByRole("radio", { name: "On a date" });
+  await page.goto(`${home}/people?open=leaving.${id}`);
+  await expect(onDate).toBeVisible();
+  await page.goto(`${home}/people?open=person.${id}`);
+  others = [{ id: crypto.randomUUID(), name: "Kim Park" }];
+  await page.reload();
+  await expect(beside(page)).toContainText("Somebody else set this date, so you cannot take it back");
+  await expect(back).toBeHidden();
+  await page.goto(`${home}/people?open=leaving.${id}`);
+  await expect(beside(page)).toContainText("End your membership now?");
+  await expect(onDate).toBeHidden();
 });
 
 test("a person's page does not tell which addresses they have elsewhere", async ({

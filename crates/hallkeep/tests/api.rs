@@ -5325,6 +5325,47 @@ async fn an_agent_reads_nothing_that_an_app_says_in_the_report_on_somebody_who_l
     assert_eq!(told["account_in_app"], Value::Null);
 }
 
+/// For an owner's account an owner answers, and the report says so before and after, and says nothing of it for others.
+#[tokio::test]
+async fn whose_yes_counts_for_an_account_is_said_by_who_leaves() {
+    for is_owner in [false, true] {
+        let api = Api::start().await;
+        let a = &api.fixture.a;
+        let person = api.console(a.admin.person).await;
+        let set = format!(
+            "UPDATE provisioning SET agreed_at = now(), own_workspace = false, said_by_owner = false;
+            UPDATE app_accounts SET waits = NULL, waits_since = NULL, seen_at = now(),
+                seen = jsonb_build_object('should', 'have', 'wanted', wanted) WHERE membership_id = '{}'",
+            a.member.membership
+        );
+        api.fixture.database.run(set).await;
+        if is_owner {
+            let owners = format!(
+                "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{0}', '{1}', '{3}'), ('{0}', '{2}', '{3}')",
+                a.organization, a.member.membership, a.admin.membership, a.roles.owner
+            );
+            api.fixture.database.run(owners).await;
+        }
+        let member = format!("{HERE}/people/{}", a.member.membership);
+        let before = api
+            .get(&format!("{member}/departure?before=true"), &person)
+            .await;
+        let before = before.good();
+        let ended = api.request(&Method::DELETE, &member, &person);
+        for report in [before, api.send(ended).await.good()] {
+            let app = &report["apps"][0];
+            assert_eq!(app["account"], "waits_for_person", "{report}");
+            let notes = app["account_notes"].as_array().unwrap();
+            let note = notes.iter().find(|one| one["code"] == "will_wait_for_yes");
+            let said = note.unwrap()["fix"].as_str().unwrap();
+            assert_eq!(said.starts_with("An owner says yes"), is_owner, "{said}");
+            let detail = note.unwrap()["detail"].as_str().unwrap();
+            assert_eq!(detail.contains("owner"), is_owner, "{detail}");
+        }
+    }
+}
+
 /// Whoever may read the log reads the report. What would end is for those who can end it.
 #[tokio::test]
 async fn somebody_who_leaves_is_reported_on_before_and_after() {

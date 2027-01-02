@@ -52,6 +52,11 @@ export const words = {
     signedUnread: "Hallkeep could not read whether they signed in to it.",
     remove: "Remove their account there.",
     removeIf: "Remove their account there, if it has one.",
+    /** Of whoever belongs here again. */
+    ask: "They may use their account there again. Ask them before you remove it.",
+    /** Where it could not be read what became of it, or whether they keep it. */
+    unsure:
+      "Their account there may be open, and it may be one that they keep. Look there, and ask them before you remove it.",
     /** Said once over a list, of everybody alike: nobody is told who else they belong to. */
     same: "If they have one of these apps through another organization too, it is the same account. Ask them before you remove it.",
     /** The same for whoever has the app as a customer and through another organization. */
@@ -114,8 +119,9 @@ export const words = {
     },
     seeLogin: "Open the login",
     see: "Open the invitation",
-    next: (address: string) =>
-      `An app that knows people by their address may give whoever has ${address} next the old account. Close it there before that address is invited again.`,
+    /** `unsure`: it can be one that they keep. */
+    next: (address: string, unsure: boolean) =>
+      `An app that knows people by their address may give whoever has ${address} next the old account. ${unsure ? "Ask them about theirs" : "Close it there"} before that address is invited again.`,
     openToAll: (apps: string) =>
       `Anybody may sign up to ${apps}: they can come in again as somebody new, and an app that knows them by their address gives them their old account.`,
   },
@@ -133,6 +139,8 @@ export const words = {
     gone: "It is not among the apps here any more.",
     hereUnread: "Hallkeep could not read whether it is still among the apps here.",
   },
+  /** On paper, which somebody else can read elsewhere. */
+  zone: (zone: string) => `The times here are in the time zone ${zone}.`,
   until: (time: string) =>
     `Until ${time} an app that checks tokens by itself may still accept them.`,
   unseen: "Hallkeep cannot see accounts inside apps.",

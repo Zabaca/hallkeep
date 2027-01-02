@@ -1074,6 +1074,126 @@ fn why_somebody_said_no_is_told_as_their_words() {
     assert!(!never["next"].as_str().unwrap().contains("said no"));
 }
 
+/// Where a part was not read, or they are back, an account can be one that stays: nobody is told to remove it.
+#[test]
+fn an_account_that_may_stay_is_not_told_to_be_removed() {
+    let app = |word: &str, last: Value| {
+        json!({ "name": "wiki", "title": "Wiki", "account": word, "last_opened_at": last,
+            "anybody_may_sign_up": true, "sign_ins": { "state": "none", "why": null } })
+    };
+    let used = json!("2027-01-08T09:30:00Z");
+    let apps = json!([app("by_hand", used.clone()), app("by_hand", Value::Null)]);
+    for part in ["accounts", "customers"] {
+        let left = by_hand(&json!({ "apps": apps, "unread": [part] }));
+        assert!(left.get("accounts_inside_apps").is_none(), "{left}");
+        let open = &left["accounts_that_may_be_open"];
+        assert_eq!(open["apps"].as_array().unwrap().len(), 1, "{left}");
+        assert!(
+            open["what"]
+                .as_str()
+                .unwrap()
+                .contains("one that they keep")
+        );
+        let unused = &left["could_open_and_no_sign_in_is_known"];
+        assert_eq!(unused["count"], 1);
+        assert!(
+            unused["what"]
+                .as_str()
+                .unwrap()
+                .contains("one that they keep")
+        );
+        let next = left["before_the_address_is_used_again"].as_str().unwrap();
+        assert!(
+            next.contains("Ask them about theirs") && !next.contains("Close it"),
+            "{next}"
+        );
+    }
+    let read = by_hand(&json!({ "apps": apps, "unread": ["keys"] }));
+    assert!(read.get("accounts_inside_apps").is_some(), "{read}");
+
+    let back = json!({ "apps": apps, "at": "2027-01-10T14:03:11Z", "person": { "is_here": true } });
+    let left = by_hand(&back);
+    let fields: Vec<_> = left.as_object().unwrap().keys().collect();
+    assert_eq!(fields, ["accounts_that_they_may_use_again"]);
+    let what = left["accounts_that_they_may_use_again"]["what"].to_string();
+    assert!(what.contains("Remove none before they were asked"));
+    // Before they leave they are here as well, and that is no coming back.
+    let before = by_hand(&json!({ "apps": apps, "at": null, "person": { "is_here": true } }));
+    assert!(before.get("accounts_inside_apps").is_some(), "{before}");
+}
+
+/// An app that was moved can still have their account at the address before, also where they never signed in to it.
+#[test]
+fn what_is_said_of_an_account_is_told_also_of_an_app_that_they_never_opened() {
+    let note = json!({ "code": "looked_after_before", "detail": "It finds none of theirs that is open.",
+        "fix": "If the app had another address before, look there." });
+    let app = json!({ "name": "wiki", "title": "Wiki", "account": "none_known", "account_notes": [note],
+        "last_opened_at": null, "sign_ins": { "state": "none", "why": null } });
+    let left = by_hand(&json!({ "apps": [app] }));
+    let told = &left["accounts_inside_apps"]["signed_in_to"][0]["about_their_account"][0];
+    assert_eq!(
+        told["fix"], "If the app had another address before, look there.",
+        "{left}"
+    );
+    assert!(left.get("could_open_and_no_sign_in_is_known").is_none());
+}
+
+/// What the report says to do about an account is passed on, told with what does it.
+#[test]
+fn what_to_do_about_an_account_is_told_with_it() {
+    let at = "GET /api/v1/organizations/o/apps/wiki/provisioning/waiting";
+    let note = |detail: &str, fix: &str| json!({ "code": "a_note", "detail": detail, "fix": fix });
+    let app = json!({ "name": "wiki", "title": "Wiki", "account": "waits_for_person", "account_notes": [
+        note("It is open.", &format!("They were an owner, so an owner has to answer. See who waits with \"{at}\".")),
+        note("There may be a second.", "Look for one in the app."),
+    ], "sign_ins": { "state": "none" } });
+    let left = by_hand(&json!({ "apps": [app] }));
+    let waits = &left["waiting_for_a_yes"];
+    assert!(
+        waits["what"]
+            .as_str()
+            .unwrap()
+            .contains("has to be an owner")
+    );
+    let said = &waits["apps"][0]["about_their_account"];
+    assert_eq!(said[0]["says"], json!({ THEIRS: "It is open." }));
+    assert_eq!(
+        said[0]["fix"],
+        json!({
+            "says": "They were an owner, so an owner has to answer. See who waits with \"hallkeep provisioning waiting [1]\" (no tool does this: a person types it).",
+            THEIRS: ["wiki"],
+        })
+    );
+    assert_eq!(said[1]["fix"], "Look for one in the app.");
+}
+
+/// A date that came while they were the only owner is no day on which they leave.
+#[tokio::test]
+async fn a_date_that_was_held_is_not_told_as_one_to_come() {
+    let fake = Fake::new(|_| {
+        let by = json!({ "kind": "person", "id": ID, "name": "Robin Vega" });
+        let date = |held: bool, by: &Value| json!({ "at": "2027-01-31T17:00:00Z", "held": held, "by": by });
+        Ok(json!({ "items": [
+            { "id": ID, "leaving": date(false, &by) },
+            { "id": ID, "leaving": date(true, &json!({ "kind": "operator" })) },
+            { "id": ID, "leaving": null },
+        ] }))
+    });
+    let said = fake.call("what_is_here", json!({ "what": "people" }));
+    let said = said.await.unwrap();
+    let people = &said["people"];
+    assert_eq!(people[0]["leaves_on"], "2027-01-31T17:00:00Z");
+    assert_eq!(
+        people[0]["date_set_by"]["name"],
+        json!({ THEIRS: "Robin Vega" })
+    );
+    assert!(people[1].get("leaves_on").is_none(), "{said}");
+    assert_eq!(people[1]["was_to_leave_on"], "2027-01-31T17:00:00Z");
+    assert_eq!(people[1]["date_set_by"], json!({ "kind": "operator" }));
+    assert!(people[1]["why_they_stayed"].is_string());
+    assert!(people[2].get("date_set_by").is_none(), "{said}");
+}
+
 /// Every word that the API has for what became of an account says who has something to do, and no other: nobody is sent
 /// to remove what Hallkeep has closed, closes or leaves, and what may be open is not passed over. The words are those
 /// that the API describes itself with, so that a new one, or another one, is noticed here.

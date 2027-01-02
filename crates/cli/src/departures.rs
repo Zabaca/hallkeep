@@ -16,6 +16,16 @@ fn lacks(report: &Value, part: &str) -> bool {
     items(report, "/unread").iter().any(|one| one == part)
 }
 
+/// Whether they left and belong here again. Then they may use all that they had in an app again.
+fn is_back(report: &Value) -> bool {
+    !text(report, "/at").is_empty() && flag(report, "/person/is_here")
+}
+
+/// Whether an account that is named here can be one that they keep, since that was not read.
+fn may_keep(report: &Value) -> bool {
+    lacks(report, "accounts") || lacks(report, "customers")
+}
+
 /// The whole report. What is left to do comes first, because that is what somebody has to act on.
 pub fn departure(report: &Value) -> String {
     let had = if text(report, "/at").is_empty() {
@@ -36,8 +46,11 @@ pub fn departure(report: &Value) -> String {
         ));
     }
     parts.push(apps(report));
-    parts.extend(next_holder(report));
-    parts.extend(open_to_anybody(report));
+    // Whoever is back has that address, and has come in again.
+    if !is_back(report) {
+        parts.extend(next_holder(report));
+        parts.extend(open_to_anybody(report));
+    }
     parts.extend(logins(report));
     parts.extend(servers(report));
     parts.extend(files(report));
@@ -183,7 +196,7 @@ fn apps(report: &Value) -> String {
     };
     let mut said = format!(
         "{} {known}\n\n{}",
-        what_to_do(apps),
+        what_to_do(report, apps),
         table(
             ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
             rows.collect()
@@ -192,15 +205,23 @@ fn apps(report: &Value) -> String {
     if let Some(accounts) = accounts(apps, is_before) {
         said.push_str(&format!("\n\n{accounts}"));
     }
-    if apps.iter().any(can_keep_them) {
+    if !is_back(report) && apps.iter().any(can_keep_them) {
         said.push_str("\n\nAn app that was not told can keep them signed in until it ends that itself. Sign them out there.");
     }
     said
 }
 
 /// What there is to do about their accounts, before each is said.
-fn what_to_do(apps: &[Value]) -> String {
+fn what_to_do(report: &Value, apps: &[Value]) -> String {
     let hand: Vec<_> = apps.iter().filter(|app| is_by_hand(app)).collect();
+    if is_back(report) {
+        return "They may use their accounts in these again. Remove none before you have asked them."
+            .to_owned();
+    }
+    if !hand.is_empty() && may_keep(report) {
+        return "Their account in any of these may be open, and it may be one that they keep: not all of that could be read. Look in each, and ask them before you remove one. \"hallkeep person departure\" reads it again once they have left."
+            .to_owned();
+    }
     let same = "If they have the app through another organization too, it is the same account. Ask them before you remove it.";
     if hand.len() == apps.len() {
         return format!(
@@ -336,8 +357,13 @@ fn next_holder(report: &Value) -> Option<String> {
     // Where the address was taken out of what the organization keeps, there is none to name.
     let known = text(report, "/person/address") != NO_ADDRESS;
     (known && apps.any(|app| !keeps_it(app))).then(|| {
+        let first = if may_keep(report) {
+            "Ask them about theirs"
+        } else {
+            "Close it there"
+        };
         format!(
-            "An app that knows people by their address may give whoever has {} next the old account. Close it there before that address is invited again.",
+            "An app that knows people by their address may give whoever has {} next the old account. {first} before that address is invited again.",
             text(report, "/person/address")
         )
     })
@@ -739,6 +765,32 @@ none_known: Hallkeep knows of none.";
             "{back}"
         );
         assert!(back.contains("nobody can read it again"), "{back}");
+        // They may use what they had again.
+        assert!(
+            back.contains("Remove none before you have asked them"),
+            "{back}"
+        );
+        for said in [
+            "remove it there",
+            "Sign them out there",
+            "may give whoever has",
+            "Anybody may sign up",
+        ] {
+            assert!(!back.contains(said), "{said}: {back}");
+        }
+        // One of those that were not read can be one that they keep.
+        report["person"]["is_here"] = json!(false);
+        for part in ["accounts", "customers"] {
+            report["unread"] = json!([part]);
+            let unread = departure(&report);
+            assert!(unread.contains("it may be one that they keep"), "{unread}");
+            assert!(!unread.contains("remove it there"), "{unread}");
+            assert!(
+                unread.contains("Ask them about theirs before that address"),
+                "{unread}"
+            );
+            assert!(!unread.contains("Close it there"), "{unread}");
+        }
 
         report["at"] = Value::Null;
         report["unread"] = json!([]);

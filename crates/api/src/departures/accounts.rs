@@ -15,6 +15,8 @@ pub(super) struct Asks<'a> {
     /// Only a person who may manage apps is told what an app says of somebody.
     pub sees_accounts: bool,
     pub organization: String,
+    /// Whether whoever leaves is or was an owner: only an owner answers about their account.
+    pub of_owner: bool,
 }
 
 pub(super) struct Said {
@@ -66,9 +68,19 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
     said.closed_at = is.at;
     let step = is.waits.as_deref().and_then(|kept| asks.told.waits(kept));
     if is.asks_first {
-        let detail = "The workspace at the app is not known to be this organization's alone, and for an owner only an owner's word counts. So somebody is asked before their account there is turned off, and it is not deleted.";
+        let (detail, who) = if asks.of_owner {
+            (
+                "For the account of an owner only an owner's word counts, and no owner has said that the workspace at the app is this organization's alone. So an owner is asked before their account there is turned off, and it is not deleted.",
+                "An owner says yes when it asks. If the workspace is this organization's alone, an owner can say so first",
+            )
+        } else {
+            (
+                "Nobody has said that the workspace at the app is this organization's alone. So somebody is asked before their account there is turned off, and it is not deleted.",
+                "Say yes when it asks. If the workspace is this organization's alone, say so first",
+            )
+        };
         let fix = format!(
-            "Say yes when it asks. If the workspace is this organization's alone, say so first with \"POST /api/v1/organizations/{}/apps/{}/provisioning/workspace\".",
+            "{who} with \"POST /api/v1/organizations/{}/apps/{}/provisioning/workspace\".",
             asks.organization, app.app.name
         );
         said.notes.push(Note::new("will_wait_for_yes", detail, fix));
@@ -86,7 +98,11 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
         said.notes.push(Note::new(
             "waits_for_yes",
             detail,
-            format!("Look at who waits with \"GET {at}/waiting\", and answer there."),
+            if asks.of_owner {
+                format!("They were an owner, so an owner has to answer. See who waits with \"GET {at}/waiting\".")
+            } else {
+                format!("Look at who waits with \"GET {at}/waiting\", and answer there.")
+            },
         ));
     }
     if let Some(step) = step {
@@ -136,11 +152,23 @@ pub(super) fn said(app: &AppLeft, asks: &Asks<'_>) -> Said {
         ));
     }
     if is.was_looked_after {
-        said.notes.push(Note::new(
-            "looked_after_before",
-            "Hallkeep looked after their account there before the app was connected anew or no more.",
-            "Close it in the app.",
-        ));
+        // By what the connection of now has found.
+        let (detail, fix) = match state {
+            AccountState::NoneKnown => (
+                "Hallkeep looked after their account there before the app was connected anew. Where the app is connected now, it finds none of theirs that is open.",
+                "If the app had another address before, look there.",
+            ),
+            AccountState::NotSure if !is.is_stopped => (
+                "Hallkeep looked after their account there before the app was connected anew, and has not looked for it again yet.",
+                "It does so within an hour or so. If this still stands here then, close it in the app.",
+            ),
+            _ => (
+                "Hallkeep looked after their account there before the app was connected anew or no more.",
+                "Close it in the app.",
+            ),
+        };
+        said.notes
+            .push(Note::new("looked_after_before", detail, fix));
     }
     if is.is_only_off {
         said.notes.push(Note::new(

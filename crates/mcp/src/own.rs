@@ -620,6 +620,7 @@ const WORDS: &[&str] = &[
     "profile",
     "profile_in_id_token",
     "profile_unknown",
+    "provisioning",
     "proxy_key",
     "proxy_key_made",
     "proxy_key_unknown",

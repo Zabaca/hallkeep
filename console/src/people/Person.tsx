@@ -10,6 +10,7 @@ import { Belongs } from "./Belongs.tsx";
 import { CustomerAccess } from "./CustomerAccess.tsx";
 import { words as customer } from "./Customers.words.ts";
 import { Details } from "./Details.tsx";
+import { IfOtherOwner } from "./IfOtherOwner.tsx";
 import { Left } from "./Left.tsx";
 import { words as left } from "./Left.words.ts";
 import { moment } from "./moment.ts";
@@ -105,6 +106,9 @@ const Leaves = ({
     await read.fresh().catch(() => undefined);
     readAgain();
   };
+  const back = (
+    <ActionButton label={words.date.stays} busyLabel={words.date.taking} action={stays} />
+  );
   return (
     <Section title={words.date.title}>
       {date.held ? (
@@ -118,9 +122,12 @@ const Leaves = ({
         </>
       )}
       {may && decided && <p>{words.date.decided}</p>}
-      {may && !decided && (
-        <ActionButton label={words.date.stays} busyLabel={words.date.taking} action={stays} />
+      {may && !decided && self && !date.own && (
+        <IfOtherOwner id={it.id}>
+          {(other) => (other ? <p>{words.date.decided}</p> : back)}
+        </IfOtherOwner>
       )}
+      {may && !decided && (!self || date.own) && back}
     </Section>
   );
 };

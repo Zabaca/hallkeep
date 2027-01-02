@@ -8,7 +8,7 @@ use axum::http::Method;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
     Actor, AgentId, AppId, AppLeft, ByThem, Departure, Failure, GroupId, KeyLowered,
-    MOST_ENDED_AT_ONCE, MembershipId, Part, Permission, RefusedOne, ReportLine, Reported,
+    MOST_ENDED_AT_ONCE, MembershipId, Part, Permission, RefusedOne, ReportLine, Reported, Role,
     SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking, day_and_time,
 };
 use serde::Serialize;
@@ -295,7 +295,8 @@ pub struct PersonLeft {
     /// Whether it is you who asks. Then what ends is your own.
     #[schema(example = false)]
     is_you: bool,
-    /// Whether they belong here now. Of somebody who came back, the rest is about the time before.
+    /// Whether they belong here now. Of somebody who came back, the rest is about the time before. They may use their
+    /// accounts in the apps again, whatever `account` says: ask them before you remove one.
     #[schema(example = false)]
     is_here: bool,
     /// When they came back, if they had left before and belong here now. Null otherwise.
@@ -561,9 +562,11 @@ pub enum PartShown {
     Logins,
     /// Whom every file names: see `files_unknown`.
     Files,
-    /// Which of the apps they are a customer of as well. No `account` says "stays" for that then.
+    /// Which of the apps they are a customer of as well. No `account` says "stays" for that then: ask before you
+    /// remove one.
     Customers,
-    /// What became of their accounts where Hallkeep looks after them. `account` says "by_hand" then: look in each.
+    /// What became of their accounts where Hallkeep looks after them. `account` says "by_hand" then, also where it
+    /// stays: look in each, and ask before you remove one.
     Accounts,
 }
 
@@ -616,6 +619,7 @@ impl DepartureShown {
             told,
             sees_accounts: !is_agent && by.role().may(Permission::ManageApps),
             organization: call.organization().to_string(),
+            of_owner: departure.roles.contains(&Role::Owner),
         };
         let with = match by.through() {
             Through::Key(key) => Some(key),

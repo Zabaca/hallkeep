@@ -6974,7 +6974,8 @@ export interface components {
              */
             id: string;
             /**
-             * @description Whether they belong here now. Of somebody who came back, the rest is about the time before.
+             * @description Whether they belong here now. Of somebody who came back, the rest is about the time before. They may use their
+             *     accounts in the apps again, whatever `account` says: ask them before you remove one.
              * @example false
              */
             is_here: boolean;
@@ -8659,7 +8660,7 @@ export interface components {
             line: string | null;
             ticked: components["schemas"]["Tick"] | null;
         };
-        /** @description Which line of a report on somebody who left was ticked, by its id alone. */
+        /** @description Which line of a report on somebody who left was ticked, by its id. */
         TickedLine: {
             /** Format: uuid */
             app?: string;
@@ -8685,6 +8686,8 @@ export interface components {
              * @description The login that rested on something that they put there.
              */
             login?: string;
+            /** @description What the app was called. Entries of an older version lack it. */
+            title?: string;
         };
         /** @description What the app was answered. */
         ToldApp: {

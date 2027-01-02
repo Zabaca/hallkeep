@@ -308,12 +308,7 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
         Membership::Stay { person } => {
             let id = person_id(server, person).await?;
             let ask = Ask::delete(&["people", &id, "leaving"]);
-            Ok(Said::new(server.ask(ask).await?, |date| {
-                format!(
-                    "They stay. They were to leave on {}, and that date is gone.",
-                    time(date, "/at")
-                )
-            }))
+            Ok(Said::new(server.ask(ask).await?, stays))
         }
         Membership::Departure {
             person,
@@ -343,6 +338,15 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             }))
         }
     }
+}
+
+/// The date that was taken back, and whose it was.
+fn stays(date: &Value) -> String {
+    format!(
+        "They stay. They were to leave on {}, set {}, and that date is gone.",
+        time(date, "/at"),
+        whoever(date, "/by")
+    )
 }
 
 async fn leaves_now(server: &Server, person: &str, yes: bool) -> Done {
@@ -776,4 +780,28 @@ async fn test(server: &Server, address: &str) -> Done {
         "The mail server took the letter. Look whether it arrives, also where unwanted mail goes."
             .to_owned()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_that_is_taken_back_is_told_with_who_set_it() {
+        for (by, told) in [
+            (
+                json!({ "kind": "person", "name": "Robin Vega" }),
+                "person \"Robin Vega\"",
+            ),
+            (json!({ "kind": "operator" }), "at the machine"),
+        ] {
+            let said = stays(&json!({ "at": "2027-01-31T17:00:00Z", "by": by }));
+            assert_eq!(
+                said,
+                format!(
+                    "They stay. They were to leave on 2027-01-31 17:00 UTC, set {told}, and that date is gone."
+                )
+            );
+        }
+    }
 }

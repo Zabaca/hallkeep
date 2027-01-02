@@ -202,7 +202,7 @@ pub struct DateBefore {
     by: ActorShown,
 }
 
-/// Which line of a report on somebody who left was ticked, by its id alone.
+/// Which line of a report on somebody who left was ticked, by its id.
 #[derive(ToSchema)]
 #[schema(as = TickedLine)]
 #[allow(dead_code, reason = "it describes what the log holds")]
@@ -212,6 +212,9 @@ pub struct TickedLineShown {
     kind: String,
     #[schema(nullable = false)]
     app: Option<Uuid>,
+    /// What the app was called. Entries of an older version lack it.
+    #[schema(nullable = false)]
+    title: Option<String>,
     /// The key that was to be made anew.
     #[schema(nullable = false)]
     key: Option<Uuid>,
@@ -847,10 +850,13 @@ fn account(address: Option<&str>) -> String {
     address.map_or_else(String::new, |address| format!(" ({address})"))
 }
 
-/// What kind of line of a report on somebody who left it is. The entry has its id and no name.
+/// What kind of line of a report on somebody who left it is. The entry has its id, and a name only of an app.
 fn ticked(line: &TickedLine) -> String {
     match line {
-        TickedLine::App { .. } => "the line of an app".to_owned(),
+        TickedLine::App {
+            title: Some(title), ..
+        } => format!("the line of the app {title}"),
+        TickedLine::App { title: None, .. } => "the line of an app".to_owned(),
         TickedLine::Key { .. } => "the line of an agent's key".to_owned(),
         TickedLine::Invitation { .. } => "the line of an invitation".to_owned(),
         TickedLine::Login { .. } => "the line of an outside login".to_owned(),
@@ -2708,6 +2714,28 @@ mod tests {
             reading.push(exports.begin(by, now).unwrap());
         }
         assert!(exports.begin(person(), now).is_none());
+    }
+
+    /// An entry of an older version has the id of the app alone.
+    #[test]
+    fn which_app_was_ticked_is_told() {
+        let member = json!({ "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "name": "Robin Vega" });
+        for (title, line) in [
+            (Some("Wiki"), "the line of the app Wiki"),
+            (None, "the line of an app"),
+        ] {
+            let mut ticked =
+                json!({ "kind": "app", "app": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e" });
+            if let Some(title) = title {
+                ticked["title"] = json!(title);
+            }
+            let details = json!({ "member": member, "line": ticked });
+            let told = did(&event("departure_ticked", &details).unwrap());
+            assert_eq!(
+                told,
+                format!("ticked {line} as done on the report on Robin Vega")
+            );
+        }
     }
 
     #[test]

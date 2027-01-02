@@ -190,7 +190,10 @@ const Report = ({
   const used = apps.filter(isUsed).sort((one, other) => rankOf(one) - rankOf(other));
   const unused = apps.filter((app) => !isUsed(app));
   // Why an account is to be removed, where one is: not where Hallkeep sees to it, or they keep it.
-  const removes = used.some((app) => app.account === "by_hand");
+  const isBack = report.at !== null && report.person.is_here;
+  const unsure = report.unread.some((part) => part === "accounts" || part === "customers");
+  const byHand = isBack ? words.hand.ask : unsure ? words.hand.unsure : undefined;
+  const removes = byHand === undefined && used.some((app) => app.account === "by_hand");
   const isLookedAfter = apps.some((app) => app.account !== "by_hand" && app.account !== "stays");
   const agents = agentsOf(report);
   // The colour goes once each account that waits has been seen to.
@@ -239,7 +242,8 @@ const Report = ({
                     blind && <p>{words.hand.signedUnread}</p>
                   )}
                   <p>
-                    <b>{todoFor(app, when)}</b> {noticeOf(app, when)}
+                    <b>{(app.account === "by_hand" ? byHand : undefined) ?? todoFor(app, when)}</b>{" "}
+                    {noticeOf(app, when)}
                   </p>
                   <Account app={app} />
                   <OpenApp app={app} />
@@ -255,12 +259,12 @@ const Report = ({
         {unused.length > 0 && (
           <details className="more">
             <summary>{words.hand.unused(unused.length, used.length > 0, since)}</summary>
-            <p>{words.hand.same}</p>
+            {byHand === undefined && <p>{words.hand.same}</p>}
             <Lines label={words.hand.title}>
               {unused.map((app) => (
                 <li key={app.id} className="outcome">
                   <p>
-                    <Titled app={app} /> {words.hand.removeIf}
+                    <Titled app={app} /> {byHand ?? words.hand.removeIf}
                   </p>
                   <OpenApp app={app} />
                 </li>
@@ -343,12 +347,19 @@ const Report = ({
             ))}
           </Lines>
         )}
-        {theirs.length > 0 && !removed && <p>{words.hand.next(report.person.address)}</p>}
-        {open.length > 0 && <p>{words.hand.openToAll(shared.list(open))}</p>}
+        {theirs.length > 0 && !removed && !isBack && (
+          <p>{words.hand.next(report.person.address, unsure)}</p>
+        )}
+        {open.length > 0 && !isBack && <p>{words.hand.openToAll(shared.list(open))}</p>}
         {now < until && <p>{words.until(clockUntil(until, onPaper))}</p>}
+        {onPaper && (
+          <p className="soft small">
+            {words.zone(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+          </p>
+        )}
         <p className="soft small">
           {!isLookedAfter && words.unseen}{" "}
-          {!removes && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
+          {!removes && !isBack && (used.length === 0 || unused.length > 0) && words.ownPassword}{" "}
           {report.kept_until !== null &&
             words.kept(
               onPaper

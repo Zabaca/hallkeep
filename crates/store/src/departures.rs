@@ -412,8 +412,7 @@ impl Tx<InOrganization> {
             .collect();
         self.read_customers(on, whom.person.as_uuid(), apps.values_mut())
             .await?;
-        let leaving = matches!(done, Done::Would).then(|| highest(&whom.held));
-        accounts::say(ends.accounts.0, apps.values_mut(), leaving);
+        accounts::say(ends.accounts.0, apps.values_mut(), highest(&whom.held));
         let (mut telling, mut missed) = (BTreeMap::new(), BTreeMap::new());
         let is_all_told = ends.is_all_told.unwrap_or_default();
         let now = sign_ins_of(
@@ -875,7 +874,9 @@ impl Tx<InOrganization> {
             .await?;
         // Of whoever is back, their account is theirs again, and the report is about the time before.
         if !report.is_here {
-            self.read_accounts(on, id, report.apps.iter_mut()).await?;
+            let had = highest(&report.roles);
+            self.read_accounts(on, id, had, report.apps.iter_mut())
+                .await?;
         }
         report.unread.remove(&Part::Files);
         report.unread.remove(&Part::Logins);
@@ -919,7 +920,11 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let what = TickedLine::from(line);
+        let mut what = TickedLine::from(line);
+        if let TickedLine::App { app, title } = &mut what {
+            let called = report.apps.iter().find(|one| one.app.id == *app);
+            *title = called.map(|one| one.app.title.clone());
+        }
         let member = report.person.clone();
         let (now, event) = if done {
             let by = self.called(actor).await?;
@@ -1846,11 +1851,13 @@ mod tests {
         // The report on the first time knows nothing of what they do since.
         let since = read().await.back_since;
         assert!(since.is_some());
-        let first = Departure {
+        let mut first = Departure {
             is_here: true,
             back_since: since,
             ..first
         };
+        // Their accounts are theirs again.
+        first.apps.iter_mut().for_each(|app| app.account = None);
         assert_eq!(read().await, first);
         // Nor of what the app is still to be told of that, with work from before 0022 as with other.
         let ended = format!(
@@ -2135,10 +2142,10 @@ mod tests {
         let refused = store.tick(&auditor, me, &line, false).await;
         assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
         assert_eq!(ticked_in_the_log(&fixture).await, "departure_ticked agent");
-        // The line is kept by its id alone, with nothing that the report says beside it.
+        // The line is kept by its id, with nothing that the report says beside it but what the app is called.
         let said =
             "SELECT (details -> 'line')::text FROM audit_log WHERE kind = 'departure_ticked'";
-        let id = format!(r#"{{"app": "{}", "kind": "app"}}"#, a.app);
+        let id = format!(r#"{{"app": "{}", "kind": "app", "title": "Wiki"}}"#, a.app);
         assert_eq!(fixture.database.value(said).await, id);
     }
 

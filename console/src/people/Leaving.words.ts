@@ -18,8 +18,10 @@ const them = {
       `They have ${apps} by another way as well. They keep that, and the account that they have there.`,
     closes: (apps: string) =>
       `Hallkeep closes their accounts in ${apps}, where they then have the app by no other way.`,
-    asks: (apps: string) =>
-      `Their accounts in ${apps} stay open until somebody says yes: the workspace there is not known to be this organization's alone, and for an owner only an owner's word counts.`,
+    asks: (apps: string, ofOwner: boolean) =>
+      ofOwner
+        ? `Their accounts in ${apps} stay open until an owner says yes: for an owner only an owner's word counts, and none has said that the workspace there is this organization's alone.`
+        : `Their accounts in ${apps} stay open until somebody says yes: nobody has said that the workspace there is this organization's alone.`,
     roles: (roles: string) => `Their role ${roles} in Hallkeep.`,
     keys: (agents: string) => `Keys that they made stop working: those of ${agents}.`,
     requests: (n: number, agents: string) =>
@@ -79,8 +81,10 @@ const you: typeof them = {
       `You have ${apps} by another way as well. You keep that, and the account that you have there.`,
     closes: (apps) =>
       `Hallkeep closes your accounts in ${apps}, where you then have the app by no other way.`,
-    asks: (apps) =>
-      `Your accounts in ${apps} stay open until somebody says yes: the workspace there is not known to be this organization's alone, and for an owner only an owner's word counts.`,
+    asks: (apps, ofOwner) =>
+      ofOwner
+        ? `Your accounts in ${apps} stay open until an owner says yes: for an owner only an owner's word counts, and none has said that the workspace there is this organization's alone.`
+        : `Your accounts in ${apps} stay open until somebody says yes: nobody has said that the workspace there is this organization's alone.`,
     roles: (roles) => `Your role ${roles} in Hallkeep.`,
     keys: (agents) => `Keys that you made stop working: those of ${agents}.`,
     requests: (n, agents) => them.once.requests(n, agents),
