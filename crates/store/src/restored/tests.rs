@@ -5,6 +5,7 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, Connection, PgConnection, PgPool};
 
 use super::*;
+use crate::error::Error;
 use crate::testing::{self, Fixture, TestLogin};
 
 /// What becomes of a table's rows when a copy brings them back.
@@ -140,9 +141,9 @@ const COMES_BACK: &[(&str, Becomes)] = &[
     ("saml_apps_staying", LookedAt),
     ("saml_connections", LookedAt),
     ("saml_keys", LookedAt),
-    ("saml_names", Nothing("an app knows its people by it, as before")),
+    ("saml_names", LookedAt),
     ("saml_other_accounts", Nothing(SHOWN)),
-    ("saml_person_ids", Nothing("an app knows its people by it, as before")),
+    ("saml_person_ids", LookedAt),
     ("saml_requests", Nothing(ONCE)),
     // An answer is taken only for a sign-in that was begun here, and all of those end.
     ("saml_seen", Nothing(ONCE)),
@@ -156,7 +157,7 @@ const COMES_BACK: &[(&str, Becomes)] = &[
     ("sessions", Ends("SELECT FROM sessions WHERE revoked_at IS NULL")),
     ("setup_links", Ends("SELECT FROM setup_links WHERE used_at IS NULL")),
     ("sign_ups", LookedAt),
-    ("signing_keys", Ends("SELECT FROM signing_keys WHERE state <> 'removed'")),
+    ("signing_keys", Ends("SELECT FROM signing_keys WHERE state <> 'past'")),
     ("silent_lines", Nothing(COUNTS)),
     ("subjects", Nothing("an app knows its people by it, as before")),
     ("taken_accounts", LookedAt),
@@ -290,6 +291,15 @@ async fn it_can_be_said_twice() {
     assert!(matches!(say(&fixture, false).await, Restored::Before(_)));
     assert_eq!(fixture.database.value(entries).await, written);
 
+    // Something happened since, though nothing is alive.
+    let member = fixture.a.organization;
+    let happened = format!(
+        "INSERT INTO audit_log (id, organization_id, kind, actor, at)
+        VALUES (gen_random_uuid(), '{member}', 'session_ended', 'system', now() + interval '1 second')"
+    );
+    fixture.database.run(happened).await;
+    assert!(matches!(say(&fixture, false).await, Restored::Would(_)));
+
     // Something came to life since, as when the same copy was restored once more over this.
     let again = "SET session_replication_role = replica; UPDATE keys SET ended_at = NULL";
     fixture.database.run(again).await;
@@ -330,6 +340,40 @@ async fn it_is_refused_while_anything_is_connected_that_could_serve() {
     assert!(one.program.starts_with("hallkeep "), "{others:?}");
     assert_eq!(one.role, "postgres");
     assert!(one.came_from.is_some() && one.since.is_some(), "{one:?}");
+    assert_eq!(alive(&fixture).await, before);
+}
+
+/// Whoever holds one of the tables that this writes, the log among them, is named and not waited for. A hold that
+/// nobody can be named for is no reason to go on either.
+#[tokio::test]
+async fn whoever_holds_a_table_is_in_the_way() {
+    let fixture = Fixture::create().await;
+    let before = alive(&fixture).await;
+    let kept = fixture.database.superuser().await;
+    kept.close().await.unwrap();
+    let mut holds = connects(&fixture.database.url(), "psql").await;
+    let lock = "BEGIN; LOCK TABLE hallkeep.audit_log IN SHARE MODE";
+    holds.execute(lock).await.unwrap();
+    let Restored::InUse(others) = fixture.store.restored(true, now()).await.unwrap() else {
+        panic!("somebody holds the log");
+    };
+    assert_eq!(others[0].program, "psql");
+    holds.close().await.unwrap();
+
+    // By the name of this very program, as another connection of its own.
+    let own = "SELECT current_setting('application_name')";
+    let own = fixture
+        .store
+        .in_organization(fixture.a.organization, |mut tx| async move {
+            let own: String = sqlx::query_scalar(own).fetch_one(tx.connection()).await?;
+            Ok((tx, own))
+        });
+    let mut holds = connects(&fixture.database.url(), &own.await.unwrap()).await;
+    let lock = "BEGIN; LOCK TABLE hallkeep.keys IN SHARE MODE";
+    holds.execute(lock).await.unwrap();
+    let said = fixture.store.restored(true, now()).await;
+    assert_eq!(said, Err(Error::Busy));
+    holds.close().await.unwrap();
     assert_eq!(alive(&fixture).await, before);
 }
 
@@ -388,7 +432,7 @@ async fn comes_meanwhile(comes: impl AsyncFn(&Fixture)) {
             WHERE datname = current_database() AND wait_event_type = 'Lock'";
         sqlx::query_scalar(sql).fetch_one(&looks).await.unwrap()
     };
-    let lock = "BEGIN; LOCK TABLE hallkeep.audit_log IN ACCESS EXCLUSIVE MODE";
+    let lock = "BEGIN; LOCK TABLE hallkeep.saml_keys IN ACCESS EXCLUSIVE MODE";
     holds.execute(lock).await.unwrap();
     let has_begun = AtomicBool::new(false);
     let says = async {
@@ -396,7 +440,7 @@ async fn comes_meanwhile(comes: impl AsyncFn(&Fixture)) {
         assert!(matches!(said, Restored::Now(_)));
     };
     let starts = async {
-        testing::until("it waits for the log", async || waiting().await == 1).await;
+        testing::until("it waits for the keys", async || waiting().await == 1).await;
         has_begun.store(true, SeqCst);
         comes(&fixture).await;
     };
@@ -435,6 +479,25 @@ async fn a_copy_that_comes_back_meanwhile_reads_nothing_of_before() {
             "0",
             "it read what was alive"
         );
+    })
+    .await;
+}
+
+/// Keys are looked up at one moment, which is not from before the wait.
+#[tokio::test]
+async fn a_key_that_is_looked_up_meanwhile_is_over() {
+    comes_meanwhile(async |fixture| {
+        let organization = fixture.a.organization;
+        let live = "SELECT count(*) FROM keys WHERE organization_id = $1 AND ended_at IS NULL";
+        let found = fixture
+            .store
+            .at_one_moment(organization, |mut tx| async move {
+                let own = tx.organization();
+                let live = sqlx::query_scalar(live).bind(own);
+                let live: i64 = live.fetch_one(tx.connection()).await?;
+                Ok((tx, live))
+            });
+        assert_eq!(found.await.unwrap(), 0, "it read a key that was alive");
     })
     .await;
 }

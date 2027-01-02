@@ -89,6 +89,9 @@ pub struct ToLookAt {
     pub saml_certificate: Option<(String, OffsetDateTime)>,
     /// The logins by other servers that are on.
     pub outside_logins: Vec<String>,
+    /// The apps with SAML, which know each person by a name or an address. What Hallkeep told them since is forgotten, so
+    /// a name that went to somebody else, or was given for the first time, is free here or the first person's again.
+    pub saml_apps: Vec<String>,
 }
 
 /// How long the command waits for whoever is connected to go, since a program that has just stopped can still be there.
@@ -202,6 +205,8 @@ impl Tx<System> {
         let take = format!(
             "DO $$ BEGIN
                 LOCK TABLE {DECIDE} IN ACCESS EXCLUSIVE MODE NOWAIT;
+                -- Written at the end. Who only reads the log is not in the way.
+                LOCK TABLE audit_log, audit_log_about IN ROW EXCLUSIVE MODE NOWAIT;
                 PERFORM set_config('hallkeep.alone', 'yes', true);
             EXCEPTION WHEN lock_not_available THEN
                 PERFORM set_config('hallkeep.alone', 'no', true);
@@ -362,13 +367,16 @@ impl Tx<Anywhere> {
     }
 
     /// Hallkeep makes another as it starts. Whoever has one that was replaced since could sign for anybody, at every
-    /// app, as soon as it is published again.
+    /// app, as soon as it is published again. The public half stays among those of before, as with every key that goes:
+    /// by it Hallkeep knows its own old tokens when an app signs somebody out, and it is good for nothing else.
     async fn end_signing_keys(self, found: &mut CameBack) -> Result<Tx<Anywhere>> {
         let mut tx = self.enter(System::Signing).await?;
-        let gone: Vec<Uuid> =
-            sqlx::query_scalar("DELETE FROM signing_keys WHERE state <> 'removed' RETURNING id")
-                .fetch_all(tx.connection())
-                .await?;
+        let gone: Vec<Uuid> = sqlx::query_scalar(
+            "UPDATE signing_keys SET state = 'past', since = now(), private_key = NULL
+            WHERE state <> 'past' RETURNING id",
+        )
+        .fetch_all(tx.connection())
+        .await?;
         for key in &gone {
             tx.record(Actor::Operator, &Event::SigningKeyRemoved { key: *key })
                 .await?;
@@ -521,6 +529,14 @@ impl Tx<InOrganization> {
         .bind(own)
         .fetch_all(self.connection())
         .await?;
+        let saml_apps = sqlx::query_scalar(
+            "SELECT a.title::text FROM saml_connections s
+            JOIN apps a ON a.organization_id = s.organization_id AND a.id = s.app_id
+            WHERE s.organization_id = $1 ORDER BY 1",
+        )
+        .bind(own)
+        .fetch_all(self.connection())
+        .await?;
         Ok(ToLookAt {
             organization,
             members: members.unsigned_abs(),
@@ -529,6 +545,7 @@ impl Tx<InOrganization> {
             accounts_held,
             saml_certificate,
             outside_logins,
+            saml_apps,
         })
     }
 }
