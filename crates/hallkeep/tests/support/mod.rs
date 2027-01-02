@@ -5,10 +5,12 @@
 
 pub mod authentik;
 pub mod helper;
+pub mod wiki;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -85,6 +87,8 @@ pub struct Server {
     pub settings: Vec<(&'static str, &'static str)>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
+    /// What each copy has said, by the number of its process: also of one that has stopped.
+    copies: Mutex<Vec<(u32, Arc<Mutex<String>>)>>,
     /// Of every browser, so that they share their connections, and the program closes those when it ends.
     pub http: reqwest::Client,
 }
@@ -93,12 +97,32 @@ pub struct Server {
 pub struct Copy {
     process: Child,
     pub base: String,
+    /// What it said until it had started.
+    pub said: String,
+}
+
+/// Whether it ended since the database had not answered in time.
+fn is_late(said: &str) -> bool {
+    let late = ["unavailable", "connection_failed", "interrupted"];
+    late.iter()
+        .any(|why| said.contains(&format!("[database_{why}]")))
 }
 
 /// Where the program listens that said this as it started.
 fn base_in(said: &str) -> String {
     let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
     format!("http://127.0.0.1:{}", port.trim())
+}
+
+impl Copy {
+    /// Asks it to stop, as whoever gives it another setting does. What is under way is finished.
+    pub fn stop(mut self) {
+        let kill = Command::new("kill")
+            .arg(self.process.id().to_string())
+            .status();
+        assert!(kill.unwrap().success());
+        assert!(self.process.wait().unwrap().success());
+    }
 }
 
 impl Drop for Copy {
@@ -115,9 +139,12 @@ impl Drop for Server {
             // port of this machine for a while, and there were 17 (`TestDatabase` says more).
             let id = process.id().to_string();
             let _ = Command::new("kill").args(["-STOP", &id]).status();
-            let base = String::new();
             // Ends it, also when the database could not be dropped.
-            let _ends = Copy { process, base };
+            let _ends = Copy {
+                process,
+                base: String::new(),
+                said: String::new(),
+            };
             self.database.end();
         }
         // What the program had to say of it, for whoever reads why a test failed.
@@ -125,6 +152,11 @@ impl Drop for Server {
             && let Ok(log) = self.log.lock()
         {
             eprintln!("the program's log:\n{log}");
+            for (id, log) in self.copies.lock().iter().flat_map(|all| all.iter()) {
+                if let Ok(log) = log.lock() {
+                    eprintln!("the log of the copy {id}:\n{log}");
+                }
+            }
         }
     }
 }
@@ -224,6 +256,7 @@ impl Server {
             settings: Vec::new(),
             process: None,
             log: Arc::default(),
+            copies: Mutex::default(),
             http: http.build().unwrap(),
         };
         server.start_again();
@@ -261,24 +294,47 @@ impl Server {
         &self.ring
     }
 
+    /// It starts with this one from now on.
+    pub fn give_ring(&mut self, ring: &str) {
+        ring.clone_into(&mut self.ring);
+    }
+
     /// What the program opens with that is sealed in its database.
     pub fn key_ring(&self) -> KeyRing {
         KeyRing::parse(&self.ring).unwrap()
     }
 
-    /// A second copy, which has begun to work once it says that it has.
+    /// A second copy, which has begun to work once it says that it has. Tried again as in `start_again`.
     pub fn copy(&self) -> Copy {
-        let mut command = self.serve();
-        command.stdout(Stdio::null()).stderr(Stdio::piped());
-        let mut process = command.spawn().unwrap();
-        let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
-        let mut lines = log.by_ref().map(Result::unwrap);
-        let started = lines.find(|line| line.contains("Hallkeep has started."));
-        std::thread::spawn(move || log.map_while(Result::ok).for_each(drop));
-        Copy {
-            process,
-            base: base_in(&started.unwrap()),
+        for _ in 0..10 {
+            let mut command = self.serve();
+            command.stdout(Stdio::null()).stderr(Stdio::piped());
+            let mut process = command.spawn().unwrap();
+            let kept = Arc::<Mutex<String>>::default();
+            let mut copies = self.copies.lock().unwrap();
+            copies.push((process.id(), kept.clone()));
+            drop(copies);
+            let log = BufReader::new(process.stderr.take().unwrap()).lines();
+            let mut log = log.map_while(Result::ok).inspect(move |line| {
+                kept.lock().unwrap().push_str(&format!("{line}\n"));
+            });
+            let mut said = String::new();
+            for line in log.by_ref() {
+                said.push_str(&format!("{line}\n"));
+                if line.contains("Hallkeep has started.") {
+                    // All of it, or the program would come to a stop when the pipe is full.
+                    std::thread::spawn(move || log.for_each(drop));
+                    return Copy {
+                        process,
+                        base: base_in(&said),
+                        said,
+                    };
+                }
+            }
+            process.wait().unwrap();
+            assert!(is_late(&said), "{said}");
         }
+        panic!("the database never answered in time");
     }
 
     /// As whoever runs it does: when the database has not answered in time, once more.
@@ -288,15 +344,13 @@ impl Server {
             if said.contains("Hallkeep has started.") {
                 return said;
             }
-            let late = ["unavailable", "connection_failed", "interrupted"];
-            let is_late = late.map(|why| said.contains(&format!("[database_{why}]")));
-            assert!(is_late.contains(&true), "{said}");
+            assert!(is_late(&said), "{said}");
         }
         panic!("the database never answered in time");
     }
 
     /// What it said until it had started, or until it ended.
-    fn try_to_start(&mut self) -> String {
+    pub fn try_to_start(&mut self) -> String {
         let mut process = self
             .serve()
             .stdout(Stdio::piped())
@@ -383,6 +437,7 @@ impl Server {
             base: self.base.clone(),
             cookies: BTreeMap::new(),
             headers: HeaderMap::new(),
+            when_busy: None,
         }
     }
 
@@ -479,7 +534,14 @@ pub struct Browser {
     pub cookies: BTreeMap<String, String>,
     /// Sent with everything, in place of what the browser would send.
     pub headers: HeaderMap,
+    /// For one of very many at once: told that Hallkeep is doing as much as it can, as a busy machine makes it say,
+    /// it sends the same again, as that page asks a person to. Any other answer is the answer. All who share this
+    /// count how often, and there is an end to it.
+    pub when_busy: Option<Arc<AtomicUsize>>,
 }
+
+/// How often so many together are told to try again, before something is wrong.
+const MOST_BUSY: usize = 20;
 
 /// The policy of every page, the console's and those on the way to an app too. All of it is here, so
 /// that whoever loosens it for one page sees that it is for all.
@@ -502,7 +564,28 @@ impl Browser {
         *hash.as_bytes()
     }
 
-    async fn send(&mut self, request: reqwest::RequestBuilder) -> Page {
+    async fn send(&mut self, mut request: reqwest::RequestBuilder) -> Page {
+        loop {
+            let again = self.when_busy.as_ref().and_then(|_| request.try_clone());
+            let page = self.send_once(request).await;
+            let (503, Some(again), Some(busy)) = (page.status, again, &self.when_busy) else {
+                return page;
+            };
+            if !page.body.contains("Hallkeep is doing as much as it can") {
+                return page;
+            }
+            let before = busy.fetch_add(1, Ordering::Relaxed);
+            assert!(
+                before < MOST_BUSY,
+                "busy {before} times before: {}",
+                page.body
+            );
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            request = again;
+        }
+    }
+
+    async fn send_once(&mut self, request: reqwest::RequestBuilder) -> Page {
         let cookies: Vec<_> = self
             .cookies
             .iter()

@@ -748,15 +748,17 @@ async fn whole(body: Body, longest: usize) -> Result<Bytes, Problem> {
     })
 }
 
-/// The kinds of picture that can be sent as they are. No page of another site can send one without
-/// asking first, as with JSON.
+/// The kinds of picture that can be sent as they are.
 pub const PICTURES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 
+/// Whether the body says that it is a picture, of whatever kind: what it is instead of one that is taken is
+/// told from how it begins, and said as of any other. No page of another site can send one without asking
+/// first, as with JSON.
 fn is_picture(parts: &Parts) -> bool {
     let kind = parts.headers.get(header::CONTENT_TYPE);
     let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
-    let kind = kind.split(';').next().unwrap_or_default().trim();
-    PICTURES.iter().any(|one| kind.eq_ignore_ascii_case(one))
+    let whole = kind.split_once('/');
+    whole.is_some_and(|(kind, _)| kind.trim().eq_ignore_ascii_case("image"))
 }
 
 /// The object in the body. An empty body is an empty object, of which each field is then missing.
@@ -856,6 +858,11 @@ impl<S> Call<S> {
     pub fn at_customer(&self) -> Result<&ActingForApp, Problem> {
         let missing = || Problem::failed("this route is not one at a customer");
         self.at_customer.as_ref().ok_or_else(missing)
+    }
+
+    /// Whether the app's own key asks, at a customer that knows nothing of whoever holds it.
+    pub fn is_by_app(&self) -> bool {
+        self.at_customer.is_some()
     }
 }
 

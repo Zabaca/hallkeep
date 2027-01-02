@@ -7,9 +7,10 @@
 {% block note %}Nobody has joined yet. Not your {{ login }} account? Close this page.{% endblock %}
 {% block answer %}
 <p class="big">{% if is_back %}You belonged to {{ place }} before, and come back as who you were, so apps there know you again. You get what this invitation says, and nothing else of what you had. {% endif %}From then on this {{ login }} account signs you in at {{ place }}. Whoever has it can get in as you there.{% if !is_back %} Whoever may read the log of {{ place }}, such as its admins, can read that you connected it, and its address.{% endif %}</p>
-<form method="post" action="{{ at }}" novalidate>
+{% if let Some(who) = signed_in %}<p class="big">In this browser <b><bdi>{{ who }}</bdi></b> is signed in now, and is signed out here when you join.</p>
+{% endif %}<form method="post" action="{{ at }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
-{% if !is_back %}<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %} data-focus required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>
+{% if !is_back %}<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}"{% if wrong_name.is_some() %} aria-invalid="true" aria-describedby="name-wrong"{% endif %}{% if wrong_name.is_some() || !typed.is_wrong() %} data-focus{% endif %} required>{% if let Some(message) = wrong_name %}<p class="wrong" id="name-wrong" role="alert">{{ message }}</p>{% endif %}</div>
 {% endif %}{% include "name_parts.html" %}
 <button class="b yes">Join</button>
 </form>

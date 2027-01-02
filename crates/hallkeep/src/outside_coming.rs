@@ -4,13 +4,15 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     Acting, CameFrom, Failure, Invitations, Mention, NewInvitation, NewLink, NobodyCame,
     OrganizationId, Organizations, OutsideLogin, OutsideLoginChange, OutsideLoginFailure,
-    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, RequestId, Role, Sessions,
-    SignedInBy, Visitor, Waiting,
+    OutsideLoginId, OutsideLogins, OutsidePeople, PendingRequest, RequestId, Role, SessionId,
+    Sessions, SignedInBy, Visitor, Waiting,
 };
-use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
+use hallkeep_keys::{RandomToken, Sealed, TokenHash, TokenKind, outside_begun_place};
 use hallkeep_store::testing::begun;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -107,6 +109,9 @@ pub async fn press(all: &All, browser: &Browser, at: &str, body: &str, button: &
     if button == "connect" {
         let [session, place] = ["session", "place"].map(|name| field(body, name));
         form += &format!("&session={session}&place={place}");
+    }
+    if button == "instead" {
+        form += &format!("&session={}", field(body, "session"));
     }
     all.asks(browser, &format!("{at}/{button}"), Some(form))
         .await
@@ -259,7 +264,187 @@ async fn coming_by_it_leaves_what_they_showed_by_themselves() {
 
     let admin = all.signed_in(a.admin.session).await;
     let came = comes(&all, &admin, "members", ADDRESS).await;
+    let (at, page) = unknown(&all, &admin, &came).await;
+    let came = press(&all, &admin, &at, &page.body, "instead").await;
     assert_eq!(left(&came).await, [("outside_login", true)]);
+}
+
+/// Refusal R60: a link from anywhere leads there and back. Where the other server knows somebody else than who is signed
+/// in here, nothing changes before they say so, and they are not told who here has that account.
+#[tokio::test]
+async fn nobody_takes_the_place_of_whoever_is_signed_in_without_a_question() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "members").await);
+    let ended = async |session: SessionId| {
+        let ended = format!(
+            "SELECT revoked_at IS NOT NULL FROM sessions WHERE id = '{}'",
+            session.as_uuid()
+        );
+        all.fixture.database.value(ended).await == "true"
+    };
+    let over = |page: &Page| {
+        assert_eq!(page.status, 404, "{}", page.body);
+        assert!(page.body.contains("This sign-in is over"), "{}", page.body);
+    };
+    // With nobody signed in there is nothing to ask.
+    let came = comes(&all, &stranger(), "members", ADDRESS).await;
+    assert!(session_of(&came).is_some());
+
+    let admin = all.signed_in(a.admin.session).await;
+    let asked = async || {
+        let came = comes(&all, &admin, "members", ADDRESS).await;
+        assert_eq!(session_of(&came), None);
+        unknown(&all, &admin, &came).await
+    };
+    let (at, page) = asked().await;
+    for told in ["You are signed in as admin-a", ADDRESS, "People"] {
+        assert!(page.body.contains(told), "{told}: {}", page.body);
+    }
+    assert!(!page.body.contains("member-a"), "{}", page.body);
+    assert!(!ended(a.admin.session).await);
+
+    // Nobody else answers it, and no other page is made of it.
+    let form = format!("form={}", field(&page.body, "form"));
+    for other in [&stranger(), &member] {
+        over(&all.asks(other, &at, None).await);
+    }
+    for (step, form) in [
+        ("connect", Some(&form)),
+        ("sign-in", Some(&form)),
+        ("new", None),
+        ("join", None),
+    ] {
+        over(
+            &all.asks(&admin, &format!("{at}/{step}"), form.cloned())
+                .await,
+        );
+    }
+    // Somebody else has signed in since the page was shown.
+    let elses = format!("{form}&session={}", a.member.session.as_uuid());
+    let elses = all
+        .asks(&admin, &format!("{at}/instead"), Some(elses))
+        .await;
+    assert_eq!((location(&elses), session_of(&elses)), (&*at, None));
+
+    let stays = press(&all, &admin, &at, &page.body, "stay").await;
+    assert_eq!(location(&stays), format!("{ISSUER}/"));
+    over(&press(&all, &admin, &at, &page.body, "instead").await);
+    assert!(!ended(a.admin.session).await);
+
+    let (at, page) = asked().await;
+    let changed = press(&all, &admin, &at, &page.body, "instead").await;
+    let person = a.member.person.as_uuid().to_string();
+    assert_eq!(who(&all, &changed).await, Some(person));
+    assert!(ended(a.admin.session).await);
+    // It counts once.
+    over(&press(&all, &admin, &at, &page.body, "instead").await);
+
+    // What was taken off while the page was open lets nobody in.
+    let shared = all.signed_in(a.shared.session).await;
+    let came = comes(&all, &shared, "members", ADDRESS).await;
+    let (at, page) = unknown(&all, &shared, &came).await;
+    all.fixture.database.run("DELETE FROM outside_people").await;
+    let changed = press(&all, &shared, &at, &page.body, "instead").await;
+    assert_eq!(session_of(&changed), None);
+    let page = all.asks(&shared, location(&changed), None).await;
+    assert!(page.body.contains("Connect this"), "{}", page.body);
+    assert!(!ended(a.shared.session).await);
+}
+
+/// Refusal R60: of many answers at once one counts, none does once the question has waited too long, and an account that
+/// nobody is known by takes nobody's place.
+#[tokio::test]
+async fn a_question_is_answered_once_and_in_time() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "members").await);
+    let admin = all.signed_in(a.admin.session).await;
+    let asked = async |subject: &str| {
+        let came = comes(&all, &admin, subject, ADDRESS).await;
+        unknown(&all, &admin, &came).await
+    };
+    let is_over = |page: &Page| {
+        assert_eq!(page.status, 404, "{}", page.body);
+        assert!(page.body.contains("This sign-in is over"), "{}", page.body);
+    };
+
+    let (at, page) = asked("nobodys").await;
+    let session = a.admin.session.as_uuid();
+    let form = format!("form={}&session={session}", field(&page.body, "form"));
+    for answer in ["instead", "stay"] {
+        let to = format!("{at}/{answer}");
+        is_over(&all.asks(&admin, &to, Some(form.clone())).await);
+    }
+
+    // As if it had been asked a while ago.
+    let (at, page) = asked("members").await;
+    let id: Uuid = at.rsplit('/').next().unwrap().parse().unwrap();
+    let place = outside_begun_place(all.login.id, id);
+    let sealed = format!("SELECT encode(sealed, 'base64') FROM outside_begun WHERE id = '{id}'");
+    let sealed = all.fixture.database.value(sealed).await.replace('\n', "");
+    let opened = Sealed::from_bytes(STANDARD.decode(sealed).unwrap());
+    let opened = all.ring.open(&place, &opened).unwrap();
+    let mut came: Value = serde_json::from_slice(opened.expose()).unwrap();
+    came["instead"]["until"] = json!("2026-01-01T00:00:00Z");
+    let sealed = all.ring.seal(&place, came.to_string().as_bytes()).unwrap();
+    let sealed = STANDARD.encode(sealed.as_bytes());
+    let old =
+        format!("UPDATE outside_begun SET sealed = decode('{sealed}', 'base64') WHERE id = '{id}'");
+    all.fixture.database.run(old).await;
+    is_over(&all.asks(&admin, &at, None).await);
+    for answer in ["instead", "stay"] {
+        is_over(&press(&all, &admin, &at, &page.body, answer).await);
+    }
+
+    let (at, page) = asked("members").await;
+    let form = format!("form={}&session={session}", field(&page.body, "form"));
+    let (all, admin, at) = (&all, &admin, &format!("{at}/instead"));
+    let press = || all.asks(admin, at, Some(form.clone()));
+    let told = tokio::join!(press(), press(), press(), press(), press(), press());
+    let told = [told.0, told.1, told.2, told.3, told.4, told.5];
+    let is_in = told.iter().filter(|page| session_of(page).is_some());
+    assert_eq!(is_in.count(), 1);
+}
+
+/// Refusal R60: on the way to an app that asks for a new sign-in, both answers lead on to it. What the other server said
+/// of when they signed in there stands as it was said, however long the question was open.
+#[tokio::test]
+async fn either_answer_leads_on_to_the_app() {
+    let all = start().await;
+    let a = &all.fixture.a;
+    let member = all.signed_in(a.member.session).await;
+    location(&connects(&all, &member, "members").await);
+    all.theirs.now(Does::SignsInAnew);
+    let admin = all.signed_in(a.admin.session).await;
+    let kept = on_the_way(&all, &admin).await;
+    let link = format!("{}?request={kept}&again=1", way(all.login.id));
+    let asked = async || {
+        let query = leaves_by(&all, &admin, &link).await;
+        let back = OffsetDateTime::now_utc();
+        let came = all.returns(&admin, &query).await;
+        let (at, page) = unknown(&all, &admin, &came).await;
+        (at, page, back)
+    };
+    let on = format!("content=\"0;url={ISSUER}/oauth/authorize?request={kept}\"");
+    let (at, page, _) = asked().await;
+    let stays = press(&all, &admin, &at, &page.body, "stay").await;
+    assert!(stays.body.contains(&on), "{}", stays.body);
+    assert_eq!(session_of(&stays), None);
+
+    let (at, page, back) = asked().await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let changed = press(&all, &admin, &at, &page.body, "instead").await;
+    assert!(changed.body.contains(&on), "{}", changed.body);
+    let person = a.member.person.as_uuid().to_string();
+    assert_eq!(who(&all, &changed).await, Some(person));
+    let anew = format!(
+        "SELECT concat_ws(' ', is_anew, proven_at <= '{back}'::timestamptz + interval '1 second')
+        FROM session_proofs WHERE method = 'outside_login' ORDER BY proven_at DESC LIMIT 1"
+    );
+    assert_eq!(all.fixture.database.value(anew).await, "t t");
 }
 
 /// Two organizations have the same title, and a login that is called alike. The host says which server a button leads
@@ -353,6 +538,36 @@ async fn the_page_of_an_unknown_account_says_nothing_of_its_address() {
     let first = &told[0];
     assert!(first.0.contains("I sign in here already"));
     assert!(told.iter().all(|one| one == first), "{told:?}");
+}
+
+/// An account is known by the login that it was connected by last, also once that one is removed, as its removal says.
+#[tokio::test]
+async fn an_account_that_went_over_to_another_login_is_connected_again_when_that_one_goes() {
+    let mut all = start().await;
+    let first = all.login.id;
+    let second = add(&all.fixture, &all.ring, &all.by, THEIRS).await.id;
+    on(&all, second).await;
+    let member = all.fixture.a.member.person.as_uuid().to_string();
+    let browser = all.signed_in(all.fixture.a.member.session).await;
+    location(&connects(&all, &browser, "theirs").await);
+    all.login.id = second;
+    location(&connects(&all, &browser, "theirs").await);
+    all.login.id = first;
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, None);
+    let off = format!("UPDATE outside_logins SET disabled_at = now() WHERE id = '{second}'");
+    all.fixture.database.run(off).await;
+    let removed = all
+        .fixture
+        .store
+        .remove_outside_login(&all.by, second, None)
+        .await;
+    removed.unwrap();
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, None);
+    location(&connects(&all, &browser, "theirs").await);
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, Some(member));
 }
 
 /// Refusal R60: whoever was ended there is known by the subject, whatever address they come with, also after the login
@@ -470,6 +685,85 @@ async fn an_account_there_alone_makes_no_network_known() {
             "{subject}"
         );
     }
+}
+
+/// Whoever gets no turn can press once more and be on the way to the same app, or sign in another way, both as they set
+/// off and as they come back. In a browser that did not set off nothing is said of where that was going.
+#[tokio::test]
+async fn whoever_finds_many_there_has_a_way_on() {
+    let all = Arc::new(start().await);
+    let from = [198, 51, 100, 8];
+    let admin = all.admin().await;
+    let tried = format!("/outside/back/{}?{}", all.login.id, all.goes(&admin).await);
+    all.theirs.is("nobodys", ADDRESS);
+    let on_the_way = format!("?request={}", Uuid::now_v7());
+    // They asked to choose the account there.
+    let to = format!("{}{on_the_way}&another=1", way(all.login.id));
+    let mut ready = Vec::new();
+    for _ in 0..5 {
+        let browser = stranger();
+        let page = all.asks_from(from, &browser, &to, None).await;
+        let query = all.there(location(&page));
+        ready.push((browser, format!("/outside/back/{}?{query}", all.login.id)));
+    }
+    let (last, last_at) = ready.pop().unwrap();
+    let (_, of_another) = ready.pop().unwrap();
+    // This one's server is not known yet, so that it has to be asked before anybody goes there.
+    let other = add(&all.fixture, &all.ring, &all.by, THEIRS).await;
+    on(&all, other.id).await;
+    let to_other = format!("{}{on_the_way}", way(other.id));
+    // And one that an admin looks at, whose server nobody else asks for.
+    let looked_at = add(&all.fixture, &all.ring, &all.by, THEIRS).await;
+    let other_page = all.page_of(&all.fixture.a, looked_at.id);
+
+    // Longer than anybody waits for a turn.
+    all.theirs.most.store(0, Ordering::Relaxed);
+    all.theirs.takes.store(9000, Ordering::Relaxed);
+    let mut first = JoinSet::new();
+    for (browser, at) in ready {
+        let all = all.clone();
+        first.spawn(async move { all.asks_from(from, &browser, &at, None).await.status });
+    }
+    while all.theirs.most.load(Ordering::Relaxed) < 3 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(!first.is_empty());
+    }
+    let new = stranger();
+    let (back, off, lost, back_tried, looks) = tokio::join!(
+        all.asks_from(from, &last, &last_at, None),
+        all.asks_from(from, &new, &to_other, None),
+        all.asks_from(from, &new, &of_another, None),
+        all.asks_from(from, &admin, &tried, None),
+        all.asks_from(from, &admin, &other_page, None),
+    );
+    // In a browser that did not set off nothing is said of where somebody was going.
+    assert_eq!(lost.status, 400, "{}", lost.body);
+    assert!(!lost.body.contains("request="), "{}", lost.body);
+    // Whoever tries a login did not come to sign in.
+    let its_page = all.page_of(&all.fixture.a, all.login.id);
+    for (page, again) in [(&back_tried, &its_page), (&looks, &other_page)] {
+        assert_eq!(page.status, 503, "{}", page.body);
+        let again = format!(r#"href="{ISSUER}{again}">Try again</a>"#);
+        assert!(page.body.contains(&again), "{again}: {}", page.body);
+        assert!(!page.body.contains("another way"), "{}", page.body);
+    }
+    leads_nowhere(&back_tried);
+    for (page, again) in [(&back, &to), (&off, &to_other)] {
+        assert_eq!(page.status, 503, "{}", page.body);
+        for told in [
+            "Many are signing in through other servers just now".to_owned(),
+            format!(
+                r#"href="{ISSUER}{}">Try again</a>"#,
+                again.replace('&', "&#38;")
+            ),
+            format!(r#"href="{ISSUER}/sign-in{on_the_way}">Sign in another way</a>"#),
+        ] {
+            assert!(page.body.contains(&told), "{told}: {}", page.body);
+        }
+        assert!(!page.body.contains(ADDRESS), "{}", page.body);
+    }
+    leads_nowhere(&back);
+    assert_eq!(first.join_all().await, [303; 3]);
 }
 
 /// Refusal R60: somebody had a person's sign-in for a moment, and connected an account of their own. The person finds

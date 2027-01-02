@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use axum::http::Method;
 use hallkeep_core::provisioning::AppSetup;
 use hallkeep_core::{
-    Actor, AgentId, AppId, AppLeft, Departure, Failure, GroupId, KeyLowered, MOST_ENDED_AT_ONCE,
-    MembershipId, Part, Permission, RefusedOne, ReportLine, Reported, SignInsLeft, TOKEN_LASTS,
-    Thing, Through, Tick, Ticking, day_and_time,
+    Actor, AgentId, AppId, AppLeft, ByThem, Departure, Failure, GroupId, KeyLowered,
+    MOST_ENDED_AT_ONCE, MembershipId, Part, Permission, RefusedOne, ReportLine, Reported,
+    SignInsLeft, TOKEN_LASTS, Thing, Through, Tick, Ticking, day_and_time,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -63,7 +63,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DepartureShown>(),
             departure,
         )
-        .more("It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again.")
+        .more("It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, which logins rest on what they put there, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again.")
         .filtered(&[Parameter {
             name: "before",
             what: "Send true for what would end if they left now.",
@@ -256,6 +256,12 @@ pub struct DepartureShown {
     /// The open invitations that they sent, themselves or with a key of theirs. They do nothing until somebody
     /// sends them again.
     invitations: Vec<InvitationLeftShown>,
+    /// The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is
+    /// a certificate or the address where people sign in: ask whoever runs the other server whether each is that
+    /// server's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is
+    /// connected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not
+    /// among them: nobody here runs those servers.
+    logins: Vec<LoginLeftShown>,
     /// The configuration files that name them.
     files: Vec<FileNamesShown>,
     /// The files that set something here and of which no plan was applied since Hallkeep keeps whom they name.
@@ -477,6 +483,65 @@ pub struct InvitationLeftShown {
     tick: TickableShown,
 }
 
+/// A login that is on and rests on something that they put there, or may do so.
+#[derive(Serialize, ToSchema)]
+#[schema(as = LoginLeft)]
+pub struct LoginLeftShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "Northwind")]
+    title: String,
+    /// Where people sign in there, when they chose that. Null when somebody else did.
+    #[schema(required = true, example = "https://sso.northwind.example/in")]
+    sign_in_address: Option<String>,
+    /// The fingerprints of the certificates that they added and that are still there.
+    #[schema(example = json!(["3F:0A:5C"]))]
+    certificates: Vec<String>,
+    /// The other server of a login by OpenID Connect. Null for one by SAML.
+    #[schema(required = true)]
+    server: Option<ServerLeftShown>,
+    #[serde(flatten)]
+    tick: TickableShown,
+}
+
+/// The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out
+/// whose it is. If it is theirs, or nobody can say, turn the login off with
+/// `POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not
+/// keep them out. If it is the organization's own, have another client secret made there and give it to the login:
+/// whoever set the login up or chose its client may know the one it has.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ServerLeft)]
+pub struct ServerLeftShown {
+    /// The address by which it names itself.
+    #[schema(example = "https://login.northwind.example")]
+    issuer: String,
+    /// Who set the login up, and with that chose the server.
+    set_up: ByThemShown,
+    /// Who chose the client ID.
+    client_set: ByThemShown,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ByThem, example = "by_them")]
+pub enum ByThemShown {
+    ByThem,
+    BySomebodyElse,
+    /// A version of Hallkeep wrote it that did not keep who it was, and the log did not say it. Take it as if it were
+    /// them.
+    NotKnown,
+}
+
+impl From<ByThem> for ByThemShown {
+    fn from(by: ByThem) -> Self {
+        match by {
+            ByThem::Yes => Self::ByThem,
+            ByThem::No => Self::BySomebodyElse,
+            ByThem::NotKnown => Self::NotKnown,
+        }
+    }
+}
+
 /// A part of the report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -492,6 +557,8 @@ pub enum PartShown {
     Keys,
     Requests,
     Invitations,
+    /// Which logins rest on something that they put there.
+    Logins,
     /// Whom every file names: see `files_unknown`.
     Files,
     /// Which of the apps they are a customer of as well. No `account` says "stays" for that then.
@@ -509,6 +576,7 @@ impl From<Part> for PartShown {
             Part::Keys => Self::Keys,
             Part::Requests => Self::Requests,
             Part::Invitations => Self::Invitations,
+            Part::Logins => Self::Logins,
             Part::Files => Self::Files,
             Part::Customers => Self::Customers,
             Part::Accounts => Self::Accounts,
@@ -573,6 +641,19 @@ impl DepartureShown {
             tick: tick(ReportLine::Invitation(one.id)),
         });
         let invitations: Vec<_> = invitations.collect();
+        let logins = departure.logins.iter().map(|one| LoginLeftShown {
+            id: one.login.id.as_uuid(),
+            title: one.login.name.clone(),
+            sign_in_address: one.sign_in_address.clone(),
+            certificates: one.certificates.clone(),
+            server: one.server.as_ref().map(|server| ServerLeftShown {
+                issuer: server.issuer.clone(),
+                set_up: server.set_up.into(),
+                client_set: server.client.into(),
+            }),
+            tick: tick(ReportLine::Login(one.login.id)),
+        });
+        let logins: Vec<_> = logins.collect();
         let files = departure.files.iter().map(|names| FileNamesShown {
             tick: tick(ReportLine::File(names.file.clone())),
             file: names.file.clone(),
@@ -613,6 +694,7 @@ impl DepartureShown {
                 .collect(),
             stops_your_key: departure.stops_asking_key,
             invitations,
+            logins,
             files,
             files_unknown: departure.files_unknown,
             log_since: departure.log_since,

@@ -185,6 +185,8 @@ export const Counted = ({
   const box = useRef<HTMLDetailsElement>(null);
   const about = words.about[kind](is.deletions_in_a_day, is.app.title);
   const waits = kind === "asks";
+  // Of an address that is taken, the title says it already.
+  const denied = kind === "address_taken" ? 0 : last.said_not_theirs[kind];
   return (
     <details
       ref={box}
@@ -194,6 +196,7 @@ export const Counted = ({
     >
       <summary className={waits ? "waiting" : undefined}>
         {words.kinds[kind](last.counts[kind])}
+        {denied > 0 && `. ${words.denied(denied)}`}
       </summary>
       <div className="stack-tight">
         {about !== "" && <p className="soft">{about}</p>}

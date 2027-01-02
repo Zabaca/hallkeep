@@ -9,7 +9,7 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, AskedFor, AskedId, AskedState, Decision, HomeApp, Mention, Reason, Session, Try,
+    AppId, AskedFor, AskedId, AskedState, Decision, Home, Mention, Reason, Session, Try,
     decide_access, few_words, may_ask, standing, waits_for_most,
 };
 use serde::Deserialize;
@@ -30,6 +30,12 @@ pub struct Ask {
     pub asked_on: Option<When>,
     /// The day of the no, and its reason in somebody's own words.
     pub no: Option<(When, Option<String>)>,
+    /// The title of the organization that it was asked of by name, on the page of their apps, while it is one of
+    /// theirs: two lines for one app are told apart by it.
+    pub asked_at: Option<String>,
+    /// Whether anybody can be asked. Nobody can where the app names an organization that is none of theirs, which
+    /// is told of themselves and says nothing of that one.
+    pub reaches: bool,
     /// Whether they can ask now.
     pub may: bool,
     /// Whether the page leads on to something else first.
@@ -58,12 +64,24 @@ impl Ask {
             title: before.map_or(title, |one| &one.title).to_owned(),
             asked_on: before.map(|one| day(&one.asked_at)),
             no: no.map(|no| (day(&no.at), no.reason.clone())),
+            asked_at: None,
+            reaches: true,
             may: state.is_open() && !most,
             is_beside: false,
             waits_for_most: state.is_open() && most,
             state,
             fields,
             opens_at: None,
+        }
+    }
+
+    /// `reaches` is as in [`Ask::reaches`].
+    pub fn that_reaches(self, reaches: bool) -> Self {
+        Self {
+            may: self.may && reaches,
+            waits_for_most: self.waits_for_most && reaches,
+            reaches,
+            ..self
         }
     }
 
@@ -99,11 +117,11 @@ impl<S: Storage> App<S> {
         all.map_err(Problem::stored::<S>)
     }
 
-    /// All that they asked for and have not opened. `open` is what is open to them.
+    /// All that they asked for and have not opened. `home` has what is open to them, and where they belong.
     pub async fn own_asks(
         &self,
         session: &Session,
-        open: &[HomeApp],
+        home: &Home,
         now: OffsetDateTime,
     ) -> Result<Vec<Ask>, Problem> {
         let all = self.asked_by(session).await?;
@@ -112,12 +130,18 @@ impl<S: Storage> App<S> {
             let ask = Ask::of(&one.title, Some(one), &all, fields, now);
             // Not while another asking for it holds them back.
             let may = ask.may && may_ask(&all, one.app, one.named, now);
-            let opens = open.iter().find(|app| app.id == one.app);
-            Ask {
+            let opens = home.apps.iter().find(|app| app.id == one.app);
+            let mut places = home.places.iter();
+            let named = one
+                .named
+                .map(|named| places.find(|place| place.id == named));
+            let ask = Ask {
+                asked_at: named.flatten().map(|place| place.organization.clone()),
                 opens_at: opens.and_then(|app| app.launch_address.clone()),
                 may,
                 ..ask
-            }
+            };
+            ask.that_reaches(named != Some(None))
         };
         Ok(all.iter().map(of).collect())
     }

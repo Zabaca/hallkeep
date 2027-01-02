@@ -17,8 +17,10 @@ use hallkeep_core::{
     SamlNaming, SamlSigned, SamlSignsFor, SamlSource,
 };
 use hallkeep_saml_sign_in::{certificate, new_key};
+use hallkeep_store::testing::until;
 use reqwest::Url;
 use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, Executor};
 use support::{BROWSER, Browser, ISSUER, POLICY, Page, Passkey, Server};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -915,6 +917,67 @@ async fn an_app_that_asks_for_a_way_to_sign_in_gets_it_or_no_name() {
     }
 }
 
+/// Refusal R48. The app asks that they sign in anew. What opens the organization to them has to be from then on, and
+/// not only the last thing that they showed.
+#[tokio::test]
+async fn a_fresh_sign_in_is_not_made_of_one_that_the_rules_do_not_take() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |_| ()).await;
+    let rules =
+        "UPDATE organizations SET rules = '{\"methods\": [\"passkey\"], \"second_step\": false}'";
+    server.database.run(rules).await;
+    let asks = app.asking("ForceAuthn=\"true\"", "");
+    let sign_in = browser.get(&asks).await.onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    // What they showed anew is a password, which is not taken here, and the passkey is from before.
+    let proofs = "SET session_replication_role = replica;
+        UPDATE session_proofs SET proven_at = proven_at - interval '1 hour';
+        INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+            SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions WHERE revoked_at IS NULL;
+        SET session_replication_role = origin";
+    server.database.run(proofs).await;
+    let page = browser.get(&done).await;
+    assert!(page.onward().starts_with("/sign-in?"), "{}", page.body);
+}
+
+/// The address that a request asks to be answered at is held against the app once more in the moment in which they
+/// are let in.
+#[tokio::test]
+async fn an_address_that_is_taken_from_the_app_while_they_are_let_in_is_answered_no_more() {
+    let server = Server::start().await;
+    let (browser, _) = server.set_up().await;
+    let other = "https://wiki.example.com/other";
+    let app = connect(&server, "Wiki", |connection| {
+        connection.addresses.push(SamlAddress {
+            address: other.to_owned(),
+            number: Some(1),
+        });
+    })
+    .await;
+    // Whoever changes the app holds this, and opening it waits for them.
+    let mut holder = server.database.superuser().await;
+    let holds = format!(
+        "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('saml app {}', 0))",
+        app.saml.app.id
+    );
+    holder.execute(AssertSqlSafe(holds)).await.unwrap();
+    let asks = app.asking(&format!("AssertionConsumerServiceURL=\"{other}\""), "");
+    let mut theirs = browser.clone();
+    let comes = tokio::spawn(async move { theirs.get(&asks).await });
+    let waits = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    let is_waiting = async || server.database.value(waits).await != "0";
+    until("they wait to be let in", is_waiting).await;
+    let takes = format!("DELETE FROM saml_addresses WHERE address = '{other}'; COMMIT");
+    holder.execute(AssertSqlSafe(takes)).await.unwrap();
+    let page = comes.await.unwrap();
+    assert_eq!(page.status, 410, "{}", page.body);
+    assert!(!page.body.contains("SAMLResponse"), "{}", page.body);
+    let noted = "SELECT count(*) FROM audit_log WHERE kind = 'app_opened'";
+    assert_eq!(server.database.value(noted).await, "0");
+}
+
 /// Refusal R60: an app wants them to sign in anew. An outside login is that only where its server was asked for it and
 /// says so, and for its own organization alone.
 #[tokio::test]
@@ -1461,6 +1524,47 @@ async fn whoever_is_in_too_many_groups_is_told_so_and_not_sent_on() {
         page.body
     );
     assert_eq!(count(&server, "app_sessions").await, "1");
+}
+
+/// The same of few groups, where the app is told them under many names. Nothing is written down as opened, and an app
+/// that asked quietly is told only that it did not work.
+#[tokio::test]
+async fn few_groups_under_many_names_are_too_much_as_well() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        let groups = |n: u32| SamlAttribute {
+            name: format!("groups{n}"),
+            from: SamlSource::Groups,
+        };
+        connection.attributes = (1..=50).map(groups).collect();
+    })
+    .await;
+    let groups = format!(
+        "SET session_replication_role = replica;
+        WITH made AS (INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), o.id, 'group-' || n || repeat('x', 40), 'Group ' || n
+            FROM organizations o, generate_series(1, 200) n RETURNING id, organization_id),
+        opened AS (INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT gen_random_uuid(), organization_id, '{}', id FROM made)
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM made g, memberships m",
+        app.saml.app.id
+    );
+    server.database.run(groups).await;
+    let page = browser.get(&app.asking("", "")).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    let noted = logged(&server, "saml_answer_too_long").await;
+    let reference = noted["reference"].as_str().unwrap();
+    assert!(page.body.contains(reference), "{}", page.body);
+    let quiet = browser.get(&app.asking("IsPassive=\"true\"", "")).await;
+    assert_eq!(app.error(&quiet), "Responder");
+    assert_eq!(count(&server, "app_sessions").await, "0");
+    // With fewer names it fits.
+    let fewer = "UPDATE saml_connections SET attributes = attributes[1:5], sources = sources[1:5]";
+    server.database.run(fewer).await;
+    let told = app.answer(&browser.get(&app.asking("", "")).await).said;
+    assert_eq!(told.matches("group-200x").count(), 5);
 }
 
 /// Somebody whom two organizations let in says through which, and the app hears of that one.

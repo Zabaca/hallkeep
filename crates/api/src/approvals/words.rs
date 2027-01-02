@@ -373,6 +373,13 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
     }
 }
 
+/// The apps to whose customers it is open, if there are any.
+fn open_to(set_up: &OutsideLoginNoted) -> Option<String> {
+    let apps = set_up.customers_of.iter().map(|title| quoted(title));
+    let apps = apps.collect::<Vec<_>>().join(" and ");
+    (!apps.is_empty()).then_some(apps)
+}
+
 /// What an outside login let in, for whoever turns it off. Of nobody by name (ticket 24).
 fn it_let_in(let_in: &OutsideLetIn) -> Vec<String> {
     let people = |people, one: &str, many: &str| match people {
@@ -1287,6 +1294,21 @@ fn to_take(event: &Event, asked: &Asked) -> Option<String> {
     }
 }
 
+/// Of whom in a yes somebody had said that the account is not theirs: whoever gives it has to know, since nothing brings
+/// back what is deleted.
+fn said_not_theirs(many: u32, mut named: Vec<String>) -> String {
+    let more = usize::try_from(many).unwrap_or(usize::MAX);
+    let more = more.saturating_sub(named.len());
+    if more > 0 {
+        named.push(format!("{more} more"));
+    }
+    if named.is_empty() {
+        return String::new();
+    }
+    let named = listed(&named);
+    format!(" Somebody had said of {named} that the account is not theirs.")
+}
+
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
     // Whoever signs up can open the app, and no owner has to say so first.
@@ -1507,18 +1529,24 @@ fn will(event: &Event, known: &[Known]) -> String {
             }
         },
         Event::AccountsAgreed {
-            app, part, counts, ..
+            app,
+            part,
+            counts,
+            not_theirs,
+            ..
         } => {
             let app = of(app);
             let accounts = log::accounts(counts);
-            match part {
+            let will = match part {
                 Part::Usual => format!(
                     "Look after the accounts that people have in the app {app}, from now on: {accounts}. Whose each account is that is there already, only what the app has shown says. Look at it there first."
                 ),
                 Part::Deletions => format!(
                     "Delete accounts in the app {app}, with whatever the app deletes along with them: {accounts}. Nothing brings them back."
                 ),
-            }
+            };
+            let first = not_theirs.first.iter().map(person).collect();
+            format!("{will}{}", said_not_theirs(not_theirs.many, first))
         }
         Event::AccountAnswered {
             app,
@@ -1526,6 +1554,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             answer,
             had_by,
             beside,
+            was_not_theirs,
         } => {
             let (app, whose) = (of(app), person(one));
             let had = had_by.as_ref().map(person);
@@ -1550,6 +1579,11 @@ fn will(event: &Event, known: &[Known]) -> String {
                 YesTo::NotTheirs => format!(
                     "Say that an account in the app {app} is not that of {whose}. It stays there as it is, also when {whose} leaves."
                 ),
+            };
+            let will = if *was_not_theirs {
+                format!("{will} Somebody had said that it is not that of {whose}.")
+            } else {
+                will
             };
             if beside.is_empty() {
                 return will;
@@ -1619,6 +1653,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             role,
             groups,
             app,
+            app_role,
             ..
         } => {
             let groups: Vec<_> = groups.iter().map(of).collect();
@@ -1628,10 +1663,16 @@ fn will(event: &Event, known: &[Known]) -> String {
                 format!(" They join the groups {}.", listed(&groups))
             };
             let opens = app.as_ref().map_or_else(String::new, |app| {
-                format!(" They can open the app {} once they join.", of(app))
+                let role = with(app_role.as_ref());
+                format!(" They can open the app {}{role} once they join.", of(app))
             });
+            let nothing = if groups.is_empty() && app.is_none() {
+                " They are put in no group, so no app is open to them at first."
+            } else {
+                ""
+            };
             format!(
-                "Invite {} as {}, who can {}.{into}{opens}",
+                "Invite {} as {}, who can {}.{into}{opens}{nothing}",
                 quoted(address),
                 a(*role),
                 can(*role)
@@ -1718,10 +1759,15 @@ fn will(event: &Event, known: &[Known]) -> String {
                 || vec!["How many come in by it is told to an admin.".to_owned()],
                 it_let_in,
             );
-            [vec![whole], let_in].concat().join(" ")
+            let customers = open_to(set_up).map(|them| {
+                format!("The customers of {them} come in by it too, and do not while it is off. How many that are is not known here.")
+            });
+            [vec![whole], let_in, Vec::from_iter(customers)]
+                .concat()
+                .join(" ")
         }
         Event::OutsideLoginOpened { login, app } => format!(
-            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. You are not told who comes by it.",
+            "Open the outside login {} to the customers of the app {}. Their people can connect an account of their own at its server and sign in by it, and whoever signs up can bring one. A customer that is made from then on takes it, and can refuse it in its own rules. Where it was open to them before, what they connected then counts again, also in sessions that have not ended since. You are not told who comes by it.",
             quoted(&login.name),
             of(app)
         ),
@@ -1781,6 +1827,9 @@ fn will(event: &Event, known: &[Known]) -> String {
             let only = set_up.only.as_deref().map(quoted);
             says.push(who_joins(&set_up.lets_in, only.as_deref()));
             says.extend(before.iter().map(|before| what_was_before(before, known)));
+            says.extend(open_to(set_up).map(|them| {
+                format!("It is open to the customers of {them}, so their people come in by it again too. How many that are is not known here.")
+            }));
             says.join(" ")
         }
         Event::OutsideLoginChanged {
@@ -2210,6 +2259,10 @@ fn to_one_in_use(
         (
             set_up.on && has("sign_in_address"),
             "Whoever is signed in by it alone is asked to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.",
+        ),
+        (
+            hallkeep_core::takes_a_known_key(changes),
+            "No login here ever takes a certificate with that key anew, and nobody can undo that. Another login that has one already keeps it until it is taken away there too.",
         ),
         (
             does.is_some() && set_up.none_signed,
@@ -3128,6 +3181,7 @@ mod tests {
             preview: hallkeep_core::PreviewId::new(),
             part,
             counts,
+            not_theirs: hallkeep_core::SaidNotTheirs::default(),
         };
         let usual = agreed(Part::Usual, [(Kind::Make, 40), (Kind::Match, 1)].into());
         assert_eq!(
@@ -3139,6 +3193,26 @@ mod tests {
             will(&deletions, &[]),
             "Delete accounts in the app \"Wiki\" (wiki), with whatever the app deletes along with them: 2 are deleted for good. Nothing brings them back."
         );
+        // Whom it was said of is named before they are deleted, and whoever is not named is counted.
+        for (many, named, words) in [
+            (1, 1, "\"P0\""),
+            (2, 2, "\"P0\" and \"P1\""),
+            (13, 2, "\"P0\", \"P1\" and 11 more"),
+        ] {
+            let first = (0..named).map(|at| Named {
+                id: MembershipId::new(),
+                name: format!("P{at}"),
+            });
+            let first = first.collect();
+            let mut said = agreed(Part::Deletions, [(Kind::Delete, 20)].into());
+            if let Event::AccountsAgreed { not_theirs, .. } = &mut said {
+                *not_theirs = hallkeep_core::SaidNotTheirs { many, first };
+            }
+            let words = format!(
+                "Nothing brings them back. Somebody had said of {words} that the account is not theirs."
+            );
+            assert!(will(&said, &[]).ends_with(&words), "{}", will(&said, &[]));
+        }
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {
                 field: field.to_owned(),
@@ -3388,6 +3462,10 @@ mod tests {
                 whole.contains("None of the certificates"),
                 *how == none_signed
             );
+            assert_eq!(
+                whole.contains("ever takes a certificate with that key anew"),
+                changes == &known[..]
+            );
         }
         let empty = Event::OutsideLoginAdded {
             login: login(),
@@ -3425,6 +3503,40 @@ mod tests {
             will(&removed, &[]),
             "Remove the outside login \"Google\", which leads to \"Google\", with its settings and its secret. Whoever is connected to it loses this way in. 2 people here are connected to it. If it was ever open to the customers of an app, every account that their people connected goes with it for good, also for a login like it that is made later. Whether there are any is not known here."
         );
+    }
+
+    /// Whoever says yes reads that people come in by it whom nothing here counts.
+    #[test]
+    fn turning_a_login_on_or_off_names_the_customers_it_is_open_to() {
+        let set_up = |apps: &[&str]| {
+            let set_up = serde_json::json!({ "kind": "google", "lets_in": "everybody", "customers_of": apps });
+            serde_json::from_value(set_up).unwrap()
+        };
+        let login = || Named {
+            id: hallkeep_core::OutsideLoginId::new(),
+            name: "Google".to_owned(),
+        };
+        let both = |apps: &[&str]| {
+            let on = Event::OutsideLoginTurnedOn {
+                login: login(),
+                set_up: set_up(apps),
+                before: None,
+            };
+            let off = Event::OutsideLoginTurnedOff {
+                login: login(),
+                set_up: set_up(apps),
+                let_in: None,
+            };
+            [on, off].map(|event| will(&event, &[]))
+        };
+        let [on, off] = both(&["Notes", "Wiki"]);
+        let told = "It is open to the customers of \"Notes\" and \"Wiki\", so their people come in by it again too.";
+        assert!(on.contains(told), "{on}");
+        let told = "The customers of \"Notes\" and \"Wiki\" come in by it too, and do not while it is off.";
+        assert!(off.contains(told), "{off}");
+        for told in both(&[]) {
+            assert!(!told.contains("customers"), "{told}");
+        }
     }
 
     /// Whoever says yes reads what the login let in, in counts, and beside it what becomes of the rules.
@@ -3813,6 +3925,7 @@ mod tests {
             role: Role::Owner,
             groups: Vec::new(),
             app: None,
+            app_role: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -4104,6 +4217,7 @@ mod tests {
                 answer,
                 had_by: had_by.cloned(),
                 beside: beside.to_vec(),
+                was_not_theirs: false,
             }])
         };
         let said = |asked: &Asked| without_marks(&says(asked, &ops()).join(" "));
@@ -4128,6 +4242,16 @@ mod tests {
         ] {
             assert_eq!(said(&asked), format!("{words} {shown}"));
         }
+        let mut denied = answered(YesTo::Delete, None, &[]);
+        if let [Event::AccountAnswered { was_not_theirs, .. }] = &mut denied.events[..] {
+            *was_not_theirs = true;
+        }
+        assert_eq!(
+            said(&denied),
+            format!(
+                "Delete the account of \"Robin\" in the app \"Wiki\" (wiki), with whatever the app deletes along with it. Nothing brings it back. Somebody had said that it is not that of \"Robin\". {shown}"
+            )
+        );
         // One that says little is told by its id.
         let mut bare = answered(YesTo::Delete, None, &[]);
         for account in &mut bare.accounts {

@@ -14,7 +14,7 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -39,7 +39,7 @@ use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::{Problem, Told};
 use crate::site::{Here, Part};
 use crate::turns::{Asker, Turns, WAITS};
-use crate::when::When;
+use crate::when::{When, day};
 use crate::{App, Storage, coming, outside_saml};
 
 const AT: &str = "/outside/try";
@@ -76,6 +76,10 @@ pub fn routes<S: Storage, O: Sends + Send + 'static>(sends: O) -> Router<App<S>>
         )
         .route("/outside/go/{login}", get(coming::go::<S, O>))
         .route("/outside/back/{login}", get(back::<S, O>))
+        .route(
+            "/outside/account/{id}/instead",
+            post(coming::instead::<S, O>),
+        )
         .layer(Extension(Arc::new(Others {
             sends,
             servers: Mutex::default(),
@@ -314,6 +318,7 @@ pub struct BySaml {
     pub is_address: bool,
     /// The fingerprint of the certificate that signed.
     pub signed: String,
+    pub signed_until: Option<LastDay>,
     /// All the others there are. Whoever has the key to one comes in as anybody.
     pub others: Vec<Unsigned>,
 }
@@ -327,6 +332,22 @@ pub struct Unsigned {
     pub last: Option<When>,
     /// So in whose try that was stands beside it. None for somebody who signed in.
     pub tried_by: Option<String>,
+    pub until: LastDay,
+}
+
+/// The last day of a certificate. Answers by it are taken after that too, so nothing else says that it is over.
+pub struct LastDay {
+    pub day: When,
+    pub is_over: bool,
+}
+
+impl LastDay {
+    pub fn of(ends_at: &OffsetDateTime, now: OffsetDateTime) -> Self {
+        Self {
+            day: day(ends_at),
+            is_over: *ends_at <= now,
+        }
+    }
 }
 
 /// Who somebody unknown would be here.
@@ -389,7 +410,13 @@ pub fn whole<S: Storage>(
     };
     let place = outside_secret_place(of, settings.id);
     let opened = app.ring.open(&place, &Sealed::from_bytes(secret.0.clone()));
-    let opened = opened.map_err(Problem::failed)?;
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(why) => {
+            tracing::error!(login = %settings.id, "the secret of an outside login could not be opened: {why}");
+            return Ok(Some(Err(Fault::SecretLost)));
+        }
+    };
     let secret = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
     let returns_to = outside_returns_to(&here.site.issuer, settings.id);
     let returns_to = Url::parse(&returns_to).map_err(Problem::failed)?;
@@ -460,11 +487,15 @@ async fn page<S: Storage, O: Sends + Send + 'static>(
         Some(Err(fault)) => Some(Err(NotFound::from(*fault))),
         Some(Ok(used)) => {
             let now = OffsetDateTime::now_utc();
-            Some(
-                others
-                    .server(of_theirs(&here, &by, &login), used, now)
-                    .await?,
-            )
+            let server = others.server(of_theirs(&here, &by, &login), used, now);
+            match server.await {
+                Ok(server) => Some(server),
+                Err(problem) => {
+                    let id = login.settings.id;
+                    let again = outside_tried_at(&here.site.issuer, by.organization(), id);
+                    return coming::busy_try(problem, &here, again);
+                }
+            }
         }
     };
     let settings = login.settings;
@@ -527,7 +558,14 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
         return outside_saml::go(&app, &here, &by, person, login.settings, seen).await;
     }
     let again = outside_tried_at(&here.site.issuer, by.organization(), login.settings.id);
-    let failed = |fault| not_gone(&here, &login.settings.title, again, Trouble::of(fault));
+    let failed = |fault| {
+        not_gone(
+            &here,
+            &login.settings.title,
+            again.clone(),
+            Trouble::of(fault),
+        )
+    };
     let used = match whole(&app, &here, by.organization(), &login)? {
         Some(Ok(used)) => used,
         Some(Err(fault)) => return failed(fault),
@@ -535,12 +573,11 @@ async fn go<S: Storage, O: Sends + Send + 'static>(
     };
     let now = OffsetDateTime::now_utc();
     let id = login.settings.id;
-    let server = match others
-        .server(of_theirs(&here, &by, &login), &used, now)
-        .await?
-    {
-        Ok(server) => server,
-        Err(not) => return failed(not.fault),
+    let server = others.server(of_theirs(&here, &by, &login), &used, now);
+    let server = match server.await {
+        Ok(Ok(server)) => server,
+        Ok(Err(not)) => return failed(not.fault),
+        Err(problem) => return coming::busy_try(problem, &here, again),
     };
     let begun = used.begin(&server, Asked::default(), browser(&here)?, now);
     let (to, begun) = match begun {
@@ -666,8 +703,10 @@ async fn came_back<S: Storage, O: Sends + Send + 'static>(
     let opened = opened.map_err(Problem::failed)?;
     let text = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
     let of = of_theirs(here, &by, &login);
-    let said = said(here, others, of, &used, text, returned, now).await?;
-    let said = said.map_err(|why| why.fault);
+    let said = match said(here, others, of, &used, text, returned, now).await {
+        Ok(said) => said.map_err(|why| why.fault),
+        Err(problem) => return coming::busy_try(problem, here, again),
+    };
     let came = said.and_then(|said| Came::of(&said, &login.settings));
     let came = match came {
         Ok(came) => came,

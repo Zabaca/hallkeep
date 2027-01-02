@@ -53,6 +53,7 @@ const List = ({ logins }: { logins: readonly Login[] }) => {
           ))}
         </ul>
       )}
+      {logins.length > 0 && titlesOn(logins) === "" && <p>{words.list.noneOn}</p>}
       {may ? (
         <div className="stack-tight">
           <div className="buttons">

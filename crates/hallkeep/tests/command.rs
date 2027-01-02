@@ -191,7 +191,7 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
     let said = agent
         .types("group add-member staff --person ROBIN@example.com")
         .good();
-    assert!(said.contains("Robin Vega is in these groups now: staff."));
+    assert!(said.contains("\"Robin Vega\" (robin@example.com) is in these groups now: staff."));
     let said = agent
         .types("access grant --app grafana-prod --group staff")
         .good();
@@ -237,15 +237,34 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
         "{both}"
     );
 
+    // One who has a group's access once for each role has it through one group, and is told so once.
+    for role in ["editor", "viewer"] {
+        agent
+            .types(&format!("app-role add grafana-prod {role}"))
+            .good();
+        let as_it = format!("access grant --app grafana-prod --group staff --role {role}");
+        agent.types(&as_it).good();
+    }
+    let what = agent.types("access what robin@example.com").good();
+    assert_eq!(what.matches("group staff").count(), 1, "{what}");
+    assert!(what.contains("editor, viewer"), "{what}");
+
     let said = agent
         .types("access remove --app grafana-prod --group staff")
         .good();
     assert!(said.contains("lost this access"));
-    agent
+    // An app with SAML is not told of either, and whoever types it hears so.
+    let stay = "stay in until it ends that itself.";
+    let said = agent
         .types("group remove-member staff --person robin@example.com")
         .good();
+    assert!(said.contains(stay), "{said}");
     agent.types("group show staff").good();
-    agent.types("group remove staff").good();
+    let said = agent.types("group remove staff").good();
+    assert!(
+        said.contains("stays in until it ends that itself."),
+        "{said}"
+    );
     agent
         .types("app change grafana-prod --enabled false --groups-in-id-token true")
         .good();
@@ -485,6 +504,25 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
     ] {
         assert!(added.contains(part), "{part}: {added}");
     }
+    // Of an app that is here at the same address, what helps is to change it, and no command adds it.
+    std::fs::write(file, NOTES.replace("/$(id)", "")).unwrap();
+    let read = owner.types_words(&["saml", "read", "--file", file]).good();
+    assert!(read.contains("The app notes is here already"), "{read}");
+    let changes = "hallkeep saml change notes --look --address='3=https://notes.example.com/saml'";
+    assert!(read.contains(changes), "{read}");
+    for none in ["saml add", "--another-account", "before you add it"] {
+        assert!(!read.contains(none), "{none}: {read}");
+    }
+    // At another address it can be another account at the service, and is added as ever.
+    let elsewhere = NOTES
+        .replace("/$(id)", "")
+        .replace("example.com/saml", "example.com/elsewhere");
+    std::fs::write(file, elsewhere).unwrap();
+    let read = owner.types_words(&["saml", "read", "--file", file]).good();
+    assert!(read.contains("saml add NAME"), "{read}");
+    assert!(read.contains("--another-account"), "{read}");
+    assert!(!read.contains("is here already, with"), "{read}");
+
     let again =
         "saml add other --id https://notes.example.com --address https://notes.example.com/2";
     let shared = owner.types(again);
@@ -554,6 +592,34 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
     assert!(owner.types("saml people notes").good().contains("robin-7"));
     let nobody = "saml give-id notes --person sam@example.com --id-there sam-1";
     owner.types(nobody).bad(5, "person_not_found");
+
+    // Whoever has left keeps their id until it is taken from them, and the list says that they left.
+    let invite = owner
+        .types("person invite kim@example.com --hand-me-the-link")
+        .good();
+    let link = support::link_in(&invite).unwrap();
+    let mut passkey = support::Passkey::new();
+    let name = json!({ "name": "Kim Aziz" });
+    let joined = server.browser().make(&link, name, &mut passkey).await;
+    assert_eq!(joined.onward(), "/");
+    let given = owner
+        .types("saml give-id notes --person kim@example.com --id-there kim-1")
+        .good();
+    assert!(given.starts_with("\"Kim Aziz\" is kim-1"), "{given}");
+    assert!(!owner.types("saml people notes").good().contains("has left"));
+    owner.types("person end kim@example.com --yes").good();
+    let people = owner.types("saml people notes").good();
+    let line = |name: &str| people.lines().find(|line| line.starts_with(name)).unwrap();
+    assert!(
+        line("Kim Aziz").starts_with("Kim Aziz (has left)"),
+        "{people}"
+    );
+    assert!(!line("Robin Vega").contains("has left"), "{people}");
+    let listed = owner.types("saml people notes --json").json();
+    assert!(!listed.to_string().contains("left"), "{listed}");
+    owner
+        .types("saml take-id notes --person kim@example.com")
+        .good();
     owner
         .types(&format!("saml take-id notes --person {robin}"))
         .good();
@@ -592,7 +658,9 @@ async fn an_app_goes_for_good_only_when_whoever_types_says_so() {
         ("other", "app remove other --for-good"),
     ] {
         add(name);
-        assert!(owner.types(line).good().contains("was removed"));
+        let said = owner.types(line).good();
+        assert!(said.contains("was removed"));
+        assert!(!said.contains("Gone for good"), "{said}");
     }
     add("wiki");
     known("wiki").await;
@@ -607,6 +675,8 @@ async fn an_app_goes_for_good_only_when_whoever_types_says_so() {
     owner.types("app show wiki").good();
     let done = owner.types("app remove wiki --for-good").good();
     assert!(done.contains("was removed"));
+    let went = "Gone for good: the ids of their own by which it knew 1 person. Added again, it may take them for somebody new.";
+    assert!(done.contains(went), "{done}");
 
     // Where agents ask, a person reads it on the page, and nothing has to be said here.
     add("notes");
@@ -1639,7 +1709,7 @@ async fn whoever_asked_for_access_is_answered_with_the_command() {
     assert!(said.contains("one line"), "{said}");
     let said = owner.types(&decline).good();
     assert!(
-        said.contains("Sam Whitlock (sam@example.com) is told that the answer for notes is no"),
+        said.contains("\"Sam Whitlock\" (sam@example.com) is told that the answer for notes is no"),
         "{said}"
     );
     owner.types(&decline).bad(5, "access_request_not_found");
@@ -1863,7 +1933,7 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     let shown = owner.types("person show samira@example.com").good();
     let line = shown.lines().find(|line| line.contains("Leaves"));
     assert!(
-        line.is_some_and(|line| line.contains(day) && line.contains("set person Robin Vega")),
+        line.is_some_and(|line| line.contains(day) && line.contains("set person \"Robin Vega\"")),
         "{shown}"
     );
     let list = owner.types("person list").good();
@@ -1871,7 +1941,7 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     // Before it moves, and after, it says which date goes and who set it.
     let said = owner.types(&later).bad(2, "not_sure");
     assert!(
-        said.contains("set person Robin Vega, and this takes its place"),
+        said.contains("set person \"Robin Vega\", and this takes its place"),
         "{said}"
     );
     assert_eq!(owner.types("person stay samira@example.com").exit, 9);
@@ -1934,6 +2004,30 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     assert!(said.contains("They had the groups staff."), "{said}");
     let again = owner.types("person departure samira@example.com").good();
     assert_eq!(again, said);
+    // What they put into a login that is on stays there, and is ticked once somebody has looked.
+    let theirs = "WITH who AS (SELECT organization_id, id FROM memberships WHERE address = 'samira@example.com'),
+            login AS (INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in)
+                SELECT gen_random_uuid(), organization_id, 'saml', 'Northwind account',
+                    'https://sso.example.com/metadata', 'https://sso.example.com/in' FROM who RETURNING id, organization_id)
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+            SELECT organization_id, login.id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', who.id
+            FROM login JOIN who USING (organization_id);
+        SET session_replication_role = replica;
+        UPDATE outside_certificates SET added_at = now() - interval '1 day';
+        SET session_replication_role = DEFAULT";
+    server.database.run(theirs).await;
+    let again = owner.types("person departure samira@example.com").good();
+    assert!(
+        again.contains("Northwind account  the certificate 4B:F5:12"),
+        "{again}"
+    );
+    let line = again
+        .split_whitespace()
+        .find(|one| one.starts_with("login:"));
+    let tick = format!("person tick samira@example.com {}", line.unwrap());
+    owner.types(&tick).good();
+    let again = owner.types("person departure samira@example.com").good();
+    assert!(!again.contains("not yet"), "{again}");
 
     owner.types("person invite kim@example.com").good();
     owner.types("invitation end kim@example.com").good();
@@ -2115,6 +2209,23 @@ async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
         .types("mail change --host smtp.example.com")
         .bad(7, "password_needed_again");
     assert!(said.contains("--password-file"), "{said}");
+    // Alone it could go to a server that somebody else named meanwhile.
+    let alone = format!("mail change --password-file {file}");
+    let said = owner.types(&alone).bad(7, "request_wrong");
+    assert!(
+        said.contains("--host") && said.contains("with --if-version "),
+        "{said}"
+    );
+    assert!(!said.contains(secret), "{said}");
+    // Its port can have changed as well.
+    let said = owner.types(&format!("{alone} --host 127.0.0.1"));
+    let said = said.bad(7, "request_wrong");
+    assert!(
+        said.contains("--port") && said.contains("with --if-version "),
+        "{said}"
+    );
+    let named = format!("{alone} --host 127.0.0.1 --port 2525");
+    owner.types(&named).good();
     let said = owner.types("mail change --login=").good();
     assert!(said.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{said}");
     assert!(
@@ -2255,6 +2366,8 @@ proxy_key = { file = \"proxy.key\" }
         "{done}"
     );
     assert!(!done.contains("status  client id"), "{done}");
+    // No template made it, so none is named.
+    assert!(!done.contains("app templates"), "{done}");
     for show in ["app show wiki", "group show office"] {
         let shown = agent.types(show).good();
         let line = shown.lines().find(|line| line.contains("Set by the file"));
@@ -2390,7 +2503,7 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
     let said = deploy.types("whoami").good();
     assert!(said.contains("with the role admin"), "{said}");
     let said = owner.types(&format!("approval show {id}")).good();
-    assert!(said.contains("Robin Vega said yes"), "{said}");
+    assert!(said.contains("\"Robin Vega\" said yes"), "{said}");
     assert!(!said.contains("Why not"), "{said}");
 
     // A no that says why: whoever asked reads it, as the words of a person.
@@ -2419,7 +2532,7 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
     for part in [
         "Nothing was changed yet.",
         "A person said no to the same request before.",
-        "Robin Vega said no at ",
+        "\"Robin Vega\" said no at ",
         "The reason then, in their words",
         "Not before May.",
     ] {
@@ -2915,16 +3028,143 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
             .collect::<Vec<_>>()
     };
     let [old] = fingerprints().try_into().unwrap();
+    // The same metadata takes nothing away, and then there is no reason to say.
+    let again = ["outside-login", "set", &id, "--metadata-file", &metadata];
+    let why = ["--because", "replaced"];
+    owner
+        .types_words(&[again.as_slice(), &why].concat())
+        .bad(2, "value_wrong");
     owner
         .types_words(&["outside-login", "add-certificate", &id, &next])
         .good();
     assert_eq!(fingerprints().len(), 2);
+    // That metadata does not have the new one, which goes with a word alone, on a login that is off too.
+    let new = fingerprints().into_iter().find(|one| *one != old).unwrap();
+    let refused = owner.types_words(&again).bad(2, "value_missing");
+    assert!(refused.contains(&new), "{refused}");
+    assert_eq!(fingerprints().len(), 2);
+    let taken = owner.types_words(&[again.as_slice(), &why].concat()).good();
+    assert!(taken.contains(&format!("Taken away: {new}")), "{taken}");
+    assert!(!taken.contains("with that key"), "{taken}");
+    assert_eq!(fingerprints(), std::slice::from_ref(&old));
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
     let take = format!("outside-login remove-certificate {id} AB:CD --because replaced");
     owner.types(&take).bad(2, "value_wrong");
     let take = format!("outside-login remove-certificate {id} {old} --because replaced");
     owner.types(&take).good();
     let left = fingerprints();
     assert!(left.len() == 1 && left[0] != old, "{left:?}");
+
+    // One whose key others may have is not taken again, and its server still names it: the one beside it is taken.
+    let leaked = certificate();
+    let in_xml: String = leaked.lines().filter(|one| !one.starts_with('-')).collect();
+    let of_first = format!(
+        "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data><ds:X509Certificate>{bare}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+    );
+    let of_leaked = of_first.replace(&bare, &in_xml);
+    let whole = std::fs::read_to_string(&metadata).unwrap();
+    let both = file(
+        "both.xml",
+        &whole.replace(&of_first, &format!("{of_leaked}{of_first}")),
+    );
+    let alone = file("alone.xml", &whole.replace(&of_first, &of_leaked));
+    let leaked_file = file("leaked.pem", &leaked);
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &leaked_file])
+        .good();
+    let leaked = fingerprints()
+        .into_iter()
+        .find(|one| *one != left[0])
+        .unwrap();
+    // Another login has it too, and is off.
+    owner
+        .types("outside-login add saml --title Dentists")
+        .good();
+    let listed = owner.types("outside-login list --json").good();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let mut logins = listed["logins"].as_array().unwrap().iter();
+    let other = logins.find(|one| one["title"] == "Dentists").unwrap();
+    let other = other["id"].as_str().unwrap().to_owned();
+    owner
+        .types_words(&["outside-login", "add-certificate", &other, &leaked_file])
+        .good();
+    let take = format!("outside-login remove-certificate {id} {leaked} --because key-may-be-known");
+    let taken = owner.types(&take).good();
+    assert!(
+        taken.contains(&format!("outside-login let-in {id}\"")),
+        "{taken}"
+    );
+    assert!(!taken.contains('{'), "{taken}");
+    assert!(
+        taken.contains(&format!(
+            "is still at \"Dentists\" ({leaked}), where nobody"
+        )),
+        "{taken}"
+    );
+    let there = format!("remove-certificate {other} {leaked} --because key-may-be-known");
+    assert!(taken.contains(&there), "{taken}");
+    // There it stays when the metadata that names it is read, and that is said. It goes only when somebody takes it.
+    let its = std::fs::read_to_string(&both).unwrap();
+    let its = its.replace("northwind.example/metadata", "dentists.example/metadata");
+    let its = file("dentists.xml", &its);
+    let set_other = ["outside-login", "set", &other, "--metadata-file", &its];
+    let said = owner.types_words(&set_other).good();
+    assert_eq!(
+        said.matches(&format!("Still there: {leaked}.")).count(),
+        1,
+        "{said}"
+    );
+    let take = format!("remove-certificate {other} {leaked} --because key-may-be-known\"");
+    assert!(said.contains(&take), "{said}");
+    assert!(!said.contains("Left out: "), "{said}");
+    let shown = owner.types(&format!("outside-login show {other}")).good();
+    let marks = "somebody said here that others may have its key";
+    assert_eq!(shown.matches(marks).count(), 1, "{shown}");
+    assert!(shown.contains(&take), "{shown}");
+    let shown = owner
+        .types(&format!("outside-login show {other} --json"))
+        .good();
+    let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    let there = shown["saml"]["certificates"].as_array().unwrap();
+    assert_eq!(there.len(), 2, "{shown}");
+    assert!(
+        there.iter().any(|one| one["fingerprint"] == leaked),
+        "{shown}"
+    );
+    let read = owner
+        .types_words(&["outside-login", "read", "--file", &both])
+        .good();
+    assert_eq!(
+        read.matches("so no login takes it anew").count(),
+        1,
+        "{read}"
+    );
+    let set = [
+        "outside-login",
+        "set",
+        &id,
+        "--because",
+        "replaced",
+        "--metadata-file",
+    ];
+    let refused = owner.types_words(&[set.as_slice(), &[&alone]].concat());
+    refused.bad(2, "value_wrong");
+    assert_eq!(fingerprints(), left);
+    let set = owner
+        .types_words(&[set.as_slice(), &[&both]].concat())
+        .good();
+    assert!(set.contains(&format!("Left out: {leaked}.")), "{set}");
+    assert!(!set.contains("Still there: "), "{set}");
+    assert_eq!(fingerprints(), std::slice::from_ref(&old));
+    // As it was before, for what follows.
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
+    let take = format!("outside-login remove-certificate {id} {old} --because replaced");
+    owner.types(&take).good();
+    assert_eq!(fingerprints(), left);
 
     // Whoever turns it on reads first who set what, and says what they answer for.
     owner
@@ -3266,7 +3506,10 @@ async fn the_accounts_in_an_app_are_looked_after_with_the_command_alone() {
     let id = preview["last"]["id"].as_str().unwrap().to_owned();
     owner.types("provisioning lines notes --json").good();
     let said = owner.types("provisioning lines notes").good();
-    assert!(said.contains("Robin Vega <robin@example.com>"), "{said}");
+    assert!(
+        said.contains("\"Robin Vega\" <robin@example.com>"),
+        "{said}"
+    );
     // A key is told nothing that the app says.
     assert!(said.contains("to no key"), "{said}");
     assert!(!said.contains("office@example.com"), "{said}");

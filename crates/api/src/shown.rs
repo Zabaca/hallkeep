@@ -117,6 +117,17 @@ pub enum ActorKind {
     System,
 }
 
+impl ActorShown {
+    /// Nobody who is known here.
+    pub fn system() -> Self {
+        Self {
+            kind: ActorKind::System,
+            id: None,
+            name: None,
+        }
+    }
+}
+
 impl From<EntryActor> for ActorShown {
     fn from(actor: EntryActor) -> Self {
         let kind = match actor.kind.as_str() {
@@ -149,7 +160,7 @@ impl From<Maker> for ActorShown {
 }
 
 /// Something to know about the answer, with what to do about it.
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 #[schema(example = json!({
     "code": "nobody_has_access",
     "detail": "Nobody can open this app yet.",

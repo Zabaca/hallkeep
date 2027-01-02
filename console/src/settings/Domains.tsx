@@ -9,6 +9,7 @@ import { Field, Form } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
+import { ProblemError } from "../lib/problem.ts";
 import { usePressedAnew } from "../lib/use-pressed-anew.ts";
 import { moment, until } from "../people/moment.ts";
 import { words as text } from "./Domains.words.ts";
@@ -40,20 +41,52 @@ const Inside = ({ all, read }: { all: All; read: Read<All> }) => {
   const may = organization.may("change_organization");
   // Only a customer of an app has people who come by a domain.
   const app = organization.customerOf?.title;
+  // A domain that somebody else removed goes from the page, and with it whatever was being done to it.
+  const [gone, setGone] = useState<readonly string[]>([]);
+  const before = useRef<readonly string[]>([]);
+  const removed = useRef(new Set<string>());
+  useEffect(() => {
+    const now = all.items.map((one) => one.domain);
+    const left = before.current.filter((one) => !now.includes(one) && !removed.current.has(one));
+    before.current = now;
+    setGone((old) => [...old, ...left].filter((one) => !now.includes(one)));
+    for (const one of now) removed.current.delete(one);
+  }, [all]);
   return (
     <>
       <p>{text.what}</p>
       {all.items.length === 0 && <p className="soft">{text.none}</p>}
+      {gone.map((domain) => (
+        <p key={domain} role="status">
+          {text.gone(domain)}
+        </p>
+      ))}
       {all.items.map((one) => (
-        <One key={one.domain} one={one} may={may} app={app} read={read} />
+        <One
+          key={one.domain}
+          one={one}
+          may={may}
+          app={app}
+          read={read}
+          onRemove={() => removed.current.add(one.domain)}
+        />
       ))}
       {may ? <Add read={read} /> : <p>{words.cannot}</p>}
     </>
   );
 };
 
-/** What is known of its record, in a sentence or two. */
+/** What is known of its record, and since when. */
 const state = (one: Domain): string => {
+  const { found, looked_at, seen_at } = one;
+  const known = record(one);
+  // Where the last look found it, the time that it was there is the time of the look.
+  if (looked_at === null || (found === "here" && looked_at === seen_at)) return known;
+  return `${known} ${text.looked(moment(looked_at))}`;
+};
+
+/** In a sentence or two. */
+const record = (one: Domain): string => {
   const { found, proven, seen_at } = one;
   if (proven && seen_at !== null) {
     if (found === "here") return text.proven(moment(seen_at));
@@ -76,11 +109,14 @@ const One = ({
   may,
   app,
   read,
+  onRemove,
 }: {
   one: Domain;
   may: boolean;
   app: string | undefined;
   read: Read<All>;
+  /** Said before it is removed here, so that it is not taken for somebody else's doing. */
+  onRemove: () => void;
 }) => {
   const api = useApi();
   const { domain } = one;
@@ -144,7 +180,10 @@ const One = ({
               yes={{
                 label: text.remove(domain),
                 busyLabel: text.removing,
-                action: () => then(api.remove("/domains/{own_domain}", params)),
+                action: () => {
+                  onRemove();
+                  return then(api.remove("/domains/{own_domain}", params));
+                },
               }}
               no={text.keep(domain)}
             />
@@ -174,6 +213,21 @@ const Joining = ({ isInPlace, children }: { isInPlace: boolean; children: ReactN
   );
 };
 
+/**
+ * A domain with letters such as ü as DNS has it, which the API asks for: the browser knows how. None
+ * for one that is written so already, and for what is no domain alone.
+ */
+const asDns = (typed: string): string | undefined => {
+  const domain = typed.trim();
+  const plain = [...domain].every((letter) => letter.charCodeAt(0) < 128);
+  if (plain || !domain.includes(".") || /[\s/\\@:?#]/.test(domain)) return undefined;
+  try {
+    return new URL(`https://${domain}`).hostname;
+  } catch {
+    return undefined;
+  }
+};
+
 const Add = ({ read }: { read: Read<All> }) => {
   const api = useApi();
   const [domain, setDomain] = useState("");
@@ -185,6 +239,11 @@ const Add = ({ read }: { read: Read<All> }) => {
           label: text.addIt,
           busyLabel: text.adding,
           action: async () => {
+            const written = asDns(domain);
+            if (written !== undefined) {
+              const title = text.asDns(written);
+              throw new ProblemError({ code: "value_wrong", title, detail: "", field: "domain" });
+            }
             await api.post("/domains", {}, { domain });
             setDomain("");
             await read.fresh();

@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, ValueEnum};
-use hallkeep_keys::{KeyRing, RingWarning};
+use hallkeep_keys::{KeyRing, RingError, RingWarning};
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::{FEWEST_CONNECTIONS, USUAL_CONNECTIONS};
 use zeroize::Zeroizing;
@@ -60,6 +60,13 @@ pub struct ListenSetting {
 }
 
 #[derive(Args)]
+pub struct KeyRingSetting {
+    /// The file that `hallkeep key-ring new` wrote. HALLKEEP_KEY_RING takes its content instead.
+    #[arg(long, env = KeyRing::FILE_VARIABLE, hide_env_values = true, value_name = "FILE")]
+    key_ring_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
 pub struct ServeSettings {
     #[command(flatten)]
     pub database: DatabaseSetting,
@@ -77,9 +84,8 @@ pub struct ServeSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_OPEN_CONNECTIONS_FILE", value_name = "FILE")]
     open_connections_file: Option<PathBuf>,
-    /// The file that `hallkeep key-ring new` wrote. HALLKEEP_KEY_RING takes its content instead.
-    #[arg(long, env = KeyRing::FILE_VARIABLE, hide_env_values = true, value_name = "FILE")]
-    key_ring_file: Option<PathBuf>,
+    #[command(flatten)]
+    key_ring: KeyRingSetting,
     #[command(flatten)]
     pub address: AddressSetting,
     #[command(flatten)]
@@ -265,17 +271,35 @@ impl AddressSetting {
     }
 }
 
+impl KeyRingSetting {
+    /// `content` is that of [`KeyRing::VARIABLE`], which is no flag: other people on the machine can read those.
+    fn read(&self, content: Option<&str>) -> Result<(KeyRing, Option<RingWarning>), RingError> {
+        KeyRing::load(self.file(), content.filter(|content| !content.is_empty()))
+    }
+
+    /// The file that was named, for a command that is to be given again.
+    pub fn file(&self) -> Option<&Path> {
+        let file = self.key_ring_file.as_deref();
+        file.filter(|file| !file.as_os_str().is_empty())
+    }
+
+    pub fn for_a_command(&self) -> Result<KeyRing, String> {
+        let content = std::env::var(KeyRing::VARIABLE).ok().map(Zeroizing::new);
+        let ring = self.read(content.as_ref().map(|content| content.as_str()));
+        let ring = ring.map_err(|error| format!("{error} [{}]", error.code()));
+        Ok(ring?.0)
+    }
+}
+
 impl ServeSettings {
-    /// `ring` is the content of [`KeyRing::VARIABLE`], which is no flag: other people on the machine
-    /// can read those.
+    /// `ring` is as for [`KeyRingSetting::read`].
     pub fn read(&self, ring: Option<&str>) -> Result<ServeConfig, Faults> {
         let mut faults = Faults::default();
         let database_url = self.database.read(&mut faults);
         let connections = self.connections(&mut faults);
-        let file = self.key_ring_file.as_deref();
-        let file = file.filter(|file| !file.as_os_str().is_empty());
-        let ring = KeyRing::load(file, ring.filter(|ring| !ring.is_empty()));
-        let ring = ring
+        let ring = self
+            .key_ring
+            .read(ring)
             .map_err(|error| faults.add(format!("{error} [{}]", error.code())))
             .ok();
         let address = self.address.read(&mut faults);

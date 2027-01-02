@@ -12,6 +12,7 @@ use hallkeep_core::OidcAddresses;
 use serde::Deserialize;
 use url::{Position, Url};
 
+use crate::names::nearest;
 use crate::values;
 
 mod saml;
@@ -245,6 +246,9 @@ static ALL: LazyLock<Vec<Template>> = LazyLock::new(|| {
     all
 });
 
+/// What to do about a template by which its app cannot be connected.
+pub const NOT_BY_IT: &str = "There is nothing to correct here. Until a later version of Hallkeep can, people go on signing in to it as they do now. Leave \"template\" out only if the app can be connected in another way than this.";
+
 /// Every template, by its title.
 pub fn all() -> &'static [Template] {
     &ALL
@@ -254,6 +258,16 @@ pub fn all() -> &'static [Template] {
 pub fn find(called: &str) -> Option<&'static Template> {
     let exact = all().iter().find(|one| one.name == called);
     exact.or_else(|| all().iter().find(|one| one.is(called)))
+}
+
+/// What to do about a name that no template has: which one was probably meant, and then `listed`, which says
+/// where they all are.
+pub fn meant_by(called: &str, listed: &str) -> String {
+    let known: Vec<_> = all().iter().map(|one| &*one.name).collect();
+    match nearest(called, &known) {
+        Some(meant) => format!("You probably meant \"{meant}\". {listed}"),
+        None => listed.to_owned(),
+    }
 }
 
 /// The letters and digits alone, so that no capital, space or hyphen makes another name.
@@ -475,6 +489,13 @@ impl Template {
         self.connect().ok().map(|oidc| &oidc.add)
     }
 
+    /// What to put where in the app before it is known which one it is, where it is connected by OpenID
+    /// Connect: what waits for that stands with its name in braces, as in the file of the template.
+    pub fn told_of_any(&self) -> Option<Told<'_>> {
+        let oidc = self.connect().ok()?;
+        Some(oidc.told(|name| Some(format!("{{{name}}}"))))
+    }
+
     /// The blanks that connecting it by OpenID Connect takes. Others are for other ways.
     pub fn asks(&self) -> Vec<&Blank> {
         let Some(oidc) = self.oidc() else {
@@ -608,6 +629,23 @@ impl Oidc {
         &self.place.text
     }
 
+    /// Its settings, each with what `value` says of the names in it.
+    fn told(&self, value: impl Fn(&str) -> Option<String>) -> Told<'_> {
+        let settings = self.settings.iter().map(|one| Enter {
+            field: &one.field,
+            value: put(&one.value, &value),
+            secret: one.value.contains("{client_secret}"),
+            optional: one.optional,
+            note: one.note.as_deref(),
+        });
+        let address = self.place.address.as_deref();
+        Told {
+            place: self.place.text.clone(),
+            place_address: address.and_then(|address| put(address, &value)),
+            settings: settings.collect(),
+        }
+    }
+
     /// Why the app cannot be connected to Hallkeep as it is.
     pub fn cannot(&self) -> Option<&str> {
         let ready = self.hallkeep == "ready";
@@ -651,20 +689,7 @@ impl<'a> Filled<'a> {
             };
             Some(of_hallkeep.to_owned())
         };
-        let oidc = self.oidc;
-        let settings = oidc.settings.iter().map(|one| Enter {
-            field: &one.field,
-            value: put(&one.value, value),
-            secret: one.value.contains("{client_secret}"),
-            optional: one.optional,
-            note: one.note.as_deref(),
-        });
-        let address = oidc.place.address.as_deref();
-        Told {
-            place: oidc.place.text.clone(),
-            place_address: address.and_then(|address| put(address, value)),
-            settings: settings.collect(),
-        }
+        self.oidc.told(value)
     }
 }
 

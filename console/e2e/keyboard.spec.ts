@@ -315,7 +315,8 @@ test.describe("the parts", () => {
     await tabTo(page, saved, 5);
     await expect(saved).toBeEnabled();
     await page.keyboard.press("Enter");
-    await expect(page.getByText("will not be shown again")).toBeFocused();
+    await expect(page.locator(".secret-kept")).toBeFocused();
+    await expect(page.getByRole("log")).toContainText("will not be shown again");
     expect(await page.content()).not.toContain(secret);
   });
 

@@ -13,7 +13,6 @@ export const words = {
   },
   withEnded: "Show the ones that have ended",
   more: "Show more",
-  getting: "Getting them…",
   ended: "Ended",
   endedOn: (date: string) => `ended on ${date}`,
   used: (when: string) => `used ${when}`,

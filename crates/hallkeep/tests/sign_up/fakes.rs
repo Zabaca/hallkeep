@@ -1,5 +1,6 @@
 //! Signing up many times, as a script does and as an office does on the same morning (ticket 41, part 3).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::task::JoinSet;
@@ -61,6 +62,13 @@ async fn a_script_with_200_addresses_is_slowed_and_whoever_is_beside_it_gets_in(
         }
     }
     assert_eq!((sent.len(), held.len()), (120, 80));
+    // The letters to a domain of their own do not come back with their digits, and another setting is about them.
+    let logged = place.server.logged().await;
+    assert!(
+        logged.contains("HALLKEEP_SIGN_UP_SHARED_DOMAINS"),
+        "{logged}"
+    );
+    assert!(!logged.contains("bot.example"), "{logged}");
     for page in &held {
         assert!(page.body.contains(FROM_HERE), "{}", page.body);
         let wait: u32 = page.header("retry-after").parse().unwrap();
@@ -86,13 +94,15 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     let mut place = Place::open().await;
     place.with_letters_at_once(50);
     let place = std::sync::Arc::new(place);
+    let busy = std::sync::Arc::new(AtomicUsize::new(0));
     let mut all = JoinSet::new();
     for desk in 0..8 {
-        let place = place.clone();
+        let (place, busy) = (place.clone(), busy.clone());
         all.spawn(async move {
             for n in (0..100).filter(|n| n % 8 == desk) {
                 let address = format!("person{n}@office.example");
                 let mut browser = place.server.browser();
+                browser.when_busy = Some(busy.clone());
                 let mut to = place.asks(&mut browser, &address).await;
                 let asks_twice = n % 5 == 0;
                 if asks_twice {
@@ -119,6 +129,13 @@ async fn an_office_of_100_people_signs_up_on_the_same_morning() {
     while let Some(desk) = all.join_next().await {
         desk.unwrap();
     }
+    // The machines that CI is set on have been green without one of them being told so, so there still none is.
+    let told = busy.load(Ordering::Relaxed);
+    println!("told that it was busy: {told} times");
+    assert!(
+        told == 0 || std::env::var_os("CI").is_none(),
+        "told that it was busy {told} times"
+    );
     // The invitation of the first owner is no membership yet.
     assert_eq!(place.value(IN).await, "100");
 }
@@ -227,7 +244,28 @@ async fn one_network_has_a_share_of_the_letters_of_an_app() {
     };
     assert!(more(&mut browser, "b@two.example").await);
     let mut other = browser.clone();
-    assert!(!more(&mut other, "c@three.example").await);
+    place.server.logged().await;
+    // Two letters wait for their digits, and there is room as soon as one of them is answered. Without that it is
+    // fifteen hours.
+    for address in ["c@three.example", "c@four.example"] {
+        let held = place.asks_with(&mut other, &to, address).await;
+        assert!(held.body.contains("in 2 minutes"), "{}", held.body);
+        assert_eq!(held.header("retry-after"), "120");
+    }
+    // Whoever runs it reads so while it happens, once, with what to set and nobody's address.
+    let logged = place.server.logged().await;
+    let said: Vec<_> = logged
+        .lines()
+        .filter(|line| line.contains("sign_up_letters_used_up"))
+        .collect();
+    assert_eq!(said.len(), 1, "{logged}");
+    assert!(
+        said[0].contains("HALLKEEP_SIGN_UP_LETTERS_A_DAY"),
+        "{said:?}"
+    );
+    for private in ["@", ".example", "127.0.0.1"] {
+        assert!(!said[0].contains(private), "{said:?}");
+    }
     let digits = place.digits("a@one.example", 0).await;
     browser.fill_in(&first, &[("code", &digits)]).await.onward();
     // What this copy of the program remembers of a refusal.

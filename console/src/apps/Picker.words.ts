@@ -8,6 +8,7 @@ export const words = {
   anySaml: "Any app with SAML",
   anySamlNote: "For an app that asks for a certificate, an ACS URL or an entity ID.",
   found: (n: number) => (n === 1 ? "1 app that Hallkeep knows" : `${n} apps that Hallkeep knows`),
+  coming: "Hallkeep goes on as soon as the list of apps is here.",
   unknown:
     "Hallkeep does not know an app of this name. It can be added all the same, as any app with OpenID Connect or with SAML.",
   about: (one: {

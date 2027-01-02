@@ -11,7 +11,6 @@
 {% let at_the_top = "Hallkeep" %}{% include "place.html" %}
 <div><h1>Where do you want to open {{ app }}?</h1>{% if let Some(by) = &line.by %}{% let owner = by.owner.as_str() %}{% include "says.html" %}{% endif %}</div>
 <div class="last">
-{% include "links.html" %}
 <p class="soft small">You are asked because {{ app }} is open to you in more than one organization.</p>
 {% include "line.html" %}
 </div>
@@ -24,6 +23,6 @@
 {% endfor %}</div>
 </div>
 </div>
-</main>
+{% if let Some(by) = &line.by %}{% let owner = by.owner.as_str() %}{% include "links.html" %}{% endif %}</main>
 </body>
 </html>

@@ -21,7 +21,7 @@ use crate::outside_coming::{
     stranger, unknown, way, who,
 };
 use crate::outside_new::{invited, joins};
-use crate::outside_saml_try::{ELSEWHERE, Key, OVER, Saml, Says, form, key};
+use crate::outside_saml_try::{ELSEWHERE, Key, OVER, Saml, Says, form, key, sent_to};
 use crate::outside_try::{Browser, ISSUER, Page, leads_nowhere};
 
 const STEP: &str = "One more step";
@@ -110,6 +110,22 @@ async fn an_account_by_saml_signs_in_whoever_connected_it_and_no_address_does() 
     assert_eq!(who(all, &came).await, Some(is));
     assert_eq!(location(&came), format!("{ISSUER}/"));
 
+    // Where somebody else is signed in, they say first whether this one may take their place.
+    let admin = all.signed_in(a.admin.session).await;
+    let came = comes(&saml, &admin).await;
+    assert_eq!(who(all, &came).await, None);
+    let (at, page) = unknown(all, &admin, &came).await;
+    assert!(
+        page.body.contains("You are signed in as admin-a"),
+        "{}",
+        page.body
+    );
+    let came = press(all, &admin, &at, &page.body, "instead").await;
+    assert_eq!(
+        who(all, &came).await,
+        Some(a.member.person.as_uuid().to_string())
+    );
+
     // Refusal R69: the log of the organization says by which certificate they came, each time and as they connected it.
     let signed = &saml.key.certificate.fingerprint;
     let signed = hallkeep_core::shown_fingerprint(signed);
@@ -119,7 +135,10 @@ async fn an_account_by_saml_signs_in_whoever_connected_it_and_no_address_does() 
         a.organization, a.member.membership
     );
     let by = all.fixture.database.value(by).await;
-    assert_eq!(by, "outside_login_connected outside_login_used");
+    assert_eq!(
+        by,
+        "outside_login_connected outside_login_used outside_login_used"
+    );
 
     // They do not belong there any more.
     let ends = end_membership(&all.fixture.store, &all.by, a.member.membership);
@@ -767,4 +786,102 @@ async fn whoever_comes_back_while_a_column_is_added_is_not_turned_away() {
     for _ in 0..6 {
         assert_eq!(comes().await, before);
     }
+}
+
+/// Many answers are read at once. Whoever has no turn is told so with a way on, and where they were going only in the
+/// browser that set off.
+#[test]
+fn an_answer_that_had_no_turn_has_a_way_on() {
+    // One thread reads answers, and it is held up.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let saml = Arc::new(start().await);
+        let all = &saml.all;
+        let (id, admin) = (saml.login.id, all.admin().await);
+        let on_the_way = format!("?request={}", RequestId::new());
+        let to = format!("{}{on_the_way}&another=1", way(id));
+        let (first, second, third) = (stranger(), stranger(), stranger());
+        let asked = leaves_by(&saml, &first, &to).await;
+        let kept = saml.posted(&saml.says(&asked)).await;
+        let asked = leaves_by(&saml, &second, &to).await;
+        let posts = form(&saml.says(&asked).signed(&saml.key));
+        let tried = saml.goes(&admin).await;
+        let tried = saml.posted(&saml.says(&tried)).await;
+        let tries = saml.goes(&admin).await;
+        let tries = form(&saml.says(&tries).signed(&saml.key));
+        let asked = leaves(&saml, &third).await;
+
+        let (lets_go, held) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || held.recv());
+        // Two come at once, and the one that is told something had no turn. So the other has it.
+        let mut both = JoinSet::new();
+        for _ in 0..2 {
+            let (saml, answer) = (saml.clone(), form(&saml.says(&asked).signed(&saml.key)));
+            both.spawn(async move { sent_to(&saml.posts(answer).await) });
+        }
+        let without = both.join_next().await.unwrap().unwrap();
+        assert!(without.contains("/no?why="), "{without}");
+        let unasked = form("PHNhbWxwOlJlc3BvbnNlLz4=");
+        let (back, back_tried, posted, posted_tried, of_none) = tokio::join!(
+            all.asks(&first, &kept, None),
+            all.asks(&admin, &tried, None),
+            saml.posts(posts),
+            saml.posts(tries),
+            saml.posts(unasked),
+        );
+        lets_go.send(()).unwrap();
+        let with = both.join_next().await.unwrap().unwrap();
+        assert!(with.starts_with("/outside/answer/"), "{with}");
+
+        let (posted, posted_tried) = (sent_to(&posted), sent_to(&posted_tried));
+        let told = all.asks(&second, &posted, None).await;
+        for page in [&back, &told] {
+            is_nobody(
+                page,
+                503,
+                "Many are signing in through other servers just now",
+            );
+            for way_on in [
+                format!("{ISSUER}{}\">Try again", to.replace('&', "&#38;")),
+                format!("{ISSUER}/sign-in{on_the_way}\">Sign in another way"),
+            ] {
+                assert!(page.body.contains(&way_on), "{way_on}: {}", page.body);
+            }
+            leads_nowhere(page);
+        }
+        let told = all.asks(&admin, &posted_tried, None).await;
+        for page in [&back_tried, &told] {
+            is_nobody(
+                page,
+                503,
+                "Many are signing in through other servers just now",
+            );
+            let again = format!("{ISSUER}{}\">Try again", saml.page());
+            assert!(page.body.contains(&again), "{again}: {}", page.body);
+            assert!(!page.body.contains("another way"), "{}", page.body);
+        }
+        for (browser, at) in [
+            (&first, &posted),
+            (&admin, &posted),
+            (&first, &posted_tried),
+        ] {
+            let page = all.asks(browser, at, None).await;
+            is_nobody(&page, 400, ELSEWHERE);
+            assert!(!page.body.contains("request="), "{}", page.body);
+        }
+        // One that names no request is told to begin here.
+        let page = all.asks(&stranger(), &sent_to(&of_none), None).await;
+        is_nobody(
+            &page,
+            503,
+            "Many are signing in through other servers just now",
+        );
+        let again = format!("{ISSUER}{}\">Try again", way(id));
+        assert!(page.body.contains(&again), "{}", page.body);
+    });
 }

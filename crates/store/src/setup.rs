@@ -14,6 +14,7 @@ use sqlx::{
 };
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
+use uuid::Uuid;
 
 use crate::error::Error;
 use crate::scope::{Limits, Settings, System, limits};
@@ -21,7 +22,7 @@ use crate::turns::Turns;
 use crate::{Lane, Store};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
-const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
+pub(crate) const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How many connections one copy of the program opens at most, when nobody says.
 pub const USUAL_CONNECTIONS: u32 = 20;
@@ -104,6 +105,10 @@ pub enum SetupError {
     )]
     NewerSchema,
     #[error(
+        "This database is empty, or an older Hallkeep set it up, and nothing was changed. If it is the right one, give this command in the version that it was used with, or bring it up to date first with `hallkeep migrate`."
+    )]
+    Behind,
+    #[error(
         "The database could not be brought up to date, and nothing was changed: {reason}. Please report this."
     )]
     Migration { reason: String },
@@ -133,6 +138,7 @@ impl SetupError {
             Self::SchemaOfAnother { .. } => "database_schema_of_another",
             Self::Locked => "database_locked",
             Self::NewerSchema => "database_schema_newer",
+            Self::Behind => "database_schema_older",
             Self::Migration { .. } => "database_migration_failed",
             Self::AddressesNotPlain { .. } => "database_addresses_not_plain",
             Self::Interrupted => "database_interrupted",
@@ -201,7 +207,26 @@ impl Store {
         url: &str,
         judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
     ) -> Result<Self, E> {
-        Self::open_as(options(url)?, PATIENCE, CONNECTIONS, judge).await
+        let options = options(url)?;
+        Self::open_as(options, PATIENCE, CONNECTIONS, judge).await
+    }
+
+    /// Opens a database that is up to date, and leaves another as it is. For whoever looks at one of which it is not
+    /// known yet whether the right key ring was given.
+    pub async fn open_as_it_is(url: &str) -> Result<Self, SetupError> {
+        let options = options(url)?;
+        let mut connection = connect(&options, PATIENCE).await?;
+        let login = Login::of(&mut connection).await.map_err(setup_error)?;
+        let refused = |error| login.refused(error);
+        let role = role(&mut connection).await.map_err(refused)?;
+        let done = migrations_done(&mut connection, role, &login).await?;
+        let wanted = migrations();
+        let knows = |version| done.iter().any(|(there, _)| *there == version);
+        if !wanted.iter().all(|one| knows(one.version)) {
+            return Err(SetupError::Behind);
+        }
+        // Nothing of it is missing, so this changes nothing. It holds the role against the walls.
+        Self::open_as(options, PATIENCE, CONNECTIONS, any_ring).await
     }
 
     /// The same database over this many connections in all, none of which is open yet. A fifth is for
@@ -341,7 +366,13 @@ pub(crate) fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
     {
         return Err(SetupError::Address);
     }
-    PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)
+    let options = PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)?;
+    // Each copy has a name of its own among those who are connected, so that [`Store::restored`] tells its own
+    // connections from those of another.
+    let called = options.get_application_name().unwrap_or("hallkeep");
+    let called: String = called.chars().take(30).collect();
+    let copy = Uuid::now_v7().simple();
+    Ok(options.application_name(&format!("{called} {copy}")))
 }
 
 /// Connects, and waits a while for a database that is starting.
@@ -457,6 +488,7 @@ async fn prepare<E: From<SetupError>>(
     if !may_use(&mut tx, role).await.map_err(refused)? {
         give_rights(&mut tx, role).await.map_err(refused)?;
     }
+    close_to_others(&mut tx).await.map_err(refused)?;
     if guarded && !may_use(&mut tx, role).await.map_err(refused)? {
         return Err(login.no_rights().into());
     }
@@ -474,6 +506,24 @@ async fn give_rights(connection: &mut PgConnection, role: Role) -> Result<(), sq
     if role == Role::App {
         connection.execute(include_str!("rights.sql")).await?;
     }
+    Ok(())
+}
+
+/// Postgres lets everybody on the server run a new function. One that works with the rights of its owner would let a
+/// role write that can only read, as the one that makes backups. Whoever owns none of them can do nothing about it.
+async fn close_to_others(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    connection
+        .execute(
+            "DO $$ DECLARE one regprocedure; BEGIN
+                FOR one IN SELECT p.oid FROM pg_proc p
+                    WHERE p.pronamespace = 'hallkeep'::regnamespace AND p.prosecdef
+                        AND pg_has_role(p.proowner, 'USAGE')
+                        AND EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
+                            WHERE grantee = 0)
+                LOOP EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', one); END LOOP;
+            END $$",
+        )
+        .await?;
     Ok(())
 }
 
@@ -1369,6 +1419,36 @@ mod tests {
         assert_eq!(works_as(&store).await, "hallkeep_app");
     }
 
+    /// Refusal R76: who can only read, as the role that makes backups, changes nothing by a function that works with the
+    /// rights of its owner. Each such function there is, also in a database that was set up before or restored.
+    #[tokio::test]
+    async fn nobody_else_runs_a_function_with_its_owners_rights() {
+        let database = TestDatabase::create().await;
+        open(&database.url()).await.unwrap();
+        let count = |more: &str| {
+            format!(
+                "SELECT count(*) FROM pg_proc p WHERE pronamespace = 'hallkeep'::regnamespace AND prosecdef {more}"
+            )
+        };
+        assert_ne!(database.value(count("")).await, "0");
+        let open_to_all = count(
+            "AND EXISTS (SELECT FROM aclexplode(coalesce(proacl, acldefault('f', proowner))) WHERE grantee = 0)",
+        );
+        assert_eq!(database.value(&open_to_all).await, "0");
+
+        superuser(
+            &database,
+            "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA hallkeep TO PUBLIC".to_owned(),
+        )
+        .await;
+        assert_ne!(database.value(&open_to_all).await, "0");
+        let store = open(&database.url()).await.unwrap();
+        assert_eq!(works_as(&store).await, "hallkeep_app");
+        assert_eq!(database.value(&open_to_all).await, "0");
+        let ours = count("AND NOT has_function_privilege('hallkeep_app', p.oid, 'EXECUTE')");
+        assert_eq!(database.value(ours).await, "0");
+    }
+
     /// Brings an empty database to where it was before one of the migrations.
     async fn migrate_before(version: i64, url: &str) {
         migrate_only(|one| one.version < version, url).await;
@@ -1383,6 +1463,27 @@ mod tests {
             .await
             .unwrap();
         some.run(&mut connection).await.unwrap();
+    }
+
+    /// 0097 came to main while 0096 was with its readers. Neither rests on the other.
+    #[tokio::test]
+    async fn the_keys_that_are_known_come_after_a_step_with_a_higher_number_too() {
+        let login = TestLogin::create("").await;
+        let tables = "SELECT string_agg(concat_ws(' ', table_name, column_name, data_type), E'\\n'
+            ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema = 'hallkeep'";
+        let mut found = Vec::new();
+        for is_late in [false, true] {
+            let database = TestDatabase::create_for(&login).await;
+            let url = database.url_as(&login);
+            if is_late {
+                migrate_only(|one| one.version != 96, &url).await;
+                assert!(!database.value(tables).await.contains("outside_known_keys"));
+            }
+            open(&url).await.unwrap();
+            found.push(database.value(tables).await);
+        }
+        assert!(found[0].contains("outside_known_keys"));
+        assert_eq!(found[0], found[1]);
     }
 
     /// Two branches had their numbers before either was done, and the higher one was done first. Whoever ran
@@ -1503,10 +1604,10 @@ mod tests {
             let url = database.url_as(&login);
             if is_last {
                 // It makes these policies for what was there. Whatever makes its own came to main after it, as
-                // do 0061, 0077, 0079, 0080, 0081, 0083, 0084, 0085, 0089 and 0093, which build on tables of some of
-                // those.
+                // do 0061, 0077, 0079, 0080, 0081, 0083, 0084, 0085, 0089, 0093 and 0094, which build on tables of some
+                // of those.
                 let is_after = |one: &Migration| {
-                    [61, 77, 79, 80, 81, 83, 84, 85, 89, 93].contains(&one.version)
+                    [61, 77, 79, 80, 81, 83, 84, 85, 89, 93, 94].contains(&one.version)
                         || one.sql.as_str().contains("removal_reads")
                 };
                 migrate_only(|one| !is_after(one), &url).await;
@@ -1925,6 +2026,77 @@ mod tests {
         }
         let walled = walled(&database).await;
         assert_eq!(forced(&database).await.len(), walled);
+    }
+
+    /// Refusal R74: who set up a login from before 0094, and who chose its client, is known as far as the log still says
+    /// it, and not known otherwise. Nobody who came in by it is signed out by that.
+    #[tokio::test]
+    async fn who_set_up_a_login_from_before_is_known_from_the_log_or_not_at_all() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(94, &url).await;
+        let rows = r#"SET search_path = hallkeep; SET session_replication_role = replica;
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');
+            INSERT INTO people (id, name) SELECT md5(name)::uuid, name FROM unnest(ARRAY['ana', 'kim', 'max']) AS name;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT md5(name)::uuid, md5('org')::uuid, md5(name)::uuid, name, name || '@example.com'
+                FROM unnest(ARRAY['ana', 'kim', 'max']) AS name;
+            INSERT INTO roles (id, organization_id, key, title)
+                VALUES (md5('role')::uuid, md5('org')::uuid, 'admin', 'Admin');
+            INSERT INTO agents (id, organization_id, name, role_id)
+                VALUES (md5('ops')::uuid, md5('org')::uuid, 'ops', md5('role')::uuid);
+            INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_membership)
+                VALUES (md5('key')::uuid, md5('org')::uuid, md5('ops')::uuid, sha256('key'::bytea), now(), md5('kim')::uuid);
+            INSERT INTO outside_logins (id, organization_id, kind, issuer, title, client_id)
+                SELECT md5(name)::uuid, md5('org')::uuid, 'open_id', 'https://login.example.com', name, 'hallkeep'
+                FROM unnest(ARRAY['by ana', 'asked', 'at once', 'machine', 'half', 'forgotten']) AS name;
+            INSERT INTO outside_editions (edition, organization_id, login_id)
+                SELECT gen_random_uuid(), organization_id, id FROM outside_logins;
+            INSERT INTO audit_log (id, at, organization_id, kind, actor, actor_id, key_id, approval_id, details)
+                SELECT gen_random_uuid(), now() - days * interval '1 day', md5('org')::uuid, kind, actor,
+                    CASE WHEN who <> '' THEN md5(who)::uuid END, CASE actor WHEN 'agent' THEN md5('key')::uuid END,
+                    CASE WHEN yes THEN md5('yes')::uuid END, jsonb_build_object('login',
+                        jsonb_build_object('id', md5(name)::uuid)) || more::jsonb
+                FROM (VALUES
+                    ('by ana', 9, 'outside_login_added', 'person', 'ana', false, '{"set_up": {"client_id": "first"}}'),
+                    ('by ana', 8, 'outside_login_changed', 'person', 'kim', false, '{"changes": [{"field": "client_id"}]}'),
+                    ('by ana', 7, 'outside_login_changed', 'person', 'max', false, '{"changes": [{"field": "client_secret"}]}'),
+                    ('asked', 9, 'outside_login_added', 'agent', 'ops', true, '{"set_up": {"client_id": "one"}}'),
+                    ('asked', 9, 'approval_answered', 'person', 'max', true, '{}'),
+                    ('at once', 9, 'outside_login_added', 'agent', 'ops', false, '{"set_up": {"client_id": "one"}}'),
+                    ('machine', 9, 'outside_login_added', 'operator', '', false, '{"set_up": {"client_id": "one"}}'),
+                    ('half', 9, 'outside_login_changed', 'person', 'ana', false, '{"changes": [{"field": "client_id"}]}')
+                ) AS of (name, days, kind, actor, who, yes, more)"#;
+        superuser(&database, rows.to_owned()).await;
+        let editions = "SELECT string_agg(edition::text, ' ' ORDER BY login_id) FROM hallkeep.outside_editions";
+        let before = database.value(editions).await;
+        open(&url).await.unwrap();
+        assert_eq!(database.value(editions).await, before);
+        let who = "SELECT string_agg(concat_ws(' ', l.title || ':',
+                extract(day FROM now() - set_up_at), s.name, sa.name, sw.name, '/',
+                extract(day FROM now() - client_set_at), c.name, ca.name, cw.name), ', ' ORDER BY l.title)
+            FROM hallkeep.outside_logins l
+            LEFT JOIN hallkeep.memberships s ON s.id = set_up_by_membership
+            LEFT JOIN hallkeep.agents sa ON sa.id = set_up_by_agent
+            LEFT JOIN hallkeep.memberships sw ON sw.id = set_up_on_word_of
+            LEFT JOIN hallkeep.memberships c ON c.id = client_set_by_membership
+            LEFT JOIN hallkeep.agents ca ON ca.id = client_set_by_agent
+            LEFT JOIN hallkeep.memberships cw ON cw.id = client_set_on_word_of";
+        assert_eq!(
+            database.value(who).await,
+            "asked: 9 ops max / 9 ops max, at once: 9 ops kim / 9 ops kim, by ana: 9 ana / 8 kim, forgotten: /, \
+            half: / 9 ana, machine: 9 / 9"
+        );
+        // From then on nobody says that it was somebody else.
+        let another = "SET search_path = hallkeep; DO $$ BEGIN
+                UPDATE outside_logins SET set_up_by_membership = md5('max')::uuid WHERE title = 'by ana';
+                RAISE 'it was changed'; EXCEPTION WHEN restrict_violation THEN NULL; END $$;
+            DO $$ BEGIN
+                UPDATE outside_logins SET client_set_by_membership = md5('max')::uuid WHERE title = 'by ana';
+                RAISE 'it was changed'; EXCEPTION WHEN restrict_violation THEN NULL; END $$";
+        superuser(&database, another.to_owned()).await;
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
     }
 
     /// Refusal R40: a yes to turning an account off from before 0091 is one to no more than that, also where the app refused it or
@@ -2541,9 +2713,16 @@ mod tests {
         let database = TestDatabase::create_for(&login).await;
         let options = options(&database.url_as(&login)).unwrap();
         let only = options.connect().await.unwrap();
-        let error = connect(&options, Duration::from_millis(300))
-            .await
-            .unwrap_err();
+        let mut patience = Duration::from_millis(300);
+        let error = loop {
+            let error = connect(&options, patience).await.unwrap_err();
+            // On a busy machine the database may not have answered at all in so short a time.
+            let silent = error.to_string().contains("it does not answer");
+            if !silent || patience > PATIENCE {
+                break error;
+            }
+            patience *= 2;
+        };
         assert!(
             error.to_string().contains("too many connections"),
             "{error}"

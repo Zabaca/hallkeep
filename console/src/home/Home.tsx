@@ -3,6 +3,8 @@ import { useOrganization } from "../api/organization.ts";
 import { type Read, type ReadList, useList, useRead } from "../api/read.ts";
 import { addressIn, areas, thingId } from "../app/areas.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
+import { useOffers } from "../apps/Offers.tsx";
+import { words as offered } from "../apps/Offers.words.ts";
 import { words as certificate } from "../apps/saml/certificate/Certificate.words.ts";
 import { type Login, type Owed, owedOf } from "../apps/saml/certificate/keys.ts";
 import { theDate } from "../apps/when.ts";
@@ -53,6 +55,7 @@ const useNotCome = () => useRead("/not-come/counts", {});
 
 const WhoeverAnswers = () => (
   <Shown
+    offers={useOffers()}
     asked={useList("/access-requests", {})}
     agents={useWaiting()}
     dates={useRead("/leaving", {})}
@@ -81,7 +84,9 @@ const Shown = ({
   outside,
   notCome,
   accounts,
+  offers,
 }: {
+  offers?: ReturnType<typeof useOffers>;
   asked?: ReadList<AccessRequest>;
   agents?: ReadList<Approval>;
   dates?: Dates;
@@ -113,7 +118,9 @@ const Shown = ({
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
   const reads = [asked, agents, dates, saml, outside, notCome, accounts];
-  const settled = [load, ...reads.map((one) => one?.load)].every((one) => one?.state !== "loading");
+  const settled =
+    !offers?.waits &&
+    [load, ...reads.map((one) => one?.load)].every((one) => one?.state !== "loading");
   const brought = notCome?.load.state === "ready" ? notCome.load.value : undefined;
   const { unverified } = organization;
   const onePasskey = organization.onePasskey && organization.role === "owner";
@@ -130,7 +137,10 @@ const Shown = ({
   // Said once it stands there, which is when the links may be pressed.
   const theirs = [trusted !== undefined, unverified, onePasskey, write];
   const apps = accounts?.load.state === "ready" ? accounts.load.value.apps : [];
-  const mine = theirs.filter(Boolean).length + ending.length + apps.length;
+  // Who may answer one is who may manage apps.
+  const waiting =
+    organization.may("manage_apps") && offers?.of.state === "ready" ? offers.of.value : [];
+  const mine = theirs.filter(Boolean).length + ending.length + apps.length + waiting.length;
   const owed = list || !settled ? 0 : mine;
   return (
     <Page
@@ -187,6 +197,14 @@ const Shown = ({
               </p>
             </div>
           )}
+          {waiting.map(({ id, from, app }) => (
+            <div key={id} className="home-owed">
+              <p>{offered.offers(from, app.title)}</p>
+              <p>
+                <a href={addressIn(organization.name, "apps")}>{words.answerOffer}</a>
+              </p>
+            </div>
+          ))}
           {accounts !== undefined &&
             apps.map((app) => <Accounts key={app.app.id} app={app} fresh={accounts.fresh} />)}
           {dates !== undefined && <Leaving of={dates} />}
@@ -223,7 +241,9 @@ const Trusted = ({ of, organization }: { of: Owed; organization: string }) => (
         ? certificate.owed.ends(theDate(of.at), of.over, of.apps)
         : of.what === "left"
           ? certificate.owed.left(of.apps)
-          : certificate.owed.closed(of.apps)}
+          : of.what === "one closed"
+            ? certificate.owed.oneClosed
+            : certificate.owed.closed(of.apps)}
     </p>
     <p>
       <a href={addressIn(organization, "settings?open=setting.certificate")}>

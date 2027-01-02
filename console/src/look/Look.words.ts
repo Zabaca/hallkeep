@@ -53,7 +53,7 @@ export const words = {
   help: {
     colour:
       "Written like #1a7f64. It fills the side where people answer, and what stands on it is drawn so that it can be read.",
-    line: "One line of your own words, shown on the sign-in page under your organization's name. Nothing in it can be a link or a number to call.",
+    line: "One line of your own words, shown on the sign-in page under your organization's name. What looks like a link, an email address or a number to call is refused.",
     help_address: "Where somebody who cannot get in asks for help. It begins with https://.",
     terms_address: "It begins with https://.",
     privacy_address: "It begins with https://.",
@@ -64,6 +64,12 @@ export const words = {
   busy: "Saving…",
   cannot: "Only an admin changes this.",
   preview: "The sign-in page as it looks, on a phone",
+  previewOn: {
+    light: "The sign-in page as it looks, on a phone with a light screen",
+    dark: "The sign-in page as it looks, on a phone with a dark screen",
+  },
+  shownOn: "Show the view in",
+  shades: { light: "Light", dark: "Dark" },
   previewOfApps: (what: string) =>
     `What apps without a look of their own show: the sign-in page ${what}.`,
   previewOfApp: (what: string) => `The sign-in page of this app ${what}.`,

@@ -12,7 +12,7 @@ use crate::problem::Problem;
 use crate::run::{Done, Said, maker, named, notes, person_id};
 use crate::saml::in_file;
 use crate::server::{Ask, Server};
-use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
+use crate::shown::{clean, flag, items, joined, pairs, quoted, table, text, time};
 
 /// No secret of any server is longer than this. A longer file is not the one that was meant.
 const LONGEST_SECRET: u64 = 4096;
@@ -39,7 +39,8 @@ pub enum OutsideCommand {
     },
     /// Add one, turned off. The other server wants the return address before it gives out a client ID, so add it
     /// without one, and give both afterwards with "set". It is the same with SAML: add it with --title, put "Our ID"
-    /// into that server, and give what it calls itself, its sign-in address and its certificate afterwards.
+    /// into that server, and give what it calls itself, its sign-in address and its certificate afterwards. Whoever
+    /// connects by a second login at the same server is not known by the first any more. With saml a server has one.
     Add {
         /// Which server says who somebody is
         kind: Kind,
@@ -75,12 +76,16 @@ pub enum OutsideCommand {
         #[arg(long, value_name = "ADDRESS", conflicts_with_all = ["metadata_file", "metadata_address"])]
         issuer: Option<String>,
         /// saml only: take the sign-in address, the certificates and, the first time, what the server calls itself
-        /// from this file of its metadata, or - for standard input. "read" shows what is in it first
+        /// from this file of its metadata, or - for standard input. "read" shows what is in it first. A certificate that
+        /// the login has and the metadata has not goes, and --because has to say why
         #[arg(long, value_name = "FILE", conflicts_with_all = ["metadata_address", "sign_in_address"])]
         metadata_file: Option<String>,
         /// saml only: the same from where the server has its metadata. Hallkeep reads it there
         #[arg(long, value_name = "ADDRESS", conflicts_with = "sign_in_address")]
         metadata_address: Option<String>,
+        /// saml only, with metadata: why the certificates go that it does not have, as with "remove-certificate"
+        #[arg(long, value_name = "WHY")]
+        because: Option<Because>,
         /// saml only: no attribute holds the email address any more
         #[arg(long, conflicts_with = "address_attribute")]
         no_address_attribute: bool,
@@ -108,14 +113,15 @@ pub enum OutsideCommand {
         #[arg(value_name = "FILE")]
         file: String,
     },
-    /// saml only: take a certificate away, and say why.
+    /// saml only: take a certificate away, and say why. Where people come in by the login or are connected to it, only
+    /// an owner can put one back, also where none is left.
     RemoveCertificate {
         /// Its id, from "hallkeep outside-login list"
         login: String,
         /// The certificate's fingerprint, from "show"
         fingerprint: String,
-        /// replaced signs nobody out. key-may-be-known takes each certificate with that key, and everybody who came
-        /// by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.
+        /// replaced signs nobody out. key-may-be-known takes each certificate of this login with that key, and
+        /// no login here takes one with it anew: another one that has it already keeps it, and is named. Everybody who came by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.
         /// "hallkeep outside-login let-in" says whom it let in: end their sessions in the apps themselves
         #[arg(long, value_name = "WHY")]
         because: Because,
@@ -166,7 +172,8 @@ pub enum OutsideCommand {
         /// The account's id, from "accounts"
         account: String,
     },
-    /// Remove one that is off, with its secret.
+    /// Remove one that is off, with its secret. An account is known by the login that it was connected by last, so
+    /// whoever had connected theirs by another login at the same server before connects it there again.
     Remove {
         /// Its id, from "hallkeep outside-login list"
         login: String,
@@ -186,12 +193,21 @@ pub enum Kind {
 }
 
 /// Why a certificate is taken away.
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Because {
     /// The server signs with another one now
     Replaced,
     /// Somebody else may have its key
     KeyMayBeKnown,
+}
+
+impl Because {
+    fn sent(self) -> &'static str {
+        match self {
+            Self::Replaced => "replaced",
+            Self::KeyMayBeKnown => "key_may_be_known",
+        }
+    }
 }
 
 /// Which of the people with an account there may come in.
@@ -370,10 +386,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             fingerprint,
             because,
         } => {
-            let because = match because {
-                Because::Replaced => "replaced",
-                Because::KeyMayBeKnown => "key_may_be_known",
-            };
+            let because = because.sent();
             return certificates(server, named(login)?, |mut kept| {
                 let was = kept.len();
                 kept.retain(|one| !one.eq_ignore_ascii_case(fingerprint));
@@ -431,6 +444,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             issuer,
             metadata_file,
             metadata_address,
+            because,
             no_address_attribute,
             no_name_attribute,
             version,
@@ -449,7 +463,8 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                 no_address_attribute.then(|| ("address_attribute".to_owned(), Value::Null)),
             );
             saml.extend(no_name_attribute.then(|| ("name_attribute".to_owned(), Value::Null)));
-            let mut read = version.if_version;
+            let (mut read, mut gone) = (version.if_version, Vec::new());
+            let mut left_out = Vec::new();
             if metadata_file.is_some() || metadata_address.is_some() {
                 let file = metadata_file.as_deref();
                 let at = metadata_address.as_deref();
@@ -475,11 +490,46 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                     "sign_in_address".to_owned(),
                     json!(raw(&said, "/sign_in_address")),
                 );
-                let each: Vec<_> = items(&said, "/certificates")
+                // One that is not taken again does not keep the others out. One that is here still stays.
+                let has = |one: &&Value| {
+                    let all = items(&now, "/saml/certificates").iter();
+                    all.map(|there| raw(there, "/fingerprint"))
+                        .any(|there| there == raw(one, "/fingerprint"))
+                };
+                let (out, each): (Vec<_>, Vec<_>) = items(&said, "/certificates")
                     .iter()
-                    .map(|one| raw(one, "/pem"))
-                    .collect();
+                    .partition(|one| flag(one, "/key_may_be_known") && !has(one));
+                left_out.extend(out.iter().map(|one| raw(one, "/fingerprint").to_owned()));
+                if each.is_empty() {
+                    return Err(Problem::usage(
+                        "value_wrong",
+                        "Somebody said here that others may have the key of each certificate in that metadata, so none of them is taken anew. Nothing was sent.",
+                        "Have that server make a new key, and read its metadata again.",
+                    ));
+                }
+                let each: Vec<_> = each.iter().map(|one| raw(one, "/pem")).collect();
                 saml.insert("certificates".to_owned(), json!(each));
+                gone = not_in(&now, &said);
+                if !gone.is_empty() && because.is_none() {
+                    return Err(Problem::usage(
+                        "value_missing",
+                        format!(
+                            "That metadata does not have each certificate that the login has, so this would take away {}. Nothing was sent.",
+                            gone.join(" and ")
+                        ),
+                        "If the server uses others now, say so with --because replaced. If it is about to, add the new one beside those that are there, with \"hallkeep outside-login add-certificate\".",
+                    ));
+                }
+            }
+            if let Some(because) = because {
+                if gone.is_empty() {
+                    return Err(Problem::usage(
+                        "value_wrong",
+                        "No certificate goes, so there is no reason to say. Nothing was sent.",
+                        "Leave --because out. \"hallkeep outside-login remove-certificate\" takes one away by its fingerprint.",
+                    ));
+                }
+                saml.insert("taken_because".to_owned(), json!(because.sent()));
             }
             if !saml.is_empty() {
                 body.insert("saml".to_owned(), Value::Object(saml));
@@ -492,7 +542,14 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                 ));
             }
             let ask = Ask::patch(&["outside-logins", login], Value::Object(body));
-            ask.if_version(read)
+            let set = server.ask(ask.if_version(read)).await?;
+            return Ok(Said::new(set, |login| {
+                let went = gone.iter().map(|one| format!("\n\nTaken away: {one}"));
+                let out = left_out.iter().map(|one| {
+                    format!("\n\nLeft out: {one}. Somebody said here that others may have its key. Take it out at that server too, and see that it signs with another one.")
+                });
+                shown(login) + &went.chain(out).collect::<String>()
+            }));
         }
         OutsideCommand::TurnOn {
             login,
@@ -527,7 +584,10 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                     "saml" => "certificates",
                     _ => "secret",
                 };
-                format!("{} is removed, with its {with}.", text(login, "/title"))
+                format!(
+                    "{} is removed, with its {with}. Whoever had connected their account by another login at the same server before connects it there again.",
+                    text(login, "/title")
+                )
             }));
         }
     };
@@ -585,6 +645,17 @@ async fn certificates(
     Ok(Said::new(server.ask(ask).await?, shown))
 }
 
+/// Which certificates of the login the metadata does not have, by their fingerprints.
+fn not_in(login: &Value, metadata: &Value) -> Vec<String> {
+    let theirs = items(metadata, "/certificates").iter();
+    let theirs: Vec<_> = theirs.map(|one| raw(one, "/fingerprint")).collect();
+    let all = items(login, "/saml/certificates").iter();
+    all.map(|one| raw(one, "/fingerprint"))
+        .filter(|one| !theirs.contains(one))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// What the metadata says. Whoever wrote it says where people type their password, so it is for a person to look at.
 fn metadata(said: &Value) -> String {
     let about = pairs(&[
@@ -598,6 +669,9 @@ fn metadata(said: &Value) -> String {
             ("Fingerprint", text(one, "/fingerprint")),
         ]);
         shown.push_str(&format!("\n\nIt signs with\n{about}"));
+        if flag(one, "/key_may_be_known") {
+            shown.push_str("\nSomebody said here that others may have its key, so no login takes it anew. Have that server use another one.");
+        }
     }
     let host = text(said, "/sign_in_host");
     shown.push_str(&format!(
@@ -680,7 +754,7 @@ fn by_whom(login: &Value, at: &str) -> Option<String> {
     Some(match text(by, "/kind").as_str() {
         "operator" => "somebody at the machine".to_owned(),
         "agent" => format!("the agent {}", text(by, "/name")),
-        _ => text(by, "/name"),
+        _ => quoted(by, "/name"),
     })
 }
 
@@ -784,7 +858,7 @@ fn who_left<'a>(saml: &'a Value, at: &Value, by: &str, word: &str) -> Option<&'a
 fn put(saml: &Value, at: &Value, by: &str, word: &str, when: &str, is_new: bool) -> String {
     let left = who_left(saml, at, by, word).map(|one| {
         let day: String = text(one, "/left_at").chars().take(10).collect();
-        let name = text(one, "/name");
+        let name = quoted(one, "/name");
         if text(one, "/address").is_empty() {
             format!("somebody who left on {day} and whose name was taken out since")
         } else {
@@ -799,7 +873,7 @@ fn put(saml: &Value, at: &Value, by: &str, word: &str, when: &str, is_new: bool)
     else {
         return "not known".to_owned();
     };
-    let word = left.unwrap_or_else(|| text(at, &format!("{word}/name")));
+    let word = left.unwrap_or_else(|| quoted(at, &format!("{word}/name")));
     let word = if word.is_empty() || !is_agents {
         String::new()
     } else {
@@ -848,8 +922,13 @@ fn believed(login: &Value) -> String {
                 "Last signed",
                 if signed.is_empty() {
                     "never".to_owned()
-                } else {
+                } else if flag(one, "/signs_people_in") {
                     time(one, "/last_signed_at")
+                } else {
+                    format!(
+                        "{}, in a try by somebody who is no owner, which shows nothing",
+                        time(one, "/last_signed_at")
+                    )
                 },
             ),
         ];
@@ -858,6 +937,12 @@ fn believed(login: &Value) -> String {
                 "Key",
                 "whoever left may still have it, and whoever has it can come in as anybody who is connected"
                     .to_owned(),
+            ));
+        }
+        if flag(one, "/key_may_be_known") {
+            about.push((
+                "Take it away",
+                "somebody said here that others may have its key".to_owned(),
             ));
         }
         if flag(one, "/is_authority") {
@@ -982,10 +1067,10 @@ mod tests {
         let told = believed(&login);
         for one in [
             "Certificate AB:CD\n",
-            "by the agent watcher, on the word of Vera, 2026-12-29 12:05 UTC, after the login was last turned on\n",
+            "by the agent watcher, on the word of \"Vera\", 2026-12-29 12:05 UTC, after the login was last turned on\n",
             "did not sign it: nothing shows that it is that server's\n",
             "it says that it may sign other certificates",
-            "Sign-in address https://sso.example.com/in\n  Set  by Robin Vega, 2026-12-29 10:05 UTC\n",
+            "Sign-in address https://sso.example.com/in\n  Set  by \"Robin Vega\", 2026-12-29 10:05 UTC\n",
             "by their email address",
             "Vera        vera@example.com  Vera of the server",
         ] {
@@ -1026,9 +1111,9 @@ mod tests {
         let told = believed(&login);
         for one in [
             "by the agent watcher, on the word of somebody who left on 2025-11-25 and whose name was taken out since, 2026-12-29 12:05 UTC\n",
-            "by the agent watcher, on the word of Robin, 2026-12-29 12:05 UTC\n",
-            "by Robin, 2026-12-29 12:05 UTC\n",
-            "by Mal, who left on 2026-12-30, 2026-12-29 10:05 UTC\n",
+            "by the agent watcher, on the word of \"Robin\", 2026-12-29 12:05 UTC\n",
+            "by \"Robin\", 2026-12-29 12:05 UTC\n",
+            "by \"Mal\", who left on 2026-12-30, 2026-12-29 10:05 UTC\n",
             "whoever left chose it, so see that it is still that server's",
         ] {
             assert!(told.contains(one), "{one}: {told}");

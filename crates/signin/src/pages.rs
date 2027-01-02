@@ -310,8 +310,9 @@ pub struct SignInPage {
     pub signed_out: bool,
     /// Who is signed in, when that was not enough. Somebody else may sit there by now.
     pub name: Option<String>,
-    /// They came by an outside login alone, and what they are about to do takes something of their own.
-    pub takes_own: bool,
+    /// They came by an outside login alone, and what they are about to do takes something of their own. With what that
+    /// login is called, if it is still there.
+    pub takes_own: Option<Option<String>>,
     /// What is asked for in place of the password that they have, and where they show it or set it up.
     pub instead: Option<(Next, String)>,
     /// Whether they have one, or may have one when it is not known who they are.
@@ -359,7 +360,7 @@ pub fn preview(of: &Preview) -> Result<String, askama::Error> {
         asked: Asked::default(),
         signed_out: false,
         name: None,
-        takes_own: false,
+        takes_own: None,
         instead: None,
         has_passkey: true,
         has_password: false,
@@ -709,7 +710,7 @@ fn ids_of(own: &OwnAddress) -> String {
 }
 
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
-fn listed<T: AsRef<str>>(names: &[T]) -> String {
+pub fn listed<T: AsRef<str>>(names: &[T]) -> String {
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match names.as_slice() {
         [] => String::new(),

@@ -3,6 +3,8 @@
 //! What an app says of an account is text that nobody here wrote. It is shown to whoever manages apps and to no agent, which
 //! gets the numbers and who of here it is about. The store leaves it out.
 
+use std::collections::BTreeMap;
+
 use axum::http::Method;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -144,7 +146,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LookShown>(),
             ask,
         )
-        .more("Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null."),
+        .more("Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. When the list could not be read, it is tried again by itself for a day, more and more seldom. Asked for again meanwhile, it is tried now, about once a minute at most."),
         Route::inside(
             Method::GET,
             "/apps/{app}/provisioning/preview/{preview}/lines",
@@ -302,7 +304,8 @@ told!(
         Fits,
         /// None is made for them, since one has their address of which somebody has said that it is not theirs.
         AddressTaken,
-        /// They have not shown that their address is theirs, so the app may not be told of them. Nothing is done.
+        /// They have not shown that their address is theirs, so the app may not be told of them. None is made, and the
+        /// one that is known as theirs stays as it was. It is in the line.
         NotTold,
         /// It is no longer theirs by this organization, and stays as it is because they still have the app.
         Stays,
@@ -483,9 +486,24 @@ pub struct LookShown {
     /// A list that somebody asked for and that is not read yet.
     #[schema(required = true)]
     under_way: Option<UnderWayShown>,
+    /// A list that somebody asked for and that could not be read for a day, so that it is tried no more. Null once another
+    /// one is asked for or was read, and after a week.
+    #[schema(required = true, example = json!(null))]
+    ended: Option<EndedShown>,
     /// Null when there is none, or it is older than a week.
     #[schema(required = true)]
     last: Option<PreviewShown>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = LookEnded)]
+pub struct EndedShown {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    at: OffsetDateTime,
+    /// Why it did not come to anything the last time.
+    #[schema(example = "The app does not answer.")]
+    why: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -518,6 +536,9 @@ pub struct PreviewShown {
     asked_for: bool,
     /// How many there are of each kind.
     counts: PreviewCounts,
+    /// Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes
+    /// to them takes that back. Among the lines of a kind they come first.
+    said_not_theirs: PreviewCounts,
     /// Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
     /// have one already.
     #[schema(example = 0)]
@@ -675,6 +696,9 @@ pub struct WaitingShown {
     /// sent without that is refused. An agent's waits for a person all the same.
     #[schema(example = true)]
     may_answer: bool,
+    /// Whether somebody had said before that an account in it is not this person's. A yes takes that back.
+    #[schema(example = false)]
+    said_not_theirs: bool,
     /// Whether the caller can say that the account is not this person's. That is possible wherever the question is about one
     /// account, also where it takes no yes.
     #[schema(example = true)]
@@ -1290,34 +1314,45 @@ impl From<Look> for LookShown {
                 since: one.since,
                 trouble: one.trouble,
             }),
+            ended: look.ended.map(|one| EndedShown {
+                at: one.at,
+                why: one.why,
+            }),
             last: look.last.map(PreviewShown::from),
+        }
+    }
+}
+
+impl From<&BTreeMap<Kind, u32>> for PreviewCounts {
+    fn from(counts: &BTreeMap<Kind, u32>) -> Self {
+        let many = |kind| counts.get(&kind).copied().unwrap_or(0);
+        Self {
+            asks: many(Kind::Asks),
+            delete: many(Kind::Delete),
+            delete_at_once: many(Kind::DeleteAtOnce),
+            make: many(Kind::Make),
+            r#match: many(Kind::Match),
+            change: many(Kind::Change),
+            turn_off: many(Kind::TurnOff),
+            fits: many(Kind::Fits),
+            address_taken: many(Kind::AddressTaken),
+            not_told: many(Kind::NotTold),
+            stays: many(Kind::Stays),
+            of_others: many(Kind::OfOthers),
+            of_nobody: many(Kind::OfNobody),
         }
     }
 }
 
 impl From<Preview> for PreviewShown {
     fn from(one: Preview) -> Self {
-        let many = |kind| one.counts.get(&kind).copied().unwrap_or(0);
         Self {
             id: one.id.as_uuid(),
             made_at: one.made_at,
             good_until: one.made_at + SHOWN_FOR,
             asked_for: one.asked_by.is_some(),
-            counts: PreviewCounts {
-                asks: many(Kind::Asks),
-                delete: many(Kind::Delete),
-                delete_at_once: many(Kind::DeleteAtOnce),
-                make: many(Kind::Make),
-                r#match: many(Kind::Match),
-                change: many(Kind::Change),
-                turn_off: many(Kind::TurnOff),
-                fits: many(Kind::Fits),
-                address_taken: many(Kind::AddressTaken),
-                not_told: many(Kind::NotTold),
-                stays: many(Kind::Stays),
-                of_others: many(Kind::OfOthers),
-                of_nobody: many(Kind::OfNobody),
-            },
+            counts: PreviewCounts::from(&one.counts),
+            said_not_theirs: PreviewCounts::from(&one.denied),
             unread: one.unread,
             left_out: one.left_out,
             agreed_at: one.agreed.map(|(_, at)| at),
@@ -1467,6 +1502,7 @@ impl WaitingShown {
             person: person(one.member),
             address: one.address,
             may_answer: answer.is_some() && by.reaches(one.needs),
+            said_not_theirs: one.is_denied,
             may_say_not_theirs: one.names_one && by.reaches(one.needs),
             needs_role: one.needs.into(),
             since: one.since,
@@ -1691,7 +1727,7 @@ pub(crate) fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
         Puzzle::MayBeThere => return may_have_been_made(),
         Puzzle::NotTold => (
             "not_told",
-            "They have not shown here that their address is theirs, so the app is not told of them.",
+            "They have not shown here that their address is theirs, so the app is not told of them. An account that they have there stays as it was.",
             "They can do that on the page of their apps. Hallkeep then goes on by itself, within an hour.",
         ),
         Puzzle::SeveralAccounts(many) => {

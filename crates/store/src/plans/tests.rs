@@ -4,8 +4,8 @@
 
 use hallkeep_core::provisioning::{Closing, ExternalIds, OwnConnection, Provisioning};
 use hallkeep_core::{
-    AppChange, At, EntryFilter, Failure, GroupChange, LoginCalled, LoginKind, MOST_WAYS,
-    Management, Method, NewKey, OrganizationFailure, Organizations, OutsideLoginFailure,
+    AppChange, At, EntryFilter, Failure, FrontChecks, GroupChange, LoginCalled, LoginKind,
+    MOST_WAYS, Management, Method, NewKey, OrganizationFailure, Organizations, OutsideLoginFailure,
     OutsideLoginId, Page, Risk, RulesChange, SamlAddress, Sessions, SignedInBy, Spot, WantedAccess,
     WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
     WantedOutsideLogin, WantedProvisioning, WantedRole, WantedRules, WantedSaml, WantedTheirSaml,
@@ -42,6 +42,43 @@ fn file(name: &str) -> Wanted {
         allow_remove: true,
         ..Wanted::default()
     }
+}
+
+/// A key that nobody knows is told of only while there is a proxy that needs one and nobody made another.
+#[tokio::test]
+async fn a_key_is_unknown_until_another_is_made_or_none_is_needed() {
+    let fixture = unmanaged().await;
+    let (store, by) = (&fixture.store, Acting::operator(fixture.a.organization));
+    let names = ["made", "ended", "removed", "left"];
+    let apps = names.map(|name| WantedApp {
+        front_check: Some(WantedFrontCheck {
+            host: Some(at(format!("{name}.example.com"))),
+            ..WantedFrontCheck::default()
+        }),
+        ..app(name)
+    });
+    let wanted = Wanted {
+        apps: apps.into(),
+        ..file("a.toml")
+    };
+    let id = plan(&fixture, &wanted).await.id;
+    store.apply_plan(&by, id, now()).await.unwrap();
+    let unknown = async || {
+        let plan = store.plan(&by, id, now()).await.unwrap();
+        let mut unknown = plan.tells.without_proxy_key;
+        unknown.sort();
+        unknown
+    };
+    let of = |name: &str| Ref::Name(name.to_owned());
+    assert_eq!(unknown().await, ["ended", "left", "made", "removed"]);
+    let made = store.new_proxy_key(&by, &of("made"), None, [9; 32]).await;
+    made.unwrap();
+    assert_eq!(unknown().await, ["ended", "left", "removed"]);
+    let ended = store.end_front_check(&by, &of("ended"), None).await;
+    ended.unwrap();
+    assert_eq!(unknown().await, ["left", "removed"]);
+    store.remove_app(&by, &of("removed"), None).await.unwrap();
+    assert_eq!(unknown().await, ["left"]);
 }
 
 /// Whoever a plan takes the last way in from is signed out of the app, at once and however many ways it
@@ -1692,13 +1729,20 @@ async fn a_long_plan_makes_room_for_an_end() {
 
     let applies = {
         let (store, by) = (store.clone(), operator.clone());
-        tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
+        tokio::spawn(async move {
+            let began = std::time::Instant::now();
+            let done = store.apply_plan(&by, made.id, now()).await;
+            (done, began.elapsed())
+        })
     };
     // It has begun something, and what is left of it is longer than an end waits.
     fixture.database.until_one_sleeps().await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
-    assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
+    let (done, had) = applies.await.unwrap();
+    assert_eq!(done.unwrap_err(), Error::Busy);
+    // Not before it had the time that any plan has: most are done within it.
+    assert!(had >= Duration::from_millis(500), "{had:?}");
     assert_eq!(title(&fixture).await, "Staff");
 
     // In another copy of the program too, which knows nothing of who waits here.
@@ -1709,6 +1753,8 @@ async fn a_long_plan_makes_room_for_an_end() {
         tokio::spawn(async move { copy.apply_plan(&by, made.id, now()).await })
     };
     fixture.database.until_one_sleeps().await;
+    // This end comes when the plan has had that time already. It makes room then all the same.
+    tokio::time::sleep(Duration::from_millis(700)).await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
@@ -1951,7 +1997,8 @@ async fn whoever_accepts_an_app_while_it_is_removed_is_told() {
         let hold = format!("BEGIN; SELECT FROM app_offers WHERE id = '{offer}' FOR UPDATE");
         holder.execute(AssertSqlSafe(hold)).await.unwrap();
         let removes = async {
-            database.until_one_waits().await;
+            // The accepting one, by what it does: it is the removal that has to come second.
+            database.until_one_waits_at("DELETE FROM app_offers").await;
             if by_plan {
                 store.apply_plan(&by, made.id, now()).await.map(drop)
             } else {

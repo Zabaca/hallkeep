@@ -59,6 +59,8 @@ export const words = {
     unsure: (name: string) =>
       `Hallkeep did not answer when you said that it is not ${whose(name)} account, so that may be kept or not. "What happened lately", on this page, says whether it is.`,
   },
+  saidNotTheirs: (name: string) => `Somebody had said that this is not ${whose(name)} account.`,
+  takesBack: "A yes takes that back.",
   forGood: "Whatever is in it goes with it, and nothing brings it back.",
   lost: (name: string, app: string, at: string, group: string | null) =>
     `${name} lost ${app} ${at}${group === null ? "" : `, with the group ${group}`}.`,
@@ -102,6 +104,7 @@ export const words = {
     n === 1 ? "1 more is like this one" : `${count.format(n)} more are like this one`,
   alikeHelp: "Tick only those that you have looked at.",
   row: (app: string, says: string) => `In ${app}: ${says}`,
+  saidNotTheirsToo: (what: string) => `${what}. Somebody had said that this account is not theirs`,
   all: "Tick all",
   noneOfThem: "Tick none",
   tickOne: "Tick at least one",
@@ -127,11 +130,14 @@ export const words = {
     whose: (name: string, address: string | null) =>
       address === null ? name : `${name}, ${address}`,
     nobody: "An account without a name",
-    saidNotTheirs: (whose: string) => `${whose}. Somebody had said that this account is not theirs`,
     more: (n: number) =>
       n === 1
         ? "1 more, who stands in the list behind this"
         : `${count.format(n)} more, who stand in the list behind this`,
+    deniedMore: (n: number) =>
+      n === 1
+        ? "Of 1 of those that are not named here, somebody had said that the account is not theirs"
+        : `Of ${count.format(n)} of those that are not named here, somebody had said that the account is not theirs`,
     lost: (n: number) =>
       n === 1
         ? "Whatever is in it goes with it, and nothing brings it back."

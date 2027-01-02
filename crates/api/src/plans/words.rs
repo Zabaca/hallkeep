@@ -385,7 +385,7 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
         _ => "{app}".to_owned(),
     };
     let under = format!(
-        "under \"saml_settings\" in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{app}\". An app that takes the metadata address finds the rest there."
+        "in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{app}\", as what the app's own settings page asks for (\"saml_settings\"). An app that takes the metadata address finds the rest there."
     );
     let requests: Vec<_> = of_templates
         .iter()
@@ -394,7 +394,7 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
         })
         .collect();
     let so = match requests.as_slice() {
-        [] => return format!("It is {under}"),
+        [] => return format!("What to put where is {under}"),
         [only] => format!("{only} says what has to be so in the app first, and what to put where."),
         _ => format!(
             "{} say what has to be so in each app first, and what to put where.",
@@ -402,10 +402,46 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
         ),
     };
     if by_hand {
-        format!("{so} For an app that no template made, that is {under}")
+        format!("{so} For an app that no template made, what to put where is {under}")
     } else {
         so
     }
+}
+
+/// What a person still has to do once this was applied, for whoever said yes to it: in the new apps, and at
+/// the proxies of new front checks. Empty where it made neither.
+pub fn of_left_to_do(tells: &Tells) -> Vec<String> {
+    let added = |kind| {
+        let all = tells.changes.iter();
+        all.filter(move |one| (one.does, one.kind) == (Does::Add, kind))
+    };
+    let by_saml = added(Kind::App).filter(|one| one.by_saml);
+    let new = by_saml.map(|one| &one.name);
+    let new = new.chain(tells.made.iter().map(|one| &one.name));
+    let new: Vec<_> = new.cloned().collect();
+    let checks: Vec<_> = added(Kind::FrontCheck)
+        .map(|one| one.name.clone())
+        .collect();
+    let mut left = Vec::new();
+    if !new.is_empty() {
+        left.push(format!(
+            "Nobody gets in to these new apps until somebody has set them up in their own settings too: {}. What to enter there stands on the page of each app in the console. Hallkeep does not see whether that was done since.",
+            first_named(&new)
+        ));
+    }
+    if !checks.is_empty() {
+        left.push(format!(
+            "The new front checks of these apps close nothing until the proxy before each asks Hallkeep, with its key: {}.",
+            first_named(&checks)
+        ));
+    }
+    if !tells.without_proxy_key.is_empty() {
+        left.push(format!(
+            "Nobody knows the key for the proxies of these, because the file refers to none: {}. \"hallkeep front-check new-key NAME\" makes one and shows it, and every new key ends the one before.",
+            first_named(&tells.without_proxy_key)
+        ));
+    }
+    left
 }
 
 /// Before a new app has the secret that Hallkeep has of it.
@@ -536,7 +572,8 @@ pub fn of_saml(tells: &Tells, is_done: bool) -> Vec<Note> {
     about.chain(anyway).collect()
 }
 
-/// Which apps have accounts deleted from then on, since "delete" alone does not say how much that is.
+/// Which apps have accounts deleted from then on, since "delete" alone does not say how much that is. Whose the
+/// workspace is can be said at any time, so it is a condition here and not what is so now.
 pub fn of_accounts(tells: &Tells) -> Option<Note> {
     let deletes = tells.changes.iter().filter(|entry| {
         let mut changes = entry.changes.iter();
@@ -550,7 +587,7 @@ pub fn of_accounts(tells: &Tells) -> Option<Note> {
         Note::new(
             "accounts_deleted",
             format!(
-                "Whoever is to have no account any more in {} has theirs deleted there from then on, with whatever the app deletes along with it. Nothing brings it back.",
+                "Whoever is to have no account any more in {} has theirs deleted there from then on, with whatever the app deletes along with it. Nothing brings it back. Where nobody has said that an app's workspace is this organization's alone, somebody is asked about each account first.",
                 first_of(&apps)
             ),
             "To have them turned off, which can be undone, write closing = \"deactivate\".",

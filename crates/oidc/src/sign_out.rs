@@ -278,11 +278,18 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let ended = self.storage.end_session(here.person, here.session, now);
                 ended.await.map_err(Failed::stored::<S>)?;
                 let mut response = self.go_back(&issuer, &asked).await?;
-                let cleared = Cookies::of(&issuer).clear(TokenKind::Session);
-                set_cookie(&mut response, &cleared)?;
+                let all = Cookies::of(&issuer);
+                set_cookie(&mut response, &all.clear(TokenKind::Session))?;
+                // Whoever comes next at this browser would read whose address was typed there.
+                set_cookie(&mut response, &all.forget_typed())?;
                 Ok(response)
             }
-            None => self.go_back(&issuer, &asked).await,
+            // Their session was over before, and what they typed can still be there.
+            None => {
+                let mut response = self.go_back(&issuer, &asked).await?;
+                set_cookie(&mut response, &Cookies::of(&issuer).forget_typed())?;
+                Ok(response)
+            }
         }
     }
 

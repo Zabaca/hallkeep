@@ -52,6 +52,15 @@ export const leavesByHand = (report: Departure): boolean =>
 export const filesOf = (report: Departure, inEffect: boolean): string[] =>
   report.files.filter((file) => file.in_effect === inEffect).map((file) => file.file);
 
+/** The logins that are on and rest on something that they put there, or those of which nobody knows who set them up. */
+export const loginsOf = (report: Departure, byThem: boolean): string[] =>
+  report.logins
+    .filter((one) => (one.server === null || isTheirs(one.server)) === byThem)
+    .map((one) => one.title);
+
+const isTheirs = (server: { set_up: string; client_set: string }): boolean =>
+  server.set_up === "by_them" || server.client_set === "by_them";
+
 /** A day and a time of day as typed, as one moment in the viewer's zone. */
 export const momentOf = (day: string, clock: string): string =>
   new Date(`${day}T${clock}`).toISOString();

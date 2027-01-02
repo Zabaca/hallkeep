@@ -104,13 +104,23 @@ test("an offer is refused, with what else goes said before", async ({ hallkeep, 
 });
 
 test("an offer that was answered meanwhile opens nothing, and says so", async ({ hallkeep, device: _, page }) => {
-  const { home, offers } = await offeredTwo(hallkeep, page);
+  const { home, here, theirs, ours } = await offeredTwo(hallkeep, page);
   await page.goto(`${home}/apps`);
   const accept = waiting(page).getByRole("button", { name: "Accept Notes" });
   await expect(accept).toBeVisible();
-  hallkeep.run("offer", "refuse", offers[0] ?? "");
+  // Taken back by who offered it. A no from here would take "Rota" with it.
+  theirs();
+  hallkeep.run("app", "close", "notes", "--to", here);
+  ours();
+  const read = page.waitForResponse(
+    (answer) => answer.request().method() === "GET" && /\/offers\?/.test(answer.url()),
+  );
   await accept.click();
-  await expect(waiting(page).getByRole("listitem").first()).toContainText("There is no such offer here");
+  // Said, and the list is read at once, so that no button stands for what is not there.
+  const line = page.getByText(/^The offer of "Notes" by "Lakeside Software" is not there any more/);
+  await expect(line).toBeFocused();
+  await read;
+  await expect(waiting(page).getByRole("listitem")).toHaveText([/offers you "Rota"/]);
   await expect(beside(page)).toHaveCount(0);
   await expect(others(page)).toHaveCount(0);
 });

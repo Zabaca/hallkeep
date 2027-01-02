@@ -1417,6 +1417,12 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
         a.admin.membership.to_string(),
         a.member.membership.to_string(),
     );
+    let owner = api.console(a.admin.person).await;
+    // A key that somebody made who had signed in by something else goes on, and the rule says so.
+    let new = json!({ "agent": "watcher", "role": "admin" });
+    let keys = "/api/v1/organizations/org-a/keys";
+    let made = api.post(keys, new, &owner).await.good();
+    let agent = As::Key(made["secret"].as_str().unwrap().to_owned());
     let sets = async |by: &As, owners: Value| {
         let body = json!({ "methods": ["outside_login"], "owners_with_passkey": owners });
         let asked = Asked {
@@ -1426,7 +1432,6 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
         };
         api.ask(&Method::PATCH, &asked, by).await
     };
-    let owner = api.console(a.admin.person).await;
     for (by, owners, status, code) in [
         (
             &api.admin(a).await,
@@ -1477,6 +1482,26 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
     assert!(refused.status >= 400, "{}", refused.text);
     let named = api.console(a.admin.person).await;
     api.get("/api/v1/organizations/org-a", &named).await.good();
+    api.get("/api/v1/organizations/org-a", &agent).await.good();
+}
+
+/// Refusal R73: the lists of domains that anybody can have an address at can have grown since one was added.
+#[tokio::test]
+async fn a_domain_that_anybody_can_use_lets_nobody_join_though_it_was_added() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let proven = format!(
+        "INSERT INTO domains (organization_id, domain, value, added_at, seen_at)
+        VALUES ('{}', 'mail.example', 'v', now(), now())",
+        a.organization
+    );
+    api.fixture.database.run(proven).await;
+    let path = "/api/v1/organizations/org-a/domains/mail.example/joining";
+    let owner = api.console(a.admin.person).await;
+    let said = api.post(path, json!({}), &owner).await;
+    assert_eq!(said.problem(), "domain_for_anybody", "{}", said.text);
+    let joins = "SELECT joins::text FROM domains WHERE domain = 'mail.example'";
+    assert_eq!(api.fixture.database.value(joins).await, "false");
 }
 
 /// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key
@@ -1968,6 +1993,10 @@ async fn the_description_is_true() {
         ),
         ("organization_ended", json!({ "organization": wiki })),
         ("organization_brought_back", json!({ "organization": wiki })),
+        (
+            "database_restored",
+            json!({ "known_until": now, "sign_ins": 4, "keys": 3, "invitations": 2, "approvals": 1 }),
+        ),
         ("signed_up", json!({ "member": robin, "app": wiki })),
         (
             "joined_by_outside_login",
@@ -2035,6 +2064,7 @@ async fn the_description_is_true() {
         "leave_date_held",
         "name_removed",
         "ring_key_added",
+        "ring_key_lost",
         "signing_key_added",
         "signing_key_activated",
         "signing_key_retired",
@@ -2048,7 +2078,9 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
-        // Only a job writes it, when an app has taken something (`provisioning/tests/report.rs`).
+        // Only a job writes these, before an app is asked for something and when it has taken it
+        // (`provisioning/tests/report.rs`).
+        "account_write_sent",
         "account_written",
         // Only an app's key writes it, whose routes are tried in `at_customer`.
         "customer_invited",
@@ -5324,7 +5356,35 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
             .good();
     };
     apply(&file).await;
+    // A login that is on takes a certificate that they added.
+    let theirs = format!(
+        "DELETE FROM outside_certificates;
+        INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+            SELECT organization_id, id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', '{}'
+            FROM outside_logins WHERE by_saml AND organization_id = '{}';
+        UPDATE outside_logins SET disabled_at = NULL WHERE by_saml;
+        SET session_replication_role = replica;
+        UPDATE outside_logins SET kind = 'open_id', issuer = 'https://login.example.com', title = 'Partner',
+            client_id = 'hallkeep', client_set_at = now(), set_up_at = now(), set_up_by_membership = '{0}' WHERE id = '{2}';
+        SET session_replication_role = DEFAULT",
+        a.member.membership, a.organization, a.outside.id
+    );
+    api.fixture.database.run(theirs).await;
     let would = api.get(&before, &agent).await.good();
+    let login = &would["logins"][0];
+    assert_eq!(
+        (&login["title"], &login["sign_in_address"], &login["line"]),
+        (&json!("Northwind"), &Value::Null, &Value::Null)
+    );
+    assert_eq!(login["certificates"].as_array().unwrap().len(), 1);
+    assert_eq!(login["server"], Value::Null);
+    assert_eq!(
+        (&would["logins"][1]["title"], &would["logins"][1]["server"]),
+        (
+            &json!("Partner"),
+            &json!({ "issuer": "https://login.example.com", "set_up": "by_them", "client_set": "by_somebody_else" })
+        )
+    );
     assert_eq!(
         (&would["at"], &would["by"], &would["kept_until"]),
         (&Value::Null, &Value::Null, &Value::Null)
@@ -5446,6 +5506,21 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     let report = api.get(&after, &auditor).await.good();
     assert_eq!(report["apps"][0]["ticked"], ticked["ticked"]);
     assert_eq!(report["apps"][0]["account"], "by_hand");
+    // So is the login that they put a certificate into, which the log names by its id.
+    let login = report["logins"][0]["line"].as_str().unwrap().to_owned();
+    assert!(login.starts_with("login:"), "{login}");
+    let asked = Asked {
+        path: ticks.clone(),
+        body: Some(json!({ "line": login })),
+        version: None,
+    };
+    let done = api.ask(&Method::PUT, &asked, &agent).await.good();
+    assert_eq!(done["line"], login);
+    let log = api.get(&format!("{HERE}/audit-log"), &agent).await.good();
+    let entry = &log["items"][0];
+    assert_eq!(entry["details"]["line"]["kind"], "login", "{entry}");
+    let back = api.delete(&format!("{ticks}?line={login}"), &agent).await;
+    assert_eq!(back.good()["ticked"], Value::Null);
     let back = api.delete(&format!("{ticks}?line={line}"), &agent).await;
     assert_eq!(back.good(), json!({ "line": line, "ticked": null }));
     assert_eq!(api.get(&after, &auditor).await.good(), later);
@@ -5727,7 +5802,9 @@ async fn few_letters_try_a_mail_server_without_a_login() {
     assert!((86_000..=86_400).contains(&wait), "{wait}");
     assert!(refused.json()["fix"].as_str().unwrap().contains("login"));
     assert_eq!(refused.problem(), "too_many_letters");
-    let login = json!({ "login": "hallkeep", "password": "correct-horse-battery" });
+    let login = json!({
+        "host": "smtp.example.com", "port": 465, "login": "hallkeep", "password": "correct-horse-battery",
+    });
     let with = api.patch(&mail, login, &agent).await.good();
     assert_eq!(with["notes"], json!([]));
     assert_eq!(try_it("robin@example.com").await.good()["sent"], true);
@@ -5774,7 +5851,9 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
             "password",
         ),
         (
-            json!({ "security": "none", "login": "a", "password": "b" }),
+            json!({
+                "host": "smtp.example.com", "port": 465, "security": "none", "login": "a", "password": "b",
+            }),
             "request_wrong",
             "security",
         ),
@@ -5807,7 +5886,9 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
         said.push(refused.text);
     }
     // Another password for the same login, and another sender.
-    let change = json!({ "password": format!("{secret}-2"), "sender": "other@example.com" });
+    let change = json!({
+        "host": "smtp.example.com", "port": 465, "password": format!("{secret}-2"), "sender": "other@example.com",
+    });
     let changed = api.patch(&mail, change, &agent).await;
     assert_eq!(changed.header("etag"), etag(first + 1));
     said.push(changed.text);
@@ -5842,6 +5923,137 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     let much = api.post(&test, to("robin@example.com"), &agent).await;
     assert_eq!(much.problem(), "too_many_letters");
     assert!(!much.header("retry-after").is_empty());
+}
+
+/// Somebody else can have named another server meanwhile. So a password says which one it is for, by its name
+/// or by the version that was read.
+#[tokio::test]
+async fn a_mail_password_goes_to_no_server_that_whoever_sent_it_did_not_name() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    api.delete(&mail, &agent).await.good();
+    let set = async |host: &str| {
+        let whole = json!({
+            "host": host, "port": 465, "login": "hallkeep", "password": "the first one",
+            "sender": "login@example.com",
+        });
+        api.patch(&mail, whole, &agent).await
+    };
+    let at = async |version: &str, body: Value| {
+        let request = api.request(&Method::PATCH, &mail, &agent).json(&body);
+        api.send(request.header("if-match", version)).await
+    };
+    let kept = async || {
+        let kept = "SELECT concat_ws(' ', host, login, version, md5(password)) FROM mail_settings
+            WHERE host LIKE 'smtp%'";
+        api.fixture.database.value(kept).await
+    };
+    let new = json!({ "login": "hallkeep", "password": "a", "sender": "login@example.com" });
+    let new = api.patch(&mail, new, &agent).await;
+    assert_eq!(new.json()["field"], "host", "{}", new.text);
+    let read = etag(version(&set("smtp.example.com").await));
+    set("smtp.elsewhere.example").await.good();
+    let before = kept().await;
+    let secret = "correct-horse-battery";
+    for body in [
+        json!({ "password": secret }),
+        json!({ "password": secret, "login": "hallkeep" }),
+        json!({ "password": secret, "sender": "other@example.com", "port": 465 }),
+    ] {
+        // Any version will do is no answer to which server it is for.
+        for refused in [
+            api.patch(&mail, body.clone(), &agent).await,
+            at("*", body.clone()).await,
+        ] {
+            assert_eq!(refused.json()["field"], "host", "{body}");
+            assert_eq!(refused.json()["faults"][0]["code"], "field_missing");
+            assert_eq!(refused.problem(), "request_wrong", "{body}");
+            // It says which one that would have been.
+            assert!(refused.text.contains("smtp.elsewhere.example"));
+            assert!(!refused.text.contains(secret));
+        }
+        assert_eq!(at(&read, body).await.problem(), "version_old");
+    }
+    // One that is wrong is told once.
+    let wrong = json!({ "password": secret, "host": "a b" });
+    let wrong = api.patch(&mail, wrong, &agent).await.json();
+    assert_eq!(wrong["faults"].as_array().unwrap().len(), 1, "{wrong}");
+    assert_eq!(kept().await, before);
+
+    // Its name alone says nothing of the port, which can be another one by now too.
+    let port =
+        json!({ "port": 2525, "login": "hallkeep", "password": "b", "host": "smtp.example.com" });
+    api.patch(&mail, port, &agent).await.good();
+    let before = kept().await;
+    for body in [
+        json!({ "password": secret, "host": "smtp.example.com" }),
+        json!({ "password": secret, "host": "smtp.example.com", "security": "tls" }),
+    ] {
+        for refused in [
+            api.patch(&mail, body.clone(), &agent).await,
+            at("*", body.clone()).await,
+        ] {
+            assert_eq!(refused.json()["field"], "port", "{}", refused.text);
+            assert_eq!(refused.problem(), "request_wrong", "{body}");
+            assert!(refused.text.contains("2525") && !refused.text.contains(secret));
+        }
+    }
+    assert_eq!(kept().await, before);
+
+    // By its name and port it goes there, and nowhere else.
+    let named = json!({ "password": secret, "host": "smtp.example.com", "port": 465 });
+    let named = api.patch(&mail, named, &agent).await;
+    let to =
+        "SELECT details->'changes'->-1->>'to' FROM audit_log WHERE kind = 'mail_settings_changed'
+        ORDER BY id DESC LIMIT 1";
+    let to = api.fixture.database.value(to).await;
+    assert_eq!(to, "given for smtp.example.com:465");
+    let now = etag(version(&named));
+    assert_eq!(named.good()["server"]["host"], "smtp.example.com");
+    let there = at(&now, json!({ "password": "another one" })).await.good();
+    assert_eq!(there["server"]["host"], "smtp.example.com");
+    // What has no password in it needs neither.
+    let sender = json!({ "sender": "other@example.com" });
+    api.patch(&mail, sender, &agent).await.good();
+    let none = api.patch(&mail, json!({ "login": null }), &agent).await;
+    assert_eq!(none.good()["server"]["login"], Value::Null);
+}
+
+/// Whoever is second writes over the first or is told of them, and never that a right name is none.
+#[tokio::test]
+async fn two_admins_can_name_the_same_mail_server_for_the_first_time() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    let first = json!({ "host": "smtp.example.com", "sender": "login@example.com" });
+    let with_password = json!({
+        "host": "smtp.example.com", "sender": "login@example.com", "login": "hallkeep", "password": "a",
+    });
+    for (version, body, second) in [
+        (None, &first, Some(200)),
+        (Some("\"0\""), &first, Some(412)),
+        // Its port is the usual one only where there was no server: somebody can have named another meanwhile.
+        (None, &with_password, None),
+    ] {
+        api.delete(&mail, &agent).await.good();
+        let name = async || {
+            let request = api.request(&Method::PATCH, &mail, &agent).json(body);
+            let request = match version {
+                Some(version) => request.header("if-match", version),
+                None => request,
+            };
+            api.send(request).await
+        };
+        let (one, other) = tokio::join!(name(), name());
+        let mut both = [one.status, other.status];
+        both.sort_unstable();
+        assert_eq!(both[0], 200, "{} {}", one.text, other.text);
+        match second {
+            Some(second) => assert_eq!(both[1], second, "{} {}", one.text, other.text),
+            None => assert_ne!(both[1], 200, "{} {}", one.text, other.text),
+        }
+    }
 }
 
 /// Refusal R26. What an app says of an account is read by people. An agent gets who it is about.
@@ -5969,6 +6181,78 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         let wrong = api.get(&format!("{lines}?after={after}"), &person).await;
         assert_eq!(wrong.problem(), "request_wrong", "{after}");
     }
+}
+
+/// Refusals R26 and R40. Of how many somebody had said that the account is not theirs is counted by the API, and told of
+/// whoever waits. Where an agent asks for the yes, the person who allows it reads it on the page, with their names.
+#[tokio::test]
+async fn what_is_not_theirs_is_counted_and_told_to_whoever_allows_a_yes() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let robin = a.member.membership;
+    let account = json!({ "id": "7", "user_name": "robin", "addresses": [], "is_open": true });
+    let close =
+        json!({ "close": { "account": account, "by": "account", "strange": [], "how": "delete" } });
+    let denied = json!([{ "id": "7", "pointed": [] }]);
+    let line =
+        json!({ "kind": "delete", "should": "have_none", "step": close, "not_theirs": denied });
+    let waits = json!({ "step": close });
+    api.fixture
+        .database
+        .run(format!(
+            "SET session_replication_role = replica;
+            UPDATE provisioning SET own_workspace = true, said_by_owner = true;
+            UPDATE provisioning_steps SET step = '{line}' WHERE membership_id = '{robin}';
+            UPDATE provisioning_previews SET counts = '{{ \"delete\": 1, \"match\": 2 }}', agreed_at = now(),
+                agreed_by = '{}';
+            UPDATE app_accounts SET not_theirs = '{denied}', waits = '{waits}', waits_since = now(),
+                seen = '{{ \"should\": \"have_none\" }}', seen_at = now() WHERE membership_id = '{robin}'",
+            a.admin.membership
+        ))
+        .await;
+
+    for who in [&person, &agent] {
+        let last = api.get(&format!("{path}/preview"), who).await.good()["last"].clone();
+        let (counts, not_theirs) = (&last["counts"], &last["said_not_theirs"]);
+        assert_eq!(
+            (&counts["delete"], &counts["match"]),
+            (&json!(1), &json!(2))
+        );
+        assert_eq!(
+            (&not_theirs["delete"], &not_theirs["match"]),
+            (&json!(1), &json!(0))
+        );
+        let one = api.get(&format!("{path}/waiting"), who).await.good()["items"][0].clone();
+        assert_eq!(one["person"]["id"], json!(robin.to_string()));
+        assert_eq!(one["said_not_theirs"], true);
+    }
+    let read = api.get(&format!("{path}/waiting"), &agent).await.good()["items"][0]["read"].clone();
+
+    let preview = format!("{path}/preview/{}/yes", ids["preview"]);
+    let accounts = json!({ "accounts": [{ "person": robin, "read": read }] });
+    for (at, body, words) in [
+        (
+            preview,
+            json!({ "part": "deletions" }),
+            "1 is deleted for good. Nothing brings them back. Somebody had said of \\\"member\\\"",
+        ),
+        (
+            format!("{path}/waiting/yes"),
+            accounts,
+            "Nothing brings it back. Somebody had said that it is not that of \\\"member\\\"",
+        ),
+    ] {
+        let waits = api.post(&at, body, &agent).await;
+        assert_eq!(waits.status, 202, "{}", waits.text);
+        assert!(waits.text.contains(words), "{}", waits.text);
+    }
+    let none = format!("UPDATE app_accounts SET not_theirs = '[]' WHERE membership_id = '{robin}'");
+    api.fixture.database.run(none).await;
+    let one = api.get(&format!("{path}/waiting"), &person).await.good()["items"][0].clone();
+    assert_eq!(one["said_not_theirs"], false);
 }
 
 /// Refusals R26 and R40. Whoever says whose the workspace at an app is has read how many accounts that closes, and what

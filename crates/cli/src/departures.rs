@@ -38,6 +38,8 @@ pub fn departure(report: &Value) -> String {
     parts.push(apps(report));
     parts.extend(next_holder(report));
     parts.extend(open_to_anybody(report));
+    parts.extend(logins(report));
+    parts.extend(servers(report));
     parts.extend(files(report));
     parts.extend(invitations(report));
     parts.extend(keys(report));
@@ -89,6 +91,7 @@ fn said(part: &str) -> String {
         "keys" => "which keys they made",
         "requests" => "what their agents still waited for",
         "invitations" => "which invitations they sent",
+        "logins" => "which logins rest on something that they put there",
         "files" => "whom every configuration file names",
         "customers" => "whether they are a customer of one of these apps",
         "accounts" => "what became of their accounts in apps",
@@ -372,6 +375,7 @@ fn ticks(report: &Value) -> Option<String> {
     let mut rows = Vec::new();
     for (at, what) in [
         ("/apps", ("/title", "")),
+        ("/logins", ("/title", "the login ")),
         ("/files", ("/file", "the file ")),
         ("/invitations", ("/address", "the invitation to ")),
         ("/keys", ("/agent/name", "the key of ")),
@@ -392,6 +396,62 @@ fn ticks(report: &Value) -> Option<String> {
         format!(
             "Tick what is done, with \"hallkeep person tick {id} LINE\".\n\n{}",
             table(["LINE", "WHAT", "TICKED"], rows)
+        )
+    })
+}
+
+/// The logins by SAML that are on and believe somebody by what they put there.
+fn logins(report: &Value) -> Option<String> {
+    let mut rows = Vec::new();
+    let (mut addresses, mut certificates) = ("", "");
+    for one in items(report, "/logins") {
+        let id = text(one, "/id");
+        let mut add = |what: String| rows.push([text(one, "/title"), what, id.clone()]);
+        let address = text(one, "/sign_in_address");
+        if !address.is_empty() {
+            add(format!("the address {address}"));
+            addresses = " People are sent to the address to sign in.";
+        }
+        for fingerprint in items(one, "/certificates") {
+            add(format!("the certificate {}", text(fingerprint, "")));
+            certificates = " Whoever has the key to a certificate there can come in as anybody who is connected, and they may still have it. Take away a certificate that is not that server's, with \"hallkeep outside-login remove-certificate\".";
+        }
+    }
+    (!rows.is_empty()).then(|| {
+        format!(
+            "They put this into logins that are on. Ask whoever runs the other server whether each is that server's.{addresses}{certificates}\n\n{}",
+            table(["LOGIN", "WHAT", "ID"], rows)
+        )
+    })
+}
+
+/// The logins by OpenID Connect that are on and whose server or client they chose, or nobody knows who did.
+fn servers(report: &Value) -> Option<String> {
+    let logins = items(report, "/logins").iter();
+    let rows = logins.filter(|one| !text(one, "/server/issuer").is_empty());
+    let rows: Vec<_> = rows
+        .map(|one| {
+            let by = |what: &str| text(one, &format!("/server/{what}"));
+            let who = match (by("set_up").as_str(), by("client_set").as_str()) {
+                ("by_them", _) => "they set it up",
+                ("by_somebody_else", "by_them") => "they chose its client",
+                (_, "by_them") => "they chose its client, not known who set it up",
+                ("by_somebody_else", _) => "not known who chose its client",
+                _ => "not known who set it up",
+            };
+            let server = text(one, "/server/issuer");
+            [
+                text(one, "/title"),
+                server,
+                who.to_owned(),
+                text(one, "/id"),
+            ]
+        })
+        .collect();
+    (!rows.is_empty()).then(|| {
+        format!(
+            "These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. If it is theirs, or nobody can say, turn the login off with \"hallkeep outside-login turn-off\": another client secret does not keep them out. If it is the organization's own, make another client secret there, and give it with \"hallkeep outside-login set\": whoever set the login up or chose its client may know the one it has. Logins by Google and GitHub are not in this list.\n\n{}",
+            table(["LOGIN", "SERVER", "WHO", "ID"], rows)
         )
     })
 }
@@ -513,6 +573,11 @@ mod tests {
             "keys": [{ "id": "a-key", "agent": { "name": "deploy" }, "line": "key:a-key", "ticked": ticked }],
             "requests": [{ "id": "a-request", "agent": { "name": "deploy" }, "asked_at": "2027-01-10T09:30:00Z" }],
             "invitations": [{ "id": "an-invitation", "address": "sam@example.com", "line": "invitation:an-invitation", "ticked": null }],
+            "logins": [{ "id": "a-login", "title": "Northwind", "sign_in_address": "https://sso.example.com/in",
+                "certificates": ["3F:0A"], "server": null, "line": "login:a-login", "ticked": null },
+                { "id": "b-login", "title": "Partner", "sign_in_address": null, "certificates": [], "server": {
+                    "issuer": "https://login.example.com", "set_up": "by_them", "client_set": "by_somebody_else" },
+                    "line": "login:b-login", "ticked": null }],
             "files": [
                 { "file": "hallkeep.toml", "in_effect": true, "planned_at": null, "line": "file:hallkeep.toml" },
                 { "file": "next.toml", "in_effect": false, "planned_at": "2027-01-09T10:00:00Z" },
@@ -546,6 +611,17 @@ An app that knows people by their address may give whoever has ana@example.com n
 
 Anybody may sign up to Wiki: they can come in again as somebody new, and an app that knows them by their address gives them their old account.
 
+They put this into logins that are on. Ask whoever runs the other server whether each is that server's. People are sent to the address to sign in. Whoever has the key to a certificate there can come in as anybody who is connected, and they may still have it. Take away a certificate that is not that server's, with \"hallkeep outside-login remove-certificate\".
+
+LOGIN      WHAT                                    ID
+Northwind  the address https://sso.example.com/in  a-login
+Northwind  the certificate 3F:0A                   a-login
+
+These logins are on, and whoever runs the other server decides who comes in by them. Find out whose server it is. If it is theirs, or nobody can say, turn the login off with \"hallkeep outside-login turn-off\": another client secret does not keep them out. If it is the organization's own, make another client secret there, and give it with \"hallkeep outside-login set\": whoever set the login up or chose its client may know the one it has. Logins by Google and GitHub are not in this list.
+
+LOGIN    SERVER                     WHO             ID
+Partner  https://login.example.com  they set it up  b-login
+
 These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
 
 A text of next.toml that was planned on 2027-01-09 10:00 UTC and not applied names them. Take them out of it before it is planned again.
@@ -571,6 +647,8 @@ Tick what is done, with \"hallkeep person tick an-id LINE\".
 
 LINE                      WHAT                               TICKED
 app:books                 Books                              at the machine, 2027-01-11 08:00 UTC
+login:a-login             the login Northwind                not yet
+login:b-login             the login Partner                  not yet
 file:hallkeep.toml        the file hallkeep.toml             not yet
 invitation:an-invitation  the invitation to sam@example.com  not yet
 key:a-key                 the key of deploy                  the agent helpdesk, 2027-01-11 09:00 UTC
@@ -585,6 +663,16 @@ This report can be read until 2028-01-10 14:03 UTC, with \"hallkeep person depar
 
 This is not complete. Hallkeep does not know which keys they made, nor whom every configuration file names.";
         assert_eq!(departure(&report), expected);
+        // Each of these commands is there.
+        let commands = expected.split("hallkeep outside-login ").skip(1);
+        let commands: Vec<_> = commands.filter_map(|rest| rest.split('"').next()).collect();
+        assert_eq!(commands, ["remove-certificate", "turn-off", "set"]);
+        for one in commands {
+            assert!(
+                <crate::outside::OutsideCommand as clap::Subcommand>::has_subcommand(one),
+                "{one}"
+            );
+        }
 
         // It is said for each of these alone, and of no app that they cannot be in.
         let all = std::mem::take(&mut report["apps"]);

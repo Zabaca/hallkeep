@@ -399,6 +399,7 @@ impl Event {
             | Self::AppRefused { .. }
             | Self::AppRequestRefused { .. }
             | Self::OrganizationBroughtBack { .. }
+            | Self::DatabaseRestored { .. }
             | Self::OrganizationMade { for_app: None, .. }
             | Self::SignedUp { .. }
             | Self::JoinedByOutsideLogin { .. }
@@ -410,6 +411,7 @@ impl Event {
             | Self::DepartureTicked { .. }
             | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWriteSent { .. }
             | Self::AccountWritten { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerMakingTurnedOff { .. }
@@ -430,6 +432,7 @@ impl Event {
             | Self::AgentAdded { .. }
             | Self::KeyEnded { .. }
             | Self::RingKeyAdded
+            | Self::RingKeyLost { .. }
             | Self::SigningKeyAdded { .. }
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
@@ -764,8 +767,12 @@ impl Event {
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
             | Self::AccountStays { member, .. }
+            | Self::AccountWriteSent { member, .. }
             | Self::AccountWritten { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::AccountsAgreed { not_theirs, .. } => {
+                names.extend(not_theirs.first.iter().map(person));
+            }
             Self::AccountAnswered {
                 member,
                 had_by,
@@ -814,10 +821,15 @@ impl Event {
             | Self::AppRoleChanged { app, role, .. }
             | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
             Self::InvitationMade {
-                groups, app: opens, ..
+                groups,
+                app: opens,
+                app_role,
+                ..
             } => {
                 names.extend(groups.iter().map(group));
                 names.extend(opens.iter().map(app));
+                let role = opens.as_ref().zip(app_role.as_ref());
+                names.extend(role.map(|(app, role)| role_of(app, role)));
             }
             Self::OutsideLoginTurnedOn {
                 before: Some(before),
@@ -940,6 +952,7 @@ impl Event {
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
             | Self::AccountStays { app, .. }
+            | Self::AccountWriteSent { app, .. }
             | Self::AccountWritten { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
@@ -1967,6 +1980,7 @@ mod tests {
             role,
             groups: Vec::new(),
             app: None,
+            app_role: None,
             by_hand: false,
             handed: false,
             by_app: None,
@@ -2177,6 +2191,7 @@ mod tests {
                 role,
                 groups,
                 app: None,
+                app_role: None,
                 by_hand: true,
                 handed: true,
                 by_app: None,
@@ -2227,6 +2242,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         let typed = || crate::OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -2821,6 +2837,7 @@ mod tests {
             preview: crate::PreviewId::new(),
             part: provisioning::Part::Usual,
             counts: BTreeMap::new(),
+            not_theirs: crate::SaidNotTheirs::default(),
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, agreed.clone()],
@@ -2837,6 +2854,7 @@ mod tests {
             answer: provisioning::YesTo::Theirs,
             had_by: None,
             beside: Vec::new(),
+            was_not_theirs: false,
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, answered.clone()],
@@ -3028,6 +3046,7 @@ mod tests {
                 role: Role::Member,
                 groups: Vec::new(),
                 app: None,
+                app_role: None,
                 by_hand: false,
                 handed: false,
                 by_app: None,
@@ -3055,6 +3074,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {

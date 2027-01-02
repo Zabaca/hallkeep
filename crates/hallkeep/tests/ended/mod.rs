@@ -509,9 +509,13 @@ async fn signing_out_after_days_ends_what_the_apps_kept_going() {
 
         if by_the_app {
             // It is this browser's own, so nobody is asked.
+            let typed = SESSION.replace("session", "typed");
+            browser.cookies.insert(typed.clone(), "a.b".to_owned());
             let page = browser.get(&wiki.signing_out(&one, &[])).await;
             assert!(page.header("location").starts_with(&bye(&wiki)));
             assert!(!browser.cookies.contains_key(SESSION));
+            // Nor does the next one there read whose address was typed.
+            assert!(!browser.cookies.contains_key(&typed));
         } else {
             // To look at the page ends nothing, and it does not say who it was.
             let page = browser.get("/sign-out").await;
@@ -649,9 +653,12 @@ async fn an_app_signs_someone_out_and_has_them_back() {
         assert!(!browser.cookies.contains_key(SESSION));
         assert!(!is_open(&server, &tokens).await);
         assert!(!is_open(&server, &other).await);
-        // Once more, with nobody signed in.
+        // Once more, with nobody signed in. What somebody typed there before goes too: the next one would read it.
+        let typed = || "__Host-hk_typed".to_owned();
+        browser.cookies.insert(typed(), "a.b".to_owned());
         let page = browser.get(&path).await;
         assert_eq!((page.status, page.header("location")), (303, back.as_str()));
+        assert!(!browser.cookies.contains_key(&typed()));
         // Without an address the last page is ours.
         let path = app.signing_out(&tokens, &[("post_logout_redirect_uri", ""), ("state", "")]);
         let page = browser.get(&path).await;

@@ -214,6 +214,9 @@ pub struct IdsMissing {
     pub of: usize,
     /// Nobody at all has access to it yet, so these are all who came: each can get it once it has a secret.
     pub before_access: bool,
+    /// No id is kept for it before then: it was open to another organization a short while ago.
+    #[serde(default)]
+    pub not_before: Option<OffsetDateTime>,
 }
 
 impl IdsMissing {
@@ -257,7 +260,7 @@ pub enum MoveRefused {
     )]
     Changed,
     #[error(
-        "Somebody has shown that this address is theirs, and it is that of no member here. Invite them instead. An app may take them for somebody new."
+        "Somebody has shown that this address is theirs, and it is that of no member here. Invite them instead. An app may take them for somebody new, and one that knows people by their address for whoever had it before."
     )]
     BelongsElsewhere,
     #[error(
@@ -265,11 +268,11 @@ pub enum MoveRefused {
     )]
     NotSaid,
     #[error(
-        "It is the address of a member who left. If they are to come back, or if somebody else has it now, invite them. An app may take them for somebody new."
+        "It is the address of a member who left. If they are to come back, or if somebody else has it now, invite them. An app may take them for somebody new, and one that knows people by their address for whoever had it before."
     )]
     Left,
     #[error(
-        "Somebody else who came signed in with this name there, or with one that reads the same. Give one of them another name there."
+        "Somebody else who came signed in with this name there, or with one that reads the same. Give this one another name there. To end the other one here does not free theirs."
     )]
     NameTaken,
     #[error(

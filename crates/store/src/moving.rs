@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AllKnownAgain, App, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout,
-    AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, Failure, HereAlready,
-    IdAtApp, IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets,
-    MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
-    OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, Thing, Through, WhyLoginStays,
-    WhyStays, can_be_called, who_waits_in_vain,
+    Acting, Actor, AllKnownAgain, App, AppBeside, AppHere, AppId, ApprovalFailure, ApprovalState,
+    AskedAbout, AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, Failure,
+    HereAlready, IdAtApp, IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS,
+    Meets, MembershipId, Mention, Move, MoveId, MoveList, MoveRefused, MoveShown, Moves, Named,
+    NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, SignsInBy,
+    Thing, Through, WhyLoginStays, WhyStays, can_be_called, is_back_address, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -56,6 +56,9 @@ struct NameByNow {
     /// Nobody has the one there by now.
     is_free: bool,
 }
+
+/// An app's short name, its id, its title, its redirect addresses and the host of its front check.
+type HowItSignsIn = (String, Uuid, String, Option<Vec<String>>, Option<String>);
 
 /// So many get another name in one change, unless some of them wait for each other's.
 const NAMES_AT_ONCE: usize = 500;
@@ -325,6 +328,60 @@ impl Store {
         .await
     }
 
+    /// The apps that are here, by their short names: what each is called and how it signs people in.
+    pub async fn how_apps_sign_in(
+        &self,
+        of: OrganizationId,
+    ) -> Result<BTreeMap<String, AppBeside>> {
+        self.in_organization(of, |mut tx| async move {
+            let apps: Vec<HowItSignsIn> = sqlx::query_as(
+                "SELECT a.name::text, a.id, coalesce(a.title::text, ''), c.redirect_addresses,
+                    (SELECT f.host FROM front_checks f
+                        WHERE f.organization_id = a.organization_id AND f.app_id = a.id)
+                FROM apps a
+                LEFT JOIN oidc_connections c ON c.organization_id = a.organization_id AND c.app_id = a.id
+                WHERE a.organization_id = $1",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let apps = apps.into_iter().map(|(name, id, title, addresses, host)| {
+                let addresses = addresses.map(|mut all| {
+                    all.retain(|address| !is_back_address(address));
+                    all
+                });
+                let by = match (addresses, host) {
+                    (None, _) => SignsInBy::Saml,
+                    // One can have both. Its own addresses say more.
+                    (Some(none), Some(host)) if none.is_empty() => SignsInBy::FrontCheck(host),
+                    (Some(addresses), _) => SignsInBy::Oidc(addresses),
+                };
+                let id = AppId::from_uuid(id);
+                (name, AppBeside { id, title, by })
+            });
+            let apps = apps.collect();
+            Ok((tx, apps))
+        })
+        .await
+    }
+
+    /// Of which apps an owner has read that each may be another than the one of its short name there, and said yes:
+    /// what they read of it, as [`MoveList::asks_whether_one`] gave it.
+    pub async fn said_to_be_one(&self, of: OrganizationId) -> Result<BTreeMap<AppId, String>> {
+        self.in_organization(of, |mut tx| async move {
+            let said: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT app_id, asked FROM said_to_be_one WHERE organization_id = $1",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let said = said.into_iter();
+            let said = said.map(|(id, asked)| (AppId::from_uuid(id), asked));
+            Ok((tx, said.collect()))
+        })
+        .await
+    }
+
     /// Every id that is kept here, at every app that is here.
     pub async fn ids_kept(&self, of: OrganizationId) -> Result<Vec<KeptId>> {
         self.in_organization(of, |mut tx| async move {
@@ -445,6 +502,25 @@ impl Store {
             .bind(tx.organization())
             .bind(id.as_uuid())
             .bind(member.as_uuid())
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            // A list that cannot be read asked nothing, and then the next page asks.
+            let list = serde_json::from_str::<MoveList>(&shown.shown).ok();
+            let asked = list.iter().flat_map(MoveList::asks_whether_one);
+            let (apps, asked): (Vec<_>, Vec<_>) =
+                asked.map(|(app, asked)| (app.as_uuid(), asked)).unzip();
+            sqlx::query(
+                "INSERT INTO said_to_be_one (organization_id, app_id, asked, said_at)
+                SELECT a.organization_id, a.id, r.asked, $4
+                FROM unnest($2::uuid[], $3::text[]) AS r (id, asked)
+                JOIN apps a ON a.organization_id = $1 AND a.id = r.id
+                ON CONFLICT (organization_id, app_id)
+                    DO UPDATE SET asked = excluded.asked, said_at = excluded.said_at",
+            )
+            .bind(tx.organization())
+            .bind(apps)
+            .bind(asked)
             .bind(now)
             .execute(tx.connection())
             .await?;
@@ -1342,6 +1418,7 @@ impl Tx<InOrganization> {
             told,
             of: came.len(),
             before_access,
+            not_before: self.closed_lately(Some(app)).await?.remove(&app.as_uuid()),
         };
         Ok(Some(ids).filter(|ids| ids.is_something()))
     }
@@ -2516,6 +2593,48 @@ pub(crate) mod tests {
         assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
     }
 
+    /// Refusal: an app that is here is held against the one there by what it has itself, and no other organization's
+    /// app is taken for it. The address that Hallkeep gives a front check is no address of the app.
+    #[tokio::test]
+    async fn how_an_app_signs_people_in_is_said_of_ones_own_alone() {
+        let moving = Moving::begin().await;
+        let (fixture, a, b) = (&moving.fixture, &moving.fixture.a, &moving.fixture.b);
+        let name = |of: &str| format!("SELECT name FROM apps WHERE id = '{of}'");
+        let of_a = name(&a.app.as_uuid().to_string());
+        let of_a = fixture.database.value(&of_a).await;
+        let back = async |addresses: &str| {
+            let set = format!(
+                "SET session_replication_role = replica; UPDATE oidc_connections
+                SET redirect_addresses = {addresses} WHERE app_id = '{}'",
+                a.app.as_uuid()
+            );
+            fixture.database.run(set).await;
+            let all = fixture.store.how_apps_sign_in(a.organization).await;
+            let mut all = all.unwrap();
+            let count = format!(
+                "SELECT count(*) FROM apps WHERE organization_id = '{}'",
+                a.organization.as_uuid()
+            );
+            assert_eq!(all.len().to_string(), fixture.database.value(&count).await);
+            all.remove(&of_a).unwrap().by
+        };
+        let host = "SELECT host FROM front_checks WHERE app_id";
+        let host = format!("{host} = '{}'", a.app.as_uuid());
+        let host = fixture.database.value(&host).await;
+        let own = hallkeep_core::back_address(&host);
+        let wiki = "https://wiki.example.com/back".to_owned();
+        let both = format!("ARRAY['{own}', '{wiki}']");
+        assert_eq!(back(&both).await, SignsInBy::Oidc(vec![wiki]));
+        let alone = format!("ARRAY['{own}']");
+        assert_eq!(back(&alone).await, SignsInBy::FrontCheck(host));
+        let gone = "SET session_replication_role = replica; DELETE FROM oidc_connections";
+        fixture.database.run(gone).await;
+        for of in [a, b] {
+            let all = fixture.store.how_apps_sign_in(of.organization).await;
+            assert!(all.unwrap().values().all(|one| one.by == SignsInBy::Saml));
+        }
+    }
+
     /// Refusal: an app is never said to know somebody again whom it would take for somebody else, and what can still
     /// be put right is not mixed up with what cannot. As each comes from here, it is told what was said.
     #[tokio::test]
@@ -2654,6 +2773,7 @@ pub(crate) mod tests {
                 told,
                 of: 2,
                 before_access: false,
+                not_before: None,
             };
             Err(Failure::IdsNotKept(named.clone(), ids).into())
         };
@@ -2703,6 +2823,7 @@ pub(crate) mod tests {
             told: 0,
             of: 2,
             before_access: false,
+            not_before: None,
         });
         assert_eq!(secret(&person, false).await, Ok(one_of_two));
         assert_eq!(secret(&person, true).await, Ok(None));

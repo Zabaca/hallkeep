@@ -20,4 +20,8 @@ export const words = {
   public:
     "Does it run in a browser or on a phone, where no secret can be kept? That cannot be changed here: remove this app, at the end of Advanced, and add it with this command.",
   command: "The command",
+  noRedirect: (app: string) =>
+    `ADDRESS stands for where ${app} takes people back after they signed in. Put that in its place: the settings of ${app} call it the redirect address.`,
+  typeRedirect: (address: string) =>
+    `ADDRESS stands for ${address}. Not every shell reads it the same: type it there by hand, quoted as yours wants it.`,
 } as const;

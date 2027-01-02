@@ -20,6 +20,7 @@ console/src/apps/as-text.ts: hallkeep app add ${app.name} --title ${shell(app.ti
 console/src/apps/as-text.ts: hallkeep app-role add ${app.name} ${role.name} --title ${shell(role.title)}
 console/src/apps/as-text.ts: hallkeep front-check add ${app.name} --host ${shell(host)}
 crates/cli/src/config_files.rs: --takes-over {word}
+crates/cli/src/config_files.rs: hallkeep app templates {word}
 crates/cli/src/config_files.rs: hallkeep plan {word}
 crates/cli/src/import/check.rs: hallkeep access who {}
 crates/cli/src/import/check.rs: hallkeep explain --person {} --app {}
@@ -37,11 +38,13 @@ crates/cli/src/run.rs: hallkeep outside-login turn-on {} --if-version {}
 crates/cli/src/run.rs: hallkeep person show {word}
 crates/cli/src/saml.rs: --address={}
 crates/cli/src/saml.rs: hallkeep saml add NAME --id={}
+crates/cli/src/saml.rs: hallkeep saml change {app} --look{addresses}
 crates/hallkeep/src/links.rs: hallkeep invitation send-again {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/links.rs: hallkeep vouch {word}
 crates/hallkeep/src/moving.rs: --authentik-database {}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing} --yes --key-ring-file {file}
 
 # A host of a front check: letters, digits, dots, hyphens and a port (`values::host`).
 crates/hallkeep/src/hosts.rs: hallkeep free-host {host} --from {name}
@@ -53,6 +56,10 @@ crates/cli/src/import/check.rs: --noted {code}
 # A flow of an authentik: letters, digits, hyphens and underscores (`is_slug`).
 crates/cli/src/import/look.rs: --let-past {}
 crates/signin/src/moves/words.rs: --let-past {flow}
+
+# Names of ring keys: letters and digits, written from the bytes that a sealed value begins with.
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing}
+crates/hallkeep/src/lost_keys.rs: hallkeep key-ring lost {missing}
 
 # What whoever reads it has typed in the same command.
 crates/cli/src/problem.rs: --blank {}
@@ -73,6 +80,7 @@ console/src/apps/explaining.ts: hallkeep saml give-id ${app} --person ${person} 
 console/src/apps/FromOther.tsx: hallkeep access list --app ${app.id}
 console/src/apps/saml/CalledBefore.tsx: hallkeep saml give-id ${app.name}
 console/src/apps/saml/Change.tsx: hallkeep saml change {app} {by}
+crates/cli/src/saml.rs: hallkeep saml change {app}
 console/src/audit/Entry.tsx: hallkeep audit --reference ${reference}
 console/src/groups/groups.words.ts: hallkeep group show ${name}
 console/src/people/NameOut.tsx: hallkeep saml take-id ${app.name} --person ${person.id}
@@ -159,6 +167,8 @@ crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning remove {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning show {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning waiting {app}
@@ -181,9 +191,12 @@ crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login let-in {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
-crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {login} {fingerprint}
 crates/cli/src/run.rs: hallkeep outside-login set {0}
+crates/cli/src/run.rs: hallkeep outside-login show {0}
 crates/cli/src/run.rs: hallkeep provisioning change {}
 crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/ending.rs: hallkeep end-organization {}
@@ -212,11 +225,13 @@ crates/mcp/src/requests.rs: hallkeep provisioning show {app}
 crates/mcp/src/requests.rs: hallkeep provisioning workspace {app}
 crates/mcp/src/requests.rs: hallkeep saml give-id {app}
 crates/mcp/src/requests.rs: hallkeep saml sign-with {key}
+crates/signin/src/moves/words.rs: hallkeep app change {name}
 crates/signin/templates/trial.html: hallkeep access who {{ name }}
 crates/signin/templates/trial.html: hallkeep app show {{ name }}
 crates/signin/templates/trial.html: hallkeep explain --person YOUR-ADDRESS --app {{ name }}
 crates/signin/templates/trial.html: hallkeep try {{ name }}
 crates/hallkeep/src/forgetting.rs: hallkeep saml take-id {} --person {}
+crates/hallkeep/src/restored.rs: hallkeep end-organization {name}
 "#;
 
 /// The files that say something, without tests and what is made of the API's description.

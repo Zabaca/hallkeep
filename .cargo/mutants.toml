@@ -1,10 +1,23 @@
 # What scripts/mutants breaks on purpose, and how.
 
-# What decides who gets in. A survivor elsewhere is not worth holding a change for.
+# What decides who gets in, and some of what surrounds it. Which of it the nights judge first, and of which they
+# take a sample: the list in scripts/mutants-night.
 examine_globs = [
+    # Who may do what by the API, and the words in which a person is asked about a change.
+    "crates/api/src/access.rs",
+    "crates/api/src/approvals.rs",
+    "crates/api/src/approvals/**",
+    "crates/api/src/caller.rs",
+    "crates/api/src/groups.rs",
+    "crates/api/src/keys.rs",
+    "crates/api/src/limits.rs",
+    "crates/api/src/organization.rs",
+    "crates/api/src/route.rs",
+    "crates/api/src/rules.rs",
     "crates/authentik/**",
-    # Only this of the console: it says where someone is sent after signing in.
-    "crates/console/src/signing_in.rs",
+    "crates/cli/src/import.rs",
+    "crates/cli/src/import/**",
+    "crates/console/**",
     "crates/core/**",
     "crates/front-check/**",
     # Only these of the program: they never lose a key ring, and say when Hallkeep can be used.
@@ -42,12 +55,18 @@ exclude_re = [
     'replace / with % in is_shipped',
     # The value that JSON begins with is `null`, which is what this gives.
     'replace <impl Visitor<.de> for Level>::visit_unit -> Result<Value, E> with Ok\(Default::default\(\)\)',
+    # They differ in the one instant at which a plan has had exactly its time alone.
+    'replace < with <= in Store::plan_in',
+    # The one who calls refuses the same, and saves nothing of what was written here: `is_open` in
+    # `set_saml_person_id`.
+    'replace match guard !held.is_empty\(\) with false in Tx<InOrganization>::take_saml_name',
+    # Once no address needs a change, looking for one finds none.
+    'replace match guard looks with true in bring_up_to_date',
 ]
 
 # `core` and the ways in may not use the store, so much of what tests them is in other crates.
 test_workspace = true
 
-# In seconds. The limit is otherwise worked out from the tests of the crates that a shard changes, and
-# those of `oidc` take four seconds where the workspace takes up to four minutes in CI: a mutant ran
-# into the limit before a test had looked at it. `scripts/mutants` fails for one that does.
+# In seconds, for the tests of a crate alone. `scripts/mutants` gives those of all crates nine times as much: they
+# take up to 70 minutes on a slow machine of GitHub's, and a mutant that runs into the limit is judged by no test.
 minimum_test_timeout = 600

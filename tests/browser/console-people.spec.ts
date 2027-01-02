@@ -789,6 +789,43 @@ test("the report says all that Hallkeep does, also what it could not read or do"
     files: [
       { file: "hallkeep.toml", in_effect: true, planned_at: null, line: null, ticked: null },
     ],
+    logins: [
+      {
+        id: crypto.randomUUID(),
+        title: "Northwind account",
+        sign_in_address: "https://sso.example.com/in",
+        certificates: ["3F:0A", "5C:11"],
+        server: null,
+        line: null,
+        ticked: null,
+      },
+      {
+        id: crypto.randomUUID(),
+        title: "Partner account",
+        sign_in_address: null,
+        certificates: [],
+        server: {
+          issuer: "https://login.example.com",
+          set_up: "by_them",
+          client_set: "by_somebody_else",
+        },
+        line: null,
+        ticked: null,
+      },
+      {
+        id: crypto.randomUUID(),
+        title: "Old account",
+        sign_in_address: null,
+        certificates: [],
+        server: {
+          issuer: "https://old.example.com",
+          set_up: "not_known",
+          client_set: "not_known",
+        },
+        line: null,
+        ticked: null,
+      },
+    ],
     files_unknown: ["old.toml"],
     unread: ["keys", "files", "something_newer"] as never,
   });
@@ -806,6 +843,10 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("Making new keys for what runs with those of deployer.");
   await expect(page_).toContainText("Taking them out of hallkeep.toml");
   await expect(page_).toContainText("Looking in old.toml for them");
+  await expect(page_).toContainText(
+    "Looking at what they put into Northwind account and Partner account: it may still be in their hands.",
+  );
+  await expect(page_).toContainText("Finding out whose server Old account leads to: Hallkeep does not");
   // Where Hallkeep will ask first, it does not say that it closes.
   await expect(page_).toContainText("Their accounts in Chat stay open until somebody says yes");
   await expect(page_).not.toContainText("Hallkeep closes their accounts");
@@ -832,6 +873,15 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("hallkeep.toml still names them");
   await expect(page_).toContainText("Hallkeep does not know who is named in old.toml. Look in it.");
   await expect(page_).toContainText("The invitation they sent to sam@example.com");
+  await expect(page_).toContainText(
+    "Northwind account is on, and rests on 2 certificates and the address where people sign in that they put there.",
+  );
+  await expect(page_).toContainText(
+    "Partner account is on, and leads to https://login.example.com. They set it up. Whoever runs that server decides",
+  );
+  await expect(page_).toContainText("Hallkeep does not know who set it up. Whoever runs that server");
+  await expect(page_).toContainText("If it is theirs, or nobody can say, turn the login off on its page");
+  await expect(page_.getByRole("button", { name: "Open the login" })).toHaveCount(3);
   await expect(page_).toContainText("A key that they made, of deployer, no longer works.");
   await expect(page_).toContainText(/may give whoever has ana\.duarte@example\.com next the old account/);
   await expect(page_).toContainText("1 request of deployer that still waited for a yes. Nothing");

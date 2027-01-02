@@ -7,6 +7,8 @@ const PLAIN_JPEG: &[u8] = include_bytes!("../../cases/pictures/plain.jpg");
 const PROGRESSIVE_JPEG: &[u8] = include_bytes!("../../cases/pictures/progressive.jpg");
 const GREY_JPEG: &[u8] = include_bytes!("../../cases/pictures/grey.jpg");
 const CMYK_JPEG: &[u8] = include_bytes!("../../cases/pictures/cmyk.jpg");
+/// 600 by 800 with the grain of a photo, which as a PNG takes over 1 MB. Made with ImageMagick too.
+const PHOTO: &[u8] = include_bytes!("../../cases/pictures/photo.jpg");
 const INTERLACED_PNG: &[u8] = include_bytes!("../../cases/pictures/interlaced.png");
 const LOSSY_WEBP: &[u8] = include_bytes!("../../cases/pictures/lossy.webp");
 const SEE_THROUGH_WEBP: &[u8] = include_bytes!("../../cases/pictures/lossy-alpha.webp");
@@ -391,18 +393,175 @@ fn a_picture_of_too_many_bytes_is_refused_before_it_is_read() {
     assert_eq!(clean(&sent), Err(Refused::TooManyWebpBytes));
 }
 
-/// A JPEG or a palette can be a third of the bytes that its dots take, or less.
-#[test]
-fn a_picture_that_is_too_large_to_keep_once_drawn_anew_is_refused() {
-    let dots = |height: u32| Dots {
-        width: 1024,
+fn noisy(width: u32, height: u32, channels: png::ColorType) -> Dots {
+    Dots {
+        width,
         height,
-        channels: png::ColorType::Rgb,
-        bytes: noise(1024 * height as usize * 3),
+        channels,
+        bytes: noise(width as usize * height as usize * channels.samples()),
+    }
+}
+
+/// A JPEG or a palette can be a third of the bytes that its dots take, or less. What is kept is loaded by
+/// everybody who opens a sign-in page: 200 KB of it at most.
+#[test]
+fn a_picture_that_is_too_large_to_keep_once_drawn_anew_is_made_smaller() {
+    use png::ColorType::{Grayscale, GrayscaleAlpha, Rgb, Rgba};
+    for (width, height, channels, becomes) in [
+        // It can be kept as it is.
+        (1024, 60, Rgb, (1024, 60)),
+        // Twice as large as it is shown, as wide for its height as it was.
+        (1024, 70, Rgb, (480, 33)),
+        (600, 800, Rgb, (108, 144)),
+        (1024, 1024, Grayscale, (144, 144)),
+        (1024, 1024, GrayscaleAlpha, (144, 144)),
+        (800, 240, Rgb, (480, 144)),
+        // Noise that takes more even so: as large as it is shown.
+        (800, 240, Rgba, (240, 72)),
+        (480, 144, Rgba, (240, 72)),
+    ] {
+        let picture = write(noisy(width, height, channels)).unwrap();
+        let is = (picture.width(), picture.height());
+        assert_eq!(is, becomes, "{width} by {height}, {channels:?}");
+        assert!(picture.png().len() <= MOST_KEPT);
+        assert_eq!(dots(&picture).0, channels);
+    }
+}
+
+#[test]
+fn a_photo_is_taken() {
+    let picture = clean(PHOTO).unwrap();
+    assert_eq!((picture.width(), picture.height()), (108, 144));
+    assert_eq!(pieces(picture.png()), ["IHDR", "IDAT", "IEND"]);
+    // It is sent again as it is kept, and stays so.
+    assert_eq!(clean(picture.png()), Ok(picture));
+}
+
+#[test]
+fn a_smaller_picture_is_the_mean_of_what_it_was() {
+    use png::ColorType::{Grayscale, Rgb, Rgba};
+    let small = |width, height, channels, bytes: &[u8], most_width, most_height| {
+        let dots = Dots {
+            width,
+            height,
+            channels,
+            bytes: bytes.to_vec(),
+        };
+        let small = smaller::smaller(dots, most_width, most_height);
+        (small.width, small.height, small.bytes)
     };
-    // What is kept is loaded by everybody who opens a sign-in page: 200 KB of it at most.
-    assert!(write(dots(60)).is_ok());
-    assert_eq!(write(dots(70)), Err(Refused::TooDetailed));
+    // Two by two become one, and each colour is its own mean.
+    let four = [0, 10, 20, 100, 10, 40, 100, 30, 20, 200, 30, 40];
+    assert_eq!(small(2, 2, Rgb, &four, 1, 1), (1, 1, vec![100, 20, 30]));
+    // Three become two: the one in the middle is half of each.
+    assert_eq!(
+        small(3, 1, Grayscale, &[0, 90, 240], 2, 1),
+        (2, 1, vec![30, 190])
+    );
+    // No side is lost, however long the other.
+    assert_eq!(small(9, 1, Grayscale, &[7; 9], 2, 2), (2, 1, vec![7, 7]));
+    assert_eq!(small(1, 9, Grayscale, &[7; 9], 2, 2), (1, 2, vec![7, 7]));
+    // It is never made larger.
+    assert_eq!(small(1, 1, Grayscale, &[7], 4, 4), (1, 1, vec![7]));
+    // What cannot be seen gives the one beside it no colour, and a faint one gives little.
+    let edge = [255, 0, 0, 0, 0, 0, 200, 255];
+    assert_eq!(small(2, 1, Rgba, &edge, 1, 1), (1, 1, vec![0, 0, 200, 128]));
+    let faint = [200, 0, 0, 50, 0, 0, 200, 150];
+    assert_eq!(
+        small(2, 1, Rgba, &faint, 1, 1),
+        (1, 1, vec![50, 0, 150, 100])
+    );
+    assert_eq!(small(2, 1, Rgba, &[0; 8], 1, 1), (1, 1, vec![0; 4]));
+}
+
+/// What was rubbed out is no more to be found in a picture that was made smaller.
+#[test]
+fn what_was_rubbed_out_is_in_no_smaller_picture_either() {
+    let mut sent = noisy(1024, 1024, png::ColorType::Rgba);
+    for (at, dot) in sent.bytes.chunks_exact_mut(4).enumerate() {
+        // The right half is green behind nothing.
+        if at % 1024 >= 512 {
+            dot.copy_from_slice(&[0, 255, 0, 0]);
+        }
+    }
+    let picture = write(sent).unwrap();
+    assert_eq!((picture.width(), picture.height()), (144, 144));
+    let (_, bytes) = dots(&picture);
+    for row in bytes.chunks_exact(144 * 4) {
+        assert!(row[72 * 4..].iter().all(|one| *one == 0));
+        assert!(row[3] > 0);
+    }
+}
+
+/// A logo of this colour and see-through around it, a tenth of the whole, with a few dots of another.
+fn logo(colour: [u8; 3], others: usize, other: [u8; 3]) -> Vec<u8> {
+    let mut bytes = vec![0; 100 * 100 * 4];
+    for (at, dot) in bytes.chunks_exact_mut(4).take(1000).enumerate() {
+        let [r, g, b] = if at < others { other } else { colour };
+        dot.copy_from_slice(&[r, g, b, 255]);
+    }
+    png_of(100, 100, |_| {}, &bytes)
+}
+
+#[test]
+fn a_picture_that_is_nearly_all_of_the_shade_of_the_page_is_known() {
+    const RED: [u8; 3] = [220, 40, 40];
+    let seen = |sent: &[u8]| {
+        let picture = clean(sent).unwrap();
+        (
+            picture.is_seen_on(Screen::Light),
+            picture.is_seen_on(Screen::Dark),
+        )
+    };
+    for (colour, light, dark) in [
+        ([0, 0, 0], true, false),
+        ([20, 30, 45], true, false),
+        ([255, 255, 255], false, true),
+        ([250, 248, 200], false, true),
+        ([120, 120, 120], true, true),
+        (RED, true, true),
+    ] {
+        assert_eq!(seen(&logo(colour, 0, RED)), (light, dark), "{colour:?}");
+    }
+    // A few dots of another colour do not show it, and a part of it does.
+    assert_eq!(seen(&logo([0; 3], 19, RED)), (true, false));
+    assert_eq!(seen(&logo([0; 3], 20, RED)), (true, true));
+
+    // Thin and black on white of its own, as a JPEG has it: the white is seen on a dark page, and the
+    // writing on a light one.
+    let mut page = vec![255; 100 * 100 * 3];
+    page[..3 * 300].fill(0);
+    let rgb = |bytes: &[u8]| {
+        let set = |encoder: &mut png::Encoder<'_, &mut Vec<u8>>| {
+            encoder.set_color(png::ColorType::Rgb);
+        };
+        png_of(100, 100, set, bytes)
+    };
+    assert_eq!(seen(&rgb(&page)), (true, true));
+    assert_eq!(seen(&rgb(&[255; 100 * 100 * 3])), (false, true));
+
+    // So faint that it is nowhere seen, and nothing at all.
+    let mut faint = vec![0; 100 * 100 * 4];
+    for dot in faint.chunks_exact_mut(4) {
+        dot[3] = 9;
+    }
+    assert_eq!(seen(&png_of(100, 100, |_| {}, &faint)), (false, false));
+    let nothing = vec![0; 100 * 100 * 4];
+    assert_eq!(seen(&png_of(100, 100, |_| {}, &nothing)), (false, false));
+}
+
+/// The grounds are those of the pages.
+#[test]
+fn a_picture_is_held_against_the_ground_of_the_page() {
+    let tokens = include_str!("../../../../console/src/styles/tokens.css");
+    let after = tokens.split_once("--ground: light-dark(").unwrap().1;
+    let (light, rest) = after.split_once("), ").unwrap();
+    let dark = rest.split_once("))").unwrap().0;
+    for (screen, says) in [(Screen::Light, light), (Screen::Dark, dark)] {
+        let shades = crate::colour::accent_for(&format!("{says})")).unwrap();
+        let [r, g, b] = screen.ground();
+        assert_eq!(shades.accent.to_string(), format!("#{r:02x}{g:02x}{b:02x}"));
+    }
 }
 
 /// EXIF that says which way up the dots are, in either order of bytes.
@@ -601,7 +760,6 @@ fn every_refusal_says_what_to_do() {
         Refused::Animated,
         Refused::TooWide,
         Refused::Broken,
-        Refused::TooDetailed,
     ];
     let codes: std::collections::BTreeSet<_> = all.iter().map(|one| one.code()).collect();
     assert_eq!(codes.len(), all.len());

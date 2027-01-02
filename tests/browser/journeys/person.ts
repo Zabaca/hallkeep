@@ -90,6 +90,9 @@ export class Person {
   }
 
   async press(target: Locator) {
+    // A page shows its buttons before its scripts are there, and a passkey button does nothing without them.
+    await expect(target).toBeVisible();
+    await this.page.waitForLoadState("load");
     if (this.hand === "keyboard") {
       await this.reach(target);
       // As a click waits by itself: in a list that has just changed, no button takes a press for a moment.

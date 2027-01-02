@@ -195,6 +195,20 @@ async fn somebody_signed_in_signs_up_as_who_they_are() {
     assert!(!page.body.contains("Robin"), "{}", page.body);
 }
 
+/// Each look at the page counts for the network that it comes from, as each at the page that turns them away does.
+#[tokio::test]
+async fn the_page_for_somebody_known_is_counted() {
+    let mut place = Place::with_robin().await;
+    let to = place.robin_signs_up().await;
+    assert_eq!(place.owner.get(&to).await.status, 200);
+    // As when many have looked from there. The page that turned them away made the count.
+    let many =
+        "UPDATE tries SET held_until = now() + interval '1 hour' WHERE kind = 'no_access_page'";
+    place.run(many).await;
+    let page = place.owner.get(&to).await;
+    assert_eq!(page.status, 429, "{}", page.body);
+}
+
 /// What the page holds is of one person and one sign-in.
 #[tokio::test]
 async fn nobody_is_signed_up_by_a_page_that_is_not_theirs() {
@@ -439,8 +453,10 @@ async fn leads_to_asking(place: &mut Place, to: &str, open: &Page, says: &str, w
     let page = asked.get(&no_access).await;
     assert!(page.body.contains("You asked for"), "{}", page.body);
     assert!(!page.body.contains(WHOM), "{}", page.body);
+    // The asking first, as the job that passes it on takes them. The other way round each can wait for the
+    // other, and a request that the job makes in between stays.
     place
-        .run("DELETE FROM access_requests; DELETE FROM asked_access")
+        .run("DELETE FROM asked_access; DELETE FROM access_requests")
         .await;
 }
 
@@ -1078,4 +1094,19 @@ async fn whoever_needs_a_passkey_there_makes_one_on_the_way() {
     let there = "kim@example.com true; robin@example.com true";
     assert_eq!(place.value(THERE).await, there);
     assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "2");
+}
+
+#[tokio::test]
+async fn the_letter_to_somebody_known_elsewhere_does_not_say_that_there_is_nothing_to_sign_up_for()
+{
+    let mut place = Place::with_robin().await;
+    let mut browser = place.server.browser();
+    place.asks(&mut browser, ROBIN).await;
+    let letter = place.letter(ROBIN, 0).await.replace("=\r\n", "");
+    assert!(letter.contains("no code in this letter"), "{letter}");
+    assert!(!letter.contains("nothing to sign up for"), "{letter}");
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    press(&mut place.owner, &page, |_| true).await;
+    assert_eq!(place.value(THERE).await, "robin@example.com true");
 }

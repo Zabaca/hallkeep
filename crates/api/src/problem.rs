@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AN_OWNER_CAN_SAY_SO, ApprovalFailure, Failure, IdsMissing, KeyRefused, LETTERS_TO_ONE_IN_A_DAY,
     MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed, NotForCustomer, Permission, Reason, Role,
-    Thing,
+    Thing, day_and_time,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -20,9 +20,24 @@ use crate::plans::words::{called, count};
 use crate::route::Parameter;
 
 /// What to do before an app gets a secret with which it would know nobody again.
-const KEEP_THE_IDS: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true. If it was there, give \"hallkeep import authentik people\" with --move once more: it keeps the ids of each app that has the short name here that is in its file from there. For an app with another one it keeps none and says nothing: give it that short name first, with \"hallkeep app change\" and --name, or add it from that file.";
+fn keep_the_ids(ids: IdsMissing) -> String {
+    let when = ids.not_before.map_or_else(
+        || "If it was there, give".to_owned(),
+        |until| {
+            format!(
+                "If it was there, wait until {}: it was open to another organization a short while ago, and no id is kept for it before. Then give",
+                day_and_time(until)
+            )
+        },
+    );
+    let told = if ids.told == 0 { "" } else { TOLD_LAST };
+    format!("{NEVER_THERE} {when} {KEEP_THE_IDS}{told}")
+}
+
+const NEVER_THERE: &str = "If the app was never at the other login server, or is to take everybody for somebody new, send it again with \"without_ids\" as true.";
+const KEEP_THE_IDS: &str = "\"hallkeep import authentik people\" with --move once more, with a new yes if that one is over: it keeps the ids of each app that has the short name here that is in its file from there. For an app with another one it keeps none and says nothing: give it that short name first, with \"hallkeep app change\" and --name, or add it from that file.";
 /// The same where somebody opened it from here already.
-const TOLD_LAST: &str = "Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
+const TOLD_LAST: &str = " Whoever opened it already is known to it as somebody new for as long as it is here, so then add it anew first: \"hallkeep import authentik check\" says how.";
 
 /// Of those whom an app would not know again, who opened it from here before an id was kept.
 pub(crate) fn told(ids: IdsMissing) -> String {
@@ -927,11 +942,7 @@ impl From<Failure> for Problem {
                     },
                     told(ids),
                 ),
-                if ids.told == 0 {
-                    KEEP_THE_IDS.to_owned()
-                } else {
-                    format!("{KEEP_THE_IDS} {TOLD_LAST}")
-                },
+                keep_the_ids(ids),
             ),
             Failure::Gone => Self::new(
                 Code::RemovedMeanwhile,

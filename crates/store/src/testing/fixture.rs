@@ -774,6 +774,7 @@ async fn side(
         "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, sign_in, disabled_at) VALUES (uuidv7(), $1, 'saml', 'Northwind', 'https://sso.example.com/metadata', 'https://sso.example.com/sign-in', now())",
         // One that reads, since a file that an organization was written into is read again.
         "INSERT INTO outside_certificates (organization_id, login_id, key_hash, certificate, ends_at) SELECT $1, id, sha256('key'::bytea), decode('MIIBajCCARCgAwIBAgIUbMDduPz0svlq9B15v2GULz204qQwCgYIKoZIzj0EAwIwGjEYMBYGA1UEAwwPc3NvLmV4YW1wbGUuY29tMCAXDTI2MTIzMDA0MjMyNVoYDzIxMjYxMjA2MDQyMzI1WjAaMRgwFgYDVQQDDA9zc28uZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS4YlKyR8liw0cXuYZIA2hUW/wqiEAl8RpiHs6H0f4719P7cbBtuQceHDJmSHjjEddhQOY+z224ew7JDZNRHPI6ozIwMDAdBgNVHQ4EFgQUE1BpvTTTP+tbhv2D1+4n9CS5ruwwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiAegJE+y3AkKYjHcLhQKIsqdaizECrI2uhLDpRBac2vmQIhAPsw3u+q4KfEfiX7ua5wLXw0zu/ZfhSai74uoNIBMCER', 'base64'), now() + interval '5 years' FROM outside_logins WHERE organization_id = $1 AND by_saml",
+        "INSERT INTO outside_known_keys (organization_id, key_hash) VALUES ($1, sha256('known'::bytea))",
         "INSERT INTO saml_seen (organization_id, login_id, assertion_hash, expires_at) SELECT $1, id, sha256('assertion'::bytea), now() + interval '6 minutes' FROM outside_logins WHERE organization_id = $1 AND by_saml",
         "INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, address, connected_at) SELECT gen_random_uuid(), $1, m.person_id, l.id, 'https://accounts.google.com', m.id::text, 'somebody@example.com', now() FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1 AND NOT l.by_saml",
         "INSERT INTO outside_begun (id, state_hash, what, organization_id, login_id, version, person_id, sealed, expires_at) SELECT gen_random_uuid(), sha256(m.id::text::bytea), 'try', $1, l.id, l.version, m.person_id, 'sealed', now() + interval '10 minutes' FROM outside_logins l JOIN memberships m USING (organization_id) WHERE l.organization_id = $1 AND NOT l.by_saml",
@@ -800,6 +801,7 @@ async fn side(
         // Taken back, so that it shuts nothing.
         "INSERT INTO organization_ends (organization_id, ended_at, taken_back_at) VALUES ($1, '2026-01-01', '2026-01-02')",
         "INSERT INTO moves (organization_id, id, print, shown, made_at, expires_at) VALUES ($1, $6, $8, '{}', now(), now() + interval '1 day')",
+        "INSERT INTO said_to_be_one (organization_id, app_id, asked, said_at) VALUES ($1, $2, 'https://authentik.example.com', now())",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",
         "INSERT INTO leaving_dates (organization_id, membership_id, leaves_at, set_by_agent, set_as) VALUES ($1, $7, now() + interval '30 days', $3, 'admin')",

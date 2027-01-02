@@ -45,6 +45,15 @@ impl OutsideLogins for Store {
         .await
     }
 
+    async fn known_keys(&self, by: &Acting, keys: Vec<[u8; 32]>) -> Result<Vec<[u8; 32]>> {
+        let keys = &keys;
+        self.read(by, |mut tx| async move {
+            let known = tx.known_keys(keys).await?;
+            Ok((tx, known))
+        })
+        .await
+    }
+
     async fn add_outside_login(
         &self,
         by: &Acting,
@@ -381,7 +390,7 @@ fn server_of(logins: &mut [OutsideLoginSettings], of: Uuid) -> Option<&mut Their
     }
 }
 
-/// Without who added it and tried it.
+/// Without who added it and tried it, and so without whether that shows that it is the server's.
 fn certificate(row: &PgRow) -> Result<TheirCertificate> {
     Ok(TheirCertificate {
         der: row.try_get("certificate")?,
@@ -392,6 +401,8 @@ fn certificate(row: &PgRow) -> Result<TheirCertificate> {
         added_by: None,
         last_signed_at: row.try_get("last_signed_at")?,
         last_tried_by: None,
+        signs_people_in: false,
+        key_may_be_known: false,
     })
 }
 
@@ -446,10 +457,13 @@ impl Tx<InOrganization> {
         }
         let mut login = OutsideLoginSettings::new(new.id, new.kind.clone(), now);
         login.apply(&new.set)?;
+        self.takes_no_known_key(&login).await?;
+        let ((member, agent), word) = (who(by.actor()), self.on_word_of(by.actor()).await?);
         sqlx::query(
             "INSERT INTO outside_logins
-                (id, organization_id, disabled_at, created_at, kind, issuer, title)
-            VALUES ($1, $2, $3, $3, $4, $5, $6)",
+                (id, organization_id, disabled_at, created_at, kind, issuer, title,
+                set_up_at, set_up_by_membership, set_up_by_agent, set_up_on_word_of)
+            VALUES ($1, $2, $3, $3, $4, $5, $6, clock_timestamp(), $7, $8, $9)",
         )
         .bind(login.id.as_uuid())
         .bind(self.organization())
@@ -457,6 +471,9 @@ impl Tx<InOrganization> {
         .bind(login.kind.as_str())
         .bind(login.kind.issuer())
         .bind(&login.title)
+        .bind(member)
+        .bind(agent)
+        .bind(word)
         .execute(self.connection())
         .await
         .map_err(same_server)?;
@@ -540,6 +557,7 @@ impl Tx<InOrganization> {
             && !is.on
             && self.is_somebody_connected(login).await?;
         let changes = is.apply_in_use(change, is_connected)?;
+        self.takes_no_known_key(&is).await?;
         let set_up = OutsideLoginNoted::after(&is, &changes, is_connected);
         if InUse::of(&changes, &set_up).is_some_and(InUse::takes_an_owner) {
             self.takes_an_owner(by, role)?;
@@ -557,8 +575,11 @@ impl Tx<InOrganization> {
                 .await?;
         }
         self.save_outside_login(by.actor(), &is, change).await?;
-        if is.on && takes_a_known_key(&changes) {
-            self.new_edition(login).await?;
+        if takes_a_known_key(&changes) {
+            self.keep_known_keys(&is, had.as_deref()).await?;
+            if is.on {
+                self.new_edition(login).await?;
+            }
         }
         let event = Event::OutsideLoginChanged {
             login: was,
@@ -610,7 +631,62 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Whether a certificate that stays, or another one with its key, is known to be the server's (see [`Self::signs`]).
+    /// Refuses a certificate that is new here when somebody said before that others may have its key. The server goes on
+    /// naming it until somebody changes that there, so it comes back with the next reading of its metadata.
+    async fn takes_no_known_key(&mut self, is: &OutsideLoginSettings) -> Result<()> {
+        let all = is
+            .kind
+            .saml()
+            .map_or(&[][..], |server| &server.certificates);
+        let new: Vec<_> = all.iter().filter(|one| one.added_at.is_none()).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let keys: Vec<_> = new.iter().map(|one| one.key).collect();
+        let known = self.known_keys(&keys).await?;
+        match new.iter().find(|one| known.contains(&one.key)) {
+            Some(back) => Err(OutsideLoginFailure::KeyComesBack(back.fingerprint).into()),
+            None => Ok(()),
+        }
+    }
+
+    async fn known_keys(&mut self, keys: &[[u8; 32]]) -> Result<Vec<[u8; 32]>> {
+        let known = sqlx::query_scalar(
+            "SELECT key_hash::bytea FROM outside_known_keys
+                WHERE organization_id = $1 AND key_hash::bytea = ANY ($2)",
+        )
+        .bind(self.organization())
+        .bind(keys.iter().map(|one| one.to_vec()).collect::<Vec<_>>())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(known)
+    }
+
+    /// Writes down the keys of those that went, each once.
+    async fn keep_known_keys(
+        &mut self,
+        is: &OutsideLoginSettings,
+        had: Option<&[TheirCertificate]>,
+    ) -> Result<()> {
+        let stay = is
+            .kind
+            .saml()
+            .map_or(&[][..], |server| &server.certificates);
+        let gone = had.unwrap_or_default().iter();
+        let gone = gone.filter(|one| !stay.iter().any(|stays| stays.key == one.key));
+        let keys: BTreeSet<_> = gone.map(|one| one.key.to_vec()).collect();
+        sqlx::query(
+            "INSERT INTO outside_known_keys (organization_id, key_hash)
+            SELECT $1, key FROM unnest($2::bytea[]) key ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(Vec::from_iter(keys))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Whether a certificate that stays, or another one with its key, is known to be the server's.
     /// When the server has another one now, it has to have signed after each one that goes, or that is not so. When
     /// somebody else may have the key, they could sign with it once more to keep it here, so then it is not asked.
     async fn goes_on_signing(
@@ -628,20 +704,11 @@ impl Tx<InOrganization> {
         let last = goes.iter().filter_map(|one| one.last_signed_at).max();
         let last = last.filter(|_| because != Some(TakenBecause::KeyMayBeKnown));
         for one in stays {
-            if one.last_signed_at > last && self.signs(one).await? {
+            if one.last_signed_at > last && one.signs_people_in {
                 return Ok(true);
             }
         }
         Ok(false)
-    }
-
-    /// Whether this one is known to be the server's: somebody came in by it, or an owner tried it. An admin's own try
-    /// shows nothing, since they may have put it there themselves.
-    async fn signs(&mut self, one: &TheirCertificate) -> Result<bool> {
-        Ok(match &one.last_tried_by {
-            Some(tried_by) => self.is_owner(tried_by.id).await?,
-            None => one.last_signed_at.is_some(),
-        })
     }
 
     /// Whether somebody who is connected to this login is let in by it, as far as anybody can know here.
@@ -650,12 +717,7 @@ impl Tx<InOrganization> {
         let Some(server) = is.kind.saml() else {
             return Ok(true);
         };
-        for one in &server.certificates {
-            if self.signs(one).await? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(server.certificates.iter().any(|one| one.signs_people_in))
     }
 
     /// Whether this person is an owner here now, and not disabled.
@@ -735,8 +797,10 @@ impl Tx<InOrganization> {
                 c.last_signed_at, c.last_tried_by, t.name::text AS tried_name,
                 c.added_by_membership AS set_by_membership, c.added_by_agent AS set_by_agent,
                 coalesce(m.name::text, a.name::text) AS set_by_name,
-                c.added_on_word_of AS on_word_of, w.name::text AS on_word_of_name
+                c.added_on_word_of AS on_word_of, w.name::text AS on_word_of_name,
+                k.key_hash IS NOT NULL AS key_may_be_known
             FROM outside_certificates c
+            LEFT JOIN outside_known_keys k ON k.organization_id = c.organization_id AND k.key_hash = c.key_hash
             LEFT JOIN memberships t ON t.organization_id = c.organization_id AND t.id = c.last_tried_by
             LEFT JOIN memberships m ON m.organization_id = c.organization_id AND m.id = c.added_by_membership
             LEFT JOIN agents a ON a.organization_id = c.organization_id AND a.id = c.added_by_agent
@@ -748,12 +812,25 @@ impl Tx<InOrganization> {
         .bind(by_saml)
         .fetch_all(self.connection())
         .await?;
+        let mut owners = BTreeSet::new();
+        for row in &rows {
+            if let Some(by) = row.try_get("last_tried_by")?
+                && self.is_owner(MembershipId::from_uuid(by)).await?
+            {
+                owners.insert(by);
+            }
+        }
         for row in rows {
             if let Some(server) = server_of(logins, row.try_get("login_id")?) {
+                let one = certificate(&row)?;
+                let tried_by: Option<Uuid> = row.try_get("last_tried_by")?;
                 server.certificates.push(TheirCertificate {
                     added_by: Some(who_set(&row)?),
+                    signs_people_in: one.last_signed_at.is_some()
+                        && tried_by.is_none_or(|by| owners.contains(&by)),
                     last_tried_by: member(&row, "last_tried_by", "tried_name")?,
-                    ..certificate(&row)?
+                    key_may_be_known: row.try_get("key_may_be_known")?,
+                    ..one
                 });
             }
         }
@@ -889,6 +966,12 @@ impl Tx<InOrganization> {
                 sign_in_set_by_agent = CASE WHEN sign_in IS DISTINCT FROM $9 THEN $13 ELSE sign_in_set_by_agent END,
                 sign_in_set_on_word_of =
                     CASE WHEN sign_in IS DISTINCT FROM $9 THEN $14 ELSE sign_in_set_on_word_of END,
+                client_set_at = CASE WHEN client_id IS DISTINCT FROM $4 THEN clock_timestamp() ELSE client_set_at END,
+                client_set_by_membership =
+                    CASE WHEN client_id IS DISTINCT FROM $4 THEN $12 ELSE client_set_by_membership END,
+                client_set_by_agent = CASE WHEN client_id IS DISTINCT FROM $4 THEN $13 ELSE client_set_by_agent END,
+                client_set_on_word_of =
+                    CASE WHEN client_id IS DISTINCT FROM $4 THEN $14 ELSE client_set_on_word_of END,
                 version = version + 1
             WHERE organization_id = $1 AND id = $2",
         )
@@ -1111,6 +1194,8 @@ mod tests {
             added_at: None,
             last_signed_at: None,
             last_tried_by: None,
+            signs_people_in: false,
+            key_may_be_known: false,
             added_by: None,
         }
     }

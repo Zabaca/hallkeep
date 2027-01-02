@@ -1,7 +1,8 @@
 import { whoAmI } from "../api/client.ts";
 import { readAgain } from "../api/read.ts";
-import { leaveFor, loadAgain } from "../lib/leaving.ts";
+import { leaveFor } from "../lib/leaving.ts";
 import { ProblemError } from "../lib/problem.ts";
+import { nowSignedIn } from "./who.ts";
 
 /** To the server's own sign-in page, and from there back to this address. */
 export const goSignIn = (): void => {
@@ -18,9 +19,9 @@ export const signInAgain = async (caller: string): Promise<boolean> => {
       return true;
     }
     if (value.organizations.every((one) => one.role !== null)) {
-      // Someone else did, and nothing of this page is theirs.
-      loadAgain();
-      return false;
+      // Someone else did, and nothing of this page is theirs. It stays, and they are told.
+      nowSignedIn(value.organizations);
+      return true;
     }
   } catch (thrown) {
     if (!(thrown instanceof ProblemError) || thrown.problem.code === "unreachable") throw thrown;

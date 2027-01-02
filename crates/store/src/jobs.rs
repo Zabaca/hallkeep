@@ -336,6 +336,9 @@ impl Jobs for Store {
                     let because = "UPDATE silent_lines SET why = $2 WHERE line = $1";
                     let because = sqlx::query(because).bind(&job.line.name).bind(why);
                     because.execute(tx.connection()).await?;
+                    if matches!(job.work, Work::ReadAccounts { .. }) {
+                        tx.say_why_it_waits(&job.line, why).await?;
+                    }
                     again_at = again_at.map(|at| at.max(silence.until));
                     if job.work.is_asked_for_by_anybody() {
                         // These are not taken by their line, which is this one alone.
@@ -787,6 +790,64 @@ impl Tx<System> {
             failures: Some(failures.unsigned_abs()),
             until,
         })
+    }
+
+    /// A look that somebody asked for waits for the same app as that of the night, and one of the two is tried for both. So
+    /// whoever reads about theirs reads why that one came to nothing.
+    ///
+    /// Where the asked one is failing at this very moment it is passed over, since that says why by itself, and the two would
+    /// wait for each other: each holds its own job and wants the line next.
+    async fn say_why_it_waits(&mut self, line: &Line, why: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE jobs SET last_error = $2 WHERE id = ANY (ARRAY(
+                SELECT id FROM jobs WHERE line = $1 AND key = line AND done_at IS NULL
+                    AND attempts > 0 FOR NO KEY UPDATE SKIP LOCKED))",
+        )
+        .bind(&line.name)
+        .bind(why)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Brings the next try forward of the look at an app's accounts that somebody asked for and that waits for it. It is
+    /// one try and no more: how often it failed stays, so what it waits after that is as long as before. What the app
+    /// asked for stays too.
+    ///
+    /// After a silence only the line waits, and what was never tried waits no longer than a minute, or for as long as the app
+    /// asked for (`new_at`). So this goes by that. What failed by itself is brought forward once a minute.
+    pub(crate) async fn try_look_soon(&mut self, app: AppId) -> Result<()> {
+        // One whose time is near can be under way, and is left alone.
+        // Whether it was tried is told by `attempts`, since an ask takes its `last_error` away.
+        let look: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, line FROM jobs WHERE line = 'read_accounts ' || $1::uuid AND key = line
+                AND done_at IS NULL AND attempts > 0
+                AND (next_at <= now() OR next_at > now() + $2)
+                AND coalesce((data ->> 'asked_again')::float8 <= extract(epoch FROM now() - $3), true)
+            FOR NO KEY UPDATE",
+        )
+        .bind(app.as_uuid())
+        .bind(TAKEN_FOR + Duration::MINUTE)
+        .bind(pause_for_new_after(u32::MAX))
+        .fetch_optional(self.connection())
+        .await?;
+        let Some((id, line)) = look else {
+            return Ok(());
+        };
+        sqlx::query(
+            "WITH line AS (
+                UPDATE silent_lines SET next_at = least(next_at, new_at) WHERE line = $2 RETURNING new_at)
+            UPDATE jobs SET next_at = least(next_at, now()),
+                last_error = CASE WHEN EXISTS (SELECT FROM line WHERE new_at > now() + $3) THEN last_error END,
+                data = data || jsonb_build_object('asked_again', extract(epoch FROM now()))
+            WHERE id = $1",
+        )
+        .bind(id)
+        .bind(line)
+        .bind(pause_for_new_after(u32::MAX))
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// The whole line waits at least until then.

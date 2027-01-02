@@ -67,7 +67,7 @@ async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
         ),
         (
             with(&|new| new["saml"]["addresses"][0]["address"] = json!("javascript:alert(1)")),
-            "saml.addresses",
+            "saml.addresses[0]",
             "value_wrong",
         ),
         (
@@ -120,6 +120,49 @@ async fn an_app_with_saml_that_cannot_be_is_refused_and_makes_no_key() {
     let login = api.get(SAML, &admin).await.good();
     assert_eq!(login["keys"], json!([]));
     assert_eq!(login["notes"][0]["code"], "no_saml_key");
+}
+
+/// Of several addresses it is said which, of a new app and of one that is there.
+#[tokio::test]
+async fn an_address_in_a_list_that_cannot_be_is_told_with_its_place() {
+    let (api, admin) = start().await;
+    api.post(APPS, notes(), &admin).await.good();
+    let at = |name: &str| json!({ "address": format!("https://notes.example.com/{name}") });
+    let bad = json!({ "address": "javascript:alert(1)" });
+    let long = at(&"a".repeat(3000));
+    let numbered = |name: &str, number: u16| {
+        let mut one = at(name);
+        one["number"] = json!(number);
+        one
+    };
+    for (list, told) in [
+        (json!([at("a"), bad]), vec!["saml.addresses[1]"]),
+        (
+            json!([bad, at("a"), long]),
+            vec!["saml.addresses[0]", "saml.addresses[2]"],
+        ),
+        (
+            json!([at("a"), at("b"), at("a")]),
+            vec!["saml.addresses[2]"],
+        ),
+        (
+            json!([numbered("a", 1), at("b"), numbered("c", 1)]),
+            vec!["saml.addresses[2]"],
+        ),
+        (json!([]), vec!["saml.addresses"]),
+    ] {
+        let mut new = notes();
+        new["name"] = json!("other");
+        new["saml"]["addresses"] = list.clone();
+        let change = json!({ "saml": { "addresses": list } });
+        let expected: Vec<_> = told
+            .iter()
+            .map(|field| ((*field).to_owned(), "value_wrong".to_owned()))
+            .collect();
+        assert_eq!(faults(&api.post(APPS, new, &admin).await), expected);
+        let said = api.patch(&format!("{APPS}/notes"), change, &admin).await;
+        assert_eq!(faults(&said), expected);
+    }
 }
 
 #[tokio::test]
@@ -615,6 +658,96 @@ async fn an_app_that_stays_with_a_key_says_so_until_it_goes_over() {
     api.post(&sign(id), json!({}), &admin).await.good();
     let shown = third["certificate"]["fingerprint"].clone();
     assert_eq!(to_take().await, (shown, Vec::new()));
+}
+
+/// When the key that signs does not open, whoever stays with the one before gets in as before. An agent has only the note to
+/// go by, so what it says to do leads out, and puts no app on the lost key.
+#[tokio::test]
+async fn a_lost_key_that_signs_is_not_told_as_if_it_kept_everybody_out() {
+    let (api, admin) = start().await;
+    let keys = format!("{SAML}/keys");
+    let sign = |id: &str| format!("{keys}/{id}/sign");
+    api.post(APPS, notes(), &admin).await.good();
+    let both = api.post(&keys, json!({}), &admin).await.good();
+    let [one, two] = [0, 1].map(|at| both["keys"][at]["id"].as_str().unwrap().to_owned());
+    let stay = json!({ "apps_stay": true });
+    api.post(&sign(&two), stay.clone(), &admin).await.good();
+    let mut other = notes();
+    other["name"] = json!("other");
+    other["title"] = json!("Other");
+    other["saml"]["id"] = json!("https://other.example.com");
+    api.post(APPS, other, &admin).await.good();
+    let lost = format!(
+        "SET session_replication_role = replica;
+        UPDATE saml_keys SET private_key = 'sealed' WHERE id = '{two}'"
+    );
+    api.fixture.database.run(lost).await;
+
+    let closed = |of: &Value| {
+        let notes = of["notes"].as_array().unwrap().iter();
+        let closed = notes.filter(|note| note["code"] == "saml_key_closed");
+        closed.cloned().collect::<Vec<_>>()
+    };
+    let login = api.get(SAML, &admin).await.good();
+    let app = api.get(&format!("{APPS}/other"), &admin).await.good();
+    for said in [closed(&login), closed(&app)] {
+        let [note] = said.as_slice() else {
+            panic!("{said:?}")
+        };
+        let detail = note["detail"].as_str().unwrap();
+        assert!(!detail.contains("sign in to an app with SAML"), "{detail}");
+        assert!(
+            detail.contains("before are not touched by it: ") && detail.contains("Notes"),
+            "{detail}"
+        );
+        let fix = note["fix"].as_str().unwrap();
+        assert!(fix.contains(&sign(&one)), "{fix}");
+    }
+    let notes = api.get(&format!("{APPS}/notes"), &admin).await.good();
+    assert_eq!(closed(&notes), Vec::<Value>::new());
+    // Nor does any other note send an app to the lost one.
+    for (of, code) in [(&login, "saml_apps_staying"), (&notes, "saml_app_stays")] {
+        let mut all = of["notes"].as_array().unwrap().iter();
+        let note = all.find(|note| note["code"] == code).unwrap();
+        assert!(!note["fix"].as_str().unwrap().contains(&two), "{note}");
+        assert!(
+            note["fix"].as_str().unwrap().contains("Do not put"),
+            "{note}"
+        );
+        assert!(
+            !note["detail"].as_str().unwrap().contains("the last here"),
+            "{note}"
+        );
+    }
+
+    let app = json!({ "app": "other" });
+    api.post(&sign(&one), app, &admin).await.good();
+    api.post(&sign(&one), stay, &admin).await.good();
+    let left = api.delete(&format!("{keys}/{two}"), &admin).await.good();
+    assert_eq!(left["apps_staying"], json!([]));
+    assert_eq!(left["keys"][0]["id"], one.as_str());
+    assert_eq!(closed(&left), Vec::<Value>::new());
+
+    // Where no app stays with the one before, or that one does not open either, everybody is out, and that is said.
+    let next = api.post(&keys, json!({}), &admin).await.good();
+    let next = next["keys"][1]["id"].as_str().unwrap().to_owned();
+    api.post(&sign(&next), json!({}), &admin).await.good();
+    let lost = async |which: &str| {
+        let lost = format!(
+            "SET session_replication_role = replica;
+            UPDATE saml_keys SET private_key = 'sealed' WHERE {which}"
+        );
+        api.fixture.database.run(lost).await;
+        let login = api.get(SAML, &admin).await.good();
+        closed(&login)[0]["detail"].as_str().unwrap().to_owned()
+    };
+    let everybody = "nobody can sign in to an app with SAML";
+    let one_lost = lost("signs").await;
+    assert!(one_lost.contains(everybody), "{one_lost}");
+    let app = json!({ "app": "notes" });
+    api.post(&sign(&one), app, &admin).await.good();
+    let both_lost = lost("true").await;
+    assert!(both_lost.contains(everybody), "{both_lost}");
 }
 
 /// Whatever is known of a change is said before it as it is said after, and one that is refused is refused

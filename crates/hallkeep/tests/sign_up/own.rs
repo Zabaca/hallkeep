@@ -185,12 +185,39 @@ async fn somebody_new_makes_an_organization_of_their_own() {
     let untitled = kim.fill_in(&name, &untitled).await;
     assert_eq!(untitled.status, 422);
     assert!(untitled.body.contains("Fill this in."), "{}", untitled.body);
+    assert_eq!(cursor_in(&untitled), ["organization"]);
+    let long = "a".repeat(201);
+    let parts = [
+        ("name", "Kim"),
+        ("into", "own"),
+        ("organization", HILLSIDE),
+        ("given_name", &long),
+    ];
+    let parts = kim.fill_in(&name, &parts).await;
+    assert_eq!(parts.status, 422);
+    assert_eq!(cursor_in(&parts), ["given_name"]);
+    // It goes to the first that is wrong.
+    let all = [("name", " "), ("into", "own"), ("organization", " ")];
+    let all = kim.fill_in(&name, &all).await;
+    assert_eq!(cursor_in(&all), ["name", "organization"]);
+    assert_eq!(cursor_in(&kim.get(&name).await), ["name"]);
     assert_eq!(place.value(THEIRS).await, "");
     let sent = [("name", "Kim"), ("into", "own"), ("organization", HILLSIDE)];
     let on = kim.fill_in(&name, &sent).await.onward();
     assert!(Place::is_opened(&mut kim, &on).await, "{on}");
     let there = "Hillside Garage: kim@example.com owner 1";
     assert_eq!(place.value(THEIRS).await, there);
+}
+
+/// The fields that the page marks for the cursor, which goes to the first of them.
+fn cursor_in(page: &Page) -> Vec<&str> {
+    let inputs = page.body.split("<input ").skip(1);
+    let inputs = inputs.map(|one| one.split('>').next().unwrap());
+    let marked = inputs.filter(|one| one.contains(" data-focus"));
+    marked
+        .map(|one| one.split_once(" name=\"").unwrap().1)
+        .map(|one| one.split('"').next().unwrap())
+        .collect()
 }
 
 /// Refusal: anybody can sign up and call their organization what they like. A letter that Hallkeep sends for it says no
@@ -267,6 +294,12 @@ async fn somebody_signed_in_makes_an_organization_of_their_own_and_another() {
     }
     let untitled = press(&mut robin, &page, |_| true).await;
     assert_eq!(untitled.status, 422);
+    assert_eq!(cursor_in(&untitled), ["organization"]);
+    assert!(
+        untitled.body.contains("/scripts/focus.js\""),
+        "{}",
+        untitled.body
+    );
     assert!(untitled.body.contains("Fill this in."), "{}", untitled.body);
     let mut fields = sent_by(&page, JOIN);
     fields.push(("organization".to_owned(), HILLSIDE.to_owned()));

@@ -11,18 +11,18 @@ import { byName } from "../lib/by-name.ts";
 import { loading, ready } from "../lib/load.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./Apps.words.ts";
-import { Offers } from "./Offers.tsx";
+import { Offers, useOffers } from "./Offers.tsx";
 
 type Listed = Answer<"get", "/apps">["items"][number];
 
 /** What is wrong with an app, which its row says, and only then. */
-const troubleOf = (app: Listed): State | undefined => {
+const troubleOf = (app: Listed, organization: string): State | undefined => {
   if (!app.enabled) return { tone: "plain", text: words.off };
   // Of one that nobody ever got into, anybody's request could say so.
   if (app.sign_ins?.state === "stopped" && app.sign_ins.ever_worked) {
     return { tone: "bad", text: words.broken };
   }
-  return app.grants === 0 ? { tone: "plain", text: words.nobody } : undefined;
+  return app.grants === 0 ? { tone: "plain", text: words.nobody(organization) } : undefined;
 };
 
 export default function Apps() {
@@ -37,8 +37,8 @@ export default function Apps() {
   // An organization may have only what others opened to it, and "No apps yet" would be wrong there.
   const onlyOthers = none && others.state === "ready" && others.value.length > 0;
   // What is offered stands above them, and would push them down when it came later.
-  const offers = useAll("/offers", {}).load;
-  const waits = offers.state === "loading" || (none && others.state === "loading");
+  const offers = useOffers();
+  const waits = offers.waits || (none && others.state === "loading");
   const own = waits ? loading : load;
 
   return (
@@ -53,7 +53,7 @@ export default function Apps() {
             </Button>
           )}
         </PageHead>
-        <Offers of={offers} />
+        <Offers of={offers.of} />
         {!onlyOthers && (
           <RuledList
             label={words.title}
@@ -64,7 +64,7 @@ export default function Apps() {
                       id: thingId("app", app.id),
                       kind: "app" as const,
                       name: app.title,
-                      state: troubleOf(app),
+                      state: troubleOf(app, organization.title),
                     })),
                   )
                 : own

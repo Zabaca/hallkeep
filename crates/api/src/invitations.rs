@@ -2,9 +2,9 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Actor, AppId, FailedLetter, GroupId, INVITATION_LASTS, Invitation, InvitationFailure,
-    InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
-    LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId, Named,
+    Actor, AppId, FailedLetter, GroupId, HadMailbox, INVITATION_LASTS, Invitation,
+    InvitationFailure, InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
+    LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId,
     NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS, Permission, Role, Sending, Thing,
     Through, Whose, could_be_a_link, cut_title, day_and_time,
 };
@@ -168,8 +168,12 @@ pub struct InvitationShown {
     /// hand.
     #[schema(required = true)]
     letter: Option<LetterShown>,
-    /// Who invited, as they are called now.
+    /// Who invited, as they are called now. `system` when the key of an app did, which `by_app` names.
     made_by: ActorShown,
+    /// The app whose key invited, where the organization is a customer of it. Null when somebody here did, and when
+    /// the app is not open here any more.
+    #[schema(required = true, example = json!(null))]
+    by_app: Option<Short>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
@@ -392,6 +396,11 @@ impl From<Invitation> for InvitationShown {
         let suspended = "Whoever invited may not give this any more, so the link does not work. Send the invitation again, which makes it yours, or end it.";
         let is_suspended = one.state == InvitationState::Suspended;
         let groups = one.groups.into_iter();
+        let app = one.app.map(|app| Short::of(app, AppId::as_uuid));
+        let made_by = match one.is_by_app {
+            true => ActorShown::system(),
+            false => one.made_by.into(),
+        };
         Self {
             id: one.id.as_uuid(),
             address: one.address,
@@ -400,16 +409,13 @@ impl From<Invitation> for InvitationShown {
             groups: groups
                 .map(|group| Short::of(group, GroupId::as_uuid))
                 .collect(),
-            app: one.app.map(|app| Short {
-                id: app.id.as_uuid(),
-                name: app.name,
-                title: app.title,
-            }),
+            by_app: app.clone().filter(|_| one.is_by_app),
+            app,
             state,
             why: is_suspended.then(|| suspended.to_owned()),
             over_at,
             letter,
-            made_by: one.made_by.into(),
+            made_by,
             created_at: one.created_at,
             expires_at: one.expires_at,
         }
@@ -608,6 +614,14 @@ pub fn write<S>(
             let title = title.unwrap_or("an organization");
             format!("{name} invites you to join {title}.")
         }
+        // The customer has not asked for it.
+        _ if call.is_by_app() => {
+            let app = customer_of.map(|(_, app)| app);
+            let app = app.filter(|app| !could_be_a_link(app));
+            let app = app.map_or_else(|| "An app".to_owned(), |app| format!("The app {app}"));
+            let title = title.unwrap_or("an organization");
+            format!("{app} invites you to join {title}.")
+        }
         // The name of a program says nothing to whoever gets this.
         (_, _, Some(title)) => format!("{title} invites you to join."),
         _ => "You are invited to join an organization.".to_owned(),
@@ -647,13 +661,8 @@ pub fn write<S>(
     }
 }
 
-/// `left` is whoever belonged here with this address before.
-fn made(
-    one: Invitation,
-    link: Link,
-    before: bool,
-    left: Option<Named<MembershipId>>,
-) -> InvitationMade {
+/// `left` is whoever belonged here with this address before, or with one of the same mailbox.
+fn made(one: Invitation, link: Link, before: bool, left: Option<HadMailbox>) -> InvitationMade {
     let is_by_hand = one.sending == Sending::ByHand;
     let note = match (is_by_hand, before) {
         (true, _) if link.kept_back => Note::new(
@@ -678,13 +687,18 @@ fn made(
         ),
     };
     let begins_again = left.map(|left| {
+        let with = if left.address.eq_ignore_ascii_case(&one.address) {
+            "with this address".to_owned()
+        } else {
+            format!("with {}, whose mail comes to the same mailbox,", quoted(&left.address))
+        };
         Note::new(
             "begins_again",
-            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.name)),
+            format!("{} belonged here {with} and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.who.name)),
             if is_by_hand {
-                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
+                "If it is the same person, tell them to sign in as they did then. Otherwise close the old account in each app that knows people by their address before they join: it may give it to them. Other apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
             } else {
-                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new."
+                "If it is the same person, tell them to sign in as they did then. Otherwise close the old account in each app that knows people by their address before they join: it may give it to them. Other apps take them for somebody new."
             },
         )
     });
@@ -699,7 +713,7 @@ fn made(
 async fn who_left<S: Storage>(
     call: &Call<S>,
     address: &str,
-) -> Result<Option<Named<MembershipId>>, Problem> {
+) -> Result<Option<HadMailbox>, Problem> {
     let left = call.storage.who_left(&call.by, address).await;
     left.map_err(failed)
 }

@@ -338,6 +338,23 @@ async fn whoever_was_ended_does_not_join_as_somebody_new() {
     assert_eq!(page.status, 409, "{}", page.body);
 }
 
+/// Refusal R60: whoever is signed in here while somebody else joins is named before the yes that signs them out.
+#[tokio::test]
+async fn the_last_page_names_whoever_is_signed_in_here() {
+    let all = start().await;
+    let admin = all.signed_in(all.fixture.a.admin.session).await;
+    for (browser, is_told) in [(admin, true), (stranger(), false)] {
+        let at = new(&all, &browser, "fresh", NEW).await;
+        let to = shows(&all, &browser, &at, NEW).await;
+        let page = all.asks(&browser, &to, None).await.body;
+        assert!(page.contains("Nobody has joined yet."), "{page}");
+        let told =
+            "<b><bdi>admin-a</bdi></b> is signed in now, and is signed out here when you join";
+        assert_eq!(page.contains(told), is_told, "{page}");
+        assert_eq!(page.contains("signed out here"), is_told, "{page}");
+    }
+}
+
 /// Refusal R60: the login and the rules are looked at again with each step, up to the last button.
 #[tokio::test]
 async fn a_login_that_changes_before_the_last_button_brings_nobody_in() {
@@ -704,6 +721,31 @@ async fn whoever_is_turned_away_reads_of_what_the_invitation_has() {
     }
 }
 
+/// Where nothing but the login is taken, whoever does not come back by their account joins by another one, as the page
+/// says.
+#[tokio::test]
+async fn where_only_the_login_is_taken_another_account_joins_as_somebody_new() {
+    let all = start().await;
+    let kim = ended(&all, false).await;
+    let only = r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'"#;
+    change(&all, only).await;
+    let link = invited(&all, "kim.new@example.com", true).await;
+    let browser = stranger();
+    let (_, page) = goes_invited(&all, &browser, &link, "kims").await;
+    let page = all.asks(&browser, location(&page), None).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    for says in [
+        "use another People account",
+        "an admin there can change that",
+    ] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    let (_, page) = goes_invited(&all, &browser, &link, "kims-other").await;
+    let to = location(&page).to_owned();
+    let is = who(&all, &joins(&all, &browser, &to).await).await;
+    assert!(is.is_some() && is != kim, "{is:?}");
+}
+
 /// Refusal R60: an invitation counts at its own organization's login, once, and not after it was taken back.
 #[tokio::test]
 async fn an_invitation_that_is_over_brings_nobody_in() {
@@ -751,6 +793,18 @@ async fn an_open_invitation_is_taken_with_the_digits() {
     let to = shows(&all, &browser, &at, NEW).await;
     let page = all.asks(&browser, &to, None).await;
     assert!(page.body.contains("as an auditor"), "{}", page.body);
+    // With a first name that is too long, the cursor is there and not in the name that is right.
+    let form = field(&page.body, "form");
+    let long = format!("form={form}&name=Kim+Lind&given_name={}", "a".repeat(201));
+    let wrong = all.asks(&browser, &to, Some(long)).await;
+    assert_eq!(wrong.status, 422, "{}", wrong.body);
+    let marked = wrong.body.split(" data-focus").count() - 1;
+    let (before, _) = wrong.body.split_once(" data-focus").unwrap();
+    let (_, field) = before.rsplit_once("<input ").unwrap();
+    assert!(
+        marked == 1 && field.contains("name=\"given_name\""),
+        "{field}"
+    );
     let done = joins(&all, &browser, &to).await;
     assert!(who(&all, &done).await.is_some(), "{}", done.body);
     assert_eq!(noted(&all, "invitation_accepted").await, "1");

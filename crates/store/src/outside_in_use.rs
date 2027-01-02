@@ -5,9 +5,9 @@ use std::fmt::Write as _;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    Acting, ApprovalFailure, Approvals, Asked, OutsideKind, OutsideLoginChange,
-    OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLogins, Permission, Risk,
-    Role, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, Yes,
+    Acting, ApprovalFailure, Approvals, Asked, Departures, NewOutsideLogin, OutsideKind,
+    OutsideLoginChange, OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, OutsideLogins,
+    Permission, Risk, Role, TakenBecause, TheirCertificate, TheirSaml, TheirSamlChange, Yes,
 };
 use time::OffsetDateTime;
 
@@ -33,6 +33,8 @@ pub(crate) fn certificate(of: u8, key: u8) -> TheirCertificate {
         added_at: None,
         last_signed_at: None,
         last_tried_by: None,
+        signs_people_in: false,
+        key_may_be_known: false,
         added_by: None,
     }
 }
@@ -324,6 +326,72 @@ async fn a_known_key_goes_whole_and_the_last_certificate_stays() {
     }
 }
 
+/// Refusal R69: a server goes on naming the certificate in its metadata, and whoever reads that again does not put it
+/// back. It holds for every login of the organization, also once the one that it was of is gone.
+#[tokio::test]
+async fn a_key_that_was_said_to_be_known_never_comes_back() {
+    let tried = Tried::create().await;
+    let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+    tried.make_owner(a, &a.admin).await;
+    let by = inside(store, a, &a.admin).await;
+    let add = async |by: &Acting, one: TheirCertificate| {
+        let set = OutsideLoginChange {
+            title: Some("Another".to_owned()),
+            saml: TheirSamlChange {
+                certificates: Some(vec![one]),
+                ..TheirSamlChange::default()
+            },
+            ..OutsideLoginChange::default()
+        };
+        let new = NewOutsideLogin {
+            id: OutsideLoginId::new(),
+            kind: OutsideKind::Saml(TheirSaml::default()),
+            set,
+        };
+        store
+            .add_outside_login(by, &new, None, now())
+            .await
+            .map(drop)
+    };
+    // Which one it is, by its fingerprint.
+    let comes_back = |of: u8| {
+        let back = certificate(of, 2).fingerprint;
+        failed::<Vec<u8>>(OutsideLoginFailure::KeyComesBack(back))
+    };
+    for is in [Is::On, Is::Connected, Is::Off] {
+        let fresh = "DELETE FROM outside_known_keys";
+        tried.fixture.database.run(fresh).await;
+        // With another reason it can be put back.
+        tried.set(is).await;
+        tried.does(&by, &REPLACED).await.unwrap();
+        let again = What::Certificates(&[1, 2], None);
+        assert_eq!(tried.does(&by, &again).await, Ok(vec![1, 2]), "{is:?}");
+
+        tried.does(&by, &KNOWN).await.unwrap();
+        for all in [&[1, 2][..], &[1, 2, 3], &[1, 3, 2]] {
+            let again = What::Certificates(all, None);
+            assert_eq!(tried.does(&by, &again).await, comes_back(2), "{is:?}");
+        }
+        assert_eq!(of(&tried.is().await.kind), [1], "{is:?}");
+        let another = What::Certificates(&[1, 3], None);
+        assert_eq!(tried.does(&by, &another).await, Ok(vec![1, 3]), "{is:?}");
+    }
+
+    // Another certificate with that key is no other key.
+    assert_eq!(add(&by, certificate(9, 2)).await, comes_back(9).map(drop));
+    let gone = format!("DELETE FROM outside_logins WHERE id = '{}'", tried.login);
+    tried.fixture.database.run(gone).await;
+    assert_eq!(add(&by, certificate(2, 2)).await, comes_back(2).map(drop));
+    add(&by, certificate(9, 1)).await.unwrap();
+    // What one organization says of a key counts there alone.
+    let b = &tried.fixture.b;
+    let elsewhere = inside(store, b, &b.admin).await;
+    add(&elsewhere, certificate(2, 2)).await.unwrap();
+    let theirs = store.outside_logins(&elsewhere).await.unwrap();
+    let mut theirs = theirs.iter().filter_map(|one| one.kind.saml());
+    assert!(theirs.all(|server| server.certificates.iter().all(|one| !one.key_may_be_known)));
+}
+
 /// Whoever turns the login on reads on whose word an agent set what. The log has it as well, for as long as it keeps an
 /// entry.
 #[tokio::test]
@@ -372,6 +440,71 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
     assert_eq!(words().await, " ");
 }
 
+/// Refusal R74: what an agent puts there once somebody else has said yes is as much of whoever made its key, who may
+/// have the other half of the certificate. So the report names the login for both of them.
+#[tokio::test]
+async fn what_an_agent_put_there_with_a_yes_is_named_when_the_maker_of_its_key_leaves() {
+    let mut left_out = Vec::new();
+    let both = [false, true];
+    for (what, goes_back) in both
+        .map(|by| [(ONE_MORE, by), (What::Address, by)])
+        .into_iter()
+        .flatten()
+    {
+        let tried = Tried::create().await;
+        let (store, a) = (&tried.fixture.store, &tried.fixture.a);
+        tried.make_owner(a, &a.member).await;
+        tried.make_owner(a, &a.shared).await;
+        let admin = inside(store, a, &a.admin).await;
+        let owner = inside(store, a, &a.member).await;
+        let (with_key, key) = key_by(store, &admin, "watcher", [5; 32]).await;
+        if goes_back {
+            // An agent of theirs made it.
+            let by_agent = format!(
+                "SET session_replication_role = replica;
+                UPDATE keys SET made_by_agent = agent_id, goes_back_to = made_by_membership, made_by_membership = NULL
+                WHERE id = '{}'",
+                key.as_uuid()
+            );
+            tried.fixture.database.run(by_agent).await;
+        }
+        tried.set(Is::On).await;
+        let named = async |who: &Member| {
+            let report = store.before_leaving(&owner, who.membership, now()).await;
+            let logins = report.unwrap().logins.into_iter();
+            logins.map(|one| one.login.id).collect::<Vec<_>>()
+        };
+        assert_eq!(named(&a.admin).await, [], "{what:?}");
+
+        let asked = waits(tried.does(&with_key, &what).await);
+        let approval = store.ask(&with_key, &to_ask(asked.clone()), now()).await;
+        let yes = store.with_yes(Yes {
+            approval: approval.unwrap().id,
+            by: owner.clone(),
+            seen: asked.seen,
+        });
+        let (change, read) = (tried.asks_for(&what).await, tried.is().await.version);
+        let done = yes.change_outside_login(&with_key, tried.login, Some(read), &change);
+        done.await.unwrap();
+        // Somebody who makes a key for the same agent afterwards put nothing there.
+        let later = format!(
+            "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_membership)
+            SELECT gen_random_uuid(), organization_id, agent_id, sha256('later'::bytea), expires_at, '{}'
+            FROM keys WHERE id = '{}'",
+            a.shared.membership,
+            key.as_uuid()
+        );
+        tried.fixture.database.run(later).await;
+
+        assert_eq!(named(&a.member).await, [tried.login], "{what:?}");
+        assert_eq!(named(&a.shared).await, [], "{what:?}");
+        if named(&a.admin).await != [tried.login] {
+            left_out.push((what, goes_back));
+        }
+    }
+    assert_eq!(left_out, []);
+}
+
 /// The login is on, and the owner has been here for long and comes in by outside logins alone.
 pub(crate) fn by_logins_alone(tried: &Tried) -> String {
     format!(
@@ -412,6 +545,12 @@ async fn no_admin_takes_the_owners_way_in_with_its_certificate() {
             database.run(sql).await;
         };
         signs(&format!("'{}'", a.admin.membership)).await;
+        let shows = async || {
+            let is = tried.is().await;
+            let mut all = is.kind.saml().unwrap().certificates.iter();
+            all.find(|one| one.der == [2]).unwrap().signs_people_in
+        };
+        assert!(!shows().await, "{because:?}");
         let no_owner = failed(OutsideLoginFailure::NoOwnerLeft);
         assert_eq!(tried.does(&admin, &second).await, no_owner, "{because:?}");
 
@@ -421,6 +560,7 @@ async fn no_admin_takes_the_owners_way_in_with_its_certificate() {
             TakenBecause::KeyMayBeKnown => "NULL".to_owned(),
         };
         signs(&by).await;
+        assert!(shows().await, "{because:?}");
         assert_eq!(
             tried.does(&admin, &second).await.unwrap(),
             [2],

@@ -16,7 +16,7 @@ use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
 use crate::run::{ALL, Done, Said, group_names, named, notes, person_among, person_id, whoever};
 use crate::server::{Ask, Server};
-use crate::shown::{items, joined, pairs, table, text, time};
+use crate::shown::{called, items, joined, pairs, quoted, table, text, time};
 
 #[derive(Subcommand)]
 pub enum People {
@@ -181,7 +181,8 @@ pub enum MailCommand {
         /// Its name, such as smtp.example.com
         #[arg(long)]
         host: Option<String>,
-        /// 25, 465, 587 or 2525. Without it, the usual one
+        /// 25, 465, 587 or 2525. Without it, the usual one where no mail server was named before, and otherwise the
+        /// one that is there
         #[arg(long)]
         port: Option<u16>,
         /// tls, starttls or none. Without it, tls
@@ -190,7 +191,8 @@ pub enum MailCommand {
         /// What the mail server knows Hallkeep by. Empty text takes the login and its password away
         #[arg(long, value_name = "NAME")]
         login: Option<String>,
-        /// A file with the password in it, or - to read it from standard input
+        /// A file with the password in it, or - to read it from standard input. It needs --host and --port beside
+        /// it, or --if-version, which say for which mail server it is
         #[arg(long, value_name = "FILE")]
         password_file: Option<String>,
         /// The address that letters come from
@@ -273,8 +275,8 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             let ask = Ask::patch(&["people", &id], body).if_version(version.if_version);
             let changed = server.ask(ask).await.map_err(Problem::by_flags)?;
             Ok(Said::new(changed, |person| {
-                let [name, address, version] =
-                    ["/name", "/address", "/version"].map(|at| text(person, at));
+                let name = quoted(person, "/name");
+                let [address, version] = ["/address", "/version"].map(|at| text(person, at));
                 let parts = [("First name", "/given_name"), ("Last name", "/family_name")];
                 let parts: String = parts
                     .iter()
@@ -469,7 +471,10 @@ async fn several_leave(server: &Server, people: &[String], on: Option<&str>, yes
     let set = server.ask(ask).await.map_err(Problem::by_flags)?;
     Ok(Said::new(set, |said| {
         let dates = items(said, "/items");
-        let names: Vec<_> = dates.iter().map(|one| text(one, "/person/name")).collect();
+        let names: Vec<_> = dates
+            .iter()
+            .map(|one| quoted(one, "/person/name"))
+            .collect();
         let when = dates.first().map(|one| time(one, "/date/at"));
         format!(
             "These {} leave on {}: {}. Until then nothing of theirs changes, and nobody tells them. To take one date back: \"hallkeep person stay PERSON\".",
@@ -493,7 +498,7 @@ async fn leaves_on(server: &Server, person: &str, on: &str, yes: bool) -> Done {
         let to_leave = was.map_or_else(String::new, |was| {
             format!(
                 " {} is to leave on {was}, and this takes its place.",
-                text(&who, "/name")
+                called(&who)
             )
         });
         // Whoever has a role here reads people and the log, so also their own date.
@@ -502,7 +507,7 @@ async fn leaves_on(server: &Server, person: &str, on: &str, yes: bool) -> Done {
         } else {
             format!(
                 " {} has the role {roles} here and can see this date. Without --on they leave now.",
-                text(&who, "/name")
+                called(&who)
             )
         };
         return Err(Problem::new(

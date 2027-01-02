@@ -11,7 +11,7 @@
     {
       "name": "entity_id",
       "title": "Entity ID",
-      "find": "It is https://notion.com/sso/saml unless Notion's page shows another.",
+      "find": "It is https://notion.com/sso/saml unless Notion's page shows another. On Enterprise, copy what the SAML configuration shows as SAML SSO Entity ID.",
       "example": "https://app.example.com/saml/notion",
       "usual": "https://notion.com/sso/saml",
       "pattern": "^[!-~]{1,1024}$"
@@ -19,7 +19,7 @@
     {
       "name": "acs_address",
       "title": "ACS URL",
-      "find": "Notion shows it in the dialog SAML SSO Configuration.",
+      "find": "Notion shows it in the dialog SAML SSO Configuration, and on Enterprise in the SAML configuration that you make. Each of those has its own.",
       "example": "https://app.example.com/saml/acs"
     }
   ],
@@ -43,7 +43,7 @@
       },
       "once_added": "Try signing in. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. To turn it off again when Hallkeep fails, sign in by email and password as a workspace owner on Business, and as an organization owner on Enterprise where the organization manages SAML: no other owner gets past it there.",
       "where": {
-        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Turn on Enable SAML SSO with the Login method Any method."
+        "text": "On Business: Settings, the tab Identity. Turn on Enable SAML SSO, choose Any method as Login method, enter the address below, and select Save & enable. On Enterprise: in the workspace switcher Manage organization, then the tab General, SAML configurations and Create configuration. There select Enable SAML SSO for login, set the Login method to Any method, and choose the verified email domains that it is for. Enter the address below, and save."
       },
       "settings": [
         { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }
@@ -76,13 +76,13 @@
   "unknown": [
     { "what": "The ACS URL. Notion shows it in the SAML SSO Configuration dialog.", "looked": ["saml", "idp-setup"] },
     {
-      "what": "Which entity ID holds. Notion's guide says https://notion.com/sso/saml for a provider of your own and https://www.notion.com/sso/saml for Entra ID.",
-      "looked": ["idp-setup"]
+      "what": "Which entity ID holds where a configuration shows none. Notion's guide says https://notion.com/sso/saml for a provider of your own and https://www.notion.com/sso/saml for Entra ID.",
+      "looked": ["saml", "idp-setup"]
     }
   ],
   "sources": [
-    { "id": "saml", "url": "https://www.notion.com/help/saml-sso-configuration", "read": "2026-12-28" },
-    { "id": "idp-setup", "url": "https://www.notion.com/help/set-up-identity-provider-for-saml-sso", "read": "2026-12-28" },
+    { "id": "saml", "url": "https://www.notion.com/help/saml-sso-configuration", "read": "2027-01-01" },
+    { "id": "idp-setup", "url": "https://www.notion.com/help/set-up-identity-provider-for-saml-sso", "read": "2027-01-01" },
     { "id": "scim", "url": "https://www.notion.com/help/provision-users-and-groups-with-scim", "read": "2026-12-27" }
   ],
   "checked": { "kind": "read", "date": "2026-12-28", "version": null }

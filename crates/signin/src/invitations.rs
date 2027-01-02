@@ -5,6 +5,7 @@
 //! In between they may have to sign in. The link's hash waits in a pending request then, whose id
 //! stands in the addresses below in the place of the link.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use askama::Template;
@@ -28,7 +29,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 use crate::coming::WayOut;
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
-use crate::pages::{Frame, Way, said_of, show, show_as};
+use crate::pages::{Frame, Way, listed, said_of, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
@@ -55,7 +56,7 @@ const NOT_YET: Problem = told(&Told {
     status: StatusCode::NOT_FOUND,
     code: "invitation_not_ready",
     title: "This invitation is not ready yet",
-    detail: "Somebody has to say yes to it first; try the same link later.",
+    detail: "Somebody has to say yes to it first. Ask whoever sent it to you, and try the same link later.",
 });
 
 const MEMBER_ALREADY: Problem = told(&Told {
@@ -113,6 +114,19 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         )
         .route("/invitation/{link}/start", post(start::<S>))
         .route("/invitation/{link}/finish", post(finish::<S>))
+}
+
+/// How many of the apps that an invitation opens are named.
+const APPS_NAMED: usize = 5;
+
+/// The apps that the groups of an invitation open, as they stand in a sentence. None where there are none.
+pub fn opens(invited: &Invited) -> Option<String> {
+    let all = &invited.opens;
+    let mut named: Vec<Cow<'_, str>> = all.iter().take(APPS_NAMED).map(Into::into).collect();
+    if let more @ 1.. = all.len().saturating_sub(APPS_NAMED) {
+        named.push(format!("{more} more").into());
+    }
+    (!named.is_empty()).then(|| listed(&named))
 }
 
 /// For somebody without a session here.
@@ -279,6 +293,10 @@ impl Typed {
             family_name,
         });
         (typed, parts)
+    }
+
+    pub fn is_wrong(&self) -> bool {
+        self.wrong_given.is_some() || self.wrong_family.is_some()
     }
 
     /// For what has no page of its own to say it on.

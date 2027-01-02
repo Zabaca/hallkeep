@@ -986,6 +986,23 @@ async fn nothing_is_removed_before_its_time_by_the_walls_alone() {
     assert!(removes("audit_log", "organization_id").await.is_ok());
 }
 
+/// Bringing one back counts the 30 days by itself, behind the wall that counts them too.
+#[tokio::test]
+async fn bringing_back_counts_the_30_days_without_the_wall() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    end(&fixture, a).await;
+    let no_wall = "ALTER POLICY operator_takes_back ON organization_ends
+        USING (scope_purpose() = 'operator' AND taken_back_at IS NULL)";
+    database.run(no_wall).await;
+    let operator = Acting::operator(a.organization);
+    ended_before(&fixture, a, "30 days 1 second").await;
+    assert_eq!(store.bring_back(&operator).await, Ok(None));
+    // In time it comes back, so it was the time that kept it.
+    ended_before(&fixture, a, "29 days").await;
+    assert!(matches!(store.bring_back(&operator).await, Ok(Some(_))));
+}
+
 /// One that cannot be removed keeps no other from it, and what went wrong is said all the same.
 #[tokio::test]
 async fn one_that_cannot_be_removed_keeps_no_other() {
@@ -1097,9 +1114,13 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "jobs::end_sign_ins_to_app",
             "jobs::job_failed",
             "jobs::note_given_up",
+            // What no key ring opens any more, since it can be brought back.
+            "lost_keys::go",
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
+            // What a copy of the database brought back, which can be brought back with it.
+            "restored::end_what_came_back",
             // Whether somebody still has an app, so that their account in it stays: a yes or no, and never through whom.
             "settling::still_have",
             "signin::turned_away",

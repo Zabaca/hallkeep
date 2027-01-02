@@ -7,6 +7,7 @@ export const certificateNow = (login: Login): string | undefined => {
   const certificate = activeOf(login)?.certificate;
   if (certificate === undefined) return undefined;
   const owed = owedOf(login);
+  if (owed?.what === "one closed") return words.oneClosedNow;
   if (certificate === null || owed?.what === "closed") return words.closedNow;
   if (owed?.what === "ends") return words.endsNow(theDate(owed.at), owed.over);
   const staying = login.apps_staying.length;

@@ -11,6 +11,7 @@ import { moveFocus } from "../lib/focus.ts";
 import { say } from "../lib/say.ts";
 import { inReach } from "../people/roles.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
+import { useForMaker } from "../save/unseen.ts";
 import { useAdding } from "../save/use-saving.ts";
 import { AppList } from "./AppList.tsx";
 import type { Key } from "./does.ts";
@@ -42,6 +43,7 @@ const Ready = ({ agent }: { agent: Agent }) => {
 
 const Form = ({ agent }: { agent: Agent }) => {
   const api = useApi();
+  const forMaker = useForMaker();
   const { show } = useOpen();
   const own = agent.keys.filter((key) => key.agent.id === agent.id);
   const working = own.filter((key) => key.does !== null).length;
@@ -56,7 +58,7 @@ const Form = ({ agent }: { agent: Agent }) => {
     name: `new-key.${agent.id}`,
     empty: { may: start.may, apps: start.apps, days: start.days, end: false as boolean },
     send: async (values, once) => {
-      const made = await makeKey(api, askedFor(agent, from, values), once);
+      const made = await makeKey(api, forMaker, askedFor(agent, from, values), once);
       madeInPlace.add(made.key.id);
       if (!values.end) return { value: made };
       // Not the one that was just made, should the agent have been read again meanwhile.
@@ -71,7 +73,7 @@ const Form = ({ agent }: { agent: Agent }) => {
       label: words.label,
       of: ({ key }) => key.secret,
       another: async (lost) => {
-        const made = await anotherKey(api, lost);
+        const made = await anotherKey(api, forMaker, lost);
         madeInPlace.add(made.key.id);
         return { ...made, old: lost.old };
       },
@@ -106,11 +108,6 @@ const Form = ({ agent }: { agent: Agent }) => {
         adding.undo();
         show(thingId("agent", agent.id));
       }}
-      advanced={
-        <div ref={below}>
-          <Narrow apps={apps} changes={changes} open={asked || touched} />
-        </div>
-      }
     >
       <From of={from} change={change} />
       {reads ? (
@@ -131,6 +128,9 @@ const Form = ({ agent }: { agent: Agent }) => {
         />
       )}
       <Until days={days} apps={apps.value} changes={changes} />
+      <div ref={below}>
+        <Narrow apps={apps} changes={changes} open={asked || touched} />
+      </div>
       {old.length > 0 && (
         <div className="stack-tight">
           <label className="check">

@@ -1,6 +1,6 @@
 //! Plans, and which file sets what (ticket 16).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::{self, discriminant};
 use std::time::Duration;
 
@@ -189,7 +189,15 @@ impl Plans for Store {
             Ok((tx, saved))
         });
         let (plan, tells) = saved.await?;
-        let tells = apart(move || read_json(&tells)).await?;
+        let mut tells: Tells = apart(move || read_json(&tells)).await?;
+        if plan.applied_at.is_some() && !tells.without_proxy_key.is_empty() {
+            let known = self.read(by, |mut tx| async move {
+                let known = tx.proxy_keys_since(plan.id).await?;
+                Ok((tx, known))
+            });
+            let known = known.await?;
+            tells.without_proxy_key.retain(|name| !known.contains(name));
+        }
         Ok(Plan { tells, ..plan })
     }
 
@@ -1160,6 +1168,22 @@ impl Tx<InOrganization> {
             applied_at: row.try_get("used_at")?,
         };
         Ok((plan, row.try_get("changes")?))
+    }
+
+    /// The apps to which this plan gave a front check, and whose proxy got another key since or needs none any
+    /// more. By the names that they had then, as the plan has them.
+    async fn proxy_keys_since(&mut self, plan: PlanId) -> Result<HashSet<String>> {
+        let known = sqlx::query_scalar(
+            "SELECT a.details->'app'->>'name' FROM audit_log a
+            WHERE a.organization_id = $1 AND a.kind = 'front_check_added' AND a.plan_id = $2
+                AND EXISTS (SELECT FROM audit_log l WHERE l.organization_id = $1
+                    AND l.kind IN ('proxy_key_made', 'front_check_ended', 'app_removed')
+                    AND l.at > a.at AND l.details->'app'->>'id' = a.details->'app'->>'id')",
+        )
+        .bind(self.organization())
+        .bind(plan.as_uuid())
+        .fetch_all(self.connection());
+        Ok(known.await?.into_iter().collect())
     }
 
     /// What it asks for, what it looked at, and what it says. Whoever comes after another who applied

@@ -47,8 +47,8 @@ use crate::approvals::stored_or_missing;
 use crate::coming::Going;
 use crate::hashing::network;
 use crate::outside::{
-    BUSY, BySaml, Came, NOT_TO_TRY, TriedPage, Trouble, Unsigned, leading_nowhere, not_gone,
-    what_is_next, who_here,
+    BUSY, BySaml, Came, LastDay, NOT_TO_TRY, TriedPage, Trouble, Unsigned, leading_nowhere,
+    not_gone, what_is_next, who_here,
 };
 use crate::pages::{Frame, GoingOnPage, show, show_as};
 use crate::problem::Problem;
@@ -346,11 +346,10 @@ pub async fn leaves<S: Storage>(
     here: &Here,
     way: &OutsideWay,
     going: Going,
-    another: bool,
 ) -> Result<Response, Problem> {
     let now = OffsetDateTime::now_utc();
     let ready = app.saml.login(&here.site.issuer, &way.login.settings);
-    let again = another || going.asks_anew();
+    let again = going.another || going.asks_anew();
     let (begun, to) = match ready.and_then(|ready| ready.begin(now, again)) {
         Ok(begun) => begun,
         Err(fault) => return coming::not_in(app, here, way, Some(&going), fault.into()).await,
@@ -404,14 +403,22 @@ async fn answer<S: Storage>(
     let read = app
         .saml
         .read(from, &origin, waits.login, posted.clone(), now);
-    let returned = match read.await? {
-        Ok(returned) => returned,
-        Err(fault) => {
-            if fault.whose() == Whose::Ours {
-                tracing::error!(%login, "an answer by SAML could not be read: {fault}");
-            }
+    let returned = match read.await {
+        Ok(Ok(returned)) => returned,
+        Err(problem) if problem != Problem::from(&BUSY) => return Err(problem),
+        not => {
+            let fault = match not {
+                Ok(Err(fault)) => {
+                    if fault.whose() == Whose::Ours {
+                        tracing::error!(%login, "an answer by SAML could not be read: {fault}");
+                    }
+                    fault.name()
+                }
+                // This page cannot say where they were going: a browser shows no cookie here.
+                _ => NO_TURN.to_owned(),
+            };
             let refused = Refused {
-                fault: fault.name(),
+                fault,
                 request: seems_to_answer(&posted).map(|request| text_print(&request)),
                 at: now.unix_timestamp(),
             };
@@ -460,23 +467,29 @@ struct Refused {
     at: i64,
 }
 
+/// In place of a fault, for an answer that was not read because many others were.
+const NO_TURN: &str = "no_turn";
+
 /// What a refusal is sealed for, beside what waits.
 const OF_NO_ROW: Uuid = Uuid::nil();
 
 impl Refused {
-    /// None for what is not one of this login, or not of now.
+    /// None for what is not one of this login, or not of now. Without a fault it had no turn.
     fn read<S: Storage>(
         app: &App<S>,
         login: OutsideLoginId,
         why: &str,
         now: OffsetDateTime,
-    ) -> Option<(Fault, Option<[u8; 32]>)> {
+    ) -> Option<(Option<Fault>, Option<[u8; 32]>)> {
         let sealed = Sealed::from_bytes(URL_SAFE_NO_PAD.decode(why).ok()?);
         let place = outside_begun_place(login, OF_NO_ROW);
         let opened = app.ring.open(&place, &sealed).ok()?;
         let refused: Self = serde_json::from_slice(opened.expose()).ok()?;
         let at = OffsetDateTime::from_unix_timestamp(refused.at).ok()?;
-        let fault = Fault::named(&refused.fault)?;
+        let fault = match refused.fault.as_str() {
+            NO_TURN => None,
+            fault => Some(Fault::named(fault)?),
+        };
         (now - at < BEGUN_LASTS).then_some((fault, refused.request))
     }
 }
@@ -637,9 +650,12 @@ async fn signs_in<S: Storage>(
         Err(fault) => return coming::over(here, fault),
     };
     let read = posted.read(app, here, &way.login.settings, &begun);
-    let said = match read.await? {
-        Ok(said) => said,
-        Err(fault) => return coming::not_in(app, here, &way, Some(&going), fault.into()).await,
+    let said = match read.await {
+        Ok(Ok(said)) => said,
+        Ok(Err(fault)) => {
+            return coming::not_in(app, here, &way, Some(&going), fault.into()).await;
+        }
+        Err(problem) => return coming::busy(problem, here, way.login.settings.id, Some(&going)),
     };
     // Not every server heeds `ForceAuthn`. Whoever was asked anew has signed in there since they set off.
     let is_old = said.signed_in_at() < set_off_at - CLOCKS_APART;
@@ -663,8 +679,12 @@ async fn signs_in<S: Storage>(
     let came = || Ok(coming::Came::by_saml(&said, going.clone()));
     // Their clock can be behind ours, and they did it after they set off.
     let signed_in_at = Some(said.signed_in_at().max(set_off_at));
-    let account = (&account, signed_in_at);
-    let came_in = coming::came_in(app, (here, &there), &way, &going, None, account, came);
+    let who = coming::CameAs {
+        account: &account,
+        signed_in_at,
+        may_replace: false,
+    };
+    let came_in = coming::came_in(app, (here, &there), &way, &going, None, who, came);
     Ok(came_in.await?.0)
 }
 
@@ -694,9 +714,10 @@ async fn tries<S: Storage>(
     if settings.version != version {
         return failed(is_over());
     }
-    let said = match posted.read(app, here, &settings, &begun).await? {
-        Ok(said) => said,
-        Err(fault) => return failed(trouble(fault)),
+    let said = match posted.read(app, here, &settings, &begun).await {
+        Ok(Ok(said)) => said,
+        Ok(Err(fault)) => return failed(trouble(fault)),
+        Err(problem) => return coming::busy_try(problem, here, again),
     };
     let member = match by.actor() {
         Actor::Person(member) => Some(member),
@@ -718,26 +739,27 @@ async fn tries<S: Storage>(
     }
     show(&TriedPage {
         frame: Frame::of(here),
-        came: Some(came(&said, &settings)),
+        came: Some(came(&said, &settings, now)),
         title: settings.title,
         again: Some(again),
         trouble: None,
     })
 }
 
-fn came(said: &Said, login: &OutsideLoginSettings) -> Came {
+fn came(said: &Said, login: &OutsideLoginSettings, now: OffsetDateTime) -> Came {
     let claims = said.claims();
     let signed = said.certificate().fingerprint();
     let certificates = login.kind.saml().map(|server| &server.certificates[..]);
     let certificates = certificates.unwrap_or_default();
-    let key = certificates.iter().find(|one| one.fingerprint == signed);
-    let key = key.map(|one| one.key);
+    let by = certificates.iter().find(|one| one.fingerprint == signed);
+    let key = by.map(|one| one.key);
     let others = certificates.iter().filter(|one| one.fingerprint != signed);
     let others = others.map(|one| Unsigned {
         fingerprint: shown_fingerprint(&one.fingerprint),
         has_the_key: Some(one.key) == key,
         last: one.last_signed_at.as_ref().map(day),
         tried_by: one.last_tried_by.as_ref().map(|who| who.name.clone()),
+        until: LastDay::of(&one.ends_at, now),
     });
     Came {
         name: claims.name.as_ref().map(|name| name.as_they_say().clone()),
@@ -751,6 +773,7 @@ fn came(said: &Said, login: &OutsideLoginSettings) -> Came {
             kind: said.format().map(|kind| kind.as_they_say().clone()),
             is_address: said.is_known_by_address(),
             signed: shown_fingerprint(&signed),
+            signed_until: by.map(|one| LastDay::of(&one.ends_at, now)),
             others: others.collect(),
         }),
         here: who_here(login.lets_in),
@@ -817,24 +840,35 @@ async fn why_not<S: Storage>(
             return match who_tries(app, &here, begun).await? {
                 Ok(Trier { by, login, .. }) => {
                     let again = outside_tried_at(&here.site.issuer, by.organization(), login.id);
-                    not_gone(&here, &login.title, again, trouble(fault))
+                    match fault {
+                        Some(fault) => not_gone(&here, &login.title, again, trouble(fault)),
+                        None => coming::busy_try((&BUSY).into(), &here, again),
+                    }
                 }
                 Err(fault) => over(fault),
             };
         }
         (Some((fault, _)), Some(BegunOutside::SignIn(begun))) => {
             return match who_left(app, &here, begun).await? {
-                Ok(Leaver { way, going, .. }) => {
-                    coming::not_in(app, &here, &way, Some(&going), brought(fault)).await
-                }
+                Ok(Leaver { way, going, .. }) => match fault {
+                    Some(fault) => {
+                        coming::not_in(app, &here, &way, Some(&going), brought(fault)).await
+                    }
+                    None => coming::busy((&BUSY).into(), &here, login, Some(&going)),
+                },
                 Err(fault) => over(fault),
             };
         }
         _ => {}
     }
-    let told = refused.filter(|(fault, named)| named.is_none() && fault.whose() == Whose::Theirs);
-    let told = told.map(|(fault, _)| fault);
+    let of_none = refused.filter(|(_, named)| named.is_none());
+    let had_no_turn = of_none.is_some_and(|(fault, _)| fault.is_none());
+    let told = of_none.and_then(|(fault, _)| fault);
+    let told = told.filter(|fault| fault.whose() == Whose::Theirs);
     if let Some(way) = app.way(login).await? {
+        if had_no_turn {
+            return coming::busy((&BUSY).into(), &here, login, None);
+        }
         if let Some(fault) = told {
             return coming::not_in(app, &here, &way, None, brought(fault)).await;
         }
@@ -848,11 +882,15 @@ async fn why_not<S: Storage>(
         return show_as(StatusCode::BAD_REQUEST, &page);
     }
     let waits = app.storage.saml_waits(login, now).await;
-    if let (Some(fault), Some(waits)) = (told, waits.map_err(Problem::stored::<S>)?)
+    if let Some(waits) = waits.map_err(Problem::stored::<S>)?
+        && (had_no_turn || told.is_some())
         && is_admin(app, &here, waits.organization).await?
     {
         let again = outside_tried_at(&here.site.issuer, waits.organization, login);
-        return not_gone(&here, &waits.login.title, again, trouble(fault));
+        return match told {
+            Some(fault) => not_gone(&here, &waits.login.title, again, trouble(fault)),
+            None => coming::busy_try((&BUSY).into(), &here, again),
+        };
     }
     over(Theirs::Over)
 }

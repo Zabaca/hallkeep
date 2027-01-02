@@ -471,6 +471,27 @@ for (const proxy of each) {
   });
 }
 
+// Each group stands in Hallkeep-Groups and again in the signed token, so someone in many makes long headers:
+// some 24 KB here, where nginx has room for 4 or 8 KB unless its configuration gives more.
+test("someone in many groups gets through each, and the app is told all of them", async () => {
+  const many = 150;
+  sql(`INSERT INTO groups (id, organization_id, name, title)
+         SELECT uuidv7(), organization_id, 'team-' || lpad(n::text, 3, '0') || repeat('x', 55), 'Many ' || n
+         FROM memberships, generate_series(1, ${many}) n;
+       INSERT INTO group_members (organization_id, group_id, membership_id)
+         SELECT g.organization_id, g.id, m.id FROM groups g JOIN memberships m USING (organization_id)`);
+  for (const proxy of each) {
+    const { status, app } = await ask(proxy, "/", [good(proxy)]);
+    expect([proxy, status]).toEqual([proxy, 200]);
+    expect(told(app, "hallkeep-groups")[0]?.split(","), proxy).toHaveLength(many);
+    const claims = (told(app, "hallkeep-token")[0] ?? "").split(".")[1] ?? "";
+    expect(JSON.parse(Buffer.from(claims, "base64url").toString()).groups, proxy).toHaveLength(many);
+  }
+  // Those after this one ask with Node, which takes 16 KB of headers.
+  sql(`DELETE FROM group_members WHERE group_id IN (SELECT id FROM groups WHERE title LIKE 'Many %');
+       DELETE FROM groups WHERE title LIKE 'Many %'`);
+});
+
 test("access that is taken away ends at the next request, behind each", async () => {
   const statuses = () =>
     Promise.all(each.map(async (proxy) => (await ask(proxy, "/", [json, good(proxy)])).status));

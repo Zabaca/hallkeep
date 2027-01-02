@@ -48,7 +48,8 @@ export default function Settings() {
     rules.load.state === "ready" &&
     mail.load.state === "ready" &&
     look.load.state === "ready" &&
-    domains.load.state === "ready" &&
+    // The others are shown also where the domains do not come: opened, that line says what went wrong.
+    domains.load.state !== "loading" &&
     outside.load.state === "ready" &&
     saml.load.state !== "loading"
       ? ready(
@@ -74,7 +75,10 @@ export default function Settings() {
               {
                 id: "setting.domains",
                 title: words.groups.domains,
-                now: domainsNow(domains.load.value),
+                now:
+                  domains.load.state === "ready"
+                    ? domainsNow(domains.load.value)
+                    : words.domainsUnknown,
                 unusual: false,
                 setBy: null,
               },
@@ -163,11 +167,9 @@ export default function Settings() {
             ? mail.load
             : look.load.state === "failed"
               ? look.load
-              : domains.load.state === "failed"
-                ? domains.load
-                : outside.load.state === "failed"
-                  ? outside.load
-                  : { state: "loading" };
+              : outside.load.state === "failed"
+                ? outside.load
+                : { state: "loading" };
 
   const notes = rules.load.state === "ready" ? rules.load.value.notes : [];
 

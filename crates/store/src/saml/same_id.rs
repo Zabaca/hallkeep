@@ -1826,6 +1826,71 @@ mod tests {
         }
     }
 
+    /// Refusal R44. A name that two have under one app alone, each from when it was at another place, is two
+    /// people's again when the app comes to be one with where it was.
+    #[tokio::test]
+    async fn an_app_that_comes_back_to_where_it_was_takes_a_role_that_reaches_whoever_was_there() {
+        const MOVED: &str = "https://other.example.com/saml";
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, owner) = an_admin_and_an_owner(&fixture).await;
+        let app = add(store, &by, &new("first", connection(ID, ANSWERS))).await;
+        let app = Ref::Id(app.unwrap().app.id);
+        has_access(&fixture, &app, &a.member).await;
+        has_access(&fixture, &app, &a.admin).await;
+        let there = is_boss(&fixture, &owner, &app, &a.member, &[], None).await;
+        there.unwrap();
+        // An app keeps its id while somebody has an id of their own there. That they had it stays.
+        let member = a.member.membership;
+        let taken = store.set_saml_person_id(&owner, &app, member, None, &[], None);
+        taken.await.unwrap();
+        let moved = SamlChange {
+            id: Some(OTHER.to_owned()),
+            ..answers_at(MOVED)
+        };
+        let moved = store.change_saml_app(&owner, &app, None, &moved).await;
+        moved.unwrap();
+        let since = is_boss(&fixture, &by, &app, &a.admin, &[], None).await;
+        since.unwrap();
+
+        let back = answers_at(ANSWERS);
+        let would = store.saml_would(&by, &app, &back).await.unwrap();
+        assert_eq!(would.moves.people, 2);
+        let done = store.change_saml_app(&by, &app, None, &back).await;
+        assert_eq!(done.map(drop), above());
+        let done = store.change_saml_app(&owner, &app, None, &back).await;
+        done.unwrap();
+        assert_eq!(comes_as(&fixture, &app, &a.admin).await, None);
+    }
+
+    /// Whoever has a name at another account beside the app, as a person said, does not wait when a third app
+    /// comes to it with somebody else of that name, and takes no role that reaches them.
+    #[tokio::test]
+    async fn whoever_has_a_name_at_another_account_does_not_count_among_who_would_wait() {
+        const THIRD: &str = "https://other.example.com/saml";
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, owner) = an_admin_and_an_owner(&fixture).await;
+        let [first, second] = beside(&fixture, &by, Beside::Says(SECOND)).await;
+        let third = add(store, &by, &new("third", connection(OTHER, THIRD))).await;
+        let third = Ref::Id(third.unwrap().app.id);
+        let one = is_boss(&fixture, &owner, &second, &a.shared, &[], None).await;
+        one.unwrap();
+        let kept = Some(SamlNameThere::Kept);
+        let was = [&a.shared];
+        let another = is_boss(&fixture, &owner, &first, &a.member, &was, kept).await;
+        another.unwrap();
+        let at_third = is_boss(&fixture, &by, &third, &a.admin, &[], None).await;
+        at_third.unwrap();
+
+        let moves = SamlChange {
+            another_account: true,
+            ..answers_at(THIRD)
+        };
+        let would = store.saml_would(&by, &first, &moves).await.unwrap();
+        assert_eq!(would.moves.people, 2, "{:?}", would.moves);
+    }
+
     fn each_part(all: &str) -> Vec<String> {
         all.split(',').map(str::to_owned).collect()
     }

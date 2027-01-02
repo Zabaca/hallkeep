@@ -153,7 +153,8 @@ pub use access::{
 };
 pub use audit::{
     AccountDid, Actor, Answered, Change, CodesGone, DateBefore, EmailTold, Entry, EntryActor,
-    EntryFilter, Event, Gravest, Named, NotKept, RequestFault, TickedLine, ToldApp, Word,
+    EntryFilter, Event, Gravest, Named, NotKept, RequestFault, SaidNotTheirs, TickedLine, ToldApp,
+    Word,
 };
 pub use id::*;
 pub use manage::{
@@ -219,7 +220,7 @@ pub use saml_setup::*;
 pub use sign_ups::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, name_part, name_part_shown, one_line,
-    title, title_shown,
+    title, title_shown, turns_writing,
 };
 pub use tokens::*;
 pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};

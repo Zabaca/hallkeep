@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, Departure, Departures, Event, Failure,
-    FileNames, GroupId, InvitationId, InvitationLeft, Left, Maker, MembershipId, Mention, NameKept,
-    Named, OrganizationFailure, Part, Permission, PersonId, RefusedOne, ReportLine, Reported,
-    RequestLeft, RoleChange, SignInsLeft, Thing, Through, Tick, TickedLine, Ticking, highest,
+    Acting, Actor, AgentId, AppId, AppLeft, ApprovalId, ByThem, Departure, Departures, Event,
+    Failure, FileNames, GroupId, InvitationId, InvitationLeft, Left, LoginLeft, Maker,
+    MembershipId, Mention, NameKept, Named, OrganizationFailure, OutsideLoginId, Part, Permission,
+    PersonId, RefusedOne, ReportLine, Reported, RequestLeft, RoleChange, ServerLeft, SignInsLeft,
+    Thing, Through, Tick, TickedLine, Ticking, highest,
 };
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Executor, Row};
@@ -473,6 +474,7 @@ impl Tx<InOrganization> {
                 .into_iter()
                 .map(InvitationRow::left)
                 .collect(),
+            logins: told.logins.0.into_iter().map(LoginRow::left).collect(),
             files,
             files_unknown,
             log_since,
@@ -486,12 +488,13 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// The half of the report that is only told: apps opened, requests, invitations and files.
+    /// The half of the report that is only told: apps opened, requests, invitations, logins and files.
     async fn only_told(&mut self, on: &mut Reading, id: MembershipId) -> Result<Told> {
-        const PARTS: [Part; 4] = [
+        const PARTS: [Part; 5] = [
             Part::AppsOpened,
             Part::Requests,
             Part::Invitations,
+            Part::Logins,
             Part::Files,
         ];
         if !self.begins(on, &PARTS, READS_HALF_FOR, "").await? {
@@ -526,9 +529,11 @@ impl Tx<InOrganization> {
                     AND (i.made_by_membership = $2 OR i.made_with = ANY (ARRAY(
                         SELECT k.id FROM keys k WHERE k.organization_id = $1
                             AND coalesce(k.made_by_membership, k.goes_back_to) = $2)))) i) AS invitations,
+            ({logins}) AS logins,
             (SELECT coalesce(jsonb_agg(f ORDER BY f.file), '[]') FROM ({NAMED_IN}) f) AS files,
             ARRAY({UNKNOWN_FILES}) AS files_unknown,
-            ARRAY({OPEN_TO_ANYBODY}) AS open_to_anybody"
+            ARRAY({OPEN_TO_ANYBODY}) AS open_to_anybody",
+            logins = logins_sql("'infinity'"),
         );
         let read = sqlx::query_as::<_, Told>(AssertSqlSafe(sql))
             .bind(self.organization())
@@ -625,6 +630,29 @@ impl Tx<InOrganization> {
             on.unread.insert(Part::Files);
         }
         Ok((files, unknown))
+    }
+
+    /// The logins that rest on something that they put there by then. What they do once they are back is not of the
+    /// time before.
+    async fn read_logins(
+        &mut self,
+        on: &mut Reading,
+        id: MembershipId,
+        by_then: OffsetDateTime,
+    ) -> Result<Vec<LoginLeft>> {
+        if !self.begins(on, &[Part::Logins], READS_ONE_FOR, "").await? {
+            return Ok(Vec::new());
+        }
+        let read = sqlx::query_scalar(AssertSqlSafe(logins_sql("$3")))
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .bind(by_then)
+            .fetch_one(self.connection())
+            .await;
+        let Json::<Vec<LoginRow>>(rows) = self
+            .ends(on, &[Part::Logins], read.map_err(Into::into), "")
+            .await?;
+        Ok(rows.into_iter().map(LoginRow::left).collect())
     }
 
     /// The apps that are still to be told of a sign-in of theirs, of those that began by then.
@@ -815,6 +843,7 @@ impl Tx<InOrganization> {
         let mut reading = Reading::new(asked);
         let on = &mut reading;
         (report.files, report.files_unknown) = self.read_files(on, id).await?;
+        report.logins = self.read_logins(on, id, row.try_get("made_at")?).await?;
         // What is known for good comes first, so that it is told also when the rest cannot be read.
         let (mut kept, mut owed) = (None, None);
         if self.begins(on, &[Part::SignIns], READS_ONE_FOR, "").await? {
@@ -849,6 +878,7 @@ impl Tx<InOrganization> {
             self.read_accounts(on, id, report.apps.iter_mut()).await?;
         }
         report.unread.remove(&Part::Files);
+        report.unread.remove(&Part::Logins);
         report.unread.remove(&Part::Customers);
         report.unread.remove(&Part::Accounts);
         report.unread.extend(reading.unread);
@@ -1063,6 +1093,7 @@ struct Told {
     opened: Json<Vec<OpenedRow>>,
     requests: Json<Vec<RequestRow>>,
     invitations: Json<Vec<InvitationRow>>,
+    logins: Json<Vec<LoginRow>>,
     files: Json<Vec<FileRow>>,
     files_unknown: Option<Vec<String>>,
     open_to_anybody: Option<Vec<Uuid>>,
@@ -1178,6 +1209,37 @@ impl InvitationRow {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct LoginRow {
+    id: Uuid,
+    title: Called,
+    sign_in: Option<String>,
+    /// As [`hallkeep_core::shown_fingerprint`] says each.
+    certificates: Vec<String>,
+    /// Of one by OpenID Connect alone.
+    issuer: Option<String>,
+    set_up: ByThem,
+    client: ByThem,
+}
+
+impl LoginRow {
+    fn left(self) -> LoginLeft {
+        LoginLeft {
+            login: Named {
+                id: OutsideLoginId::from_uuid(self.id),
+                name: self.title.0,
+            },
+            sign_in_address: self.sign_in,
+            certificates: self.certificates,
+            server: self.issuer.map(|issuer| ServerLeft {
+                issuer,
+                set_up: self.set_up,
+                client: self.client,
+            }),
+        }
+    }
+}
+
 #[derive(sqlx::FromRow, serde::Deserialize)]
 struct FileRow {
     file: String,
@@ -1201,6 +1263,54 @@ const NAMED_IN: &str = "SELECT file, NULL::timestamptz AS planned_at FROM named_
         WHERE organization_id = $1 AND membership_id = $2 AND NOT EXISTS (
             SELECT FROM named_in_files n WHERE n.organization_id = $1
                 AND n.membership_id = $2 AND n.file = p.file)";
+
+/// The logins that are on and believe somebody by what a member put there by `until`, or an agent of theirs or on their
+/// word (`$1` the organization, `$2` the member). One that is off lets nobody in, and whoever turns it on is told who
+/// left. At Google and GitHub nobody here runs the server.
+///
+/// Of one by OpenID Connect that a version from before 0094 wrote, it can be unknown who chose its server or its client.
+/// Then it is named for everybody who leaves, and says so.
+///
+/// Beside what an agent did stands who said yes, and not with which key it came. So it counts for everybody who had
+/// made a key for that agent by then: one too many is looked at, and none is left out.
+fn logins_sql(until: &str) -> String {
+    let agents = |agent: &str, at: &str| {
+        format!(
+            "EXISTS (SELECT FROM keys k WHERE k.organization_id = l.organization_id AND k.agent_id = {agent}
+                AND coalesce(k.made_by_membership, k.goes_back_to) = $2 AND k.created_at <= {at})"
+        )
+    };
+    let (sets, adds) = (
+        agents("l.sign_in_set_by_agent", "l.sign_in_set_at"),
+        agents("c.added_by_agent", "c.added_at"),
+    );
+    let by_them = |what: &str| {
+        format!(
+            "CASE WHEN l.{what}_at IS NULL AND l.created_at <= {until} THEN 'not_known'
+                WHEN l.{what}_at <= {until} AND (coalesce(l.{what}_by_membership, l.{what}_on_word_of) = $2
+                    OR {agents}) THEN 'yes' ELSE 'no' END",
+            agents = agents(&format!("l.{what}_by_agent"), &format!("l.{what}_at"))
+        )
+    };
+    let (set_up, client) = (by_them("set_up"), by_them("client_set"));
+    format!(
+        "SELECT coalesce(jsonb_agg(one ORDER BY lower(one.title), one.id), '[]') FROM (
+            SELECT l.id, l.title::text AS title,
+                CASE WHEN (coalesce(l.sign_in_set_by_membership, l.sign_in_set_on_word_of) = $2 OR {sets})
+                    AND l.sign_in_set_at <= {until} THEN l.sign_in END AS sign_in,
+                ARRAY(SELECT rtrim(regexp_replace(upper(encode(c.fingerprint, 'hex')), '(..)', '\\1:', 'g'), ':')
+                    FROM outside_certificates c
+                    WHERE c.organization_id = l.organization_id AND c.login_id = l.id
+                        AND (coalesce(c.added_by_membership, c.added_on_word_of) = $2 OR {adds})
+                        AND c.added_at <= {until}
+                    ORDER BY c.added_at, c.fingerprint) AS certificates,
+                CASE l.kind WHEN 'open_id' THEN l.issuer END AS issuer, {set_up} AS set_up, {client} AS client
+            FROM outside_logins l
+            WHERE l.organization_id = $1 AND l.kind IN ('saml', 'open_id') AND l.disabled_at IS NULL) one
+        WHERE one.sign_in IS NOT NULL OR cardinality(one.certificates) > 0
+            OR one.issuer IS NOT NULL AND (one.set_up <> 'no' OR one.client <> 'no')"
+    )
+}
 
 /// The files of which it is not known whom they name.
 const UNKNOWN_FILES: &str =
@@ -1357,19 +1467,19 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        ApprovalFailure, Doing, Given, Jobs, KeyId, Management, Met, NotAllowed, Organizations,
-        Ref, Role, Work,
+        ApprovalFailure, Doing, Given, Jobs, KeyId, Management, Met, NewOutsideLogin, NotAllowed,
+        Organizations, OutsideKind, OutsideLoginChange, OutsideLogins, Ref, Role, Work,
     };
 
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
     use crate::error::Error;
-    use crate::manage::tests::{agent, inside};
+    use crate::manage::tests::{agent, inside, key_by};
     use crate::testing::{Fixture, Side, open};
 
     fn now() -> OffsetDateTime {
@@ -1832,11 +1942,12 @@ mod tests {
             "{:?}",
             begun.elapsed()
         );
-        // The four are asked for at once, so what one cannot be read the others are not either.
+        // The five are asked for at once, so what one cannot be read the others are not either.
         let told = [
             Part::AppsOpened,
             Part::Requests,
             Part::Invitations,
+            Part::Logins,
             Part::Files,
         ];
         assert_eq!(report.unread, told.into());
@@ -1851,7 +1962,7 @@ mod tests {
         // A part that is missing is not taken for one with nothing in it.
         assert_eq!(of(&report, "Wiki").last_opened_at, None);
 
-        // Files are looked up each time, and what was missing then stays missing.
+        // Files and logins are looked up each time, and what was missing then stays missing.
         let later = later(store, &by, me).await;
         assert_eq!(
             later.unread,
@@ -2048,6 +2159,7 @@ mod tests {
             ReportLine::App(AppId::new()),
             ReportLine::Key(KeyId::new()),
             ReportLine::Invitation(InvitationId::new()),
+            ReportLine::Login(OutsideLoginId::new()),
             ReportLine::File("other.toml".to_owned()),
         ] {
             for done in [true, false] {
@@ -2633,8 +2745,9 @@ mod tests {
         ));
     }
 
-    /// A way to the database that counts how often something goes there after an answer came, which is how often
-    /// an end waits for the way there and back.
+    /// A way to the database that counts how often somebody waits for an answer: each `Query` and each `Sync`, after
+    /// which Postgres says that it is ready for the next. The messages are counted and not the reads, since how the
+    /// bytes are cut on their way depends on how busy the machine is.
     async fn counted(url: &str) -> (String, Arc<AtomicU32>) {
         let at = url.rsplit_once('@').expect("an address with a login").1;
         let at = at
@@ -2652,27 +2765,35 @@ mod tests {
                 let server = TcpStream::connect(&at).await.unwrap();
                 let ((mut from_us, mut to_us), (mut from_it, mut to_it)) =
                     (client.into_split(), server.into_split());
-                let asked = Arc::new(AtomicBool::new(false));
-                let (count, answered) = (count.clone(), asked.clone());
+                let count = count.clone();
+                to_it.as_ref().set_nodelay(true).unwrap();
                 tokio::spawn(async move {
-                    let mut buffer = vec![0; 65536];
-                    while let Ok(read @ 1..) = from_us.read(&mut buffer).await {
-                        if !asked.swap(true, Ordering::SeqCst) {
+                    // The first messages have no letter, until one says with which version of the protocol it begins.
+                    let mut has_begun = false;
+                    loop {
+                        let mut message = vec![0; if has_begun { 5 } else { 4 }];
+                        if from_us.read_exact(&mut message).await.is_err() {
+                            break;
+                        }
+                        let head = message.len();
+                        let length = u32::from_be_bytes(message[head - 4..].try_into().unwrap());
+                        // The length counts itself.
+                        message.resize(head - 4 + usize::try_from(length).unwrap(), 0);
+                        if from_us.read_exact(&mut message[head..]).await.is_err() {
+                            break;
+                        }
+                        if !has_begun {
+                            has_begun = message[4..8] == 196_608_u32.to_be_bytes();
+                        } else if matches!(message[0], b'Q' | b'S') {
                             count.fetch_add(1, Ordering::SeqCst);
                         }
-                        if to_it.write_all(&buffer[..read]).await.is_err() {
+                        if to_it.write_all(&message).await.is_err() {
                             break;
                         }
                     }
                 });
                 tokio::spawn(async move {
-                    let mut buffer = vec![0; 65536];
-                    while let Ok(read @ 1..) = from_it.read(&mut buffer).await {
-                        answered.store(false, Ordering::SeqCst);
-                        if to_us.write_all(&buffer[..read]).await.is_err() {
-                            break;
-                        }
-                    }
+                    drop(tokio::io::copy(&mut from_it, &mut to_us).await);
                 });
             }
         });
@@ -2692,11 +2813,27 @@ mod tests {
         let shared = fixture.a.shared.membership;
         store.give_role(&by, shared, Role::Admin).await.unwrap();
         store.take_role(&by, shared, Role::Admin).await.unwrap();
+        // Three logins that the report names: a question of its own for each would be three more.
+        let logins = format!(
+            "INSERT INTO outside_logins (id, organization_id, kind, title, issuer, set_up_at, set_up_by_membership)
+                SELECT gen_random_uuid(), '{org}', 'open_id', 'Login ' || n, 'https://login.example.com', now(), '{me}'
+                FROM generate_series(1, 2) n;
+            INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at, added_by_membership)
+                SELECT organization_id, id, '\\x01', sha256('\\x01'::bytea), now() + interval '900 days', '{me}'
+                FROM outside_logins WHERE by_saml AND organization_id = '{org}';
+            UPDATE outside_logins SET disabled_at = NULL WHERE by_saml AND organization_id = '{org}'",
+            org = fixture.a.organization
+        );
+        fixture.database.run(logins).await;
         let before = trips.load(Ordering::SeqCst);
         let report = store.end_membership(&by, me, now()).await.unwrap();
         let asked = trips.load(Ordering::SeqCst) - before;
         assert_eq!(report.unread, BTreeSet::new());
-        assert!(asked <= 55, "{asked}");
+        assert_eq!(report.logins.len(), 3);
+        // It is 52, however busy the machine is, with those that make a statement ready which this connection has not had
+        // yet. Two are to spare, which is less than one more for each login. Whoever needs more looks first for a
+        // question to go along with.
+        assert!(asked <= 54, "{asked}");
     }
 
     /// Nobody asks a place that is silent, so what went wrong with the last who did is said.
@@ -2876,6 +3013,389 @@ mod tests {
         let mut keys: Vec<_> = keys.collect();
         keys.sort_unstable();
         assert_eq!(keys, ["second", "works"]);
+    }
+
+    /// Refusal R74. Whoever has the key to a certificate of a login comes in as anybody who is known by it, and whoever
+    /// put it there may have that key. So the report says so until it is out, and somebody ticks it.
+    #[tokio::test]
+    async fn a_login_that_rests_on_what_somebody_put_there_is_named_when_they_leave() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me, org) = (operator(a), a.member.membership, a.organization);
+        let other = a.shared.membership;
+        let id =
+            format!("SELECT id FROM outside_logins WHERE by_saml AND organization_id = '{org}'");
+        let id: Uuid = fixture.database.value(id).await.parse().unwrap();
+        let login = OutsideLoginId::from_uuid(id);
+        let certificate = |of: u8, by: &str| {
+            format!(
+                "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at,
+                    added_by_membership, added_by_agent, added_on_word_of)
+                VALUES ('{org}', '{id}', '\\x0{of}', sha256('\\x0{of}'::bytea), now() + interval '900 days', {by});"
+            )
+        };
+        let agent = format!(
+            "INSERT INTO agents (id, organization_id, name, role_id) VALUES (md5('ops')::uuid, '{org}', 'ops', '{}');",
+            a.roles.admin
+        );
+        let set_by = |by: MembershipId, at: &str| {
+            format!(
+                "UPDATE outside_logins SET sign_in = 'https://sso.example.com/{at}',
+                    sign_in_set_by_membership = '{by}' WHERE id = '{id}';"
+            )
+        };
+        let switched =
+            |to: &str| format!("UPDATE outside_logins SET disabled_at = {to} WHERE id = '{id}';");
+        let ready = [
+            switched("now()"),
+            agent,
+            format!("DELETE FROM outside_certificates WHERE login_id = '{id}';"),
+            certificate(1, &format!("'{me}', NULL, NULL")),
+            certificate(2, &format!("'{other}', NULL, NULL")),
+            certificate(3, &format!("NULL, md5('ops')::uuid, '{me}'")),
+            certificate(4, "NULL, md5('ops')::uuid, NULL"),
+            set_by(other, "others"),
+        ];
+        fixture.database.run(ready.concat()).await;
+        let print = |of: u8| {
+            let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &[of]);
+            hallkeep_core::shown_fingerprint(digest.as_ref())
+        };
+        let of = |report: &Departure| {
+            let each = report.logins.iter().map(|one| {
+                assert_eq!(one.login.id, login);
+                let mut all = one.certificates.clone();
+                all.sort_unstable();
+                (one.sign_in_address.clone(), all)
+            });
+            each.collect::<Vec<_>>()
+        };
+        let sorted = |mut all: Vec<String>| {
+            all.sort_unstable();
+            all
+        };
+        // One that is off lets nobody in.
+        let would = async || store.before_leaving(&by, me, now()).await.unwrap();
+        assert_eq!(of(&would().await), []);
+        fixture.database.run(switched("NULL")).await;
+        let two = vec![(None, sorted(vec![print(1), print(3)]))];
+        assert_eq!(of(&would().await), two);
+        fixture.database.run(set_by(me, "theirs")).await;
+        let address = Some("https://sso.example.com/theirs".to_owned());
+        let all = vec![(address.clone(), sorted(vec![print(1), print(3)]))];
+        let would = would().await;
+        assert_eq!((of(&would), would.lines()), (all.clone(), BTreeSet::new()));
+
+        // The end says it, and so does the report afterwards, as it is by then.
+        let ended = store.end_membership(&by, me, now()).await.unwrap();
+        assert_eq!(of(&ended), all);
+        assert_eq!(of(&later(store, &by, me).await), all);
+        let line = ReportLine::Login(login);
+        assert!(ended.lines().contains(&line));
+        assert_eq!(ReportLine::read(&line.to_string()), Some(line.clone()));
+        let ticked = store.tick(&by, me, &line, true).await.unwrap();
+        assert!(matches!(ticked, Ticking::Is(Some(_))), "{ticked:?}");
+        assert!(later(store, &by, me).await.ticks.contains_key(&line));
+        let gone = format!("DELETE FROM outside_certificates WHERE added_by_membership = '{me}'");
+        fixture.database.run(gone).await;
+        let less = vec![(address, vec![print(3)])];
+        assert_eq!(of(&later(store, &by, me).await), less);
+
+        // What they put there once they are back is of the time after, and of the next report.
+        let back = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL, back_since = clock_timestamp() WHERE id = '{me}';
+            SET session_replication_role = DEFAULT;"
+        );
+        let more = certificate(5, &format!("'{me}', NULL, NULL"));
+        let moved = format!(
+            "UPDATE outside_logins SET sign_in = 'https://sso.example.com/again', sign_in_set_by_membership = NULL,
+                sign_in_set_by_agent = md5('ops')::uuid, sign_in_set_on_word_of = '{me}' WHERE id = '{id}';"
+        );
+        fixture.database.run(back + &more + &moved).await;
+        let less = vec![(None, vec![print(3)])];
+        assert_eq!(of(&later(store, &by, me).await), less);
+        store.end_membership(&by, me, now()).await.unwrap();
+        let next = later(store, &by, me).await;
+        let address = Some("https://sso.example.com/again".to_owned());
+        let all = vec![(address, sorted(vec![print(3), print(5)]))];
+        assert_eq!((of(&next), next.ticks), (all, BTreeMap::new()));
+        // Whoever put nothing there is not said to have.
+        let fixture = Fixture::create().await;
+        let (by, me) = (operator(&fixture.a), fixture.a.member.membership);
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = NULL")
+            .await;
+        let ended = fixture.store.end_membership(&by, me, now()).await.unwrap();
+        assert_eq!(ended.logins, []);
+    }
+
+    /// Refusal R74. Whoever runs the other server of a login by OpenID Connect decides who comes in by it. So the report
+    /// names one for whoever set it up or chose its client, and for everybody where nobody knows who that was.
+    #[tokio::test]
+    async fn a_login_whose_server_somebody_chose_is_named_when_they_leave() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, org) = (operator(a), a.organization);
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{org}', '{}', '{}')",
+            a.member.membership, a.roles.admin
+        );
+        fixture.database.run(owner).await;
+        let admin = inside(store, a, &a.admin).await;
+        let owner = inside(store, a, &a.member).await;
+        let (with_key, _) = key_by(store, &admin, "watcher", [5; 32]).await;
+        let new = |title: &str, kind: OutsideKind, client: Option<&str>| NewOutsideLogin {
+            id: OutsideLoginId::new(),
+            kind,
+            set: OutsideLoginChange {
+                title: Some(title.to_owned()),
+                client_id: client.map(str::to_owned),
+                ..OutsideLoginChange::default()
+            },
+        };
+        let open_id = || OutsideKind::OpenId {
+            issuer: "https://login.example.com".to_owned(),
+        };
+        let google = new("Work", OutsideKind::Google, Some("hallkeep"));
+        store
+            .add_outside_login(&admin, &google, None, now())
+            .await
+            .unwrap();
+        // The admin chose the server, and another admin the client. Another title and secret are nobody's choice of either.
+        let one = new("One", open_id(), None);
+        store
+            .add_outside_login(&admin, &one, None, now())
+            .await
+            .unwrap();
+        let client = new("One", open_id(), Some("hallkeep")).set;
+        store
+            .change_outside_login(&owner, one.id, None, &client)
+            .await
+            .unwrap();
+        let title = new("First", open_id(), None).set;
+        store
+            .change_outside_login(&admin, one.id, None, &title)
+            .await
+            .unwrap();
+        // The admin's agent did both. Today that waits for nobody, as long as the login is off: with a yes the word is
+        // that of whoever said it.
+        let two = new("Two", open_id(), Some("hallkeep"));
+        store
+            .add_outside_login(&with_key, &two, None, now())
+            .await
+            .unwrap();
+        let said_yes = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET client_set_on_word_of = '{}' WHERE id = '{}'",
+            a.member.membership, two.id
+        );
+        fixture.database.run(said_yes).await;
+
+        let of = |report: &Departure| {
+            let each = report.logins.iter().map(|one| {
+                let server = one.server.as_ref().unwrap();
+                assert_eq!(server.issuer, "https://login.example.com");
+                (one.login.name.clone(), server.set_up, server.client)
+            });
+            each.collect::<Vec<_>>()
+        };
+        let would =
+            async |who: MembershipId| of(&store.before_leaving(&by, who, now()).await.unwrap());
+        let said = |all: &[(&str, ByThem, ByThem)]| {
+            let all = all
+                .iter()
+                .map(|(title, set_up, client)| ((*title).to_owned(), *set_up, *client));
+            all.collect::<Vec<_>>()
+        };
+        let (admins, owners, others) =
+            (a.admin.membership, a.member.membership, a.shared.membership);
+        // One that is off lets nobody in.
+        assert_eq!(would(admins).await, []);
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml")
+            .await;
+        let of_admin = said(&[
+            ("First", ByThem::Yes, ByThem::No),
+            ("Two", ByThem::Yes, ByThem::Yes),
+        ]);
+        assert_eq!(would(admins).await, of_admin);
+        let of_owner = said(&[
+            ("First", ByThem::No, ByThem::Yes),
+            ("Two", ByThem::No, ByThem::Yes),
+        ]);
+        assert_eq!(would(owners).await, of_owner);
+        assert_eq!(would(others).await, []);
+
+        let ended = store.end_membership(&by, admins, now()).await.unwrap();
+        assert_eq!(of(&ended), of_admin);
+        assert_eq!(of(&later(store, &by, admins).await), of_admin);
+        let line = ReportLine::Login(one.id);
+        let ticked = store.tick(&by, admins, &line, true).await.unwrap();
+        assert!(matches!(ticked, Ticking::Is(Some(_))), "{ticked:?}");
+
+        // From before it was kept, and the log is shortened: it is said of everybody.
+        let forget = |what: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE outside_logins SET {what}_at = NULL, {what}_by_membership = NULL, {what}_by_agent = NULL,
+                    {what}_on_word_of = NULL WHERE id = '{}'",
+                one.id
+            )
+        };
+        fixture.database.run(forget("set_up")).await;
+        let unknown = said(&[("First", ByThem::NotKnown, ByThem::No)]);
+        assert_eq!(would(others).await, unknown);
+        fixture.database.run(forget("client_set")).await;
+        let unknown = said(&[("First", ByThem::NotKnown, ByThem::NotKnown)]);
+        assert_eq!(would(others).await, unknown);
+        // But not of whoever had left before the login was there.
+        let since = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET created_at = clock_timestamp() WHERE id = '{}'",
+            one.id
+        );
+        fixture.database.run(since).await;
+        let two_alone = said(&[("Two", ByThem::Yes, ByThem::Yes)]);
+        assert_eq!(of(&later(store, &by, admins).await), two_alone);
+        // Nor what somebody chose since, as whoever is back does.
+        let since = format!(
+            "SET session_replication_role = replica;
+            UPDATE outside_logins SET client_set_at = clock_timestamp() WHERE id = '{}'",
+            two.id
+        );
+        fixture.database.run(since).await;
+        let server_alone = said(&[("Two", ByThem::Yes, ByThem::No)]);
+        assert_eq!(of(&later(store, &by, admins).await), server_alone);
+    }
+
+    /// Refusal R74. The version before 0094 still serves while the database is updated, and says of nothing who it was. It
+    /// is not taken for somebody at the machine itself, nor for whoever chose what was there before.
+    #[tokio::test]
+    async fn what_an_older_copy_writes_of_a_login_is_not_known() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, org) = (operator(a), a.organization);
+        let admin = inside(store, a, &a.admin).await;
+        let kept = NewOutsideLogin {
+            id: OutsideLoginId::new(),
+            kind: OutsideKind::OpenId {
+                issuer: "https://login.example.com".to_owned(),
+            },
+            set: OutsideLoginChange {
+                title: Some("Kept".to_owned()),
+                client_id: Some("first".to_owned()),
+                ..OutsideLoginChange::default()
+            },
+        };
+        store
+            .add_outside_login(&admin, &kept, None, now())
+            .await
+            .unwrap();
+        // As the version before writes.
+        let older = format!(
+            "INSERT INTO outside_logins (id, organization_id, disabled_at, created_at, kind, issuer, title)
+                VALUES (gen_random_uuid(), '{org}', now(), now(), 'open_id', 'https://late.example.com', 'Late');
+            UPDATE outside_logins SET client_id = 'second', version = version + 1 WHERE title IN ('Late', 'Kept');
+            UPDATE outside_logins SET disabled_at = NULL WHERE title IN ('Late', 'Kept')"
+        );
+        fixture.database.run(older).await;
+        let said = async |who: MembershipId| {
+            let report = store.before_leaving(&by, who, now()).await.unwrap();
+            let each = report.logins.iter().map(|one| {
+                let server = one.server.as_ref().unwrap();
+                (one.login.name.clone(), server.set_up, server.client)
+            });
+            each.collect::<Vec<_>>()
+        };
+        let late = ("Late".to_owned(), ByThem::NotKnown, ByThem::NotKnown);
+        for (who, set_up) in [
+            (a.member.membership, ByThem::No),
+            (a.admin.membership, ByThem::Yes),
+        ] {
+            let kept = ("Kept".to_owned(), set_up, ByThem::NotKnown);
+            assert_eq!(said(who).await, [kept, late.clone()]);
+        }
+        // Once somebody gives it another client, it is known who chose that.
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = now()")
+            .await;
+        let third = OutsideLoginChange {
+            client_id: Some("third".to_owned()),
+            ..OutsideLoginChange::default()
+        };
+        store
+            .change_outside_login(&admin, kept.id, None, &third)
+            .await
+            .unwrap();
+        fixture
+            .database
+            .run("UPDATE outside_logins SET disabled_at = NULL WHERE NOT by_saml")
+            .await;
+        let kept = ("Kept".to_owned(), ByThem::Yes, ByThem::Yes);
+        assert_eq!(said(a.admin.membership).await, [kept, late.clone()]);
+        assert_eq!(said(a.member.membership).await, [late]);
+    }
+
+    /// Refusal R74. Many addresses lead to one mailbox, and whoever left reads them all.
+    #[tokio::test]
+    async fn no_open_invitation_to_their_mailbox_outlasts_an_end() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (by, me) = (operator(a), a.member.membership);
+        let had = format!(
+            "UPDATE memberships SET address = 'robin@example.com' WHERE id = '{me}';
+            UPDATE memberships SET address = 'rob.in@gmail.com' WHERE id = '{me}'"
+        );
+        fixture.database.run(had).await;
+        let invited = |side: &Side, address: &str| {
+            format!(
+                "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at)
+                VALUES (gen_random_uuid(), '{}', '{address}', '{}', sha256('{address}{}'::bytea),
+                    now() + interval '1 day');",
+                side.organization, side.roles.member, side.organization
+            )
+        };
+        let theirs = [
+            "rob.in@gmail.com",
+            "Robin+again@gmail.com",
+            "robin@googlemail.com",
+            "robin+work@example.com",
+        ];
+        let others = [
+            "robina@gmail.com",
+            "robin@other.example",
+            "rob.in@example.com",
+        ];
+        let all = theirs.iter().chain(&others);
+        let sql: String = all.map(|one| invited(a, one)).collect();
+        // What another organization does with the mailbox is its own.
+        fixture
+            .database
+            .run(sql + &invited(b, "robin+work@example.com"))
+            .await;
+        store.end_membership(&by, me, now()).await.unwrap();
+        let open = async |side: &Side| {
+            let sql = format!(
+                "SELECT string_agg(address::text, ' ' ORDER BY address::text COLLATE \"C\") FROM invitations
+                WHERE organization_id = '{}' AND revoked_at IS NULL AND used_at IS NULL
+                    AND address::text ~* 'rob'",
+                side.organization
+            );
+            fixture.database.value(sql).await
+        };
+        assert_eq!(
+            open(a).await,
+            "rob.in@example.com robin@other.example robina@gmail.com"
+        );
+        assert_eq!(open(b).await, "robin+work@example.com");
+        // Each is in the log as ended, by whoever ended the membership.
+        let said =
+            "SELECT count(*) FROM audit_log WHERE kind = 'invitation_ended' AND actor = 'operator'";
+        assert_eq!(fixture.database.value(said).await, "4");
     }
 
     /// Whoever came back and left again is here no more, whatever they were in between.

@@ -28,6 +28,7 @@ import { words as topWords } from "./Top.words.ts";
 import { Try } from "./Try.tsx";
 import { words as tryWords } from "./Try.words.ts";
 import { useAsText } from "./use-as-text.ts";
+import { useIsHere } from "./use-is-here.ts";
 import { useUsers } from "./use-users.ts";
 import { useWatch } from "./use-watch.ts";
 import { Who } from "./Who.tsx";
@@ -104,10 +105,17 @@ const All = ({ read, app, front }: Parts) => {
   const key = useMade(app.id, "key");
   /** Whether a secret is on the screen that is still to be saved. */
   const unsaved = secret.value !== undefined || key.value !== undefined;
+  /**
+   * A step with something that is shown once waits for nothing: only while it is on the screen does the page
+   * ask before it is left. Once there, it stays.
+   */
+  const [hadSecret, setHadSecret] = useState(unsaved);
+  if (unsaved && !hadSecret) setHadSecret(true);
   /** Kept as it was on arriving, so that the steps do not change places under somebody's hand. */
   const [nobody] = useState(app.grants === 0);
   const [again, setAgain] = useState<Again>();
   const [just, setJust] = useState(() => fresh.has(app.id));
+  const [isWhoHere, whoIsHere] = useIsHere();
   // Said on this visit, and not on the next.
   useEffect(() => () => void fresh.delete(app.id), [app.id]);
   const watch = useWatch(app.id);
@@ -202,7 +210,7 @@ const All = ({ read, app, front }: Parts) => {
       {front === undefined ? (
         <Connect read={read} app={app} step={step} users={users} />
       ) : (
-        <FrontCheck read={front} title={app.title} users={users} />
+        <FrontCheck read={front} app={app.id} title={app.title} users={users} />
       )}
       {/* Where the top of the page waits for a try, it is not watched here as well. */}
       {["works", "changed", "doubtful", "unknown"].includes(stage.is) && tried}
@@ -218,6 +226,7 @@ const All = ({ read, app, front }: Parts) => {
         notLookedUp={app.lacking_names_not_looked_up}
         step={stepOf("who")}
         calm={unsaved}
+        onHere={whoIsHere}
       />
     ),
     connect: connection,
@@ -263,25 +272,32 @@ const All = ({ read, app, front }: Parts) => {
           onConnect={() => setJust(true)}
         />
       )}
-      {shown.map((part) => parts[part])}
-      <SignUpLine app={app.id} />
-      {may && <Accounts app={app} />}
-      {may && <AppLookLine app={app.id} />}
-      {organization.may("read_audit_log") && (
-        <Section title={words.lately}>
-          <Lately app={app.id} />
-        </Section>
+      {(isWhoHere || hadSecret ? shown : shown.slice(0, shown.indexOf("who") + 1)).map(
+        (part) => parts[part],
       )}
-      <Settings
-        read={read}
-        app={app}
-        front={front}
-        end={may && <Ends read={read} app={app} users={users} />}
-      />
-      {asText !== undefined && (
-        <div>
-          <CopyAs {...asText} />
-        </div>
+      {/* What stands under who may open it comes once that is all here, so that nothing moves, or after a moment. */}
+      {isWhoHere && (
+        <>
+          <SignUpLine app={app.id} />
+          {may && <Accounts app={app} />}
+          {may && <AppLookLine app={app.id} />}
+          {organization.may("read_audit_log") && (
+            <Section title={words.lately}>
+              <Lately app={app.id} />
+            </Section>
+          )}
+          <Settings
+            read={read}
+            app={app}
+            front={front}
+            end={may && <Ends read={read} app={app} users={users} />}
+          />
+          {asText !== undefined && (
+            <div>
+              <CopyAs {...asText} />
+            </div>
+          )}
+        </>
       )}
     </>
   );

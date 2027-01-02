@@ -42,6 +42,11 @@ export const words = {
     `Reading the accounts in ${app}, since ${since}. You can leave this page.`,
   trouble: (app: string) =>
     `${app} did not give its list the last time. It is tried again, and nothing was changed.`,
+  tryNow: "Try it now",
+  tryNowHelp:
+    "If it was tried a few minutes ago, or the app asked to wait, that time goes by first.",
+  ended: (app: string, at: string) =>
+    `${app} did not give its list, and Hallkeep stopped trying ${at}. Nothing was changed by it. You can have it read again below.`,
 
   now: (app: string, known: number | undefined) => {
     const says = `Hallkeep looks after the accounts in ${app}`;
@@ -55,7 +60,7 @@ export const words = {
   waiting: (n: number) =>
     `${many(n, "account waits", "accounts wait")} for somebody's word. Nothing is done with ${verb(n, "it", "them")} until then.`,
   notTold: (app: string, n: number, isAll: boolean) =>
-    `${app} is not told of ${isAll ? "" : "at least "}${many(n, "person", "people")} yet: they have not shown here that their address is theirs. Once they have, on the page of their apps, Hallkeep goes on by itself.`,
+    `${app} is not told of ${isAll ? "" : "at least "}${many(n, "person", "people")} yet: they have not shown here that their address is theirs. An account that they have there stays as it was. Once they have shown it, on the page of their apps, Hallkeep goes on by itself.`,
   /** Where not all of them were read, so that nobody knows how many need which. */
   goNoFurther: (app: string, n: number) =>
     `${many(n, "account goes", "accounts go")} no further by ${n === 1 ? "itself" : "themselves"}: somebody's word is missing, or ${app} did not take what it was sent.`,
@@ -89,7 +94,7 @@ export const words = {
     delete_at_once: (n: number) =>
       `${many(n, "account is deleted", "accounts are deleted")} for good without another word`,
     of_nobody: (n: number) => `${many(n, "account is", "accounts are")} not known here`,
-    not_told: (n: number) => `${many(n, "person gets", "people get")} none yet`,
+    not_told: (n: number) => `${many(n, "person has", "people have")} yet to show their address`,
     address_taken: (n: number) =>
       n === 1
         ? "1 person's address is taken by an account that is not theirs"
@@ -114,7 +119,7 @@ export const words = {
       `This happens as their turn comes, and at most ${count.format(aDay)} in a day. Some of these may have to wait: whatever is over that number is asked about first.`,
     of_nobody: () => "Hallkeep never touches them.",
     not_told: (_: number, app: string) =>
-      `They have not shown here that their address is theirs, so ${app} is not told of them. They can do that on the page of their apps.`,
+      `They have not shown here that their address is theirs, so ${app} is not told of them. No account is made for them, and one that they have stays as it was. They can do that on the page of their apps.`,
     address_taken: (_: number, app: string) =>
       `Give the account its own address in ${app}, or the person another one here.`,
     stays: (_: number, app: string) =>
@@ -131,6 +136,8 @@ export const words = {
   closed: "turned off",
   strange: (address: string) => `${address} is not known as theirs.`,
   saidNotTheirs: (name: string) => `Somebody had said that this is not ${name}'s account.`,
+  denied: (n: number) =>
+    `Of ${count.format(n)} somebody had said that ${verb(n, "it is", "they are")} not theirs`,
   takesBack: "A yes to it takes that back.",
   others: (names: string) => `It has to do with ${names} too.`,
   fields: {

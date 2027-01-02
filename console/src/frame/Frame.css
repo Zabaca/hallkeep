@@ -167,6 +167,10 @@ html:has(.offline-banner:not(:empty)) {
   .frame {
     padding-block-end: 5.25rem;
   }
+  /* What the keyboard goes to, or a press scrolls to, comes to lie above the line and not behind it. */
+  html {
+    scroll-padding-bottom: 5.25rem;
+  }
   .bar {
     grid-template-columns: auto minmax(0, 1fr);
     gap: var(--space-2);

@@ -5,9 +5,9 @@ use axum::http::Method;
 use hallkeep_core::{
     App, AppChange, AppId, MOST_SAML_ATTRIBUTES, MembershipId, NewSamlApp, Permission, Ref,
     SamlAddress, SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection,
-    SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom,
-    SamlNameThere, SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource,
-    SamlUnfit, Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
+    SamlDoes, SamlFailure, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom, SamlNameThere,
+    SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource, SamlUnfit,
+    Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -22,7 +22,7 @@ use crate::fields::{Fields, Read, each, flag, object, text, wrong};
 use crate::plans::words::{called, quoted};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, an_id, page};
-use crate::saml_keys::{closed, closed_for};
+use crate::saml_keys::{closed_active, closed_for};
 use crate::shown::{List, Note, Short, Who};
 use crate::{Storage, rules};
 
@@ -262,10 +262,17 @@ pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<(SamlSett
                 notes.push(if stays {
                     closed_for(&quoted(&app.title))
                 } else {
-                    closed(SamlKeyState::Active)
+                    let open: Vec<_> = told.iter().map(|(id, _)| *id).collect();
+                    closed_active(keys, &open, call.organization())
                 });
             }
-            if stays {
+            if stays && !told.iter().any(|(id, _)| *id == keys.active().id) {
+                notes.push(Note::new(
+                    "saml_app_stays",
+                    "This app is still answered with the key from before. The key that signs now does not open, so its certificate is not here.",
+                    format!("Do not put the app on the key that signs. \"GET /api/v1/organizations/{}/saml\" says what to do about that key.", call.organization()),
+                ));
+            } else if stays {
                 notes.push(Note::new(
                     "saml_app_stays",
                     "This app is still answered with the key from before. The certificate of the one that signs now is the last here.",
@@ -544,11 +551,55 @@ impl Sent {
         };
         let (becomes, _) = was.changed(&change);
         setup.fits(&becomes).map_err(|why| {
-            let field = format!("saml.{}", why.field);
-            Fault::new(field, Code::ValueWrong, why.detail, AS_THE_APP_SAYS)
+            let found = match why.field {
+                "addresses" => unfit_addresses(&becomes, setup),
+                _ => Vec::new(),
+            };
+            let fault = |field, detail| {
+                let field = format!("saml.{field}");
+                Fault::new(field, Code::ValueWrong, detail, AS_THE_APP_SAYS)
+            };
+            if found.is_empty() {
+                return Problem::from(fault(why.field.to_owned(), why.detail));
+            }
+            let found = found.into_iter();
+            Problem::faults(
+                found
+                    .map(|(at, detail)| fault(format!("addresses[{at}]"), detail))
+                    .collect(),
+            )
         })?;
         Ok((change, becomes))
     }
+}
+
+/// Which of the addresses cannot be, and why: each that cannot be by itself, or else the first that does not go
+/// with those before it. None when it is not about one of them.
+fn unfit_addresses(connection: &SamlConnection, setup: &dyn SamlSetup) -> Vec<(usize, String)> {
+    let all = &connection.addresses;
+    // The rest fits already, and would be read again for each.
+    let usual = SamlConnection {
+        id: connection.id.clone(),
+        ..SamlConnection::unsaid()
+    };
+    let why = |some: &[SamlAddress]| {
+        let with = SamlConnection {
+            addresses: some.to_vec(),
+            ..usual.clone()
+        };
+        let why = setup.fits(&with).err();
+        why.filter(|why| why.field == "addresses")
+            .map(|why| why.detail)
+    };
+    let alone = all.iter().enumerate();
+    let alone: Vec<_> = alone
+        .filter_map(|(at, one)| Some((at, why(std::slice::from_ref(one))?)))
+        .collect();
+    if !alone.is_empty() {
+        return alone;
+    }
+    let first = (0..all.len()).find_map(|at| Some((at, why(all.get(..=at)?)?)));
+    first.into_iter().collect()
 }
 
 /// What an app has beside its connection, whichever that is.

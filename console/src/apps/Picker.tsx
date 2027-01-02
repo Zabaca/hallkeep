@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Thing } from "../app/Page.tsx";
@@ -27,6 +27,23 @@ export const Picker = ({ onChoose }: { onChoose: (typed: string) => void }) => {
   const known = read.load.state === "ready" ? read.load.value.items : [];
   const { offered, not } = found(known, typed);
   const searched = typed.trim() !== "";
+  // Enter before the list has come is kept, and done when it is here.
+  const [pressed, setPressed] = useState(false);
+  // Nothing on one that cannot be added: why it cannot stands in the list. A name that no template has
+  // goes on as any app.
+  const go = () => {
+    const [first] = offered;
+    if (first !== undefined) choose(first.name);
+    else if (not.length === 0) choose(ANY);
+  };
+  const goOn = useRef(go);
+  goOn.current = go;
+  const { state } = read.load;
+  useEffect(() => {
+    if (!pressed || state === "loading") return;
+    setPressed(false);
+    if (state === "ready") goOn.current();
+  }, [pressed, state]);
 
   return (
     <Thing of={ready(null)} kind={top.kind} title={() => top.title}>
@@ -37,21 +54,29 @@ export const Picker = ({ onChoose }: { onChoose: (typed: string) => void }) => {
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
-                // Nothing happens before it is known what there is, nor on one that cannot be added:
-                // why it cannot stands in the list. A name that no template has goes on as any app.
-                if (!searched || read.load.state !== "ready") return;
-                const [first] = offered;
-                if (first !== undefined) choose(first.name);
-                else if (not.length === 0) choose(ANY);
+                if (!searched) return;
+                if (state === "loading") setPressed(true);
+                else if (state === "ready") go();
               }}
             >
-              <Field name="which" label={words.which} value={typed} onChange={setTyped} />
+              <Field
+                name="which"
+                label={words.which}
+                value={typed}
+                onChange={(to) => {
+                  setTyped(to);
+                  // It was said of what stood there then.
+                  setPressed(false);
+                }}
+              />
             </form>
           </search>
-          <p className="visually-hidden" role="status">
-            {searched && read.load.state === "ready"
-              ? words.found(offered.length + not.length)
-              : ""}
+          <p className={pressed ? "soft" : "visually-hidden"} role="status">
+            {pressed
+              ? words.coming
+              : searched && state === "ready"
+                ? words.found(offered.length + not.length)
+                : ""}
           </p>
           {searched && read.load.state === "ready" && offered.length + not.length === 0 && (
             <p>{words.unknown}</p>

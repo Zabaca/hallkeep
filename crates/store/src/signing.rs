@@ -183,7 +183,7 @@ impl Tx<System> {
     }
 
     /// None when there is no such key, and so nothing was changed.
-    async fn change_signing_key(
+    pub(crate) async fn change_signing_key(
         &mut self,
         change: &SigningKeyChange,
         issuer: IssuerId,

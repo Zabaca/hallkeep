@@ -274,6 +274,15 @@ impl Mode {
             Self::OneMoment => "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY",
         }
     }
+
+    /// The moment is that of the first question, also when that has to wait. So it would be from before
+    /// `hallkeep restored`, which ends every key and lets nobody read one meanwhile: this waits first, for that alone.
+    fn waits(self) -> &'static str {
+        match self {
+            Self::Changes => "",
+            Self::OneMoment => "LOCK TABLE hallkeep.keys IN ACCESS SHARE MODE; ",
+        }
+    }
 }
 
 /// What the walls read. All of it is set each time, so nothing is left of a scope before.
@@ -1227,10 +1236,11 @@ impl Store {
         let limits = self.limits_for(&settings);
         let unknown = settings.system.filter(|_| limits == Limits::STRANGER);
         let statement = format!(
-            "{}; {}; {}; {}",
+            "{}; {}; {}; {}{}",
             mode.begin(),
             self.role.set_local(),
             limits.sql(deadline),
+            mode.waits(),
             settings.enter_sql()
         );
         let since = Instant::now();
@@ -1291,7 +1301,7 @@ mod tests {
 
     use super::*;
     use crate::Taken;
-    use crate::testing::{Fixture, open};
+    use crate::testing::{Fixture, open, within_a_minute};
 
     fn new_group(name: &str) -> NewGroup {
         NewGroup {
@@ -2080,14 +2090,17 @@ mod tests {
         let proxy = Proxy::start(&server).await;
         let mut store = proxy.store(&fixture, Duration::from_secs(10)).await;
         // As many as there are connections, and over: they do not make it busy.
+        // Each has an end here, where the store would try for ever.
         for name in ["one", "two"] {
-            assert_eq!(create(&store, &fixture, name).await.0, Ok(()));
+            let done = within_a_minute(name, create(&store, &fixture, name)).await;
+            assert_eq!(done.0, Ok(()));
         }
         proxy.up.store(false, SeqCst);
         // Only now, since a slow server may take longer than that for what comes before.
         store.patience = Duration::from_secs(1);
         let started = Instant::now();
-        let (result, runs) = create(&store, &fixture, "never").await;
+        let never = create(&store, &fixture, "never");
+        let (result, runs) = within_a_minute("never", never).await;
         assert_eq!((result, runs), (Err(Error::Unavailable), 0));
         let waited = started.elapsed();
         assert!(waited >= Duration::from_millis(500), "{waited:?}");

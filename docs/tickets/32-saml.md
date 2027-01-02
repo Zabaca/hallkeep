@@ -281,7 +281,7 @@ Built 2026-12-27: the way in. Nothing makes an app with SAML on `main` until 32e
 - **An outside login alone meets no class.** Nothing is known here of how somebody signed in there. python3-saml asks for `PasswordProtectedTransport` unless told not to, so an app that keeps that setting lets nobody in who came by an outside login alone.
 - **Everybody whose address is not said is asked first,** where the app calls people by it and also where it is only told it. An app that asks for no page (`IsPassive`) has nobody asked. Somebody who signed in by an outside login alone is not asked either, since whoever runs that could sign in as them. "Not now" leads on to an app that is only told the address. One that goes by it lets nobody in then, and the page says how to change that.
 - **Limits and a set of attributes** that an app asks for are not kept, and the entry of the opening says so (`not_kept`).
-- **What would be too long for an app** is found before the opening is written down, by making the answer once on trial when there are more than 200 groups and roles. The person is told, and the log has `saml_answer_too_long`.
+- **What would be too long for an app** is found before the opening is written down, by making the answer once on trial when the letters of its groups and roles, in each attribute that has them, could be too many. The person is told, and the log has `saml_answer_too_long`.
 - **If signing fails after the opening is written down,** the entry and the sign-in to the app stay, though the app heard nothing. Everything that can be tried before is: the key is opened first.
 - **Going back** does not send an answer a second time.
 - **Whoever opens an app over and over keeps no admin from what they do with it** (from the review of 32d-1). Postgres lets any number share a row past whoever waits to have it alone. So there is a queue for each app before its connection is held, as there is one for each person, and whoever comes after an admin waits behind them. In it are a change of the connection, another name and removal. Closing the app to an organization, or its giving the app up, waits in a queue of those alone who come from there: with many grants it takes seconds, and one organization is not to keep another's people out. That queue is before the app's, so that whoever waits in it holds up nobody in the other. Turning it off and taking access away wait for nobody who comes in. With ten connections of one person without a pause, a change and another name each failed before.
@@ -469,7 +469,7 @@ Built 2026-12-28, on 32e-4. Migration 0068, an index; 0035 stays empty.
 - **An address that the app does not have** is told beside the nearest one. The command with it is there only for the same place, and names every address that the app has.
 - **Anybody can write a link that asks for something in an app's name.** So as soon as somebody was sent to an app with an answer as it is set now, an explanation by person or by reference has no command that makes it less strict, calls people something else there or adds an address. It says that people are sent there as it is set, that a link can cause this, and what the two sides are set to, for whoever sees it each time that somebody begins in the app itself: an app can have been opened from Hallkeep's own page alone so far. `set_at` of the app is moved by each change of how it is connected, so what was before that does not count. Opening the app to another organization is no such change, and a sign-in that is over counts as well (0068 finds those of an app: 0 rows in place of 1,043,901 on the large database). When it was somebody of the organization's own is said with the time, and of another organization without.
 - **What an explanation says of a setting is of now.** The log has what was asked for and what the app was set up to get then, and nothing of what to do. An old reference says that it is mended once the kind of name, the address or its number, or the setting fits. For whom names are meant (`name_meant_for`) is not written down, so there it says to open the app again if that was changed.
-- **Three new causes:** `name_of_someone_else`, with both ways out as commands; `address_needed`, which says the condition alone; `told_too_much`. All three are also found when somebody asks by person and app, without anything being written. For the last an answer about nobody, dated 1970, is signed, measured and thrown away (`SamlSetup::is_too_much`), and only for somebody with more than 200 groups or roles at an app that is told of them.
+- **Three new causes:** `name_of_someone_else`, with both ways out as commands; `address_needed`, which says the condition alone; `told_too_much`. All three are also found when somebody asks by person and app, without anything being written. For the last an answer about nobody, dated 1970, is signed, measured and thrown away (`SamlSetup::is_too_much`), and only for somebody whose groups and roles could be too much for an app that is told of them.
 - **"Was last sent to Wiki with an answer"** stands where it said that somebody got in, since the app says nothing back.
 - **Going over to another key** names the first ten apps that need the certificate, and how many more there are: in the answer and in the question to whoever says yes.
 - **`is_too_much`** measures the longest id with the letter that takes the most room, so such an answer is refused before the app counts as opened, and has its entry.
@@ -500,7 +500,7 @@ Built 2026-12-28, on part one. No migration.
 
 **Decided here**
 
-- **An answer is signed to measure how long it is,** as at each sign-in with more than 200 groups or roles. It has a made-up name and the date 1970, but the person's real groups and roles, and the organization's real key. An app that does not look at the clock would take it, so it never leaves the function that measures it. It is signed where all answers are, apart from the web threads, and the database is asked everything before that.
+- **An answer is signed to measure how long it is,** as at each sign-in where the groups and roles could be too much. It has a made-up name and the date 1970, but the person's real groups and roles, and the organization's real key. An app that does not look at the clock would take it, so it never leaves the function that measures it. It is signed where all answers are, apart from the web threads, and the database is asked everything before that.
 - **It is said of the organization that they come through,** which the page names, for OpenID Connect too. A request by SAML names none, so it is the one where they have access: their name, their address and the rules are those of that one. Of several it is the app's own, or else the first that lets them in, and the page says that they are asked each time. An app that wants no page shown is told no then (`NoPassive`, `interaction_required`), and that is what it says. Who has access nowhere reads what the app's own organization would tell. Who may try is as before: only who looks after the app in its own organization.
 - **What `hallkeep explain` finds is offered only where they come through the app's own organization.** It is asked of that one, and would tell the others to give access here.
 - **IsPassive with ForceAuthn** is said to be wrong, without a code: the log has nothing against it, and nobody ever gets in.
@@ -593,10 +593,10 @@ Somebody whom mellon turns away reads no reference to give to an admin, since th
 Built 2026-12-28, after 32h. No migration.
 
 - **Answers by SAML are signed apart from the web threads,** a few at once, as passwords are looked at (`saml-sign-in`, `signing.rs`). Also the one that is signed only to measure whether an app would take it.
-- **Whoever is signed in goes before everybody else,** however long the others have waited. One person has only so many places at once, so nobody who is signed in holds up all others either.
+- **Whoever is signed in goes before everybody else,** however long the others have waited. Among them turns go round, and one person or organization has only so many places at once ("Result of many at once", below).
 - **A place is taken before the sign-in is saved.** Whoever finds none reads "Many people are signing in at this moment" (`many_sign_in`), nothing was saved, and the same request works again. There are only so many places that all of them get their turn on a slow machine too. Should one still take too long, the page is the same and the app is to be opened again, as it says.
-- **An app's quiet question about nobody counts** as every sign-in that begins does, with the same limit. Over it the page says that it was tried too often. About somebody who is signed in it is not counted.
-- **An app that asked quietly reads the same page** where there is no turn, since an answer in its own terms would have to be signed as well.
+- **An app's quiet question about nobody counts,** apart from the sign-ins that begin and with the same numbers. About somebody who is signed in it is not counted.
+- **An app that asked quietly is told `NoPassive`** where there is no turn or its question is over the limit, up to an end, and after that it is the same page.
 - **"Hallkeep cannot reach its database" is said only where nobody in this program heard from the database** while somebody waited. Otherwise it is "Hallkeep is doing as much as it can", also in the log.
 
 **Left where it is,** since it was measured to take little, or only an admin or an app with a good secret can ask for it: ID tokens, logout tokens, the token of a front check, our metadata, opening the key, and the answer that an explanation measures.
@@ -604,6 +604,38 @@ Built 2026-12-28, after 32h. No migration.
 **Tried:** each line that decides whose turn it is, where it is signed, and that nothing is asked of the database after a signature was broken by hand, and a test was red each time.
 
 **Left:** in a crowd it is now a connection to the database that people wait for, for as long as a page waits for one. Whoever gets none reads that Hallkeep is doing as much as it can. Nothing was saved, and the same request works again.
+
+## Result of many at once
+
+Built 2027-01-02. No migration. Nothing that an app was told before changes.
+
+- **Turns go round,** by the organization whose app it is and in it by who asks: a person, or a network for whoever is not signed in (a whole site of IPv6 is one). Whoever asks stands in one organization at a time, so nobody has more turns for having more organizations. The organization is the app's own and not the person's: anybody can make one of the latter by signing up, and then a crowd of them would have a turn each.
+- **In rounds:** nobody has more than two turns before everybody else who waits had one. So whoever asked once gets their turn in time, as when it was first come first served: their sign-in is saved by then, and the same request cannot be sent again. Without rounds 38 of an office of 60 were out of time beside 20 people who never stopped, each for an organization of their own.
+- **Places:** 500 for whoever is signed in and 400 for others, and 50 more of each for organizations that have few when one has the rest. That is 1,000 in all, as before, when it was 500 and 500. One person has 50 at most, and less as there is less room, so that twenty who never stop asking leave some for the next in the same organization.
+- **Quiet questions have a count of their own** (`asked_quietly`), with the numbers of a sign-in that begins. One that comes as a form is kept until the browser is back, as a sign-in is, and that still counts as one: what a network may have waiting is reckoned from that count (`core`, `waiting.rs`), and with two counts somebody's own sign-in would go after two minutes in place of six.
+- **Where there was no room for a quiet question** the app is told `NoPassive`, signed, at its registered address, read anew. It is the same whether somebody is signed in or not and whether they may open the app, so the app learns less than from an answer and nothing else. There are 50 at once and ten more in a second, for all together, they wait behind everybody else for two seconds at most, and after that it is the page (429, 503).
+- **What could be too much is found by letters:** each byte of a group or role at the most that it can take, in every attribute that has them. So 200 groups under 50 names are measured, and 300 short ones under one name no longer are. Somebody with 200 or fewer was never measured before, so they are turned away only where it cannot fit whatever they are called: where it depends on that and their name is long, it is the fault after the opening, as before.
+
+**Measured** on a busy Mac (load 14 to 35), debug build, one signature at a time, three runs of each in turn. How long somebody waits who opens one app after the other while others ask quietly without a pause, each 50 at once, half of the times:
+
+| Who floods | Before | After |
+|---|---|---|
+| Nobody | 26 to 32 ms | 27 to 39 ms |
+| 9 people of one organization | 1,012 to 1,022 ms | 260 to 290 ms |
+| 20 people of one organization | 1,518 to 1,606 ms | 520 to 720 ms |
+
+It is the same for somebody of the organization that floods and of another. As many were signed for in all.
+
+**Measured of the line alone,** with signatures of 15 ms and one at a time, as on a slow machine (load 24 to 35, once each):
+
+| Who never stops asking | Who comes | First come first served | In rounds |
+|---|---|---|---|
+| 20 people, each for an organization of their own, 10 at once | An office of 60, once each | All, in 4.7 s | All, in 1.4 s |
+| 8 people the same, 30 at once | 100 | All, in 6.9 s | All, in 1.9 s |
+| 20 people, 10 at once | 300 | All, in 9.4 s | All, in 7.7 s |
+| 9 people of one organization, 50 at once | One person of another, five times | 8.2 to 9.0 s each | 0.05 to 0.36 s each |
+
+**Left:** people wait for a connection to the database as before, in a line that does not go round by organization. Somebody who asks for much at once can now wait longer than before for the last of it, and be out of time with it, as others go in between. An app that asks quietly by a form takes two from what a network has to begin with for each person, one less than before.
 
 ## Result of 32g-1
 
@@ -1013,11 +1045,51 @@ Built 2026-12-28. Another certificate for SAML is gone over to in the console, a
 - **The old certificate stands beside the way back,** since an app that takes a single one has the new one in its place by then.
 - **What was refused or failed** stands at the top until the next press, since its button is gone when something else was done meanwhile.
 - "Nobody notices" is not true of every app. One that reads our metadata again by itself and keeps only the last certificate (passport-saml-metadata 5.0.0, as it comes) is out as soon as a new one is there. The page says so beside the button and after it, and to change that one first.
-- After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone. Whoever comes later does not see it, since Hallkeep cannot know whether it was done.
+- After all went over at once, "Take the old certificate out of each of these apps" stands there for that visit alone, since Hallkeep cannot know whether it was done. Whoever comes later finds the certificate under "Ended here" (the second round, below).
 - When there are two and the new one's key may be taken, the old one is ended first, and then the same is offered for the new one.
 
 **Tried:** `console-saml-certificate.spec.ts`, with two apps and real sign-ins to one of them: the certificate in each answer is looked at before, between, after and on the way back. 360 and 1440 px, light and dark, by keyboard, axe. Twenty-six deciding lines were broken one at a time, and each is red. One was held by nothing at first, that every app is read and not the first 200; its test made apps that no list shows.
 
 **Not checked:** Firefox and WebKit. Of the browser suite, all walks of the console ran, and nothing else. A real app that others make: `scripts/test-saml-apps` does that for the command.
 
-**Left:** when the *new* key does not open while the old one does, the page says so and lets each app go back; to end the new one takes the command. An app that stayed with a key, when all others are brought back to that key by the command, is told as changed though it was not.
+**Left:** an app that stayed with a key, when all others are brought back to that key by the command, is told as changed though it was not.
+
+## Result of the certificate's page, second round
+
+Built 2027-01-02. Nobody is led to end a certificate without reading which apps stop.
+
+- **One that does not open can be ended here,** whichever of the two it is, or both with one button when the key ring is lost. A question comes first: which apps let nobody in until they have the other certificate, and that an ended one does not come back when the key ring is found. One that opens again by then is not ended.
+- **The only one that opens is not ended,** as far as the page can know when it reads the keys again, right before the end. That is so for "End the old certificate", for "Go back to one certificate" and after a theft. One past its end is the exception: no app can go over to it, so with the new one not opening both go, and the question says so.
+- **Each end is for the apps that were read.** Before anything is changed, the keys and every app are read again. One that was added, or put on another certificate, stops it, and nothing is done. A tick is for the apps that it named.
+- **Apps go over one by one,** also after a theft: first every app stays, then each that was named goes over, then the old one ends. One that was added in that very moment stays, the API refuses the end, and the page names it and asks for a tick.
+- **An old one that does not open and that no app is answered with** is not told as if all were well: after the ring was lost no app has the new one yet, so the page shows it and says that an app without it lets nobody in.
+- **What is said afterwards** is chosen from how it is then. Where somebody did more meanwhile, it says that more was changed.
+- **"Go back to one certificate"** is there as long as no app uses the new one, and the page says so before a new one is made. It also says that an app into which the new one was put in place of the old one needs the old one back. An app that was added with the new one is not offered the old one. Whoever has no access to an app is told to ask somebody who has.
+- **What a certificate is for,** and what other apps call it, stands on the page. An app's name leads to its page.
+- **Ended here** lists the last five that were ended, from the log, for whoever may read it: when, and the name in the certificate, which has the id of its key. The fingerprint is there only when the log has it, which is once the key began to sign as the second one. The organization's first key never did. The log does not say that it was a theft either, so what stands there is true of both.
+
+- **After a theft** the page says to end the sessions in the apps themselves, and its words are those of the page for an outside login's certificates: "Somebody else may have its key".
+- **The API's note** on a key that signs and does not open no longer says that nobody can sign in to an app with SAML while apps stay with one that opens. It names those, and what it says to do puts none of them on the lost key. The notes on the apps that stay do not either.
+
+**Not closed:**
+
+- A key that stops opening between that last reading and the end: the API ends the other one.
+- When the one that signs is past its end, apps go over to it all at once, so one that was put back in that moment goes too.
+- When the new one does not open, the old one is past its end and apps stay with it, neither can be ended as long as those apps are there. The best is that the key is mended. If it is lost for good, the way out is to remove the apps that stay, to end both here, and to add those apps again and give them to people again. The page says so, and has no button.
+
+**What the page says in each state** comes from one place, `stateOf` in `keys.ts`, and a test goes through all of them. With two certificates:
+
+| | The page says |
+|---|---|
+| Both open, no app on the new one | How many are on it, and the way for each app. |
+| Both open, some or all on the new one | Also the new certificate, and that an app that is answered with it and does not have it lets nobody in. |
+| Turned back, some or all on the old one again | The same of the old certificate. With some still on the new one, both stand there. |
+| The old one does not open | Which apps nobody can sign in to, or that none is answered with it. How many are on the new one, which stands there, and that one without it lets nobody in. It can be ended. |
+| The new one does not open | The same the other way round. If it signs, also that nobody gets in to an app that is added now. |
+| The new one signs and does not open, the old one is past its end, no app on it | That no app can go over to the old one. Both are ended with one button. |
+| The same, with apps on the old one | No button, and the way out above. |
+| Neither opens | That nobody can sign in to any of them. Both are ended with one button. |
+
+In none of them does it say that all goes on as it was. Hallkeep cannot know which apps have a certificate, only which it answers them with. So where a press ends what an earlier one began, it names the apps of this visit and says it of every app that does not have the new one.
+
+**Tried:** each of the faults in the running console before it was mended. The deciding lines of `keys.ts`, of the page and of the API's note were broken one at a time in both rounds. What lived got a test, but for one line that changes nothing. A press that stops before the last of three apps, and is ended after a reload, is a walk, and so is an app that is removed halfway.

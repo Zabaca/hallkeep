@@ -1,5 +1,5 @@
 import type { Problem } from "../../lib/problem.ts";
-import { WAITING_PAGE, type Waiting } from "./looked.ts";
+import { type Line, type Preview, WAITING_PAGE, type Waiting } from "./looked.ts";
 import { words } from "./Questions.words.ts";
 
 type Asked = Exclude<keyof typeof words.ask, "none">;
@@ -35,6 +35,7 @@ export const placeOf = (one: Waiting, all: readonly Waiting[]): number =>
 /**
  * Those that can be said yes to beside this one, in a list. Never what closes or deletes an account, and none that names
  * somebody else. The reason has to be the same as well, or whoever reads the first would not know what the others are.
+ * Those of which somebody had said that they are not theirs come first.
  */
 export const alikeTo = (one: Waiting, all: readonly Waiting[]): Waiting[] => {
   const asked = askedOf(one);
@@ -47,7 +48,11 @@ export const alikeTo = (one: Waiting, all: readonly Waiting[]): Waiting[] => {
     !other.alone &&
     other.may_answer &&
     other.step?.why?.code === one.step?.why?.code;
-  return all.filter(isAlike).slice(0, WAITING_PAGE);
+  const alike = all.filter(isAlike).slice(0, WAITING_PAGE);
+  return [
+    ...alike.filter((other) => other.said_not_theirs),
+    ...alike.filter((other) => !other.said_not_theirs),
+  ];
 };
 
 export const yesToAll = (one: Waiting, many: number): string => {
@@ -114,7 +119,40 @@ export const rowOf = (one: Waiting, app: string): string => {
       return strange === undefined ? address : `${address} (${strange})`;
     }),
   ];
-  return words.row(app, says.join(", "));
+  const row = words.row(app, says.join(", "));
+  return one.said_not_theirs ? words.saidNotTheirsToo(row) : row;
+};
+
+/** So many are named in the dialog. */
+const NAMED = 10;
+
+const nameOf = ({ person, address, step, said_not_theirs }: Line): string => {
+  const { whose, nobody } = words.deletions;
+  const account = step?.account;
+  const name =
+    person === null
+      ? whose(account?.name ?? nobody, account?.user_name ?? null)
+      : whose(person.name, address);
+  return said_not_theirs ? words.saidNotTheirsToo(name) : name;
+};
+
+/**
+ * What the dialog that deletes says goes: the first by name, how many more, and of how many of those somebody had said that
+ * they are not theirs. Those numbers are the API's, since not all lines are read here.
+ */
+export const deletedBy = (
+  last: Pick<Preview, "counts" | "said_not_theirs">,
+  lines: readonly Line[],
+): string[] => {
+  const named = lines.slice(0, NAMED);
+  const more = last.counts.delete - named.length;
+  const denied = last.said_not_theirs.delete - named.filter((one) => one.said_not_theirs).length;
+  const { more: says, deniedMore } = words.deletions;
+  return [
+    ...named.map(nameOf),
+    ...(named.length > 0 && more > 0 ? [says(more)] : []),
+    ...(named.length > 0 && denied > 0 ? [deniedMore(denied)] : []),
+  ];
 };
 
 /** The API names people by their ids where it says for whom something stays as it is. */

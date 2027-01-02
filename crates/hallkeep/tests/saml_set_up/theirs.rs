@@ -170,6 +170,7 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     let read = json!({ "text": THEIR_METADATA });
     let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
     let read = read.good();
+    let said = read.clone();
     let new = json!({
         "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
         "saml": {
@@ -232,15 +233,104 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         WHERE login_id = '{id}'"
     );
     api.fixture.database.run(twin).await;
+    let signs = "UPDATE outside_certificates SET last_signed_at = now() WHERE certificate = 'twin'";
+    api.fixture.database.run(signs.to_owned()).await;
     let two = api.get(&at, &admin).await.good();
     let two = two["saml"]["certificates"].as_array().unwrap();
     let twins: Vec<_> = two.iter().map(|one| &one["fingerprint"]).collect();
     assert_eq!(two[0]["same_key_as"], json!([twins[1]]));
     assert_eq!(two[1]["same_key_as"], json!([twins[0]]));
+    let by_time = two
+        .iter()
+        .all(|one| one["signs_people_in"] == !one["last_signed_at"].is_null());
+    let signing = two.iter().filter(|one| one["signs_people_in"] == true);
+    assert!(by_time && signing.count() == 1, "{two:?}");
+    // Another login of the same organization has one with that key, and goes on as it was: it is named.
+    let other = json!({
+        "kind": "saml", "title": "Dentists", "issuer": "https://other.example.com",
+        "saml": { "certificates": [said["certificates"][0]["pem"]] },
+    });
+    let other = api.post(LOGINS, other, &admin).await.good();
+    // It is another certificate there, as a server makes one anew for the key that it has.
+    let anew = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        SELECT c.organization_id, c.login_id, 'anew', c.key_hash, c.ends_at
+            FROM outside_certificates c JOIN outside_logins l ON l.id = c.login_id WHERE l.title = 'Dentists';
+        DELETE FROM outside_certificates c USING outside_logins l
+            WHERE l.id = c.login_id AND l.title = 'Dentists' AND c.certificate <> 'anew'";
+    api.fixture.database.run(anew.to_owned()).await;
+    let dentists = format!("{LOGINS}/{}", other["id"].as_str().unwrap());
+    let before = api.get(&dentists, &admin).await.good();
+    let anew = before["saml"]["certificates"][0]["fingerprint"]
+        .as_str()
+        .unwrap();
+    assert!(before["saml"]["certificates"][0]["key_may_be_known"] == false);
+    assert!(anew != is_there && !note(&before, "known_key_here"));
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
+    let mut notes = gone["notes"].as_array().unwrap().iter();
+    let told = notes.find(|one| one["code"] == "key_at_others").unwrap();
+    let detail = told["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(&format!("is still at \"Dentists\" ({anew}), where nobody")),
+        "{detail}"
+    );
+    assert!(!detail.contains("Northwind account"), "{detail}");
+    let still = json!([{ "id": other["id"], "title": "Dentists", "enabled": false, "certificates": [anew] }]);
+    assert_eq!(gone["key_still_at"], still);
+    assert!(
+        api.get(&at, &admin)
+            .await
+            .good()
+            .get("key_still_at")
+            .is_none()
+    );
+    // That login says it of itself from then on, in the list of them too.
+    let marked = api.get(&dentists, &admin).await.good();
+    assert_eq!(marked["saml"]["certificates"][0]["key_may_be_known"], true);
+    assert!(note(&marked, "known_key_here"), "{marked}");
+    let all = api.get(LOGINS, &admin).await.good();
+    let mut all = all["logins"].as_array().unwrap().iter();
+    let listed = all.find(|one| one["title"] == "Dentists").unwrap();
+    assert_eq!(listed["saml"], marked["saml"]);
+    // Whoever takes another one away for that reason reads that this one is still there.
+    let good = "INSERT INTO outside_certificates (organization_id, login_id, certificate, key_hash, ends_at)
+        SELECT organization_id, id, 'good', sha256('good'::bytea), now() + interval '1 year'
+            FROM outside_logins WHERE title = 'Dentists'";
+    api.fixture.database.run(good.to_owned()).await;
+    let wrong = json!({ "saml": { "certificates": [anew], "taken_because": "key_may_be_known" } });
+    let wrong = api.patch(&dentists, wrong, &admin).await.good();
+    assert_eq!(wrong["saml"]["certificates"].as_array().unwrap().len(), 1);
+    let mut notes = wrong["notes"].as_array().unwrap().iter();
+    let still = notes.find(|one| one["code"] == "known_key_here").unwrap();
+    let detail = still["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(&format!("Still there: {anew}.")),
+        "{detail}"
+    );
     assert_eq!(gone["saml"]["certificates"], json!([]));
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
+
+    // The server goes on naming it, and then it is marked, so that it can be left out.
+    assert_eq!(said["certificates"][0]["key_may_be_known"], false);
+    let again = json!({ "text": THEIR_METADATA });
+    let again = api.post(&format!("{LOGINS}/metadata"), again, &admin).await;
+    assert_eq!(again.good()["certificates"][0]["key_may_be_known"], true);
+    let back = json!({ "saml": { "certificates": [said["certificates"][0]["pem"]] } });
+    let refused = api.patch(&at, back, &admin).await;
+    assert_eq!(
+        faults(&refused)[0].0,
+        "saml.certificates",
+        "{}",
+        refused.text
+    );
+    assert!(
+        refused.text.contains("make another key")
+            && refused
+                .text
+                .contains(said["certificates"][0]["fingerprint"].as_str().unwrap()),
+        "{}",
+        refused.text
+    );
 }
 
 /// Refusal R69: whoever turns it on is told what it believes and who put that there, and is refused with the same when

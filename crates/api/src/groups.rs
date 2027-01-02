@@ -122,7 +122,7 @@ pub struct GroupShown {
     #[schema(required = true, example = json!(null))]
     external_id: Option<String>,
     /// Goes up with each change of these. Who is in the group does not count.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]

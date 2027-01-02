@@ -196,7 +196,7 @@ mod tests {
     }
 
     /// Refusal R59. These pages are drawn for a protocol, and take the app's look as the others do: the
-    /// colour, and the links on the side of the question alone.
+    /// colour, and the links outside the side of the answer, which ends before them.
     #[tokio::test]
     async fn a_page_of_a_protocol_has_no_link_of_a_look_on_its_answer_side() {
         let of = OfApp {
@@ -217,10 +217,17 @@ mod tests {
             let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
             let page = String::from_utf8(page.to_vec()).unwrap();
             let (question, answered) = page.split_once("<div class=\"answer").unwrap();
+            let (answered, links) = answered.split_once("<p class=\"small links\">").unwrap();
+            let [opened, closed] = ["<div", "</div"].map(|tag| answered.matches(tag).count());
+            assert_eq!(closed, opened + 1, "{answered}");
             assert!(question.contains("/look/1a7f64.css"), "{question}");
             assert!(
-                question.contains("href=\"https://terms.example.org/\""),
-                "{question}"
+                links.contains("href=\"https://terms.example.org/\""),
+                "{links}"
+            );
+            assert!(
+                links.contains("Terms<span class=\"unseen\"> of Northwind Dental</span>"),
+                "{links}"
             );
             assert!(!answered.contains("terms.example.org"), "{answered}");
         }

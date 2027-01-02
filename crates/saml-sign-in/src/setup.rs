@@ -200,6 +200,8 @@ fn theirs(certificate: &Certificate) -> Result<TheirCertificate, Refusal> {
         added_at: None,
         last_signed_at: None,
         last_tried_by: None,
+        signs_people_in: false,
+        key_may_be_known: false,
         added_by: None,
     })
 }

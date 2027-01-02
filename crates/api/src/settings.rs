@@ -2,8 +2,8 @@
 //! each are here and nowhere else.
 
 use hallkeep_core::{
-    Change, NEED_APPROVAL, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN, SIGN_UP_WAITS,
-    TakenBecause, host_in,
+    Change, NEED_APPROVAL, PASSWORD_FOR, RolesTold, SIGN_UP_DOMAINS, SIGN_UP_OPEN, SIGN_UP_OWN,
+    SIGN_UP_WAITS, TakenBecause, host_in,
 };
 
 use crate::plans::words::{count, listed, quoted};
@@ -109,6 +109,13 @@ fn one(change: &Change) -> (String, Option<String>) {
                 time(to, 60)
             );
             return (now, Some(time(from, 60)));
+        }
+        "password" if let Some(server) = to.strip_prefix(PASSWORD_FOR) => {
+            let now = format!(
+                "The password is given for the mail server {}.",
+                quoted(server)
+            );
+            return (now, None);
         }
         "audit_kept_days" => {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
@@ -269,6 +276,11 @@ fn one(change: &Change) -> (String, Option<String>) {
         "provisioning.puts_right" if on => {
             return alone(
                 "What is found to differ in the app at night is put right without asking anyone.",
+            );
+        }
+        "provisioning.own_workspace" if on && from == "true" => {
+            return alone(
+                "An owner says too that its workspace is this organization's alone. From then on that counts for the accounts of owners as well: whoever of them loses this app here has theirs turned off or deleted without being asked about, also if somebody outside this organization uses it.",
             );
         }
         "provisioning.own_workspace" if on => {
@@ -580,6 +592,15 @@ mod tests {
         }
     }
 
+    /// Whoever is asked for a yes to another password alone reads where it goes, and nobody reads what it is.
+    #[test]
+    fn a_mail_password_is_said_with_the_server_that_it_is_for() {
+        assert_eq!(
+            said("password", "", "given for smtp.example.com:465"),
+            "The password is given for the mail server \"smtp.example.com:465\"."
+        );
+    }
+
     #[test]
     fn a_setting_is_said_the_same_by_either_name() {
         for name in [
@@ -719,6 +740,12 @@ mod tests {
                 "false",
                 "true",
                 "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
+            ),
+            (
+                "own_workspace",
+                "true",
+                "true",
+                "An owner says too that its workspace is this organization's alone. From then on that counts for the accounts of owners as well: whoever of them loses this app here has theirs turned off or deleted without being asked about, also if somebody outside this organization uses it.",
             ),
             (
                 "own_workspace",

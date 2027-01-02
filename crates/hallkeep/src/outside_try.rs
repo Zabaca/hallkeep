@@ -22,7 +22,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind, outside_secret_place};
 use hallkeep_outside::{Answer, NotSent, Request as Question, Sends};
-use hallkeep_store::testing::{Fixture, Side};
+use hallkeep_store::testing::{Fixture, Side, until};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
@@ -77,6 +77,10 @@ pub struct Theirs {
     /// How many are asked for at this moment, and how many were at most.
     now: AtomicUsize,
     pub most: AtomicUsize,
+    /// A code is not answered while a test holds this.
+    holds: tokio::sync::RwLock<()>,
+    /// So many codes were brought.
+    codes: AtomicUsize,
 }
 
 fn in_base64(bytes: impl AsRef<[u8]>) -> String {
@@ -97,6 +101,8 @@ impl Theirs {
             takes: AtomicU64::default(),
             now: AtomicUsize::default(),
             most: AtomicUsize::default(),
+            holds: Default::default(),
+            codes: AtomicUsize::default(),
         }
     }
 
@@ -218,6 +224,10 @@ impl Sends for Asks {
             // As long as `outgoing` waits.
             sleep(Duration::from_secs(10)).await;
             return Err(NotSent::NoAnswer);
+        }
+        if question.address.path() == "/token" {
+            self.0.codes.fetch_add(1, Ordering::SeqCst);
+            drop(self.0.holds.read().await);
         }
         let takes = self.0.takes.load(Ordering::Relaxed);
         if takes > 0 {
@@ -387,9 +397,21 @@ impl All {
         body: Value,
         version: Option<&Value>,
     ) -> (u16, Value) {
+        let by = if body.is_null() { "GET" } else { "POST" };
+        self.asks_by(by, key, path, body, version).await
+    }
+
+    async fn asks_by(
+        &self,
+        method: &str,
+        key: &RandomToken,
+        path: &str,
+        body: Value,
+        version: Option<&Value>,
+    ) -> (u16, Value) {
         let from = CameFrom([192, 0, 2, 1].into());
         let asked = Request::builder()
-            .method(if body.is_null() { "GET" } else { "POST" })
+            .method(method)
             .uri(format!(
                 "/api/v1/organizations/{}/{path}",
                 self.by.organization()
@@ -758,6 +780,32 @@ async fn a_try_counts_for_the_login_as_it_was() {
     assert_eq!(page.status, 400, "{}", page.body);
 }
 
+/// Refusal R60: the login is looked at once more after its server was asked, which can take a while.
+#[tokio::test]
+async fn a_login_that_is_changed_while_its_server_is_asked_was_not_tried() {
+    let all = Arc::new(All::start().await);
+    let admin = all.admin().await;
+    let query = all.goes(&admin).await;
+    let held = all.theirs.holds.write().await;
+    let (other, browser) = (all.clone(), admin.clone());
+    let comes = tokio::spawn(async move { other.returns(&browser, &query).await });
+    let asked = async || all.theirs.codes.load(Ordering::SeqCst) == 1;
+    until("the code is brought to the other server", asked).await;
+    let change = OutsideLoginChange {
+        lets_in: Some(LetsIn::Everybody),
+        ..OutsideLoginChange::default()
+    };
+    let changed = all
+        .fixture
+        .store
+        .change_outside_login(&all.by, all.login.id, None, &change)
+        .await;
+    changed.unwrap();
+    drop(held);
+    all.is_refused(&comes.await.unwrap(), "This sign-in is over")
+        .await;
+}
+
 /// Refusals R53 and R60: an organization that ended while somebody was on the way is shut to them too, the other server
 /// is not asked, and what it had of its logins goes with it.
 #[tokio::test]
@@ -1045,6 +1093,56 @@ async fn a_login_that_the_api_made_is_tried_on_its_page() {
     let page = all.returns(&admin, &query).await;
     assert!(page.body.contains("People works"), "{}", page.body);
     assert!(all.was_tried().await);
+}
+
+/// A secret that was locked with a key that is gone is said to be that, and the same secret mends it.
+#[tokio::test]
+async fn a_secret_that_does_not_open_is_saved_again() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let lost = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+    let login = add(&all.fixture, &lost, &all.by, THEIRS).await;
+    let at = all.page_of(&all.fixture.a, login.id);
+    let page = all.asks(&admin, &at, None).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for says in ["Save the secret here again", "You can mend this"] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    assert!(!page.body.contains("<form"), "{}", page.body);
+    let (key, path) = (all.key().await, format!("outside-logins/{}", login.id));
+    let again = json!({ "client_secret": OUR_SECRET });
+    let (status, said) = all.asks_by("PATCH", &key, &path, again, None).await;
+    assert_eq!(status, 200, "{said}");
+    let page = all.asks(&admin, &at, None).await;
+    assert!(page.body.contains("Go on to People"), "{}", page.body);
+}
+
+/// A client secret that is sent alone is for the server that the login was made for. Whatever somebody else changed
+/// meanwhile, it cannot be another one.
+#[tokio::test]
+async fn a_client_secret_that_is_sent_alone_goes_to_the_server_of_its_login() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let key = all.key().await;
+    let path = format!("outside-logins/{}", all.login.id);
+    let changes = async |body: Value| all.asks_by("PATCH", &key, &path, body, None).await;
+    let elsewhere = "https://login.elsewhere.example";
+    for body in [
+        json!({ "issuer": elsewhere }),
+        json!({ "issuer": elsewhere, "client_id": US, "client_secret": OUR_SECRET }),
+        json!({ "kind": "google" }),
+        json!({ "saml": { "sign_in_address": elsewhere } }),
+    ] {
+        let (status, said) = changes(body.clone()).await;
+        assert_eq!(status, 422, "{body}: {said}");
+    }
+    let (status, said) = changes(json!({ "title": "Others", "client_secret": "other" })).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, said) = changes(json!({ "client_secret": OUR_SECRET })).await;
+    assert_eq!((status, &said["issuer"]), (200, &json!(THEIRS)), "{said}");
+    let query = all.goes(&admin).await;
+    let page = all.returns(&admin, &query).await;
+    assert!(page.body.contains("Others works"), "{}", page.body);
 }
 
 /// A server that gives no address is found right all the same: whoever is connected gets in without one.

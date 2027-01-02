@@ -258,15 +258,25 @@ code {
 .last .line {
   margin-top: var(--space-3);
 }
-/* Where the organization, or the app, has more to read. */
-.last .links {
+/* Where the organization, or the app, has more to read: the last of the page, under the question. */
+.links {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--space-4);
-  margin-bottom: var(--space-2);
+  padding: 0 var(--pad) var(--space-6);
 }
-.last .links a {
+.links a {
   padding-block: 0.125rem;
+}
+.door:has(> .links) {
+  grid-template-rows: 1fr auto;
+}
+.door:has(> .links) .ask {
+  padding-bottom: var(--space-3);
+}
+.door:has(> .links) .answer {
+  grid-column: 2;
+  grid-row: 1 / 3;
 }
 /* An organization's own line of text: quoted, under its name. */
 .quoted {
@@ -1033,9 +1043,20 @@ noscript .trouble {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 1fr auto;
   }
-  .ask {
+  .ask,
+  .door:has(> .links) .ask {
     gap: var(--space-5);
     padding: var(--space-5) var(--pad) var(--space-5);
+  }
+  .door:has(> .links) {
+    grid-template-rows: 1fr auto auto;
+  }
+  .door:has(> .links) .answer {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .links {
+    padding-block: var(--space-4);
   }
   .door h1 {
     font-size: 2.75rem;
@@ -1056,10 +1077,6 @@ noscript .trouble {
   .look-picture {
     max-width: min(9rem, 100%);
     max-height: 2.5rem;
-  }
-  /* With links under it, a heading that names much gives up a line, and the answer stays near. */
-  .ask:has(.links) h1.named {
-    -webkit-line-clamp: 3;
   }
   .door h1.long {
     font-size: 2.125rem;
@@ -1168,10 +1185,12 @@ noscript .trouble {
 .coming .mark {
   display: block;
   margin-top: var(--space-1);
+  width: fit-content;
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-m);
   font-size: var(--text-small);
-  font-weight: 400;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+  font-weight: 700;
 }
 /* Beside the yes, before the question. */
 .marked {
@@ -1186,6 +1205,10 @@ noscript .trouble {
 .looks a {
   display: block;
   padding: var(--space-1) 0;
+}
+.looked summary {
+  margin-bottom: var(--space-3);
+  cursor: pointer;
 }
 .coming p,
 .coming .one {
@@ -1220,6 +1243,10 @@ noscript .trouble {
   .answer.stays > div {
     position: sticky;
     top: var(--space-7);
+  }
+  /* The yes is beside it. */
+  .coming .back {
+    display: none;
   }
 }
 /* With much to look at it is higher than a screen, and the yes would not be in sight before the end of the page. */

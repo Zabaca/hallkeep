@@ -1,17 +1,16 @@
 import { useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
-import { type Read, readAgain } from "../api/read.ts";
-import { asAsked } from "../apps/saml/theirs.ts";
-import { theDate } from "../apps/when.ts";
+import { type Read, readAgain, useRead } from "../api/read.ts";
 import { ActionButton } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { atField, ProblemError, toProblem } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
-import type { Login } from "./outside.ts";
+import { type Login, sameServer } from "./outside.ts";
+import { certificateIn, mayBeKey, metadataIn, typedIn } from "./pasted.ts";
 import { words as saml } from "./Saml.words.ts";
-import { type Change, theirs } from "./saml.ts";
+import { type Change, fromMetadata, lastDay, theirs } from "./saml.ts";
 
 const words = saml.theirs;
 
@@ -23,7 +22,16 @@ const wrong = (title: string) => new ProblemError({ code: "value_missing", title
  * What Hallkeep has to know of the other server: read from its metadata, or typed. What was read stands there in
  * sentences before anything is saved, since whoever wrote that file says where people type their password.
  */
-export const Theirs = ({ login, read }: { login: Login; read: Read<Login> }) => {
+export const Theirs = ({
+  login,
+  read,
+  onMeanwhile,
+}: {
+  login: Login;
+  read: Read<Login>;
+  /** Whether somebody else saved it first. This form goes then, and says nothing any more. */
+  onMeanwhile: (was: boolean) => void;
+}) => {
   const api = useApi();
   const box = useRef<HTMLDivElement>(null);
   const [pasted, setPasted] = useState("");
@@ -32,25 +40,52 @@ export const Theirs = ({ login, read }: { login: Login; read: Read<Login> }) => 
   const [signIn, setSignIn] = useState(login.saml?.sign_in_address ?? "");
   const [certificate, setCertificate] = useState("");
   const kept = login.saml?.certificates.map((one) => one.fingerprint) ?? [];
+  const all = useRead("/outside-logins", {});
+  const logins = all.load.state === "ready" ? all.load.value.logins : [];
+  const same = sameServer(login, logins, login.issuer ?? found?.said.issuer ?? issuer);
+  const {
+    taken,
+    leftOut,
+    stillThere,
+    notNamed,
+    all: each,
+  } = fromMetadata(login, found?.said.certificates ?? []);
   const save = async (change: Change) => {
     // The form goes with what was missing, so the focus goes to the top of what then stands here.
     const thing = box.current?.closest<HTMLElement>(".leaf-thing");
     const at = { outside_login: login.id };
+    onMeanwhile(false);
     const sent = api.patch("/outside-logins/{outside_login}", at, change, {
       version: read.version,
     });
     await sent.catch(async (thrown) => {
-      if (toProblem(thrown).code === "version_old") await readAgain();
+      if (toProblem(thrown).code === "version_old") {
+        // What was read is of the server that one of the two saved, and may be another one than stands here now.
+        setFound(undefined);
+        onMeanwhile(true);
+        await readAgain();
+        // Where the form stays, so does the button, with what is wrong under it.
+        if (!box.current?.isConnected) moveFocus(thing);
+      }
       throw thrown;
     });
     say(words.saved);
     await readAgain();
     moveFocus(thing);
   };
+  /** What may be a private key goes nowhere, and does not stay in the field either. */
+  const checked = <T,>(pasted: string, made: () => T, empty: (value: string) => void): T => {
+    try {
+      return made();
+    } catch (thrown) {
+      if (mayBeKey(pasted)) empty("");
+      throw thrown;
+    }
+  };
   const readIt = async () => {
     setFound(undefined);
     if (pasted.trim() === "") throw wrong(words.nothing);
-    const asked = asAsked(pasted);
+    const asked = checked(pasted, () => metadataIn(pasted), setPasted);
     const got = await api.post("/outside-logins/metadata", {}, asked).catch((thrown) => {
       // What is wrong with what was pasted is said, and not only that something is.
       const problem = toProblem(thrown);
@@ -67,7 +102,13 @@ export const Theirs = ({ login, read }: { login: Login; read: Read<Login> }) => 
     setFound({ from: "address" in asked ? asked.address : words.pasted, said });
   };
   const typed = async () => {
-    const all = certificate.trim() === "" ? kept : [...kept, certificate];
+    checked(issuer, () => typedIn(issuer), setIssuer);
+    checked(signIn, () => typedIn(signIn), setSignIn);
+    const one =
+      certificate.trim() === ""
+        ? []
+        : [checked(certificate, () => certificateIn(certificate), setCertificate)];
+    const all = [...kept, ...one];
     const given = { issuer: login.issuer ?? issuer, signIn, certificates: all };
     if (given.issuer.trim() === "" || given.signIn.trim() === "" || all.length === 0) {
       throw wrong(words.all);
@@ -76,6 +117,7 @@ export const Theirs = ({ login, read }: { login: Login; read: Read<Login> }) => 
   };
   return (
     <div className="stack" ref={box}>
+      {same !== undefined && <p>{words.sameServer(same.title)}</p>}
       <div className="stack-tight">
         <Field
           name="metadata"
@@ -98,11 +140,24 @@ export const Theirs = ({ login, read }: { login: Login; read: Read<Login> }) => 
                 {words.at(found.said.sign_in_address)}
               </p>
               <p>{words.look(found.said.sign_in_host)}</p>
-              <p>{words.signs(found.said.certificates.map((one) => theDate(one.ends_at)))}</p>
+              {taken.length > 0 && <p>{words.signs(taken.map((one) => lastDay(one.ends_at)))}</p>}
+              {leftOut.length > 0 && (
+                <p>
+                  {words.leftOut(leftOut)}
+                  {taken.length > 0 && ` ${words.takeOut}`}
+                </p>
+              )}
+              {stillThere.length > 0 && (
+                <p>
+                  <b>{words.stillThere(stillThere)}</b>
+                </p>
+              )}
+              {notNamed.length > 0 && <p>{words.notNamed(notNamed)}</p>}
+              {taken.length === 0 && <p>{words.noneLeft}</p>}
             </>
           )}
         </div>
-        {found !== undefined && (
+        {found !== undefined && same === undefined && taken.length > 0 && (
           <ActionButton
             tone="main"
             label={words.save}
@@ -112,7 +167,7 @@ export const Theirs = ({ login, read }: { login: Login; read: Read<Login> }) => 
                 theirs(login, {
                   issuer: found.said.issuer,
                   signIn: found.said.sign_in_address,
-                  certificates: found.said.certificates.map((one) => one.pem),
+                  certificates: each,
                 }),
               )
             }

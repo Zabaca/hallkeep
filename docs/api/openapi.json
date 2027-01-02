@@ -505,6 +505,17 @@
       "AccountsLook": {
         "description": "The last look at the accounts in an app.",
         "properties": {
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LookEnded",
+                "description": "A list that somebody asked for and that could not be read for a day, so that it is tried no more. Null once another\none is asked for or was read, and after a week."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last": {
             "oneOf": [
               {
@@ -530,6 +541,7 @@
         },
         "required": [
           "under_way",
+          "ended",
           "last"
         ],
         "type": "object"
@@ -587,6 +599,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "said_not_theirs": {
+            "$ref": "#/components/schemas/PreviewCounts",
+            "description": "Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes\nto them takes that back. Among the lines of a kind they come first."
+          },
           "unread": {
             "description": "Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may\nhave one already.",
             "example": 0,
@@ -601,6 +617,7 @@
           "good_until",
           "asked_for",
           "counts",
+          "said_not_theirs",
           "unread",
           "left_out",
           "agreed_at",
@@ -1020,7 +1037,7 @@
           },
           "version": {
             "description": "Goes up with each change. Send it as `If-Match` with a change that rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -1520,7 +1537,7 @@
           },
           "version": {
             "description": "Goes up with each change.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -2085,9 +2102,24 @@
             "format": "uuid",
             "type": "string"
           },
+          "key_still_at": {
+            "description": "Only of one that is `approved` and took a certificate away since others may have its key: the outside logins that\nhave one now with a key of which somebody said so. Left out when they could not be read, which a note says then.",
+            "items": {
+              "$ref": "#/components/schemas/OutsideLoginKeyStillAt"
+            },
+            "type": "array"
+          },
           "needs_role": {
             "$ref": "#/components/schemas/Role",
             "description": "The least role of whoever may allow it."
+          },
+          "notes": {
+            "description": "Of one that is `approved`: what is still to be done, as it is now.",
+            "example": [],
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
           },
           "on_word_of": {
             "oneOf": [
@@ -2196,7 +2228,8 @@
           "stopped_by",
           "done_already",
           "done_by",
-          "said_no_before"
+          "said_no_before",
+          "notes"
         ],
         "type": "object"
       },
@@ -2399,10 +2432,21 @@
           "app": {
             "$ref": "#/components/schemas/Short"
           },
+          "app_role": {
+            "description": "The role in the app that an invitation brings.",
+            "example": "editor",
+            "type": "string"
+          },
           "approval": {
             "description": "The id of the approval, and what was answered.",
             "format": "uuid",
             "type": "string"
+          },
+          "approvals": {
+            "description": "How many approvals that waited.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "approved": {
             "type": "boolean"
@@ -2575,6 +2619,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "invitations": {
+            "description": "How many open invitations.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "joins": {
             "description": "Whether people with an address at that domain can join without being invited.",
             "type": "boolean"
@@ -2582,6 +2632,17 @@
           "key": {
             "description": "The id of the key.",
             "format": "uuid",
+            "type": "string"
+          },
+          "keys": {
+            "description": "How many keys of agents.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "known_until": {
+            "description": "The newest thing that the backup knew of, when the database was restored from one. What came after the backup\nis missing here.",
+            "format": "date-time",
             "type": "string"
           },
           "line": {
@@ -2695,6 +2756,12 @@
               "string",
               "null"
             ]
+          },
+          "sign_ins": {
+            "description": "How many sign-ins to apps of this organization ended with that, as the next three.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "since": {
             "description": "Since when that key had stood beside the one that signed.",
@@ -2871,6 +2938,7 @@
               "key_made",
               "key_ended",
               "ring_key_added",
+              "ring_key_lost",
               "signing_key_added",
               "signing_key_activated",
               "signing_key_retired",
@@ -2936,12 +3004,14 @@
               "account_answered",
               "account_deletion_sent",
               "account_stays",
+              "account_write_sent",
               "account_written",
               "signed_up",
               "joined_by_outside_login",
               "look_changed",
               "organization_ended",
               "organization_brought_back",
+              "database_restored",
               "outside_login_added",
               "outside_login_changed",
               "outside_login_tried",
@@ -3042,6 +3112,15 @@
           "next"
         ],
         "type": "object"
+      },
+      "ByThem": {
+        "enum": [
+          "by_them",
+          "by_somebody_else",
+          "not_known"
+        ],
+        "example": "by_them",
+        "type": "string"
       },
       "CallerKind": {
         "enum": [
@@ -3876,6 +3955,13 @@
               "null"
             ]
           },
+          "logins": {
+            "description": "The logins that are on and rest on something that they put there, themselves or through an agent. By SAML that is\na certificate or the address where people sign in: ask whoever runs the other server whether each is that\nserver's, and take away what is not. Whoever has the key to a certificate can come in as anybody who is\nconnected. By OpenID Connect it is the server or the client: see `server`. Logins by Google and GitHub are not\namong them: nobody here runs those servers.",
+            "items": {
+              "$ref": "#/components/schemas/LoginLeft"
+            },
+            "type": "array"
+          },
           "person": {
             "$ref": "#/components/schemas/PersonLeft"
           },
@@ -3928,6 +4014,7 @@
           "due",
           "stops_your_key",
           "invitations",
+          "logins",
           "files",
           "files_unknown",
           "log_since",
@@ -3986,6 +4073,7 @@
           "keys",
           "requests",
           "invitations",
+          "logins",
           "files",
           "customers",
           "accounts"
@@ -4809,7 +4897,7 @@
           },
           "version": {
             "description": "Goes up with each change of these. Who is in the group does not count.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -5051,6 +5139,17 @@
               }
             ]
           },
+          "by_app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Short",
+                "description": "The app whose key invited, where the organization is a customer of it. Null when somebody here did, and when\nthe app is not open here any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -5085,7 +5184,7 @@
           },
           "made_by": {
             "$ref": "#/components/schemas/Actor",
-            "description": "Who invited, as they are called now."
+            "description": "Who invited, as they are called now. `system` when the key of an app did, which `by_app` names."
           },
           "name": {
             "description": "What to call them until they say it themselves.",
@@ -5132,6 +5231,7 @@
           "over_at",
           "letter",
           "made_by",
+          "by_app",
           "created_at",
           "expires_at"
         ],
@@ -5762,6 +5862,64 @@
         },
         "type": "object"
       },
+      "LoginLeft": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TickableShown"
+          },
+          {
+            "properties": {
+              "certificates": {
+                "description": "The fingerprints of the certificates that they added and that are still there.",
+                "example": [
+                  "3F:0A:5C"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                "format": "uuid",
+                "type": "string"
+              },
+              "server": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ServerLeft",
+                    "description": "The other server of a login by OpenID Connect. Null for one by SAML."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sign_in_address": {
+                "description": "Where people sign in there, when they chose that. Null when somebody else did.",
+                "example": "https://sso.northwind.example/in",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "example": "Northwind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "sign_in_address",
+              "certificates",
+              "server"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A login that is on and rests on something that they put there, or may do so."
+      },
       "Look": {
         "description": "What the sign-in pages show of an organization, or of one of its apps.",
         "properties": {
@@ -5775,6 +5933,13 @@
                 "type": "null"
               }
             ]
+          },
+          "notes": {
+            "description": "What to know of a picture that was just set.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
           },
           "set": {
             "$ref": "#/components/schemas/LookParts",
@@ -5795,7 +5960,27 @@
           "app",
           "set",
           "shown",
+          "notes",
           "version"
+        ],
+        "type": "object"
+      },
+      "LookEnded": {
+        "properties": {
+          "at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why it did not come to anything the last time.",
+            "example": "The app does not answer.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "why"
         ],
         "type": "object"
       },
@@ -5914,7 +6099,7 @@
             ]
           },
           "line": {
-            "description": "One line of plain words, with nothing in it that could be read as a link, an email address or a\nnumber to call. It waits for a person when an agent sends it.",
+            "description": "One line of plain words. What looks like a link, an email address or a number to call is refused. It\nwaits for a person when an agent sends it.",
             "maxLength": 120,
             "type": [
               "string",
@@ -6085,7 +6270,7 @@
           },
           "version": {
             "description": "Goes up with each change, and is 0 when there is no server of its own. Send it as `If-Match` with\na change that rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -6139,6 +6324,7 @@
           "host": "smtp.example.com",
           "login": "hallkeep",
           "password": "...",
+          "port": 465,
           "sender": "login@example.com",
           "sender_name": "Northwind Dental"
         },
@@ -6157,7 +6343,7 @@
             ]
           },
           "password": {
-            "description": "It is kept sealed, and never shown again. A login that is new needs one.",
+            "description": "It is kept sealed, and never shown again. A login that is new needs one. It needs `host` and `port` beside it,\nor `If-Match`. New settings need no `port`.",
             "maxLength": 500,
             "type": "string"
           },
@@ -6906,7 +7092,7 @@
           },
           "version": {
             "description": "Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change\nthat rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -7110,6 +7296,13 @@
               "null"
             ]
           },
+          "key_still_at": {
+            "description": "Only in the answer that took a certificate away since others may have its key: the other logins that still have\none with that key. Left out when they could not be read, which a note says then. Where a person had to allow it\nfirst, the approval says so.",
+            "items": {
+              "$ref": "#/components/schemas/OutsideLoginKeyStillAt"
+            },
+            "type": "array"
+          },
           "kind": {
             "$ref": "#/components/schemas/OutsideLoginKind"
           },
@@ -7187,7 +7380,7 @@
           },
           "version": {
             "description": "Goes up with each change. Send it as `If-Match` with a change that rests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           },
@@ -7282,6 +7475,11 @@
             "example": false,
             "type": "boolean"
           },
+          "key_may_be_known": {
+            "description": "Somebody said here that others may have its key, when one with that key was taken away at another login. This\nlogin goes on taking answers by it, so take it away too, with `key_may_be_known`.",
+            "example": false,
+            "type": "boolean"
+          },
           "last_signed_at": {
             "description": "When an answer was last taken by it, in anybody's try too. That shows nothing for a certificate. Null when none ever was.",
             "example": null,
@@ -7298,6 +7496,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "signs_people_in": {
+            "description": "Whether that shows that it is the server's: somebody came in by it, or an owner tried it. False when it never\nsigned, or when it was last an admin's own try. When a certificate is `replaced`, one of these has to stay that\nsigned after it, where the owners would have no other way in.",
+            "example": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -7310,7 +7513,9 @@
           "in_last_try",
           "same_key_as",
           "is_authority",
-          "last_signed_at"
+          "last_signed_at",
+          "signs_people_in",
+          "key_may_be_known"
         ],
         "type": "object"
       },
@@ -7355,6 +7560,42 @@
           "member",
           "name",
           "connected_at"
+        ],
+        "type": "object"
+      },
+      "OutsideLoginKeyStillAt": {
+        "description": "Another login that has a certificate with a key that others may have.",
+        "properties": {
+          "certificates": {
+            "description": "The fingerprints of its certificates with that key. They can be others than the one that went elsewhere.",
+            "example": [
+              "AB:CD:EF"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "description": "Whether people sign in by it, so that whoever has the key can too.",
+            "example": true,
+            "type": "boolean"
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "example": "Dentists",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "enabled",
+          "certificates"
         ],
         "type": "object"
       },
@@ -7487,7 +7728,7 @@
           "certificates": {
             "description": "Those that it says it signs with.",
             "items": {
-              "$ref": "#/components/schemas/SamlCertificate"
+              "$ref": "#/components/schemas/OutsideLoginMetadataCertificate"
             },
             "type": "array"
           },
@@ -7513,6 +7754,27 @@
           "certificates"
         ],
         "type": "object"
+      },
+      "OutsideLoginMetadataCertificate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SamlCertificate"
+          },
+          {
+            "properties": {
+              "key_may_be_known": {
+                "description": "Somebody said here that others may have its key. No login of the organization takes it anew, so leave it out of\nwhat you send: with it, the others are refused too.",
+                "example": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "key_may_be_known"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A certificate in the metadata of another login server."
       },
       "OutsideLoginOnlyWith": {
         "description": "A claim that the other server has to have signed, with this text, or nobody comes in.",
@@ -7767,6 +8029,13 @@
           "connected": {
             "description": "Of a change of one by `saml` that was off: true when somebody was connected to it, or an agent went on that it\nlet in.",
             "type": "boolean"
+          },
+          "customers_of": {
+            "description": "The titles of the apps to whose customers it was open. Absent when there were none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "issuer": {
             "description": "Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.",
@@ -8291,7 +8560,7 @@
           },
           "version": {
             "description": "Goes up with each change of a name or of the address. Send it as `If-Match` with a change that\nrests on what you read.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -10581,6 +10850,30 @@
         ],
         "type": "object"
       },
+      "ServerLeft": {
+        "description": "The server that a login by OpenID Connect leads to. Whoever runs it decides who comes in by the login, so find out\nwhose it is. If it is theirs, or nobody can say, turn the login off with\n`POST /api/v1/organizations/{organization}/outside-logins/{outside_login}/turn-off`: another client secret does not\nkeep them out. If it is the organization's own, have another client secret made there and give it to the login:\nwhoever set the login up or chose its client may know the one it has.",
+        "properties": {
+          "client_set": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who chose the client ID."
+          },
+          "issuer": {
+            "description": "The address by which it names itself.",
+            "example": "https://login.northwind.example",
+            "type": "string"
+          },
+          "set_up": {
+            "$ref": "#/components/schemas/ByThem",
+            "description": "Who set the login up, and with that chose the server."
+          }
+        },
+        "required": [
+          "issuer",
+          "set_up",
+          "client_set"
+        ],
+        "type": "object"
+      },
       "SettingInApp": {
         "description": "One setting of the app.",
         "properties": {
@@ -10895,7 +11188,7 @@
           },
           "version": {
             "description": "That of the organization, which goes up with each change of its settings too.",
-            "example": 1,
+            "example": 3,
             "format": "int64",
             "type": "integer"
           }
@@ -11403,8 +11696,13 @@
             "type": "string"
           },
           "kind": {
-            "description": "`app`, `key`, `invitation` or `file`.",
+            "description": "`app`, `key`, `invitation`, `login` or `file`.",
             "example": "app",
+            "type": "string"
+          },
+          "login": {
+            "description": "The login that rested on something that they put there.",
+            "format": "uuid",
             "type": "string"
           }
         },
@@ -11569,6 +11867,11 @@
             "example": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
             "type": "string"
           },
+          "said_not_theirs": {
+            "description": "Whether somebody had said before that an account in it is not this person's. A yes takes that back.",
+            "example": false,
+            "type": "boolean"
+          },
           "since": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -11593,6 +11896,7 @@
           "answer",
           "alone",
           "may_answer",
+          "said_not_theirs",
           "may_say_not_theirs",
           "needs_role",
           "had_by",
@@ -11952,7 +12256,7 @@
                   "name": "northwind",
                   "set_by_file": "hallkeep.toml",
                   "title": "Northwind Dental",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Organization"
@@ -11991,7 +12295,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -12027,7 +12331,7 @@
                   "name": "northwind",
                   "set_by_file": "hallkeep.toml",
                   "title": "Northwind Dental",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Organization"
@@ -12070,7 +12374,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -12403,7 +12718,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -12720,7 +13046,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -12863,7 +13200,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -12994,7 +13342,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -13273,7 +13632,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -13489,7 +13859,18 @@
                       "expires_at": "2027-01-11T09:30:00Z",
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                      "key_still_at": [
+                        {
+                          "certificates": [
+                            "AB:CD:EF"
+                          ],
+                          "enabled": true,
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "title": "Dentists"
+                        }
+                      ],
                       "needs_role": "admin",
+                      "notes": [],
                       "on_word_of": {
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
@@ -13587,7 +13968,18 @@
                   "expires_at": "2027-01-11T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "needs_role": "admin",
+                  "notes": [],
                   "on_word_of": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "Robin Vega"
@@ -13757,7 +14149,7 @@
                       },
                       "template": "grafana",
                       "title": "Grafana",
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null
@@ -13938,7 +14330,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppInFull"
@@ -14086,7 +14478,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppInFull"
@@ -14129,7 +14521,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -14317,7 +14720,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -14402,7 +14816,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -14466,7 +14880,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/App"
@@ -14500,7 +14914,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -14720,7 +15145,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppToShow"
@@ -14768,7 +15193,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -14941,7 +15366,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppToShow"
@@ -14984,7 +15409,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -15103,7 +15539,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -15269,7 +15716,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -15543,7 +16001,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -15738,7 +16207,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -16115,7 +16595,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16190,7 +16670,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -16342,7 +16833,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16441,7 +16932,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -16524,7 +17026,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16681,7 +17183,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -16756,7 +17269,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -16840,7 +17353,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -16925,6 +17449,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17007,7 +17538,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17041,6 +17572,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17118,7 +17656,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -17193,7 +17742,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17213,6 +17762,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17290,7 +17846,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -17341,7 +17908,7 @@
         "summary": "Takes away the picture of an app's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
         "operationId": "put_app_look_picture",
         "parameters": [
           {
@@ -17363,7 +17930,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17414,6 +17981,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17491,7 +18065,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -17566,7 +18151,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17586,6 +18171,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17663,7 +18255,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -17714,7 +18317,7 @@
         "summary": "Takes away the picture for dark screens of an app's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `manage_apps`.",
         "operationId": "put_app_look_picture_dark",
         "parameters": [
           {
@@ -17736,7 +18339,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -17787,6 +18390,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -17864,7 +18474,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -18097,7 +18718,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -18301,7 +18933,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -18578,7 +19221,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -18653,7 +19307,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -18746,7 +19400,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -18907,7 +19572,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -19015,7 +19680,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -19173,7 +19849,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -19253,6 +19940,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19276,6 +19967,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -19298,7 +20004,7 @@
         "summary": "Shows what would be done with the accounts in an app, in numbers, as it was read last."
       },
       "post": {
-        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.",
+        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. When the list could not be read, it is tried again by itself for a day, more and more seldom. Asked for again meanwhile, it is tried now, about once a minute at most. Needs the permission `manage_apps`.",
         "operationId": "preview_accounts",
         "parameters": [
           {
@@ -19325,6 +20031,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19348,6 +20058,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -19387,7 +20112,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -19645,6 +20381,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19668,6 +20408,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -19707,7 +20462,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -19839,6 +20605,7 @@
                         "name": "Robin Vega"
                       },
                       "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+                      "said_not_theirs": false,
                       "since": "2027-01-10T09:30:00Z",
                       "step": {
                         "account": {
@@ -20017,7 +20784,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -20149,7 +20927,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -20224,7 +21013,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -20331,7 +21120,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -20440,7 +21240,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "editor",
                       "title": "Editor",
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null
@@ -20523,7 +21323,7 @@
                     }
                   ],
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRoleSet"
@@ -20569,7 +21369,7 @@
                     }
                   ],
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRoleSet"
@@ -20612,7 +21412,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -20696,7 +21507,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -20716,7 +21527,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "editor",
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRole"
@@ -20750,7 +21561,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -20842,7 +21664,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "editor",
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRole"
@@ -20899,7 +21721,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -20939,7 +21761,7 @@
                     }
                   ],
                   "title": "Editor",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppRoleSet"
@@ -20982,7 +21804,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -21148,7 +21981,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -21355,7 +22199,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -21479,7 +22334,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -21564,7 +22430,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -21693,7 +22559,7 @@
                   },
                   "template": "grafana",
                   "title": "Grafana",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/AppInFull"
@@ -21736,7 +22602,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -21892,7 +22769,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -22051,7 +22939,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -22159,7 +23047,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -22270,6 +23169,7 @@
                 "key_made",
                 "key_ended",
                 "ring_key_added",
+                "ring_key_lost",
                 "signing_key_added",
                 "signing_key_activated",
                 "signing_key_retired",
@@ -22335,12 +23235,14 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_write_sent",
                 "account_written",
                 "signed_up",
                 "joined_by_outside_login",
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
+                "database_restored",
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
@@ -22560,6 +23462,7 @@
                 "key_made",
                 "key_ended",
                 "ring_key_added",
+                "ring_key_lost",
                 "signing_key_added",
                 "signing_key_activated",
                 "signing_key_retired",
@@ -22625,12 +23528,14 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_write_sent",
                 "account_written",
                 "signed_up",
                 "joined_by_outside_login",
                 "look_changed",
                 "organization_ended",
                 "organization_brought_back",
+                "database_restored",
                 "outside_login_added",
                 "outside_login_changed",
                 "outside_login_tried",
@@ -22993,6 +23898,30 @@
                         }
                       ],
                       "log_since": "2026-01-10T00:00:00Z",
+                      "logins": [
+                        {
+                          "certificates": [
+                            "3F:0A:5C"
+                          ],
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "server": {
+                            "client_set": "by_them",
+                            "issuer": "https://login.northwind.example",
+                            "set_up": "by_them"
+                          },
+                          "sign_in_address": "https://sso.northwind.example/in",
+                          "ticked": {
+                            "at": "2027-01-11T09:00:00Z",
+                            "by": {
+                              "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                              "kind": "agent",
+                              "name": "deploy-agent"
+                            }
+                          },
+                          "title": "Northwind"
+                        }
+                      ],
                       "person": {
                         "address": "robin@example.com",
                         "back_since": null,
@@ -23054,7 +23983,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -23231,7 +24171,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -23355,7 +24306,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -23479,7 +24441,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -23603,7 +24576,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -23725,7 +24709,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -23847,7 +24842,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -24135,7 +25141,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "staff",
                       "title": "Staff",
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null
@@ -24202,7 +25208,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Group"
@@ -24241,7 +25247,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Group"
@@ -24284,7 +25290,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -24369,7 +25386,7 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Group"
@@ -24403,7 +25420,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -24487,7 +25515,7 @@
                   "name": "staff",
                   "set_by_file": "hallkeep.toml",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/GroupToShow"
@@ -24535,7 +25563,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -24569,7 +25597,7 @@
                   "name": "staff",
                   "set_by_file": "hallkeep.toml",
                   "title": "Staff",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/GroupToShow"
@@ -24612,7 +25640,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -24753,7 +25792,7 @@
                       "roles": [
                         "admin"
                       ],
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null,
@@ -24851,7 +25890,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -24885,7 +25924,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -25011,7 +26061,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -25045,7 +26095,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -25172,6 +26233,11 @@
                         "name": "staff",
                         "title": "Staff"
                       },
+                      "by_app": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "staff",
+                        "title": "Staff"
+                      },
                       "created_at": "2027-01-10T09:30:00Z",
                       "expires_at": "2027-01-17T09:30:00Z",
                       "groups": [
@@ -25268,6 +26334,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25328,6 +26399,11 @@
                 "example": {
                   "address": "robin@example.com",
                   "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "by_app": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "staff",
                     "title": "Staff"
@@ -25398,7 +26474,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -25484,6 +26571,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25542,7 +26634,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -25622,6 +26725,11 @@
                 "example": {
                   "address": "robin@example.com",
                   "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "by_app": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "name": "staff",
                     "title": "Staff"
@@ -25713,6 +26821,11 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "by_app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
                   "created_at": "2027-01-10T09:30:00Z",
                   "expires_at": "2027-01-17T09:30:00Z",
                   "groups": [
@@ -25779,7 +26892,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -26067,7 +27191,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -26199,7 +27334,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -26401,7 +27547,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -26592,7 +27749,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -26668,6 +27836,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -26741,7 +27916,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -26775,6 +27950,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -26852,7 +28034,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -26918,7 +28111,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -26938,6 +28131,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27015,7 +28215,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -27066,7 +28277,7 @@
         "summary": "Takes away the picture of the organization's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
         "operationId": "put_look_picture",
         "parameters": [
           {
@@ -27079,7 +28290,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27130,6 +28341,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27207,7 +28425,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -27273,7 +28502,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27293,6 +28522,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27370,7 +28606,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -27421,7 +28668,7 @@
         "summary": "Takes away the picture for dark screens of the organization's sign-in pages."
       },
       "put": {
-        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
+        "description": "The body is the file itself, a still PNG, JPEG or WebP of at most 512 KB and 1024 pixels a side, with its Content-Type, or the JSON {\"picture\": the file in base64}. It is drawn anew, so that nothing but the dots is kept, at most 200 KB of them: one that would take more, as a photo does, is made smaller, and never smaller than it is shown. When it can hardly be seen on a light or a dark screen, `notes` in the answer says so. A picture waits for a person when an agent sends it. Needs the permission `change_organization`.",
         "operationId": "put_look_picture_dark",
         "parameters": [
           {
@@ -27434,7 +28681,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27485,6 +28732,13 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
                   "set": {
                     "colour": "#1a7f64",
                     "help_address": "https://example.com/help",
@@ -27562,7 +28816,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -27675,7 +28940,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27706,7 +28971,7 @@
                     "sender_name": "Northwind Dental"
                   },
                   "through": "own",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/MailSettings"
@@ -27749,7 +29014,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -27834,7 +29110,7 @@
                     "sender_name": "Northwind Dental"
                   },
                   "through": "own",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/MailSettings"
@@ -27860,7 +29136,7 @@
         "summary": "Shows how the organization's invitations are sent."
       },
       "patch": {
-        "description": "New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.",
+        "description": "New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` and `port` with it, or the version that you read as `If-Match`. New settings need no `port`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.",
         "operationId": "change_mail",
         "parameters": [
           {
@@ -27873,7 +29149,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -27890,6 +29166,7 @@
                 "host": "smtp.example.com",
                 "login": "hallkeep",
                 "password": "...",
+                "port": 465,
                 "sender": "login@example.com",
                 "sender_name": "Northwind Dental"
               },
@@ -27921,7 +29198,7 @@
                     "sender_name": "Northwind Dental"
                   },
                   "through": "own",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/MailSettings"
@@ -27964,7 +29241,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -28159,7 +29447,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -28322,7 +29621,7 @@
                       "roles": [
                         "admin"
                       ],
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null,
@@ -28595,7 +29894,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -28714,7 +30024,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -28808,6 +30129,16 @@
                       "has_secret": true,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "issuer": null,
+                      "key_still_at": [
+                        {
+                          "certificates": [
+                            "AB:CD:EF"
+                          ],
+                          "enabled": true,
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "title": "Dentists"
+                        }
+                      ],
                       "kind": "google",
                       "lets_in": "here_or_invited",
                       "notes": [
@@ -28842,8 +30173,10 @@
                             "in_last_try": "signed",
                             "is_authority": false,
                             "is_new": false,
+                            "key_may_be_known": false,
                             "last_signed_at": null,
-                            "same_key_as": []
+                            "same_key_as": [],
+                            "signs_people_in": false
                           }
                         ],
                         "last_try": {
@@ -28895,7 +30228,7 @@
                         "name": "deploy-agent"
                       },
                       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                      "version": 1,
+                      "version": 3,
                       "who_could_come": "Everybody with an account of northwind.example at Google."
                     }
                   ]
@@ -28969,6 +30302,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29003,8 +30346,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29056,7 +30401,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29103,6 +30448,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29137,8 +30492,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29190,7 +30547,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29234,7 +30591,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -29322,6 +30690,7 @@
                     {
                       "ends_at": "2032-01-09T12:00:00Z",
                       "fingerprint": "AB:CD:EF",
+                      "key_may_be_known": false,
                       "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                     }
                   ],
@@ -29361,7 +30730,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -29414,7 +30794,7 @@
     },
     "/api/v1/organizations/{organization}/outside-logins/{outside_login}": {
       "delete": {
-        "description": "The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in. Needs the permission `change_organization`.",
+        "description": "The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An account is known by the login that it was connected by last: whoever had connected theirs by another login at the same server before is not known there either, and connects it again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in. Needs the permission `change_organization`.",
         "operationId": "remove_outside_login",
         "parameters": [
           {
@@ -29436,7 +30816,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -29463,6 +30843,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29497,8 +30887,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29550,7 +30942,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29585,7 +30977,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -29675,6 +31078,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29709,8 +31122,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29762,7 +31177,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29811,7 +31226,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -29852,6 +31267,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -29886,8 +31311,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -29939,7 +31366,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -29983,7 +31410,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -30084,6 +31522,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30118,8 +31566,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30171,7 +31621,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30206,7 +31656,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -30305,6 +31766,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30339,8 +31810,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30392,7 +31865,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30427,7 +31900,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -30643,6 +32127,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30677,8 +32171,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30730,7 +32226,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -30765,7 +32261,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -30840,7 +32347,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -30878,6 +32385,16 @@
                   "has_secret": true,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "issuer": null,
+                  "key_still_at": [
+                    {
+                      "certificates": [
+                        "AB:CD:EF"
+                      ],
+                      "enabled": true,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "title": "Dentists"
+                    }
+                  ],
                   "kind": "google",
                   "lets_in": "here_or_invited",
                   "notes": [
@@ -30912,8 +32429,10 @@
                         "in_last_try": "signed",
                         "is_authority": false,
                         "is_new": false,
+                        "key_may_be_known": false,
                         "last_signed_at": null,
-                        "same_key_as": []
+                        "same_key_as": [],
+                        "signs_people_in": false
                       }
                     ],
                     "last_try": {
@@ -30965,7 +32484,7 @@
                     "name": "deploy-agent"
                   },
                   "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                  "version": 1,
+                  "version": 3,
                   "who_could_come": "Everybody with an account of northwind.example at Google."
                 },
                 "schema": {
@@ -31009,7 +32528,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -31207,7 +32737,7 @@
                       "roles": [
                         "admin"
                       ],
-                      "version": 1
+                      "version": 3
                     }
                   ],
                   "next": null,
@@ -31380,6 +32910,30 @@
                     }
                   ],
                   "log_since": "2026-01-10T00:00:00Z",
+                  "logins": [
+                    {
+                      "certificates": [
+                        "3F:0A:5C"
+                      ],
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
+                      "sign_in_address": "https://sso.northwind.example/in",
+                      "ticked": {
+                        "at": "2027-01-11T09:00:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        }
+                      },
+                      "title": "Northwind"
+                    }
+                  ],
                   "person": {
                     "address": "robin@example.com",
                     "back_since": null,
@@ -31439,7 +32993,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -31563,7 +33128,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonToShow"
@@ -31611,7 +33176,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -31685,7 +33250,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonChanged"
@@ -31728,7 +33293,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -31898,7 +33474,7 @@
     },
     "/api/v1/organizations/{organization}/people/{person}/departure": {
       "get": {
-        "description": "It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again. Needs the permission `read_audit_log`.",
+        "description": "It was made when they left, and names everything as it was called then. What has become of telling the apps since, which files still name them, which apps anybody may sign up to, which logins rest on what they put there, and which lines are ticked, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people. An app that knows people by their address may give whoever gets that address next the old account: close it there before the address is invited again. Needs the permission `read_audit_log`.",
         "operationId": "get_departure",
         "parameters": [
           {
@@ -32058,6 +33634,30 @@
                     }
                   ],
                   "log_since": "2026-01-10T00:00:00Z",
+                  "logins": [
+                    {
+                      "certificates": [
+                        "3F:0A:5C"
+                      ],
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "line": "key:0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "server": {
+                        "client_set": "by_them",
+                        "issuer": "https://login.northwind.example",
+                        "set_up": "by_them"
+                      },
+                      "sign_in_address": "https://sso.northwind.example/in",
+                      "ticked": {
+                        "at": "2027-01-11T09:00:00Z",
+                        "by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        }
+                      },
+                      "title": "Northwind"
+                    }
+                  ],
                   "person": {
                     "address": "robin@example.com",
                     "back_since": null,
@@ -32181,7 +33781,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -32314,7 +33925,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -32435,7 +34057,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -32567,7 +34200,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -32684,7 +34328,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -32718,7 +34362,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -32964,7 +34619,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -33078,7 +34744,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -33195,7 +34872,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -33325,7 +35013,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -33359,7 +35047,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -33495,7 +35194,7 @@
                   "roles": [
                     "admin"
                   ],
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonLowered"
@@ -33529,7 +35228,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -34076,7 +35786,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -34214,7 +35935,7 @@
                   "owners_with_passkey": [],
                   "second_step": true,
                   "set_by_file": "hallkeep.toml",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignInRules"
@@ -34240,7 +35961,7 @@
         "summary": "Shows the sign-in rules: what people have to prove before they are let in, and for how long that counts."
       },
       "patch": {
-        "description": "They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.",
+        "description": "They count at once, also for those who are signed in: whoever does not meet them has to sign in again. An agent and its keys go on, however whoever made them had signed in: end those that nobody should have. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.",
         "operationId": "change_rules",
         "parameters": [
           {
@@ -34253,7 +35974,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -34299,7 +36020,7 @@
                   "owners_with_passkey": [],
                   "second_step": true,
                   "set_by_file": "hallkeep.toml",
-                  "version": 1
+                  "version": 3
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SignInRules"
@@ -34342,7 +36063,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -34408,7 +36140,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -34492,7 +36224,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -34690,7 +36433,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -34832,7 +36586,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -34987,7 +36752,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
@@ -35140,7 +36916,18 @@
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                    "key_still_at": [
+                      {
+                        "certificates": [
+                          "AB:CD:EF"
+                        ],
+                        "enabled": true,
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "title": "Dentists"
+                      }
+                    ],
                     "needs_role": "admin",
+                    "notes": [],
                     "on_word_of": {
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"

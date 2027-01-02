@@ -135,7 +135,11 @@ test("whoever loses an account by the yes is ticked first", async ({ hallkeep, d
     asked_for: true,
     counts: {
       ...{ asks: 6, delete: 2, delete_at_once: 12, make: 2900, match: 97, change: 0, turn_off: 1 },
-      ...{ fits: 0, not_told: 2, stays: 0, of_others: 0, of_nobody: 12 },
+      ...{ fits: 0, address_taken: 0, not_told: 2, stays: 0, of_others: 0, of_nobody: 12 },
+    },
+    said_not_theirs: {
+      ...{ asks: 0, delete: 0, delete_at_once: 0, make: 0, match: 31, change: 0, turn_off: 0 },
+      ...{ fits: 0, address_taken: 0, not_told: 0, stays: 0, of_others: 0, of_nobody: 0 },
     },
     unread: 0,
     left_out: 0,
@@ -145,7 +149,7 @@ test("whoever loses an account by the yes is ticked first", async ({ hallkeep, d
   await page.route("**/provisioning/preview**", async (route) => {
     const url = new URL(route.request().url());
     asked.push(`${route.request().method()} ${url.search}`);
-    if (!url.pathname.endsWith("/lines")) return route.fulfill({ json: { under_way: null, last } });
+    if (!url.pathname.endsWith("/lines")) return route.fulfill({ json: { under_way: null, ended: null, last } });
     const from = Number(url.searchParams.get("after") ?? 0);
     const items = Array.from({ length: 50 }, (_, i) => ({
       person: { id: crypto.randomUUID(), name: `Person ${from + i + 1}` },
@@ -178,6 +182,77 @@ test("whoever loses an account by the yes is ticked first", async ({ hallkeep, d
   await here.getByText("1 person loses their account in Patient recall").click();
   await yes.click();
   await expect.poll(() => asked.filter((one) => one.startsWith("POST")).length).toBe(1);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  app.close();
+});
+
+test("a look in trouble is tried now when somebody asks, and one that was given up says so", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { at, path } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  app.token = "the-token";
+  await ask(page, hallkeep, "PATCH", path, { address: app.address, token: app.token });
+  const since = new Date().toISOString();
+  const kinds = ["asks", "delete", "delete_at_once", "make", "match", "change", "turn_off", "fits"];
+  const none = Object.fromEntries(
+    [...kinds, "address_taken", "not_told", "stays", "of_others", "of_nobody"].map((kind) => [kind, 0]),
+  );
+  const last = {
+    id: crypto.randomUUID(),
+    made_at: since,
+    good_until: new Date(Date.now() + 3_600_000).toISOString(),
+    asked_for: true,
+    counts: { ...none, not_told: 1 },
+    said_not_theirs: none,
+    unread: 0,
+    left_out: 0,
+    agreed_at: null,
+  };
+  const trouble = "The app did not answer.";
+  const inTrouble = { under_way: { since, trouble }, ended: null, last: null };
+  const over = { under_way: null, ended: { at: since, why: trouble }, last: null };
+  const theirs = { id: "7", name: "Mia Chen", user_name: "mia.old@example.com", addresses: [], open: true };
+  const line = {
+    person: { id: crypto.randomUUID(), name: "Mia Chen" },
+    address: "mia.new@example.com",
+    kind: "not_told",
+    others: [],
+    said_not_theirs: false,
+    step: { account: theirs, changes: [], strange: [], why: null, trouble: null },
+  };
+  let now: object = inTrouble;
+  let asked = 0;
+  await page.route("**/provisioning/preview**", async (route) => {
+    const isLines = new URL(route.request().url()).pathname.endsWith("/lines");
+    if (route.request().method() === "POST") {
+      asked += 1;
+      now = { ...inTrouble, under_way: { since, trouble: null } };
+    }
+    return route.fulfill({ json: isLines ? { items: [line], next: null } : now });
+  });
+  await page.goto(at);
+  const here = section(page);
+  await expect(here).toContainText(trouble);
+  await here.getByRole("button", { name: "Try it now" }).click();
+  await expect.poll(() => asked).toBe(1);
+  await expect(here.getByRole("button", { name: "Try it now" })).toHaveCount(0);
+
+  now = over;
+  await page.reload();
+  await expect(here.getByRole("status").filter({ hasText: trouble })).toBeVisible();
+  await expect(here.getByRole("button", { name: "Read the accounts in Patient recall" })).toBeVisible();
+  if (process.env.SHOTS !== undefined) await here.screenshot({ path: "shots/console-accounts-given-up.png" });
+
+  // An account of somebody whose address is not shown any more stays, and the page has it.
+  now = { ...over, ended: null, last };
+  await page.reload();
+  await expect(here).toContainText("1 person has yet to show their address");
+  await expect(here).toContainText("one that they have stays as it was");
+  await expect(here).toContainText("mia.old@example.com");
+  if (process.env.SHOTS !== undefined) await here.screenshot({ path: "shots/console-accounts-stays.png" });
   await page.unrouteAll({ behavior: "ignoreErrors" });
   app.close();
 });
@@ -574,7 +649,7 @@ test("what is agreed to is what was read, also when the accounts are read again 
     const counts = Object.fromEntries(Object.keys(json.last.counts).map((kind) => [kind, 0]));
     const agreed_at = null;
     const now = { ...json.last, id: last.id, asked_for: true, agreed_at, counts: { ...counts, [last.kind]: 1 } };
-    await route.fulfill({ response: answer, json: { last: now, under_way: null } });
+    await route.fulfill({ response: answer, json: { last: now, under_way: null, ended: null } });
   });
   await page.route(`**${path}/preview/*/lines?**`, (route) => {
     const person = { id: people.get(last.who), name: last.who };
@@ -862,7 +937,16 @@ test("deletions above the limit of a day wait, and take one yes together", async
   await here.getByRole("button", { name: "See what differs now" }).click();
   await expect(here).toContainText("2 accounts would be deleted for good", { timeout: 20_000 });
   expect(app.accounts.length).toBe(2);
-  // As if somebody had said of one that it is not theirs. The yes to all says so by its name.
+  // As if somebody had said of one that it is not theirs, and of two more among thirty that no name is read of. The yes to
+  // all says so by its name, and how many there are besides.
+  await page.route(`**${path}/preview`, async (route) => {
+    const answer = await route.fetch();
+    const { last, ...rest } = await answer.json();
+    const has = (counts: object, n: number) => ({ ...counts, delete: n });
+    const said_not_theirs = has(last.said_not_theirs, 3);
+    const many = { ...last, counts: has(last.counts, 32), said_not_theirs };
+    await route.fulfill({ response: answer, json: { ...rest, last: many } });
+  });
   await page.route("**/lines?**", async (route) => {
     const answer = await route.fetch();
     const { items, ...rest } = await answer.json();
@@ -870,9 +954,14 @@ test("deletions above the limit of a day wait, and take one yes together", async
     await route.fulfill({ response: answer, json: { items: [{ ...first, said_not_theirs: true }, ...more], ...rest } });
   });
   await page.reload();
-  await here.getByRole("button", { name: "Delete 2 accounts for good" }).click();
+  await expect(here).toContainText("32 accounts would be deleted for good. Of 3 somebody had said that they are not theirs");
+  await here.getByRole("button", { name: "Delete 32 accounts for good" }).click();
   const named = page.getByRole("alertdialog").getByRole("listitem");
   await expect(named.filter({ hasText: "Somebody had said that this account is not theirs" })).toHaveCount(1);
+  await expect(named.filter({ hasText: "30 more, who stand in the list behind this" })).toHaveCount(1);
+  await expect(named.filter({ hasText: "Of 2 of those that are not named here" })).toHaveCount(1);
+  await shot(page.getByRole("alertdialog"), "deletes-not-theirs");
+  await page.unroute(`**${path}/preview`);
   await page.getByRole("alertdialog").getByRole("button", { name: "Yes, delete for good" }).click();
   const agreed = /Somebody said yes today at .* to deleting 2 accounts for good\./;
   await expect(here).toContainText(agreed);
@@ -960,7 +1049,11 @@ test("another address of a stopped app says first what is forgotten, and that st
   await lookedAfter(page, hallkeep, path, app);
   await expect.poll(async () => (await nowOf(page, hallkeep, path)).known, { timeout: 20_000 }).toBe(3);
   app.token = "a-later-token";
-  await ask(page, hallkeep, "POST", `${path}/preview`);
+  // A job of ours can ask the app before this does: then it has stopped by itself, rightly, and this is refused.
+  const asked = await page.request.post(`${hallkeep.address}/api/v1/organizations/northwind-dental${path}/preview`, {
+    headers: { origin: hallkeep.address },
+  });
+  if (!asked.ok()) expect(await asked.json()).toMatchObject({ code: "app_provisioning_stopped" });
   await expect.poll(async () => (await nowOf(page, hallkeep, path)).state, { timeout: 30_000 }).toBe("stopped");
   await page.goto(at);
   const here = section(page);

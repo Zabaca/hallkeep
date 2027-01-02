@@ -6,13 +6,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, Kind, Look, NewPreview, OwnConnection, Part, Preview, Previews,
-    ProvisioningFailure, SHOWN_FOR, ShownLine, Side, State, StillUsed, ToRead, UnderWay,
+    AGREED_FOR, Ended, Kind, Line, Look, NewPreview, NotTheirs, OwnConnection, Part, Preview,
+    Previews, ProvisioningFailure, SHOWN_FOR, ShownLine, Side, State, StillUsed, ToRead, UnderWay,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, Job, MembershipId, Named, NotAllowed, OrganizationId, Permission,
-    PreviewId, Ref,
+    PreviewId, Ref, SaidNotTheirs, pause_for_new_after,
 };
+use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -42,6 +43,35 @@ macro_rules! denied_since {
             " AND n.membership_id = s.membership_id), '[]') <> coalesce(s.step -> 'not_theirs', '[]')"
         )
     };
+}
+
+/// Whether somebody had said of an account in the line `s` that it is not theirs. A line is marked by it, and they are
+/// counted by it.
+macro_rules! is_denied {
+    () => {
+        "jsonb_path_exists(s.step, '$.step.**.id ? (@ == $.not_theirs[*].id)')"
+    };
+}
+
+/// The same of a line that is not kept yet.
+fn is_denied(line: &Line) -> Result<bool> {
+    fn has(step: &Value, all: &[NotTheirs]) -> bool {
+        match step {
+            Value::Object(step) => step.iter().any(|(key, value)| {
+                let is_one = key == "id" && all.iter().any(|one| *value == one.id.as_str());
+                is_one || has(value, all)
+            }),
+            Value::Array(steps) => steps.iter().any(|step| has(step, all)),
+            _ => false,
+        }
+    }
+    let Some(step) = line.step.as_deref().filter(|_| !line.not_theirs.is_empty()) else {
+        return Ok(false);
+    };
+    let step = serde_json::from_str(step).map_err(|_| Error::Refused {
+        state: "step".to_owned(),
+    })?;
+    Ok(has(&step, &line.not_theirs))
 }
 
 impl Tx<InOrganization> {
@@ -146,6 +176,15 @@ impl Tx<InOrganization> {
     /// none, and what was agreed and is not done yet is a question again. Whoever waits is looked at once more: with this one
     /// it can be something that waits for nobody, such as turning off what was to be deleted.
     pub(crate) async fn take_yeses_back(&mut self, app: AppId) -> Result<()> {
+        // Nor is it said of this one that its list could not be read.
+        sqlx::query(
+            "UPDATE jobs SET last_error = NULL WHERE organization_id = $1 AND app_id = $2
+                AND kind = 'read_accounts' AND last_error IS NOT NULL AND done_at IS NOT NULL",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         // Whoever keeps something of an account holds this first.
         sqlx::query(
             "SELECT FROM provisioning WHERE organization_id = $1 AND app_id = $2 FOR NO KEY UPDATE",
@@ -222,9 +261,13 @@ impl Tx<InOrganization> {
     }
 
     async fn keep_lines(&mut self, id: PreviewId, new: &NewPreview) -> Result<()> {
-        // Whoever waits for somebody comes first, and each kind is together.
-        let mut lines: Vec<_> = new.lines.iter().collect();
-        lines.sort_by_key(|line| line.kind);
+        // Whoever waits for somebody comes first, and each kind is together. Of each, what was said to be not theirs comes
+        // first: whoever says yes to many reads the first names.
+        let lines = new.lines.iter();
+        let lines = lines.map(|line| Ok((line.kind, !is_denied(line)?, line)));
+        let mut lines = lines.collect::<Result<Vec<_>>>()?;
+        lines.sort_by_key(|(kind, is_last, _)| (*kind, *is_last));
+        let lines: Vec<_> = lines.into_iter().map(|(.., line)| line).collect();
         for (at, some) in lines.chunks(ROWS_AT_ONCE).enumerate() {
             let first = i64::try_from(at * ROWS_AT_ONCE).map_err(|_| Error::Busy)?;
             sqlx::query(
@@ -267,6 +310,36 @@ impl Tx<InOrganization> {
             .map(|one| (one.known.member.as_uuid(), one.side.as_str()));
         let shown = shown.iter().map(|(id, side)| (*id, side.as_str()));
         Ok(there.eq(shown))
+    }
+
+    /// The first people by name of whom somebody had said that an account in their line is not theirs.
+    async fn first_denied(
+        &mut self,
+        id: PreviewId,
+        covered: &[&str],
+    ) -> Result<Vec<Named<MembershipId>>> {
+        let rows = sqlx::query(concat!(
+            "SELECT s.membership_id, m.name::text AS name FROM provisioning_steps s
+            JOIN memberships m ON m.organization_id = $1 AND m.id = s.membership_id
+            WHERE s.organization_id = $1 AND s.preview_id = $2 AND s.step ->> 'kind' = ANY ($3)
+                AND s.step -> 'not_theirs' <> '[]' AND ",
+            is_denied!(),
+            " ORDER BY s.place LIMIT $4"
+        ))
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(covered)
+        .bind(i64::from(SaidNotTheirs::NAMED))
+        .fetch_all(self.connection())
+        .await?;
+        let named = |row: &PgRow| {
+            let id = MembershipId::from_uuid(row.try_get("membership_id")?);
+            Ok(Named {
+                id,
+                name: name_in(row, "name")?,
+            })
+        };
+        rows.iter().map(named).collect()
     }
 
     /// Whether somebody has said of an account since the preview was worked out that it is not theirs for whom one of these
@@ -372,10 +445,26 @@ macro_rules! deletions_agreed_at {
     };
 }
 
+/// Of how many of each kind in the preview `v` somebody had said that an account in it is not theirs. Hardly any line has
+/// one of which that was said, and only those are looked into.
+macro_rules! denied_in {
+    () => {
+        concat!(
+            "(SELECT coalesce(jsonb_object_agg(kind, many), '{}') FROM (
+                SELECT s.step ->> 'kind' AS kind, count(*) AS many FROM provisioning_steps s
+                WHERE s.organization_id = v.organization_id AND s.preview_id = v.id
+                    AND s.step -> 'not_theirs' <> '[]' AND ",
+            is_denied!(),
+            " GROUP BY 1) each) AS denied"
+        )
+    };
+}
+
 fn preview(row: &PgRow) -> Result<Preview> {
     let by: Option<Uuid> = row.try_get("agreed_by")?;
     let at: Option<OffsetDateTime> = row.try_get("agreed_at")?;
     let Json(counts): Json<BTreeMap<Kind, u32>> = row.try_get("counts")?;
+    let Json(denied): Json<BTreeMap<Kind, u32>> = row.try_get("denied")?;
     let unread: i32 = row.try_get("unread")?;
     let left_out: i32 = row.try_get("left_out")?;
     Ok(Preview {
@@ -383,6 +472,7 @@ fn preview(row: &PgRow) -> Result<Preview> {
         asked_by: row.try_get("asked_by")?,
         made_at: row.try_get("made_at")?,
         counts,
+        denied,
         unread: number(unread.into()),
         left_out: number(left_out.into()),
         agreed: by.zip(at),
@@ -400,17 +490,27 @@ impl Previews for Store {
                 State::Stopped(why) => return Err(ProvisioningFailure::HasStopped(why).into()),
                 State::SettingUp | State::On | State::NewToken => {}
             }
-            sqlx::query(
-                "INSERT INTO jobs (id, organization_id, kind, app_id, data, key)
-                VALUES (gen_random_uuid(), $1, 'read_accounts', $2, jsonb_build_object('asked_by', $3::uuid),
-                    concat_ws(' ', 'read_accounts', $2::uuid))
+            // After one that was given up within a minute, the new one waits for what is left of it.
+            let queued = sqlx::query(
+                "INSERT INTO jobs (id, organization_id, kind, app_id, data, key, next_at)
+                SELECT gen_random_uuid(), $1, 'read_accounts', $2, jsonb_build_object('asked_by', $3::uuid),
+                    concat_ws(' ', 'read_accounts', $2::uuid), greatest(now(), max(j.done_at) + $4)
+                FROM jobs j WHERE j.organization_id = $1 AND j.app_id = $2 AND j.kind = 'read_accounts'
+                    AND j.last_error IS NOT NULL AND j.done_at > now() - $4
                 ON CONFLICT DO NOTHING",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(asker(by.actor()))
+            .bind(pause_for_new_after(u32::MAX))
             .execute(tx.connection())
             .await?;
+            if queued.rows_affected() == 0 {
+                let own = tx.organization();
+                let mut all = tx.enter(System::Jobs).await?;
+                all.try_look_soon(app).await?;
+                tx = all.in_organization(OrganizationId::from_uuid(own)).await?;
+            }
             Ok((tx, ()))
         })
         .await
@@ -421,7 +521,7 @@ impl Previews for Store {
             let app = tx.own_app(app).await?.id;
             let last = sqlx::query(
                 concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                    agreed_by, agreed_at, ", denied_in!(), ", ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND expires_at > now()
                 ORDER BY made_at DESC, id DESC LIMIT 1"),
@@ -439,7 +539,23 @@ impl Previews for Store {
             .bind(app.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
+            // A look from after it is kept for as long as this is said.
+            let ended: Option<(OffsetDateTime, String)> = sqlx::query_as(
+                "SELECT j.done_at, j.last_error FROM jobs j
+                WHERE j.organization_id = $1 AND j.app_id = $2 AND j.kind = 'read_accounts'
+                    AND j.last_error IS NOT NULL AND j.done_at > now() - interval '7 days'
+                    AND j.key = concat_ws(' ', 'read_accounts', $2::uuid)
+                    AND NOT EXISTS (SELECT FROM provisioning_previews v
+                        WHERE v.organization_id = $1 AND v.app_id = $2 AND v.made_at >= j.done_at)
+                ORDER BY j.done_at DESC LIMIT 1",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let ended = ended.filter(|_| under_way.is_none());
             let look = Look {
+                ended: ended.map(|(at, why)| Ended { at, why }),
                 last: last.as_ref().map(preview).transpose()?,
                 under_way: under_way.map(|(since, trouble)| UnderWay { since, trouble }),
             };
@@ -465,7 +581,9 @@ impl Previews for Store {
                 named_in!("s.step, '$.**.member'"),
                 " AS others,
                     s.step ->> 'used' AS used,
-                    jsonb_path_exists(s.step, '$.step.**.id ? (@ == $.not_theirs[*].id)') AS is_denied,
+                    ",
+                is_denied!(),
+                " AS is_denied,
                     CASE WHEN NOT $6 THEN nullif(s.step -> 'step', 'null')::text END AS step
                 FROM provisioning_steps s
                 JOIN provisioning_previews v ON v.organization_id = s.organization_id AND v.id = s.preview_id
@@ -534,7 +652,7 @@ impl Previews for Store {
             let old = || Error::from(ProvisioningFailure::PreviewOld);
             let shown = sqlx::query(
                 concat!("SELECT id, asked_by, made_at, counts, unread, cardinality(left_out) AS left_out,
-                    agreed_by, agreed_at, ", deletions_agreed_at!(), "
+                    agreed_by, agreed_at, ", denied_in!(), ", ", deletions_agreed_at!(), "
                 FROM provisioning_previews v
                 WHERE organization_id = $1 AND app_id = $2 AND id = $3 AND made_at > $4
                     AND NOT EXISTS (SELECT FROM provisioning_steps s WHERE s.organization_id = $1
@@ -567,6 +685,11 @@ impl Previews for Store {
                 return Err(old());
             }
             let whose = asker(by.actor()).ok_or(NotAllowed::Permission)?;
+            let many = shown.denied.iter().filter(|(kind, _)| part.covers(**kind));
+            let not_theirs = SaidNotTheirs {
+                many: many.map(|(_, many)| many).sum(),
+                first: tx.first_denied(id, &covered).await?,
+            };
             if part == Part::Usual {
                 sqlx::query(
                     "UPDATE provisioning_previews SET agreed_by = $3, agreed_at = $4
@@ -596,6 +719,7 @@ impl Previews for Store {
                 preview: id,
                 part,
                 counts,
+                not_theirs,
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, ()))

@@ -8,7 +8,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_signin::PublicAddress;
-use hallkeep_store::{Holder, NewOrganization, Owner, Recovery, Store, Vouched};
+use hallkeep_store::{Holder, NewOrganization, Owner, Recovery, Standing, Store, Vouched};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -106,7 +106,7 @@ fn which(address: Option<&str>, owners: &[Owner]) -> String {
     )
 }
 
-const NO_TITLE: &str = "The title has to be 1 to 200 characters on one line, without a mark that turns the direction of writing or a character that not every device can show, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]";
+const NO_TITLE: &str = "The title has to be 1 to 200 characters on one line, without a mark that turns the direction of writing, a character that not every device can show or a letter with more marks over or under it than any writing has, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]";
 
 /// Makes another organization, with a link that makes whoever has it its first owner. Whether anybody
 /// signs in with the address already is not known here, so it is not said.
@@ -318,9 +318,30 @@ fn source(one: &Holder) -> String {
     }
 }
 
-/// Such as "Robin Vega (northwind, southwind)".
+/// Such as "Robin Vega (northwind: only owner, southwind: member)". Nobody gets in as an only owner after the
+/// address is taken from them, so whoever reads this is to see it.
 fn called(one: &Holder) -> String {
-    format!("{} ({})", one.name, one.organizations.join(", "))
+    let each = one.organizations.iter().zip(&one.standings);
+    let each: Vec<_> = each
+        .map(|(organization, standing)| format!("{organization}: {}", what_there(standing)))
+        .collect();
+    format!("{} ({})", one.name, each.join(", "))
+}
+
+fn what_there(standing: &Standing) -> String {
+    if standing.has_left {
+        return "has left".to_owned();
+    }
+    let roles = standing.roles.iter().map(|role| match role.as_str() {
+        "owner" if standing.is_only_owner => "only owner",
+        role => role,
+    });
+    let roles: Vec<_> = roles.collect();
+    if roles.is_empty() {
+        "member".to_owned()
+    } else {
+        roles.join(" and ")
+    }
 }
 
 pub async fn open(url: &str) -> Result<Store, String> {

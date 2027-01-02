@@ -280,6 +280,18 @@ const UNKNOWN_ACCOUNT: Ask = |store, _| {
         assert_eq!(store.unknown_account(Uuid::now_v7(), now).await, Ok(None));
     })
 };
+const TAKE_UNKNOWN_ACCOUNT: Ask = |store, known| {
+    Box::pin(async move {
+        let unknown = hallkeep_core::UnknownAccount {
+            id: Uuid::now_v7(),
+            browser: made_up(),
+            login: OutsideLogin::of(known.owner, OutsideLoginId::new(), Uuid::now_v7()),
+            sealed: vec![1],
+        };
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.take_unknown_account(&unknown, now).await, Ok(false));
+    })
+};
 const JOIN_BY_ACCOUNT: Ask = |store, known| {
     Box::pin(async move {
         let unknown = hallkeep_core::UnknownAccount {
@@ -727,6 +739,20 @@ const HELD: &[(&str, Held)] = &[
     ("ending::who_may_be_two_people", Not("the machine itself")),
     ("ending::remove_ended_within", Not("the program itself")),
     ("ending::remove_one", Not("the program itself")),
+    ("lost_keys::lost_sealed", Not("the machine itself")),
+    ("lost_keys::go", Not("the machine itself")),
+    ("lost_keys::second_steps_of", Not("the machine itself")),
+    (
+        "lost_keys::take_out_signing_keys",
+        Not("the machine itself"),
+    ),
+    ("restored::restored", Not("the machine itself")),
+    ("restored::end_what_came_back", Not("the machine itself")),
+    (
+        "restored::end_what_was_under_way",
+        Not("the machine itself"),
+    ),
+    ("restored::end_signing_keys", Not("the machine itself")),
     ("moving::bring", Not("the machine itself")),
     ("moving::end_unused_passwords", Not("the program itself")),
     ("moving::who_has_shown_theirs", Not("the machine itself")),
@@ -795,6 +821,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "outside_people::take_outside_begun",
         After(&[Try::SignInBegun], &[TAKE_OUTSIDE_BEGUN]),
+    ),
+    (
+        "outside_people::take_unknown_account",
+        After(&[Try::SignInBegun], &[TAKE_UNKNOWN_ACCOUNT]),
     ),
     (
         "outside_people::unknown_account",
@@ -920,6 +950,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "asking::with_verified",
         Not("someone who may read who asks for access, or the program itself"),
+    ),
+    (
+        "previews::ask_for_preview",
+        Not("someone who manages the app"),
     ),
     (
         "previews::only_shown",

@@ -10,7 +10,9 @@ import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./area.words.ts";
 import { words as text } from "./Outside.words.ts";
+import { type Login, sameServer } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
+import { useNoKey } from "./use-no-key.ts";
 
 type Adds = "google" | "github" | "open_id" | "saml";
 
@@ -27,7 +29,7 @@ export default function AddOutside({ id }: { id: string }) {
       kind={words.one}
       title={() => (id === "saml" ? saml.add.title : text.add.title(text.names[id]))}
     >
-      {({ kinds }) => {
+      {({ kinds, logins }) => {
         const told = kinds.find((one) => one.kind === id);
         return (
           <>
@@ -41,7 +43,8 @@ export default function AddOutside({ id }: { id: string }) {
                 </p>
               </div>
             )}
-            <New kind={id} />
+            <p>{text.add.notYet}</p>
+            <New kind={id} logins={logins} />
           </>
         );
       }}
@@ -52,7 +55,7 @@ export default function AddOutside({ id }: { id: string }) {
 const wrong = (field: string, title: string, code = "value_wrong") =>
   new ProblemError({ code, title, detail: "", field });
 
-const New = ({ kind }: { kind: Adds }) => {
+const New = ({ kind, logins }: { kind: Adds; logins: readonly Login[] }) => {
   const api = useApi();
   const { show } = useOpen();
   const adding = useAdding({
@@ -83,8 +86,10 @@ const New = ({ kind }: { kind: Adds }) => {
   });
   const domain = adding.field("domain");
   const any = adding.field("any");
-  const issuer = adding.field("issuer");
-  const title = adding.field("title");
+  const { wasKey, noKey } = useNoKey();
+  const issuer = noKey(adding.field("issuer"));
+  const title = noKey(adding.field("title"));
+  const same = sameServer({ kind }, logins, issuer.value);
   return (
     <SavingForm
       saving={adding}
@@ -118,6 +123,8 @@ const New = ({ kind }: { kind: Adds }) => {
       {kind === "open_id" && (
         <Field {...issuer} label={text.add.address} help={text.add.addressHelp} type="url" />
       )}
+      {wasKey && <p role="alert">{saml.pasted.key}</p>}
+      {same !== undefined && <p>{text.add.sameServer(same.title)}</p>}
     </SavingForm>
   );
 };

@@ -47,6 +47,8 @@ pub struct Invitation {
     /// The app that they can open once they join, when the invitation itself gives one.
     pub app: Option<Mention<AppId>>,
     pub made_by: Maker,
+    /// The key of that app made it, and nobody of the organization. Then `made_by` says nothing.
+    pub is_by_app: bool,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub state: InvitationState,
@@ -245,10 +247,29 @@ pub struct Invited {
     pub expires_at: OffsetDateTime,
     /// The app that they have by joining, when the invitation brings one. They read who then sees that they
     /// use it, before they join.
-    pub app: Option<InvitedTo>,
+    pub app: Option<BroughtApp>,
+    /// The titles of the others that its groups open and that are on.
+    pub opens: Vec<String>,
     /// The app that the organization was made for, when it is a customer of one. A customer can call itself like
     /// any other organization, so whoever is invited reads whose it is.
     pub customer_of: Option<InvitedTo>,
+}
+
+/// The app that an invitation brings, as it is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BroughtApp {
+    pub of: InvitedTo,
+    /// The title of the role that they have in it, when the invitation brings one.
+    pub role: Option<String>,
+    pub is_on: bool,
+}
+
+/// Somebody who belonged here and has left, with an address that leads to the mailbox that was asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HadMailbox {
+    pub who: Named<MembershipId>,
+    /// The one that they had, at the end or before.
+    pub address: String,
 }
 
 /// An app, and whose it is.
@@ -564,13 +585,14 @@ pub trait Invitations: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Invitation, Self::Error>> + Send;
 
-    /// Who belonged to the organization with this address, and has left. Their place begins again when they
+    /// Who belonged to the organization with this address, at the end or before, or with another that leads to the same
+    /// mailbox, and has left. Their place begins again when they
     /// accept an invitation as who they were. It says nothing of whom Hallkeep knows from elsewhere.
     fn who_left(
         &self,
         by: &Acting,
         address: &str,
-    ) -> impl Future<Output = Result<Option<Named<MembershipId>>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<HadMailbox>, Self::Error>> + Send;
 
     /// Says nothing of whether the address belongs to someone outside the organization, in no way.
     fn invite(
@@ -844,6 +866,7 @@ mod tests {
                     has_left: false,
                     was_here: false,
                     app: None,
+                    opens: Vec::new(),
                     customer_of: None,
                     by_mail,
                     takes: BTreeSet::from([method]),

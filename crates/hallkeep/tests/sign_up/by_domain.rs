@@ -322,3 +322,95 @@ async fn whoever_is_new_and_invited_by_one_can_choose_the_one_of_their_domain() 
     assert!(Place::is_opened(&mut noa, &on).await, "{on}");
     assert_eq!(place.is_at(NEW).await, "Harbor Books");
 }
+
+const BY_DOMAIN: &str = "a domain of Harbor Books";
+const SHOWS: &str = "lets you join without being invited";
+
+#[tokio::test]
+async fn where_the_app_names_an_organization_none_is_offered_by_a_domain() {
+    let mut place = Place::open().await;
+    place.lets_in("Harbor Books", AT).await;
+    place.lets_in("Corner Cafe", "example.com").await;
+    let into = "SELECT id::text FROM organizations WHERE title = 'Customers of Notes'";
+    let named = format!("&through={}&only=1", place.value(into).await);
+
+    let mut noa = place.server.browser();
+    let name = place.to_the_name(&mut noa, NEW, 0).await;
+    let name = format!("{name}{named}");
+    let page = noa.get(&name).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains(BY_DOMAIN), "{}", page.body);
+    let on = says_name(&mut noa, &name, &page).await.onward();
+    assert!(Place::is_opened(&mut noa, &on).await, "{on}");
+    assert_eq!(place.is_at(NEW).await, "Customers of Notes");
+
+    // The same for whoever is signed in, who is not asked to show the address for it either.
+    place.robin_is_elsewhere().await;
+    let to = format!("{}{named}", place.robin_signs_up().await);
+    let page = place.owner.get(&to).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains(SHOWS), "{}", page.body);
+}
+
+/// A list of the domains that anybody can have an address at can have grown since one was proven.
+#[tokio::test]
+async fn nobody_is_offered_an_organization_by_a_domain_that_anybody_can_use() {
+    let mut place = Place::open().await;
+    place.lets_in("Harbor Books", "co.uk").await;
+    let mut noa = place.server.browser();
+    let name = place.to_the_name(&mut noa, "noa@co.uk", 0).await;
+    let page = noa.get(&name).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains("Harbor Books"), "{}", page.body);
+
+    place.robin_is_elsewhere().await;
+    place
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE person_emails SET address = 'robin@co.uk' WHERE address = 'robin@example.com';
+            UPDATE memberships SET address = 'robin@co.uk' WHERE address = 'robin@example.com'",
+        )
+        .await;
+    let to = place.robin_signs_up().await;
+    let page = place.owner.get(&to).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains(SHOWS), "{}", page.body);
+}
+
+/// Somebody signed in is invited by an organization that lets their domain join as well.
+#[tokio::test]
+async fn an_invitation_and_a_domain_of_one_organization_offer_it_once() {
+    const ROBIN: &str = "robin@example.com";
+    let mut place = Place::open().await;
+    place.each_their_own().await;
+    place.robin_is_elsewhere().await;
+    let mut kim = place.kim_makes_hillside().await;
+    place.is_invited(&mut kim, ROBIN).await;
+    place
+        .run(
+            "INSERT INTO domains (organization_id, domain, value, added_at, seen_at, joins)
+            SELECT id, 'example.com', 'v', now(), now(), true FROM organizations
+            WHERE title = 'Hillside Garage'",
+        )
+        .await;
+    let to = place.robin_signs_up().await;
+
+    // Whoever chose the invitation needs to show nothing for it.
+    let id = "SELECT id::text FROM organizations WHERE title = 'Hillside Garage'";
+    let chosen = format!("{to}&to={}", place.value(id).await);
+    let invited = place.owner.get(&chosen).await;
+    assert_eq!(invited.status, 200, "{}", invited.body);
+    assert!(!invited.body.contains(SHOW), "{}", invited.body);
+    assert!(!field(&invited.body, "into").is_empty());
+
+    let page = place.owner.get(&to).await;
+    let fields = sent_by(&page, SHOW);
+    let digits_at = send(&mut place.owner, SHOW, &fields).await.onward();
+    // The letter that invites them came first.
+    let digits = place.digits(ROBIN, 1).await;
+    let typed = [("code", digits.as_str())];
+    let back = place.owner.fill_in(&digits_at, &typed).await.onward();
+    let page = place.owner.get(&back).await;
+    let join = "<span>Join Hillside Garage<small>";
+    assert_eq!(page.body.matches(join).count(), 1, "{}", page.body);
+}

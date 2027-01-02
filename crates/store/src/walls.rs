@@ -1,6 +1,8 @@
 //! Tests that the walls hold, for every table the database has. They read the list of tables from the
 //! database, so a new one is tested, or fails here, without anybody thinking of it.
 
+use std::cell::Cell;
+
 use hallkeep_core::{OrganizationId, PersonId};
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use uuid::Uuid;
@@ -8,7 +10,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::scope::{Settings, System};
 use crate::setup;
-use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
+use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open, patient};
 
 /// What each scope may do to each table: read (s), insert (i), update (u), delete (d). A trigger may
 /// still refuse it. The scopes are organization A, a member of it, someone whose membership in it has
@@ -94,6 +96,7 @@ organizations     | su   | s    |      |      | setup si, operator si, new_custo
 outside_begun     | i    |      |      |      | sign_in sd
 outside_certificates | siud |      |      |      |
 outside_editions  | sid  | s    |      |      | sign_in s
+outside_known_keys | si   |      |      |      |
 outside_logins    | siud |      |      |      |
 outside_people    |      | siu  | s    | d    | find_person s
 outside_secrets   | siud |      |      |      |
@@ -112,6 +115,7 @@ recovery_links    |      | su   | su   |      | operator i, find_person s, jobs 
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
+said_to_be_one    | siud |      |      |      |
 saml_addresses    | siud |      |      |      | find_app s
 saml_app_ids      | siu  |      |      |      |
 saml_apps_staying | siud |      |      |      |
@@ -1267,7 +1271,8 @@ fn add_token(member: &Member) -> String {
 #[tokio::test]
 async fn what_is_being_ended_is_given_nothing_meanwhile() {
     let fixture = Fixture::create().await;
-    let (a, store) = (&fixture.a, &fixture.store);
+    // It waits for the end for as long as the test takes to see it wait.
+    let (a, store) = (&fixture.a, &patient(&fixture.store));
     let org = organization(a.organization);
     let me = person(a.member.person);
     let give = format!(
@@ -1303,8 +1308,15 @@ async fn what_is_being_ended_is_given_nothing_meanwhile() {
             .execute(AssertSqlSafe(sql))
             .await
             .unwrap();
-        let (added, ()) = tokio::join!(attempt(store, scope, add.clone()), async {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let done = Cell::new(false);
+        let adding = async {
+            let added = attempt(store, scope, add.clone()).await;
+            done.set(true);
+            added
+        };
+        let (added, ()) = tokio::join!(adding, async {
+            // Until what is added waits for the end, or is done without waiting for it.
+            fixture.database.until_waiting(1, || done.get()).await;
             ending.commit().await.unwrap();
         });
         let mut superuser = fixture.database.superuser().await;

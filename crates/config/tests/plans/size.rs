@@ -94,6 +94,44 @@ fn each_app_with_a_host_is_looked_at_a_few_times() {
     assert_eq!((faults.first.len(), faults.count), (100, apps));
 }
 
+/// What is stored is gone through once, and not for each thing in the file that is held against it.
+#[test]
+fn what_is_taken_only_where_it_is_there_is_looked_up() {
+    const MANY: usize = 5000;
+    let mut was = everyone(MANY);
+    let all = was.groups.values().next().unwrap().clone();
+    let piled = format!("No{}", "\u{301}".repeat(9));
+    let mut text = String::new();
+    for number in 0..MANY {
+        let group = Group {
+            id: GroupId::new(),
+            name: format!("g{number}"),
+            title: piled.clone(),
+            ..all.group.clone()
+        };
+        let members = BTreeSet::new();
+        was.groups.insert(group.id, GroupThere { group, members });
+        let _ = write!(text, "[groups.g{number}]\ntitle = \"{piled}\"\n");
+    }
+    for number in 0..MANY {
+        // Half of them are here, in other letters.
+        let number = number * 2;
+        let _ = write!(
+            text,
+            "[people.\"P{number}@example.com\"]\ngiven_name = \"{piled}\"\n"
+        );
+    }
+    for person in was.people.values_mut() {
+        person.given_name = Some(piled.clone());
+    }
+    let file = read_within_time(&text).unwrap();
+    let mut effort = Effort::unlimited();
+    let new = file.doubted().unwrap().new_faults(&was, &mut effort);
+    assert_eq!(new.len(), MANY / 2);
+    let steps = effort.spent();
+    assert!((4 * MANY..6 * MANY).contains(&steps), "{steps}");
+}
+
 /// Each of them would name all the others, and each address is held against all that there are.
 #[test]
 fn many_apps_with_one_id_are_looked_at_a_few_times() {

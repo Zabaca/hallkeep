@@ -13,7 +13,7 @@ use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
 use crate::run::{ALL, Done, Said, named, notes};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, items, pairs, text, time};
+use crate::shown::{flag, items, pairs, quoted, text, time};
 
 /// Bytes of a token that are read. The server takes no more.
 const LONGEST_TOKEN: u64 = 4096;
@@ -705,7 +705,7 @@ const KINDS: &[(&str, &str, &str)] = &[
     (
         "not_told",
         "Not told of, having shown no address",
-        "nothing is done: they have not shown that the address is theirs",
+        "nothing is done, and an account that they have stays as it was: they have not shown that the address is theirs",
     ),
     (
         "address_taken",
@@ -744,6 +744,20 @@ fn counted(preview: &Value, kinds: &[&str]) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+/// Of how many of these kinds somebody had said that the account is not theirs, where there are any.
+fn denied(preview: &Value, kinds: &[&str]) -> Option<String> {
+    let many = |kind: &&str| {
+        let many = preview.pointer(&format!("/said_not_theirs/{kind}"));
+        many.and_then(Value::as_u64).unwrap_or(0)
+    };
+    let all: u64 = kinds.iter().map(many).sum();
+    (all > 0).then(|| {
+        format!(
+            "Of {all} of those that take a yes, somebody has said that the account is not theirs. A yes takes that back."
+        )
+    })
+}
+
 /// The last look at an app's accounts, in numbers.
 fn numbers(look: &Value, app: &str) -> String {
     let mut said = Vec::new();
@@ -756,9 +770,16 @@ fn numbers(look: &Value, app: &str) -> String {
             )
         } else {
             format!(
-                "The app's list is not read yet, and it is tried again. The last time: {trouble}"
+                "The app's list is not read yet, and it is tried again by itself. The last time: {trouble} \"hallkeep provisioning preview {app}\" has it tried now."
             )
         });
+    }
+    if !look.pointer("/ended").is_none_or(Value::is_null) {
+        said.push(format!(
+            "The app's list could not be read, and it was tried for the last time at {}: {} \"hallkeep provisioning preview {app}\" asks for it again.",
+            time(look, "/ended/at"),
+            text(look, "/ended/why")
+        ));
     }
     let Some(last) = look.pointer("/last").filter(|last| !last.is_null()) else {
         if said.is_empty() {
@@ -788,6 +809,14 @@ fn numbers(look: &Value, app: &str) -> String {
             "{left_out} accounts that are known are not in the app's list."
         ));
     }
+    let has = |at: &str| !last.pointer(at).is_none_or(Value::is_null);
+    // What had its yes already is not asked about any more.
+    let still_asked: Vec<_> = match (has("/agreed_at"), has("/deletions_agreed_at")) {
+        (false, _) => ["asks", "delete"].iter().chain(USUAL).copied().collect(),
+        (true, false) => vec!["delete"],
+        (true, true) => Vec::new(),
+    };
+    said.extend(denied(last, &still_asked));
     let id = text(last, "/id");
     said.push(if last.pointer("/agreed_at").is_none_or(Value::is_null) {
         format!(
@@ -890,6 +919,10 @@ async fn agree(
         pairs(&covers)
     };
     let mut below = format!("A yes to it covers:\n{covers}");
+    let part: &[&str] = if deletions { &["delete"] } else { USUAL };
+    if let Some(denied) = denied(last, part) {
+        below.push_str(&format!("\n\n{denied}"));
+    }
     if deletions {
         let lines = ["apps", app, "provisioning", "preview", &id, "lines"];
         let deleted = server.list(|| Ask::get(&lines).with("kind", Some("delete")), ALL);
@@ -964,7 +997,7 @@ fn no_yes_to_deletions(last: &Value, app: &str) -> Option<Problem> {
 fn names(value: &Value, at: &str) -> String {
     let all: Vec<_> = items(value, at)
         .iter()
-        .map(|one| text(one, "/name"))
+        .map(|one| quoted(one, "/name"))
         .collect();
     all.join(" and ")
 }
@@ -972,7 +1005,7 @@ fn names(value: &Value, at: &str) -> String {
 /// Somebody, by their name and the address that is shown of them.
 fn somebody(line: &Value) -> String {
     let address = text(line, "/address");
-    let name = text(line, "/person/name");
+    let name = quoted(line, "/person/name");
     // Whoever has no address that is shown is named by the id, which `answer` takes.
     if address.is_empty() {
         format!("{name} ({})", text(line, "/person/id"))
@@ -1023,7 +1056,7 @@ async fn waiting(server: &Server, app: &str) -> Result<Value, Problem> {
 
 /// What a yes to somebody's account means, and nothing where nobody can say it here.
 fn meaning(one: &Value) -> Option<String> {
-    let had_by = text(one, "/had_by/name");
+    let had_by = quoted(one, "/had_by/name");
     Some(match text(one, "/answer").as_str() {
         "theirs" => "The account is theirs, with all addresses that are in it, and is kept as it should be from now on.".to_owned(),
         "take_over" if had_by.is_empty() => "The account becomes theirs, though it has an id from another system.".to_owned(),
@@ -1052,12 +1085,17 @@ fn one_waiting(one: &Value) -> String {
             text(one, "/needs_role")
         ));
     }
+    if flag(one, "/said_not_theirs") {
+        more.push(
+            "Somebody has said that the account is not theirs. A yes takes that back.".to_owned(),
+        );
+    }
     if flag(one, "/alone") {
         more.push("It takes a yes by itself.".to_owned());
     }
     more.extend(with_whom(one));
     if !one.pointer("/lost").is_none_or(Value::is_null) {
-        let by = text(one, "/lost/by");
+        let by = quoted(one, "/lost/by");
         let by = if by.is_empty() {
             String::new()
         } else {
@@ -1240,6 +1278,38 @@ mod tests {
             line(true)
         );
         assert!(!line(false).contains("not theirs"), "{}", line(false));
+    }
+
+    /// So is how many there are, before a yes to many at once, and of whoever waits.
+    #[test]
+    fn a_yes_to_many_says_first_how_many_were_said_to_be_not_theirs() {
+        let shown = |agreed: Value, deletions: Value| {
+            let last = json!({
+                "id": "p1", "counts": { "delete": 40, "match": 9 }, "unread": 0, "left_out": 0,
+                "said_not_theirs": { "delete": 3, "match": 2, "address_taken": 7 },
+                "made_at": "2026-01-01T10:00:00Z", "good_until": "2026-01-01T11:00:00Z",
+                "agreed_at": agreed, "deletions_agreed_at": deletions,
+            });
+            numbers(&json!({ "last": last }), "notes")
+        };
+        let said_at = || json!("2026-01-01T10:05:00Z");
+        let has = |said: &str, many: u32| said.contains(&format!("Of {many} of those"));
+        assert!(has(&shown(Value::Null, Value::Null), 5));
+        assert!(has(&shown(said_at(), Value::Null), 3));
+        assert!(!shown(said_at(), said_at()).contains("not theirs"));
+        let last = json!({ "said_not_theirs": { "delete": 3, "match": 2 } });
+        assert!(has(&denied(&last, USUAL).unwrap(), 2));
+        assert!(has(&denied(&last, &["delete"]).unwrap(), 3));
+        assert_eq!(denied(&json!({}), USUAL), None);
+
+        let waits = |is_denied: bool| {
+            one_waiting(
+                &json!({ "person": { "name": "Robin Vega" }, "answer": "delete",
+                "said_not_theirs": is_denied, "others": [], "since": "2027-01-10T09:30:00Z" }),
+            )
+        };
+        assert!(waits(true).contains("is not theirs. A yes takes that back."));
+        assert!(!waits(false).contains("not theirs"));
     }
 
     /// Where nobody can say yes, what there is to do is in the reason.

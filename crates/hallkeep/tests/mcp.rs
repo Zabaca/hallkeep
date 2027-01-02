@@ -451,11 +451,12 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
     let (ok, before, wrong) = command(&["app", "templates", "github"]);
     assert!(ok, "{wrong}");
     for part in [
-        "GitHub, before it is added.",
+        "What the template for GitHub says.",
         "Before you start:\n  - Single sign-on there is paid for: GitHub Enterprise Cloud",
         "Sign on URL",
         "/sign-in",
         "--blank organization=...",
+        "or in a file for \"hallkeep apply\": under [apps.NAME], template = \"github\" and blanks = { organization = \"...\" }.",
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }
@@ -491,11 +492,42 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         "{wrong}{shown}"
     );
 
-    // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
+    // One with OpenID Connect says what has to be so there too, and what to put where.
     let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);
     assert!(
         ok && google.contains("Before you start:\n  - "),
         "{wrong}{google}"
+    );
+    let (ok, grafana, wrong) = command(&["app", "templates", "grafana"]);
+    assert!(ok, "{wrong}");
+    for part in [
+        "{client_id}",
+        "{client_secret}",
+        "In the place of each name in braces goes what",
+        "hallkeep app new-secret APP",
+        "It asks for:\n  app_url: ",
+    ] {
+        assert!(grafana.contains(part), "{part}: {grafana}");
+    }
+    let (_, told, _) = command(&["app", "templates", "grafana", "--json"]);
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert!(
+        told["in_the_app"]["settings"][0]["field"].is_string(),
+        "{told}"
+    );
+
+    // Once it is added from a file, the command that did it names the one that says so.
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("apps.toml");
+    let text = "[apps.graphs]\ntemplate = \"grafana\"\nblanks = { app_url = \"https://graphs.example.com\" }\n[apps.own]\nredirect_addresses = [\"https://own.example.com/in\"]\n";
+    std::fs::write(&file, text).unwrap();
+    let (ok, plan, wrong) = command(&["plan", file.to_str().unwrap(), "--json"]);
+    assert!(ok, "{wrong}");
+    let plan: Value = serde_json::from_str(&plan).unwrap();
+    let (ok, done, wrong) = command(&["apply", plan["id"].as_str().unwrap()]);
+    assert!(
+        ok && done.contains("put where in it:\n  hallkeep app templates grafana\n"),
+        "{wrong}{done}"
     );
 
     let mut agent = place.agent(&key);
@@ -559,6 +591,167 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         notes.contains("what_is_here with what=templates") && notes.contains("search=notion"),
         "{applied}"
     );
+
+    // One that no template made sends to no part of an answer that has none.
+    let file = "[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n[apps.files]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let notes = applied["notes"].to_string();
+    assert!(notes.contains("search=slack"), "{applied}");
+    assert!(
+        notes.contains("hallkeep app show NAME") && !notes.contains("saml_settings"),
+        "{applied}"
+    );
+
+    // One with OpenID Connect is not done either before somebody has set it up.
+    let file = "[apps.board]\nredirect_addresses = [\"https://board.example.com/in\"]\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    assert!(
+        next.contains("nobody gets in") && next.contains("enter_in_the_new_apps"),
+        "{applied}"
+    );
+
+    // One file can make all three, and none of them hides another.
+    let front = |name: &str| {
+        format!(
+            "[apps.{name}]\ntitle = \"{name}\"\n[apps.{name}.front_check]\nhost = \"{name}.example.com\"\n"
+        )
+    };
+    let file = format!(
+        "[apps.charts]\ntemplate = \"grafana\"\nblanks = {{ app_url = \"https://charts.example.com\" }}\n[apps.code.saml]\nid = \"https://code.example.com\"\naddresses = [{{ address = \"https://code.example.com/acs\" }}]\n{}",
+        front("status")
+    );
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    for part in [
+        "enter_in_the_new_apps",
+        "saml_app_to_be_told",
+        "new_front_checks",
+        "hallkeep front-check new-key NAME",
+    ] {
+        assert!(next.contains(part), "{part}: {applied}");
+    }
+    assert!(!next.contains("All of this is done"), "{applied}");
+    assert_eq!(
+        applied["enter_in_the_new_apps"][0]["name"],
+        theirs("charts")
+    );
+    assert_eq!(applied["new_front_checks"], json!([theirs("status")]));
+
+    // A front check alone is not done either.
+    let plan = agent.does("plan_changes", json!({ "text": front("door") }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    assert!(next.contains("front-check new-key NAME"), "{applied}");
+    assert!(
+        !next.contains("is done") && !next.contains("nobody gets in"),
+        "{applied}"
+    );
+}
+
+/// What a person said yes to is done in Hallkeep alone where it made apps or front checks, and both the page and the agent's
+/// list say so. Of any other file there is nothing left to do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_to_a_file_with_new_apps_says_what_is_left_to_do_in_them() {
+    let place = Place::new().await;
+    let key = place.key("ops", Role::Admin).await;
+    let mut agent = place.agent(&key);
+    let mut admin = place.admin().await;
+    let (member, was) = (place.a.member.membership, place.a.admin.membership);
+    let admins = format!("[roles]\nadmin = [\"{member}\", \"{was}\"]\n");
+    let apps = "[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n[apps.board]\nredirect_addresses = [\"https://board.example.com/in\"]\n";
+    let check = "[apps.status]\ntitle = \"Status\"\n[apps.status.front_check]\nhost = \"status.example.com\"\n";
+    let alone = format!("[roles]\nadmin = [\"{was}\"]\n");
+    for (file, has_apps, has_check) in [
+        (format!("{admins}{apps}{check}"), true, true),
+        (alone, false, false),
+        (
+            format!("{admins}{}", check.replace("status", "door")),
+            false,
+            true,
+        ),
+    ] {
+        let plan = agent.does(
+            "plan_changes",
+            json!({ "text": file, "allow_remove": true }),
+        );
+        let waits = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+        assert_eq!(waits["waits"], true, "{waits}");
+        let list = agent.does("what_is_here", json!({ "what": "waiting" }));
+        assert!(list["changes"][0].get("left_to_do_by_hand").is_none());
+
+        let path = waits["page"].as_str().unwrap();
+        let path = path.strip_prefix(ISSUER).unwrap();
+        let page = admin.get(path).await;
+        let sent = format!(
+            "form={}&seen={}&answer=yes",
+            page.form_token(),
+            field(&page.body, "seen")
+        );
+        assert_eq!(admin.submit(path, sent).await.status, 303);
+        let page = admin.get(path).await;
+        let list = agent.does("what_is_here", json!({ "what": "waiting" }));
+        let change = &list["changes"][0];
+        assert_eq!(change["state"], "approved", "{list}");
+        assert_eq!(
+            page.body.contains("It is done."),
+            !has_apps && !has_check,
+            "{}",
+            page.body
+        );
+        let left = change.get("left_to_do_by_hand");
+        assert_eq!(left.is_some(), has_apps || has_check, "{list}");
+        assert_eq!(page.body.contains("front-check new-key NAME"), has_check);
+        if let Some(left) = left.filter(|_| has_check) {
+            assert!(page.body.contains("close nothing until"), "{}", page.body);
+            assert_eq!(
+                left["new_front_checks"],
+                json!([theirs(if has_apps { "status" } else { "door" })])
+            );
+            let says = left["says"].as_str().unwrap();
+            assert!(says.contains("front-check new-key NAME"), "{left}");
+            assert_eq!(says.contains("nobody gets in"), has_apps, "{left}");
+        }
+        if let Some(left) = left.filter(|_| has_apps) {
+            for part in ["Nobody gets in to these new apps until", "old", "board"] {
+                assert!(page.body.contains(part), "{part}: {}", page.body);
+            }
+            let new = &left["enter_in_the_new_apps"];
+            assert_eq!(new[0]["name"], theirs("board"), "{left}");
+            let notes = left["notes"].to_string();
+            assert!(
+                notes.contains("saml_app_to_be_told") && !notes.contains("saml_settings"),
+                "{left}"
+            );
+        }
+        if !has_check {
+            continue;
+        }
+
+        // Once somebody made the key, nobody is sent to make a second, which would end the first.
+        assert!(page.body.contains("ends the one before"), "{}", page.body);
+        let app = if has_apps { "status" } else { "door" };
+        let made = format!(
+            "/api/v1/organizations/{}/apps/{app}/front-check/proxy-key",
+            place.a.organization
+        );
+        let made = admin.post(&made, &json!({})).await;
+        assert_eq!(made.status, 200, "{}", made.body);
+        let page = admin.get(path).await;
+        assert!(!page.body.contains("new-key"), "{}", page.body);
+        assert!(page.body.contains("close nothing until"), "{}", page.body);
+        let list = agent.does("what_is_here", json!({ "what": "waiting" }));
+        let left = &list["changes"][0]["left_to_do_by_hand"];
+        assert_eq!(left["new_front_checks"], json!([theirs(app)]), "{list}");
+        let left = left.to_string();
+        assert!(
+            !left.contains("new-key") && !left.contains("proxy_key_unknown"),
+            "{left}"
+        );
+    }
 }
 
 /// One app of one template, added all four ways: as the console asks the API, by the command, by an

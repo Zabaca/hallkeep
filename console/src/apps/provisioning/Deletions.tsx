@@ -4,20 +4,10 @@ import { type Read, readAgain, useList } from "../../api/read.ts";
 import { Confirm } from "../../kit/Confirm.tsx";
 import { ProblemError } from "../../lib/problem.ts";
 import { moment } from "../../people/moment.ts";
-import type { Line, Look, Preview, Provisioning } from "./looked.ts";
+import type { Look, Preview, Provisioning } from "./looked.ts";
 import { Counted, PAGE, useIsOver } from "./Preview.tsx";
 import { words } from "./Questions.words.ts";
-
-/** So many are named in the dialog. */
-const NAMED = 10;
-
-const nameOf = ({ person, address, step, said_not_theirs }: Line): string => {
-  const { whose, nobody, saidNotTheirs } = words.deletions;
-  const account = step?.account;
-  if (person === null) return whose(account?.name ?? nobody, account?.user_name ?? null);
-  const name = whose(person.name, address);
-  return said_not_theirs ? saidNotTheirs(name) : name;
-};
+import { deletedBy } from "./questions.ts";
 
 /** What a preview would delete: the names, and a yes of its own, which counts after the one to the rest. */
 export const Deletions = ({
@@ -100,15 +90,11 @@ const Ask = ({
   const many = last.counts.delete;
   const path = "/apps/{app}/provisioning/preview/{preview}/lines";
   const { load } = useList(path, { app: app.id, preview: last.id }, { kind: "delete" }, PAGE);
-  const named = load.state === "ready" ? load.value.slice(0, NAMED).map(nameOf) : [];
   return (
     <Confirm
       trigger={say.trigger(many)}
       title={say.ask(many, app.title)}
-      lost={[
-        ...named,
-        ...(named.length > 0 && many > named.length ? [say.more(many - named.length)] : []),
-      ]}
+      lost={load.state === "ready" ? deletedBy(last, load.value) : []}
       note={load.state === "failed" ? say.unread : say.lost(many)}
       yes={{ label: say.yes, busyLabel: words.saying, action: agree }}
       no={say.no}

@@ -207,7 +207,7 @@ pub struct DateBefore {
 #[schema(as = TickedLine)]
 #[allow(dead_code, reason = "it describes what the log holds")]
 pub struct TickedLineShown {
-    /// `app`, `key`, `invitation` or `file`.
+    /// `app`, `key`, `invitation`, `login` or `file`.
     #[schema(example = "app")]
     kind: String,
     #[schema(nullable = false)]
@@ -218,6 +218,9 @@ pub struct TickedLineShown {
     /// The invitation that was to be sent again.
     #[schema(nullable = false)]
     invitation: Option<Uuid>,
+    /// The login that rested on something that they put there.
+    #[schema(nullable = false)]
+    login: Option<Uuid>,
     /// The configuration file that named them.
     #[schema(nullable = false)]
     file: Option<String>,
@@ -343,6 +346,9 @@ pub struct Details {
     address: Option<String>,
     #[schema(nullable = false)]
     groups: Option<Vec<Short>>,
+    /// The role in the app that an invitation brings.
+    #[schema(nullable = false, example = "editor")]
+    app_role: Option<String>,
     // 14
     /// The organization that answered an offer, and what it said.
     #[schema(nullable = false)]
@@ -482,6 +488,23 @@ pub struct Details {
     /// The date on which they were to leave, when Hallkeep ended their membership by it.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     on_date: Option<OffsetDateTime>,
+    // 53
+    /// The newest thing that the backup knew of, when the database was restored from one. What came after the backup
+    /// is missing here.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    known_until: Option<OffsetDateTime>,
+    /// How many sign-ins to apps of this organization ended with that, as the next three.
+    #[schema(nullable = false)]
+    sign_ins: Option<u64>,
+    /// How many keys of agents.
+    #[schema(nullable = false)]
+    keys: Option<u64>,
+    /// How many open invitations.
+    #[schema(nullable = false)]
+    invitations: Option<u64>,
+    /// How many approvals that waited.
+    #[schema(nullable = false)]
+    approvals: Option<u64>,
     // 44
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
@@ -526,6 +549,9 @@ pub struct OutsideLoginSetUp {
     /// Of a change that took certificates away: true when none of those that stayed had ever signed anything.
     #[schema(nullable = false)]
     none_signed: Option<bool>,
+    /// The titles of the apps to whose customers it was open. Absent when there were none.
+    #[schema(nullable = false)]
+    customers_of: Option<Vec<String>>,
 }
 
 /// Apps that somebody has, or ever had.
@@ -820,6 +846,7 @@ fn ticked(line: &TickedLine) -> String {
         TickedLine::App { .. } => "the line of an app".to_owned(),
         TickedLine::Key { .. } => "the line of an agent's key".to_owned(),
         TickedLine::Invitation { .. } => "the line of an invitation".to_owned(),
+        TickedLine::Login { .. } => "the line of an outside login".to_owned(),
         TickedLine::File { file } => format!("the line of the file {file}"),
     }
 }
@@ -1231,6 +1258,13 @@ pub fn did(event: &Event) -> String {
         Event::OrganizationBroughtBack { organization } => {
             format!("brought the organization {} back", organization.title)
         }
+        Event::DatabaseRestored { known_until, .. } => match known_until {
+            Some(at) => format!(
+                "restored the database from a backup that knows of nothing after {}",
+                day_and_time(*at)
+            ),
+            None => "restored the database from a backup".to_owned(),
+        },
         // Whoever did it is who joined.
         Event::SignedUp {
             app: one, domain, ..
@@ -1399,6 +1433,13 @@ pub fn did(event: &Event) -> String {
         Event::KeyMade { agent, .. } => format!("made a key for the agent {}", agent.name),
         Event::KeyEnded { agent, .. } => format!("ended a key of the agent {}", agent.name),
         Event::RingKeyAdded => "began to use a new ring key".to_owned(),
+        Event::RingKeyLost { lost, .. } => {
+            let lost: Vec<_> = lost.iter().map(|(what, count)| secret(what, *count)).collect();
+            format!(
+                "took out what was encrypted with a ring key that is lost: {}",
+                lost.join(", ")
+            )
+        }
         Event::SigningKeyAdded { .. } => "added a signing key".to_owned(),
         Event::SigningKeyActivated { .. } => "began to sign with another signing key".to_owned(),
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
@@ -1499,6 +1540,8 @@ pub fn did(event: &Event) -> String {
                 Some(why) => hallkeep_saml::outside::Fault::named(why).map(|fault| fault.to_string()),
                 None => hallkeep_outside::Fault::named(why).map(|fault| fault.to_string()),
             };
+            // The sentence that it stands in has its own full stop.
+            let says = says.map(|says| says.trim_end_matches('.').to_owned());
             let why = says.unwrap_or_else(|| why.clone());
             let login = &login.name;
             if *brought_by_browser {
@@ -1669,6 +1712,19 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountWriteSent {
+            app: one,
+            member,
+            did,
+        } => {
+            let does = match did {
+                AccountDid::Made => "make an account for",
+                AccountDid::Changed => "change the account of",
+                AccountDid::TurnedOff => "turn off the account of",
+                AccountDid::Deleted => "delete the account of",
+            };
+            format!("asks {} to {does} {}", app(one), member.name)
+        }
         Event::AccountWritten {
             app: one,
             member,
@@ -1787,12 +1843,16 @@ pub fn did(event: &Event) -> String {
             address,
             role,
             app,
+            app_role,
             by_app,
             ..
         } => {
             let role = role.as_str();
+            let in_it = app_role.as_ref().map_or_else(String::new, |role| {
+                format!(" with the role {role}")
+            });
             let opens = app.as_ref().map_or_else(String::new, |app| {
-                format!(", to open {} once they join", app.title)
+                format!(", to open {}{in_it} once they join", app.title)
             });
             format!(
                 "invited {address} with the role {role}{opens}{}",
@@ -2286,6 +2346,42 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(Answer::of(&entries))
 }
 
+/// What a ring key was lost for, as whoever has to enter it again knows it.
+fn secret(what: &str, count: u32) -> String {
+    let (one, more) = match what {
+        "mail_password" => (
+            "the password of the mail server",
+            "passwords of mail servers",
+        ),
+        "app_token" => (
+            "the token of an app for accounts",
+            "tokens of apps for accounts",
+        ),
+        "outside_secret" => (
+            "the secret of an outside login",
+            "secrets of outside logins",
+        ),
+        "saml_key" => ("a key for SAML", "keys for SAML"),
+        "approval" => (
+            "a request that waited for a yes",
+            "requests that waited for a yes",
+        ),
+        "second_step" => ("an authenticator app", "authenticator apps"),
+        "letter" => ("a letter that waited", "letters that waited"),
+        "signing_key" => ("a signing key", "signing keys"),
+        "ring_check" => ("the mark of the ring key", "marks of ring keys"),
+        _ => (
+            "something that somebody was in the middle of",
+            "things that people were in the middle of",
+        ),
+    };
+    if count == 1 {
+        one.to_owned()
+    } else {
+        format!("{count} {more}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{AgentId, SamlNameHeld};
@@ -2309,7 +2405,9 @@ mod tests {
             ("saml_too_old-437", "The answer counted until 7 minutes ago"),
             (
                 "not_signed",
-                &hallkeep_outside::Fault::NotSigned.to_string(),
+                hallkeep_outside::Fault::NotSigned
+                    .to_string()
+                    .trim_end_matches('.'),
             ),
             // Of a later version.
             ("saml_of_a_later_version", "saml_of_a_later_version"),
@@ -2318,6 +2416,7 @@ mod tests {
             let told = told(why);
             let begins = format!("could not come in by the outside login Northwind. {says}");
             assert!(told.starts_with(&begins), "{told}");
+            assert!(!told.ends_with('.'), "{told}");
         }
     }
 

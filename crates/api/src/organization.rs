@@ -111,7 +111,7 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignInRules>(),
             change_rules,
         )
-        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization.")
+        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. An agent and its keys go on, however whoever made them had signed in: end those that nobody should have. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization.")
         .takes::<RulesToChange>()
         .versioned()
         .tells_version(),
@@ -375,7 +375,7 @@ pub struct Organization {
     agents_need_approval: bool,
     /// Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change
     /// that rests on what you read.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
@@ -526,7 +526,7 @@ pub struct SignInRules {
     #[schema(example = 168)]
     longest_hours: u16,
     /// That of the organization, which goes up with each change of its settings too.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     /// What is wrong with them, if anything is.
     notes: Vec<Note>,
@@ -699,7 +699,7 @@ pub struct AppRoleShown {
     #[schema(example = 0)]
     grants: i64,
     /// Goes up with each change.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
