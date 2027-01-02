@@ -93,6 +93,8 @@ export const words = {
     cannot: "Only an owner or an admin changes it.",
     remove: (name: string) => `Remove ${name}`,
     removing: "Removing…",
+    removeChanged:
+      "Somebody changed it meanwhile, and nothing was removed. What goes with it is read again: look at it, and press once more if it is still to go.",
     removeTitle: (name: string) => `Remove ${name}?`,
     removeLost: "Its settings and its secret. One that is made again has another return address.",
     removePeople: (count: number) =>

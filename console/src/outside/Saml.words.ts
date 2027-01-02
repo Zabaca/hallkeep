@@ -47,7 +47,7 @@ export const words = {
         ? `It signs with one certificate, good until ${dates[0]}.`
         : `It signs with ${dates.length} certificates, good until ${dates.join(" and ")}.`,
     leftOut: (fingerprints: readonly string[]) =>
-      `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have the key of ${fingerprints.length === 1 ? "it" : "each"}, so it is not taken again. Have your server stop using it.`,
+      `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, so Hallkeep does not take that again. Have your server make a new one.`,
     noneLeft:
       "No other certificate is in there. Have your server make a new key, and read it again.",
     another: (issuer: string) =>
@@ -58,7 +58,7 @@ export const words = {
     meanwhile: (issuer: string, address: string) =>
       `Somebody else saved a server here meanwhile, and nothing of yours was saved. What stands here now calls itself ${issuer}, and people sign in at ${address}. Look whether that is yours.`,
     sameServer: (title: string) =>
-      `The login "${title}" leads to the same server. Whoever connects by this one is not known by that one any more.`,
+      `The login "${title}" leads to this server already, and a server has one login here. Use that one, and remove this.`,
     byHand: "No metadata? Type these three.",
     issuer: "What it calls itself",
     issuerHelp: "Also called issuer or entity ID. It cannot be changed later.",
@@ -77,6 +77,10 @@ export const words = {
     noCertificate: "This is not a certificate. Hallkeep has not sent it anywhere.",
     noCertificateFix:
       "If it is a private key, never give it to anybody. The certificate begins with -----BEGIN CERTIFICATE-----, and your server's own settings show it.",
+    noneInside:
+      "Something in this file is not metadata, or a certificate in it is not one. Hallkeep has not sent it anywhere.",
+    noneInsideFix:
+      "It may be a private key: never give that to anybody. Take the file from your server's own settings, whole and with nothing after it.",
     noMetadata: "This is neither a link nor metadata. Hallkeep has not sent it anywhere.",
     noMetadataFix:
       "A link begins with https://, and the text of the file with <. Your server's own settings have both. If this is a private key, never give it to anybody.",

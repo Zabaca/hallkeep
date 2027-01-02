@@ -170,6 +170,7 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     let read = json!({ "text": THEIR_METADATA });
     let read = api.post(&format!("{LOGINS}/metadata"), read, &admin).await;
     let read = read.good();
+    let said = read.clone();
     let new = json!({
         "kind": "saml", "title": "Northwind account", "issuer": read["issuer"],
         "saml": {
@@ -250,11 +251,11 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
 
     // The server goes on naming it, and then it is marked, so that it can be left out.
-    assert_eq!(read["certificates"][0]["key_may_be_known"], false);
+    assert_eq!(said["certificates"][0]["key_may_be_known"], false);
     let again = json!({ "text": THEIR_METADATA });
     let again = api.post(&format!("{LOGINS}/metadata"), again, &admin).await;
     assert_eq!(again.good()["certificates"][0]["key_may_be_known"], true);
-    let back = json!({ "saml": { "certificates": [read["certificates"][0]["pem"]] } });
+    let back = json!({ "saml": { "certificates": [said["certificates"][0]["pem"]] } });
     let refused = api.patch(&at, back, &admin).await;
     assert_eq!(
         faults(&refused)[0].0,

@@ -28,9 +28,21 @@ const keys = [
   ed.export({ type: "pkcs8", format: "pem" }),
 ].map(String);
 
-/** A certificate of nobody's, as `openssl req -x509` makes one. */
-const DER = `MIIBezCCASGgAwIBAgIUM8kLZ1l0hJ0k2v4n0m6kq3XyPzAwCgYIKoZIzj0EAwIwEzERMA8GA1UEAwwI
-bm9ib2R5LmEwHhcNMjcwMTAxMDAwMDAwWhcNMjgwMTAxMDAwMDAwWjATMREwDwYD`;
+const long = (bytes: number[]) => [0x30, 0x82, bytes.length >> 8, bytes.length & 0xff, ...bytes];
+/** What begins and ends as a certificate does, of some length. In base64 it ends in none, one or two equals signs. */
+const made = (more: number) => {
+  const inner = [
+    0xa0,
+    3,
+    2,
+    1,
+    2,
+    ...Array.from({ length: 300 + more }, (_, at) => (at * 7) % 256),
+  ];
+  const der = Buffer.from(long([...long(inner), 0x03, 1, 0])).toString("base64");
+  return (der.match(/.{1,64}/g) ?? []).join("\n");
+};
+const DER = made(0);
 const certificate = `-----BEGIN CERTIFICATE-----\n${DER}\n-----END CERTIFICATE-----`;
 const bare = (pem: string) => pem.replace(/-----[^-]+-----/g, "").trim();
 
@@ -72,6 +84,79 @@ test("a private key goes nowhere from any field, in whatever form it is pasted",
   ]) {
     expect(refused(() => certificateIn(other))).toBeDefined();
     expect(refused(() => metadataIn(other))).toBeDefined();
+  }
+});
+
+test("a bare key beside a bare certificate goes nowhere, however long the certificate is", () => {
+  for (const more of [0, 1, 2, 3, 4, 5]) {
+    expect(certificateIn(made(more))).toBe(made(more));
+    for (const key of keys) {
+      for (const form of [`${made(more)}\n${bare(key)}`, `${bare(key)}\n${made(more)}`]) {
+        expect(refused(() => certificateIn(form))).toContain("not sent it anywhere");
+      }
+    }
+  }
+});
+
+test("a key that stands in metadata, or after it, goes nowhere", () => {
+  const xml = (letters: string) =>
+    `<md:EntityDescriptor><ds:X509Certificate>${letters}</ds:X509Certificate></md:EntityDescriptor>`;
+  expect(metadataIn(xml(`\n${DER}\n`))).toEqual({ text: xml(`\n${DER}\n`) });
+  for (const key of keys) {
+    // Without its first line, of one that has more.
+    const rest = bare(key).split("\n").slice(1).join("\n") || bare(key);
+    for (const form of [
+      xml(bare(key)),
+      xml(`${DER}\n${bare(key)}`),
+      xml(`${DER}${bare(key)}`),
+      xml(rest),
+      `${xml(DER)}\n${bare(key)}`,
+      `${xml(DER)}<!-- ${bare(key)} -->`,
+      `${xml(DER)}\n${rest}`,
+    ]) {
+      expect(refused(() => metadataIn(form))).toContain("Hallkeep has not sent it anywhere");
+      expect(mayBeKey(form)).toBe(true);
+    }
+  }
+  // Another long text in it is no key: a signature, or the numbers of a public one.
+  for (const other of ["MzR2", "TWFu"]) {
+    const signed = `<a><ds:SignatureValue>${other.repeat(40)}</ds:SignatureValue></a>`;
+    expect(metadataIn(signed)).toEqual({ text: signed });
+  }
+});
+
+test("a key that says nothing of what it is gets into no field of one line", () => {
+  const openssh = `b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ${"AAAA".repeat(20)}`;
+  const sealed = "xK8+1/Zb".repeat(20);
+  for (const form of [
+    openssh,
+    `Proc-Type: 4,ENCRYPTEDDEK-Info: AES-256-CBC,0A1B${sealed}`,
+    sealed,
+    `${sealed}==`,
+    bare(keys[0] ?? "")
+      .split("\n")
+      .slice(3, 9)
+      .join(""),
+  ]) {
+    expect(mayBeKey(form)).toBe(true);
+    expect(refused(() => typedIn(form))).toBeDefined();
+  }
+  // In a comment of a file, where nothing else would tell it.
+  for (const form of [
+    openssh,
+    `DEK-Info: AES-256-CBC,0A1B\n\n${sealed}`,
+    `Proc-Type: 4\n${sealed}`,
+  ]) {
+    expect(refused(() => metadataIn(`<a><!-- ${form} --></a>`))).toBeDefined();
+  }
+  expect(mayBeKey(`key = ${bare(keys[0] ?? "").slice(0, 60)}; rest of a line`)).toBe(true);
+  for (const name of [
+    "Northwind Dental and everybody who works for it in any of its many places",
+    "https://sso.example.com/app/template/exk1fcia6d6EMsf331d8/sso/saml/and/more/after/it/yes",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+    "urn:oid:0.9.2342.19200300.100.1.3",
+  ]) {
+    expect(mayBeKey(name)).toBe(false);
   }
 });
 

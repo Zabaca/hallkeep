@@ -40,7 +40,7 @@ pub enum OutsideCommand {
     /// Add one, turned off. The other server wants the return address before it gives out a client ID, so add it
     /// without one, and give both afterwards with "set". It is the same with SAML: add it with --title, put "Our ID"
     /// into that server, and give what it calls itself, its sign-in address and its certificate afterwards. Whoever
-    /// connects by a second login at the same server is not known by the first any more.
+    /// connects by a second login at the same server is not known by the first any more. With saml a server has one.
     Add {
         /// Which server says who somebody is
         kind: Kind,

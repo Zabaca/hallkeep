@@ -66,14 +66,15 @@ export const commandOf = (login: Login): string => {
 
 /**
  * Another login that leads to the same server. An account there is connected once, so whoever connects it by the one is
- * known by the other no more.
+ * known by the other no more. By SAML a server has one login, by its name letter for letter, and a second is refused.
  */
 export const sameServer = (
   one: { id?: string; kind: Kind },
   logins: readonly Login[],
   issuer: string | null,
 ): Login | undefined => {
-  const named = (said: string | null) => (said ?? "").trim().replace(/\/+$/, "");
+  const ends = one.kind === "saml" ? "" : /\/+$/;
+  const named = (said: string | null) => (said ?? "").trim().replace(ends, "");
   const isKnown = one.kind === "google" || one.kind === "github";
   return logins.find(
     (other) =>

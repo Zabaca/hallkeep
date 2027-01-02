@@ -144,7 +144,7 @@ export const Theirs = ({
             </>
           )}
         </div>
-        {found !== undefined && certificates.length > 0 && (
+        {found !== undefined && same === undefined && certificates.length > 0 && (
           <ActionButton
             tone="main"
             label={words.save}

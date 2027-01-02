@@ -6,6 +6,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import type { Load } from "../lib/load.ts";
+import { ProblemError, toProblem } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Outside.words.ts";
 import { commandOf, customersOf, type Login, notCounted } from "./outside.ts";
@@ -65,7 +66,9 @@ export const Buttons = ({
               await sent.catch(async (thrown) => {
                 // It may have been changed meanwhile. The next press is on what stands there now.
                 await readAgain();
-                throw thrown;
+                if (toProblem(thrown).code !== "version_old") throw thrown;
+                const title = words.one.removeChanged;
+                throw new ProblemError({ code: "version_old", title, detail: "" });
               });
               say(words.one.removed(login.title));
               close();

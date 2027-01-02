@@ -7595,7 +7595,7 @@
           "certificates": {
             "description": "Those that it says it signs with.",
             "items": {
-              "$ref": "#/components/schemas/SamlCertificate"
+              "$ref": "#/components/schemas/OutsideLoginMetadataCertificate"
             },
             "type": "array"
           },
@@ -7621,6 +7621,27 @@
           "certificates"
         ],
         "type": "object"
+      },
+      "OutsideLoginMetadataCertificate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SamlCertificate"
+          },
+          {
+            "properties": {
+              "key_may_be_known": {
+                "description": "Somebody said here that others may have its key. No login of the organization takes it again, so leave it out of\nwhat you send: with it, the others are refused too.",
+                "example": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "key_may_be_known"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A certificate in the metadata of another login server."
       },
       "OutsideLoginOnlyWith": {
         "description": "A claim that the other server has to have signed, with this text, or nobody comes in.",
@@ -29608,6 +29629,7 @@
                     {
                       "ends_at": "2032-01-09T12:00:00Z",
                       "fingerprint": "AB:CD:EF",
+                      "key_may_be_known": false,
                       "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                     }
                   ],

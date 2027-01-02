@@ -415,7 +415,7 @@ test("a private key that is pasted never leaves the page", async ({ hallkeep, de
     expect(all).not.toMatch(/PRIVATE( |%20)KEY/);
   };
   const panel = beside(page);
-  const forms = [key, `${cert}${key}`, bare(key)];
+  const forms = [key, `${cert}${key}`, bare(key), `${bare(cert)}\n${bare(key)}`];
 
   await page.goto(`${home}/settings?open=new-outside.saml`);
   for (const form of forms) {
@@ -426,7 +426,7 @@ test("a private key that is pasted never leaves the page", async ({ hallkeep, de
 
   await page.goto(`${home}/settings?open=outside.${id}`);
   const theirs = page.getByRole("textbox", { name: "Its metadata: the link" });
-  for (const form of forms) {
+  for (const form of [...forms, metadata(key), `${metadata(cert)}\n${bare(key)}`]) {
     await theirs.fill(form);
     await page.getByRole("button", { name: "Read it" }).click();
     await expect(panel).toContainText("Hallkeep has not sent it anywhere");
@@ -569,6 +569,24 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await expect(panel).toContainText("Left out: ");
   await expect(panel).toContainText("It signs with one certificate, good until");
   await shown(page, "saml-left-out");
+
+  // A server has one login by SAML, so a second one is not offered to be saved.
+  const there = await page.request.post(at, {
+    headers,
+    data: { kind: "saml", title: "Their first", issuer: THEM },
+  });
+  expect(there.ok(), await there.text()).toBe(true);
+  await page.reload();
+  await fill.fill(metadata(pair("a").cert));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(panel).toContainText('The login "Their first" leads to this server already');
+  await expect(page.getByRole("button", { name: "Save it" }).first()).not.toBeVisible();
+  const removed = await page.request.delete(`${at}/${(await there.json()).id}`, { headers });
+  expect(removed.ok(), await removed.text()).toBe(true);
+  await page.reload();
+  await fill.fill(metadata(pair("a").cert));
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect(page.getByRole("button", { name: "Save it" }).first()).toBeVisible();
 
   const another = "https://other.example/metadata";
   const first = await page.request.patch(`${at}/${id}`, {

@@ -315,6 +315,15 @@ test("what a login does not do yet, and whom else it lets in, is said", async ({
   await expect(again).toHaveCount(0);
   await expect(panel).not.toContainText("Whom it let in");
 
+  // Changed by somebody else since: nothing is removed, and there is nothing to save either.
+  await page.getByRole("button", { name: "Remove Google" }).click();
+  await ask(page, hallkeep, "PATCH", `/outside-logins/${id}`, { client_id: "two" });
+  const asks = page.getByRole("alertdialog");
+  await asks.getByRole("button", { name: "Remove Google" }).click();
+  await expect(asks).toContainText("Somebody changed it meanwhile, and nothing was removed.");
+  await expect(asks).not.toContainText("save again");
+  await asks.getByRole("button", { name: "Keep Google" }).click();
+
   // Open to the customers of an app, which the answer says and nothing here counts.
   const told = async (on: boolean) => {
     await page.unroute(`**/outside-logins/${id}`);

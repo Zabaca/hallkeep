@@ -10,15 +10,19 @@ const words = saml.pasted;
  * So nothing goes that is not known to be a certificate, metadata or a link: what it is taken for does not decide it.
  */
 
-/** A private key by its name: in lines of dashes of any kind, in PuTTY's file, in an address, or in .NET's XML. */
+/** A private key by its name: in lines of dashes of any kind, as OpenSSH's begins, in the lines over a sealed one, in PuTTY's file, in an address, or in .NET's XML. */
 const KEY =
-  /PRIVATE(?:[\s_+-]|%20)*KEY|PuTTY-User-Key|<(?:\w+:)?(?:InverseQ|DP|DQ|D)>|"(?:d|dp|dq|qi)"\s*:/i;
+  /PRIVATE(?:[\s_+-]|%20)*KEY|b3BlbnNzaC1rZXktdj|Proc-Type:|DEK-Info:|PuTTY-User-Key|<(?:\w+:)?(?:InverseQ|DP|DQ|D)>|"(?:d|dp|dq|qi)"\s*:/i;
 
 /** DER in base64: a certificate and a private key both begin with M, and no link or name is like it. */
-const BARE = /(?:^|[\s:"'])M[A-Za-z0-9+/_-]{40,}/;
+const BARE = /(?:^|[\s:"'>])M[A-Za-z0-9+/_-]{40,}/;
+
+/** Letters without an end, as the middle of a key is, or one under a password. A link has a dot or a dash in it. */
+const LONG = /(?:^|[\s:"',>])[A-Za-z0-9+/]{40,}={0,2}(?=$|[\s"',<])/;
 
 /** Whether what stands in a field for a link or a name may be a private key, in whole or in part. */
-export const mayBeKey = (pasted: string): boolean => KEY.test(pasted) || BARE.test(pasted);
+export const mayBeKey = (pasted: string): boolean =>
+  KEY.test(pasted) || BARE.test(pasted) || LONG.test(pasted);
 
 const wrong = (title: string, fix: string) =>
   new ProblemError({ code: "value_wrong", title, detail: "", fix });
@@ -34,22 +38,46 @@ const bytesOf = (letters: string): string | undefined => {
   }
 };
 
-/** What is inside the sequence that begins the DER. */
-const inside = (der: string): string | undefined => {
+/** What follows the head of the sequence that begins the DER, and how long the sequence says that is. */
+const inside = (der: string): { rest: string; length: number } | undefined => {
   if (der.charCodeAt(0) !== 0x30) return undefined;
-  const length = der.charCodeAt(1);
-  return der.slice(length < 0x80 ? 2 : 2 + (length & 0x7f));
+  const said = der.charCodeAt(1);
+  const more = said < 0x80 ? 0 : said & 0x7f;
+  const bytes = [...der.slice(2, 2 + more)].map((one) => one.charCodeAt(0));
+  const length = more === 0 ? said : bytes.reduce((sum, one) => sum * 256 + one, 0);
+  return { rest: der.slice(2 + more), length };
 };
+
+/** What the second thing in the DER begins with, where the first is a sequence too, and else the first. */
+const secondIn = (rest: string): number =>
+  (rest.charCodeAt(0) === 0x30 ? (inside(rest)?.rest ?? "") : rest).charCodeAt(0);
 
 /**
  * Whether it begins as a certificate does: a sequence, in it another, and in that the version or the serial number.
- * In a private key the first has a number in it, and in one under a password the second begins with a name.
+ * In a private key the first has a number in it, and in one under a password the second begins with a name. It ends
+ * where it says, so that no key stands after it.
  */
 const isCertificate = (letters: string): boolean => {
   const first = inside(bytesOf(letters) ?? "");
-  const second = first === undefined ? undefined : inside(first);
-  return second !== undefined && [0xa0, 0x02].includes(second.charCodeAt(0));
+  if (first === undefined || first.rest.length !== first.length) return false;
+  return first.rest.charCodeAt(0) === 0x30 && [0xa0, 0x02].includes(secondIn(first.rest));
 };
+
+/** Whether letters begin as a private key does, whatever comes after them. */
+const beginsAsKey = (letters: string): boolean => {
+  const first = inside(bytesOf(letters.slice(0, 24)) ?? "");
+  if (first === undefined) return false;
+  return first.rest.charCodeAt(0) === 0x02 || secondIn(first.rest) === 0x06;
+};
+
+const STARTS = /(?<![A-Za-z0-9+/])M[A-Za-z0-9+/]{23,}/g;
+const IN_XML = /<(?:[\w.-]+:)?X509Certificate\b[^>]*>([^<]*)</g;
+
+/** Whether a file of metadata has a key in it that no line names: in the place of a certificate, or beside it. */
+const hasKey = (xml: string): boolean =>
+  !xml.endsWith(">") ||
+  [...xml.matchAll(STARTS)].some(([letters]) => beginsAsKey(letters)) ||
+  [...xml.matchAll(IN_XML)].some(([, letters = ""]) => !isCertificate(letters));
 
 const BLOCK = /-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([\s\S]*?)-----END \1-----/g;
 
@@ -66,7 +94,10 @@ export const certificateIn = (pasted: string): string => {
 export const metadataIn = (pasted: string): { text: string } | { address: string } => {
   if (KEY.test(pasted)) throw isKey();
   const asked = asAsked(pasted);
-  if ("text" in asked) return asked;
+  if ("text" in asked) {
+    if (hasKey(asked.text)) throw wrong(words.noneInside, words.noneInsideFix);
+    return asked;
+  }
   if (!/^https?:\/\/\S+$/i.test(asked.address)) {
     throw wrong(words.noMetadata, words.noMetadataFix);
   }

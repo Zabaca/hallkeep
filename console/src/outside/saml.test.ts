@@ -82,7 +82,7 @@ describe("a login by SAML", () => {
   });
 
   test("keeps the certificates that are there by their fingerprints", () => {
-    const pem = "-----BEGIN CERTIFICATE-----\nMAQwAgIB\n-----END CERTIFICATE-----";
+    const pem = "-----BEGIN CERTIFICATE-----\nMAUwAwIBAQ==\n-----END CERTIFICATE-----";
     expect(withOneMore(server, ` ${pem}\n`)).toEqual({
       saml: { certificates: ["AA", "BB", pem] },
     });

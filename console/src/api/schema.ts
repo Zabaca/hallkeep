@@ -6282,7 +6282,7 @@ export interface components {
         /** @description What the metadata of another login server says that a login by SAML needs. */
         OutsideLoginMetadata: {
             /** @description Those that it says it signs with. */
-            certificates: components["schemas"]["SamlCertificate"][];
+            certificates: components["schemas"]["OutsideLoginMetadataCertificate"][];
             /**
              * @description What it calls itself.
              * @example https://sso.northwind.example/metadata
@@ -6295,6 +6295,15 @@ export interface components {
              * @example sso.northwind.example
              */
             sign_in_host: string;
+        };
+        /** @description A certificate in the metadata of another login server. */
+        OutsideLoginMetadataCertificate: components["schemas"]["SamlCertificate"] & {
+            /**
+             * @description Somebody said here that others may have its key. No login of the organization takes it again, so leave it out of
+             *     what you send: with it, the others are refused too.
+             * @example false
+             */
+            key_may_be_known: boolean;
         };
         /** @description A claim that the other server has to have signed, with this text, or nobody comes in. */
         OutsideLoginOnlyWith: {
@@ -23602,6 +23611,7 @@ export interface operations {
                      *         {
                      *           "ends_at": "2032-01-09T12:00:00Z",
                      *           "fingerprint": "AB:CD:EF",
+                     *           "key_may_be_known": false,
                      *           "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                      *         }
                      *       ],

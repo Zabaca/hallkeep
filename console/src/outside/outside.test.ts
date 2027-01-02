@@ -96,6 +96,9 @@ describe("an outside login", () => {
     expect(found({ kind: "open_id" }, "")).toBeUndefined();
     expect(found({ kind: "saml" }, null)).toBeUndefined();
     expect(found({ kind: "saml" }, "")).toBeUndefined();
+    there.push(login({ id: "n", kind: "saml", issuer: "urn:a/" }));
+    expect(found({ kind: "saml" }, "urn:a/")).toBe("n");
+    expect(found({ kind: "saml" }, "urn:a")).toBeUndefined();
     // By SAML the same name is another server, and no login is the same as itself.
     expect(found({ kind: "saml" }, "https://login.example.com/")).toBeUndefined();
     expect(found({ id: "b", kind: "open_id" }, "https://login.example.com/")).toBeUndefined();
