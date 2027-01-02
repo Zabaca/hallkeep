@@ -75,6 +75,7 @@ jobs:
           if scripts/due fuzz.yml 24; then gh workflow run fuzz.yml --ref main; fi
           if scripts/due large.yml 168; then gh workflow run large.yml --ref main; fi
           if scripts/due gitlab.yml 168; then gh workflow run gitlab.yml --ref main; fi
+          if scripts/due samael.yml 168; then gh workflow run samael.yml --ref main; fi
         env:
           GH_TOKEN: ${{ github.token }}
 

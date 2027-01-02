@@ -21,13 +21,14 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| A small one after PR 303 | hk-piece-9: done | PR 312 at 61e82e887, with hk-r303-b |
+| A small one after PR 303 | hk-piece-9 | PR 312: one round, then hk-r303-b again |
 | Tests that are red by chance | hk-piece-25 | PR 311 (branch `tests-by-chance`): one point in its first round, then hk-r297-b |
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
-| A small one after PR 305 | hk-piece-20 | branch `after-305`; hk-r305-a and hk-r305-b read it |
-| Piece 26 | hk-piece-10: done | PR 309 at 02e95eceb: cleared; goes in when its checks are green |
+| A small one after PR 305 | hk-piece-20: done | PR 313 at 396f79e4c: hk-r305-b says yes to all but its last commit; hk-r305-a still reads |
+| A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`, on PR 313; both readers again |
 | 53a: backup, restore and what comes after one | hk-53a | branch `53a-restored`; two readers |
-| 53b: a lost key ring or signing key, by commands | hk-piece-17 | branch `53b-lost-keys`; two readers |
+| 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 3a5ab41d4, with hk-r303-a and hk-r306-b |
+| 53b, second half: changing keys under load | hk-piece-17 | on PR 314's branch; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
