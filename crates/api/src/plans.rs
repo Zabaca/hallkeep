@@ -551,6 +551,18 @@ pub(crate) async fn told<S: Storage>(
     Ok(apart(place, tell).await?.1)
 }
 
+/// What is left for a person to do after this was applied. Nothing is said of a plan that cannot be read, as
+/// one that is kept no longer.
+pub(crate) async fn left_to_do<S: Storage>(
+    app: &App<S>,
+    by: &Acting,
+    id: PlanId,
+) -> Option<String> {
+    let _place = app.desks.making.place(by).await.ok()?;
+    let plan = app.storage.plan(by, id, OffsetDateTime::now_utc()).await;
+    words::of_left_to_do(&plan.ok()?.tells)
+}
+
 async fn export<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let place = call.desks.making.place(&call.by).await?;
     let setup = call.storage.setup(&call.by).await.map_err(failed)?;

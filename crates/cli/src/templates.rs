@@ -2,6 +2,7 @@
 //! whoever moves in, and for a new secret.
 
 pub use hallkeep_config::templates::{Oidc, Template};
+use serde_json::{Value, json};
 
 /// One of the three that an app has of its login server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +59,36 @@ pub fn stands(oidc: &Oidc) -> Vec<Stands<'_>> {
 pub fn all() -> Vec<&'static Template> {
     let all = hallkeep_config::templates::all().iter();
     all.filter(|one| one.is_of_a_product()).collect()
+}
+
+/// What to put where in the app, in the shape in which the server says it of one with SAML. The server has
+/// nothing to add for one with OpenID Connect, so it is as this command knows it. None when it knows no such
+/// template.
+pub fn in_the_app(name: &str) -> Option<Value> {
+    let template = hallkeep_config::templates::all();
+    let template = template.iter().find(|one| one.name == name)?;
+    let told = template.told_of_any()?;
+    let settings = told.settings.iter().map(|one| {
+        json!({
+            "field": one.field,
+            "value": one.value,
+            "secret": one.secret,
+            "optional": one.optional,
+            "note": one.note,
+        })
+    });
+    let notes = template.notes.iter().map(|one| &one.text);
+    Some(json!({
+        "template": template.name,
+        "title": template.title,
+        "first": template.first(),
+        "where": { "text": told.place, "address": told.place_address },
+        "settings": settings.collect::<Vec<_>>(),
+        "once_added": null,
+        "notes": notes.collect::<Vec<_>>(),
+        "tried": template.is_tried(),
+        "version": template.checked.version,
+    }))
 }
 
 #[cfg(test)]

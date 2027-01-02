@@ -1,6 +1,7 @@
 //! Exporting, planning and applying configuration files (ticket 16). Its commands stand beside
 //! the others: `Command` in `commands` flattens this one.
 
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::place::Place;
 use crate::problem::{Exit, Problem};
 use crate::profiles::Profiles;
-use crate::run::{Done, Said, named, notes};
+use crate::run::{ALL, Done, Said, named, notes};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, text, time};
 
@@ -137,7 +138,10 @@ pub async fn run(
             let ask = Ask::post(&path, json!({})).again(
                 "Send the same again. A plan is applied once, so this either does it now or says that it was done.",
             );
-            Ok(Said::new(server().await?.ask(ask).await?, applied))
+            let server = server().await?;
+            let mut done = server.ask(ask).await?;
+            made_from(&server, &mut done).await;
+            Ok(Said::new(done, applied))
         }
         ConfigFiles::Export { file, .. } => {
             let answer = server().await?.ask(Ask::get(&["export"])).await?;
@@ -463,6 +467,46 @@ fn planned(plan: &Value) -> String {
     )
 }
 
+/// Puts beside each new app the template that it was made from, which only the app says. The plan is applied
+/// by now, so where this cannot be looked up it is left out, and nothing has failed.
+async fn made_from(server: &Server, done: &mut Value) {
+    if items(done, "/new_apps").is_empty() {
+        return;
+    }
+    let Ok(all) = server.list(|| Ask::get(&["apps"]), ALL).await else {
+        return;
+    };
+    let new = done.get_mut("new_apps").and_then(Value::as_array_mut);
+    for one in new.into_iter().flatten() {
+        let app = items(&all, "/items")
+            .iter()
+            .find(|app| app["name"] == one["app"]);
+        if let (Some(app), Some(one)) = (app, one.as_object_mut()) {
+            one.insert("template".to_owned(), app["template"].clone());
+        }
+    }
+}
+
+/// Where it is said what to put where in the new apps with OpenID Connect that templates made.
+fn by_templates(new: &[Value]) -> String {
+    if new.iter().any(|one| one.get("template").is_none()) {
+        return "\n\nOf an app that a template made, \"hallkeep app templates NAME\" says what to put where in it, where NAME is that of the template.".to_owned();
+    }
+    let named = new.iter().map(|one| text(one, "/template"));
+    let named: BTreeSet<_> = named.filter(|name| !name.is_empty()).collect();
+    if named.is_empty() {
+        return String::new();
+    }
+    let commands = named.iter().map(|name| {
+        let word = plain_or(name, "NAME");
+        format!("\n  hallkeep app templates {word}")
+    });
+    format!(
+        "\n\nWhat has to be so in the app first, and what to put where in it:{}",
+        commands.collect::<String>()
+    )
+}
+
 fn applied(plan: &Value) -> String {
     let file = text(plan, "/file");
     let mut said = if items(plan, "/changes").is_empty() {
@@ -482,6 +526,7 @@ fn applied(plan: &Value) -> String {
         let (app, id) = (text(app, "/app"), text(app, "/client_id"));
         said.push_str(&format!("\n  {app}  client id {id}"));
     }
+    said.push_str(&by_templates(new));
     said.push_str(&notes(plan));
     said
 }

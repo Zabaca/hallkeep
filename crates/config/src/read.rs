@@ -1320,7 +1320,7 @@ impl<'t> Reader<'t> {
                     spot,
                     at,
                     "There is no template of this name.",
-                    "\"hallkeep app templates\" lists them.",
+                    templates::meant_by(text, "\"hallkeep app templates\" lists them."),
                 ),
             }
         });
@@ -1392,9 +1392,8 @@ impl<'t> Reader<'t> {
             }),
             Err(NotMade::Cannot(why)) => {
                 let detail = format!("Hallkeep cannot connect {} yet. {why}", named.is.title);
-                let fix =
-                    "Leave \"template\" out, if the app can also do OpenID Connect in another way.";
-                self.wrong(named.spot, &within(&part.at, "template"), detail, fix)
+                let at = within(&part.at, "template");
+                self.wrong(named.spot, &at, detail, templates::NOT_BY_IT)
             }
             Err(NotMade::Blanks(faults)) => {
                 let at = within(&part.at, "blanks");

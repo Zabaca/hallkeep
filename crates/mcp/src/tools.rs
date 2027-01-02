@@ -10,6 +10,8 @@ use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::asks::{Answer, Ask, Asks, NotDone, ask, change};
 use crate::data::{
@@ -923,9 +925,17 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
                 .with("after", sent.after.clone())
                 .with("limit", Some(PART));
             let all = ask(asks, list).await?;
+            let mut changes = Vec::new();
+            for one in items(&all, "/items") {
+                let mut change = waiting(one);
+                if let Some(left) = left_in_new_apps(asks, one).await {
+                    put(&mut change, BY_HAND, left);
+                }
+                changes.push(change);
+            }
             answer = json!({
-                "changes": shown(&all, "/items", waiting),
-                "next": "Only a person can allow one, on its page. approved: it is done. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
+                "changes": changes,
+                "next": "Only a person can allow one, on its page. approved: Hallkeep has done it. Where that made an app, a person still sets the app up in its own settings: left_to_do_by_hand says so for a day after it was asked for. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
             });
             with_more(&mut answer, &all);
         }
@@ -2394,24 +2404,87 @@ async fn plan_changes<A: Asks>(asks: &A, sent: PlanChanges) -> Done {
     Ok(answer)
 }
 
-async fn apply_plan<A: Asks>(asks: &A, sent: ApplyPlan) -> Done {
-    let done = ask(asks, Ask::post(["plans", &sent.plan, "apply"], json!({}))).await?;
-    let new_apps = shown(&done, "/new_apps", |app| {
+/// The new apps of a plan that was applied, with what goes into the settings of each.
+fn new_apps(done: &Value) -> Option<Value> {
+    let apps = shown(done, "/new_apps", |app| {
         json!({
             "name": theirs(text(app, "/app")),
             "client_id": own(text(app, "/client_id")),
             "issuer": address(text(app, "/issuer")),
         })
     });
-    let mut answer = plan(&done);
-    put(&mut answer, "done", true.into());
-    if new_apps.as_array().is_some_and(|apps| !apps.is_empty()) {
-        put(&mut answer, "enter_in_the_new_apps", new_apps);
+    let has_some = apps.as_array().is_some_and(|apps| !apps.is_empty());
+    has_some.then_some(apps)
+}
+
+const SAML_TO_BE_TOLD: &str = "saml_app_to_be_told";
+
+fn is_to_be_told(done: &Value) -> bool {
+    items(done, "/notes").any(|note| text(note, "/code") == SAML_TO_BE_TOLD)
+}
+
+/// The notes of a plan that was applied. What an app with SAML that no template made has to be told is in no
+/// answer of a tool, so a person is sent where it is.
+fn notes_when_done(done: &Value) -> Value {
+    let mut done = done.clone();
+    let all = done.get_mut("notes").and_then(Value::as_array_mut);
+    for note in all.into_iter().flatten() {
+        if text(note, "/code") != SAML_TO_BE_TOLD {
+            continue;
+        }
+        let fix = text(note, "/fix");
+        // Of apps that templates made it says more, and that stays.
+        let by_hand = ["For an app that no template made", "What to put where is"];
+        let Some(at) = by_hand.iter().find_map(|begins| fix.find(begins)) else {
+            continue;
+        };
+        let fix = format!(
+            "{}What an app that no template made has to be told, no tool shows: a person reads it on the app's page in the console, or with \"hallkeep app show NAME\".",
+            fix.get(..at).unwrap_or_default()
+        );
+        put(note, "fix", fix.into());
     }
-    let is_to_be_told =
-        items(&done, "/notes").any(|note| text(note, "/code") == "saml_app_to_be_told");
-    let next = if is_to_be_told {
+    notes(&done)
+}
+
+/// What a person still has to do in the apps that a file made, once somebody allowed it. None where it made
+/// none, and where it is not known any more.
+async fn left_in_new_apps<A: Asks>(asks: &A, approval: &Value) -> Option<Value> {
+    let id = text(approval, "/plan");
+    let is_kept = OffsetDateTime::parse(text(approval, "/expires_at"), &Rfc3339)
+        .is_ok_and(|until| until > OffsetDateTime::now_utc());
+    if text(approval, "/state") != "approved" || id.is_empty() || !is_kept {
+        return None;
+    }
+    let done = ask(asks, Ask::get(["plans", id])).await.ok()?;
+    let new = new_apps(&done);
+    if new.is_none() && !is_to_be_told(&done) {
+        return None;
+    }
+    let mut left = json!({
+        "says": "Nobody gets in to the new apps until a person has set up each of them in its own settings. Hallkeep does not see whether somebody did so since: ask the one you act for. No tool changes the settings of another app.",
+        "notes": notes_when_done(&done),
+    });
+    if let Some(new) = new {
+        put(&mut left, "enter_in_the_new_apps", new);
+    }
+    Some(left)
+}
+
+async fn apply_plan<A: Asks>(asks: &A, sent: ApplyPlan) -> Done {
+    let done = ask(asks, Ask::post(["plans", &sent.plan, "apply"], json!({}))).await?;
+    let mut answer = plan(&done);
+    put(&mut answer, "notes", notes_when_done(&done));
+    put(&mut answer, "done", true.into());
+    let new = new_apps(&done);
+    let has_new = new.is_some();
+    if let Some(new) = new {
+        put(&mut answer, "enter_in_the_new_apps", new);
+    }
+    let next = if is_to_be_told(&done) {
         "All of this is done, and nobody gets in to the new apps with SAML yet: a person has to set each of them up first, as the note saml_app_to_be_told says. No tool changes the settings of another app. What an app that no template made has to be told, the person reads on its page in the console or with \"hallkeep app show NAME\"."
+    } else if has_new {
+        "Hallkeep has done all of this, and nobody gets in to the new apps yet: a person has to put what enter_in_the_new_apps says into the settings of each, with its secret. No tool changes the settings of another app."
     } else {
         "All of this is done. search_log shows it with who did it."
     };

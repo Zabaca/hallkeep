@@ -689,6 +689,7 @@ const WORDS: &[&str] = &[
     "saml_answered_anyway",
     "saml_app_key_changed",
     "saml_app_stays",
+    "saml_app_to_be_told",
     "saml_apps_staying",
     "saml_certificate_ends",
     "saml_id_fixed",

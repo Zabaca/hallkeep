@@ -385,7 +385,7 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
         _ => "{app}".to_owned(),
     };
     let under = format!(
-        "under \"saml_settings\" in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{app}\". An app that takes the metadata address finds the rest there."
+        "in the answer of \"GET /api/v1/organizations/{{organization}}/apps/{app}\", as what the app's own settings page asks for (\"saml_settings\"). An app that takes the metadata address finds the rest there."
     );
     let requests: Vec<_> = of_templates
         .iter()
@@ -394,7 +394,7 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
         })
         .collect();
     let so = match requests.as_slice() {
-        [] => return format!("It is {under}"),
+        [] => return format!("What to put where is {under}"),
         [only] => format!("{only} says what has to be so in the app first, and what to put where."),
         _ => format!(
             "{} say what has to be so in each app first, and what to put where.",
@@ -402,10 +402,27 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
         ),
     };
     if by_hand {
-        format!("{so} For an app that no template made, that is {under}")
+        format!("{so} For an app that no template made, what to put where is {under}")
     } else {
         so
     }
+}
+
+/// The new apps in which a person still has work once this was applied, for whoever said yes to it. None
+/// where it made no app that signs people in itself.
+pub fn of_left_to_do(tells: &Tells) -> Option<String> {
+    let by_saml = tells.changes.iter();
+    let by_saml =
+        by_saml.filter(|one| (one.does, one.kind, one.by_saml) == (Does::Add, Kind::App, true));
+    let new = by_saml.map(|one| &one.name);
+    let new: Vec<_> = new.chain(tells.made.iter().map(|one| &one.name)).collect();
+    let new: Vec<_> = new.into_iter().cloned().collect();
+    (!new.is_empty()).then(|| {
+        format!(
+            "Hallkeep did its part. Nobody gets in to these new apps until somebody has set them up in their own settings too: {}. What to enter there stands on the page of each app in the console. Hallkeep does not see whether that was done since.",
+            first_named(&new)
+        )
+    })
 }
 
 /// Before a new app has the secret that Hallkeep has of it.
