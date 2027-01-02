@@ -23,7 +23,7 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CODE_LASTS, CameFrom, Event, Failure, Growing,
+    A_MOMENT, ASKS, Actor, AppId, Asking, Attempt, CODE_LASTS, CameFrom, Event, Failure, Growing,
     LETTERS_OF_OWN_CUSTOMERS, MayTry, OWN_TRIES, OrganizationId, PersonId, Rate, Ref, Storage,
     TRIES_OF_APPS, Tries, Try,
 };
@@ -1069,7 +1069,8 @@ impl Tries for Store {
             }
             return Ok(Ok(()));
         };
-        if let Some(attempt) = attempts.get(at) {
+        // Whoever only found no turn to be counted is no sign of too few letters.
+        if let Some(attempt) = attempts.get(at).filter(|_| until - now > A_MOMENT) {
             self.memory
                 .say_who_waits(attempt.what, self.sign_up_letters, now);
             // There is room as soon as somebody beside them types their digits, and not only when time gives it.
