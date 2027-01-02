@@ -966,7 +966,7 @@ async fn a_later_yes_puts_a_sign_in_name_right_until_an_app_was_told_it() {
     for says in [
         "is login1 here, and login2 at the old login by now",
         "is login3 here, and max at the old login by now",
-        "goes on being max there",
+        "is still called max in Wiki",
         "Wiki can know people by it",
         "Look at this before you say yes",
         // From beside the button it leads there.

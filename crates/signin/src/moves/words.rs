@@ -970,7 +970,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
             let one = list.people.get(*id)?;
             let line = Line {
                 name: one.name.clone(),
-                more: vec![format!("goes on being {} there", one.login)],
+                more: vec![format!("is still called {} in {}", one.login, titles(&apps))],
                 ..Line::default()
             };
             Some((*id, line))
@@ -1281,12 +1281,12 @@ fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
     if one.get_ids == 0 {
         return item.then("This yes copies nothing for it, so it makes nobody somebody else there. Tell whoever runs the move if these are two apps.");
     }
-    item.then("It is the same app if it moved to another address, or was added here by hand for this move: if people find the same things in it at both addresses. Then this is right.")
+    item.then("It is the same app if people find the same things in it at both addresses: it moved, or somebody added it here by hand for this move. Then all is right, and you can say yes.")
         .then(format!(
             "If they are two apps, do not say yes. The one here would be told of {} by what the other app knows them by. Whoever opens it could be taken for somebody else there and see that person's things, or find none of their own. Whoever opened it from here before stays who they are.",
             people(one.get_ids)
         ))
-        .then("Then have whoever runs the move give the one here another short name, and have the list read again.")
+        .then("In that case have whoever runs the move give the one here another short name, and have the list read again.")
         .mark(Mark::BeforeYes)
 }
 
@@ -1508,8 +1508,9 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
                 vec!["Two people have the same id for it, or ids that differ only in capitals, or an id has a letter that no app can be told. Change that in authentik.".to_owned()],
             );
         }
-        if app.perhaps_another.is_some() {
-            let name = app.name.as_deref().unwrap_or(&app.app);
+        if app.perhaps_another.is_some()
+            && let Some(name) = &app.name
+        {
             add(
                 format!("{title}: another app may have its short name here"),
                 vec![format!(

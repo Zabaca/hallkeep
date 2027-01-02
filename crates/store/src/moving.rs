@@ -57,6 +57,9 @@ struct NameByNow {
     is_free: bool,
 }
 
+/// An app's short name, its title, its redirect addresses and the host of its front check.
+type HowItSignsIn = (String, String, Option<Vec<String>>, Option<String>);
+
 /// So many get another name in one change, unless some of them wait for each other's.
 const NAMES_AT_ONCE: usize = 500;
 
@@ -331,7 +334,7 @@ impl Store {
         of: OrganizationId,
     ) -> Result<BTreeMap<String, (String, SignsInBy)>> {
         self.in_organization(of, |mut tx| async move {
-            let apps: Vec<(String, String, Option<Vec<String>>, Option<String>)> = sqlx::query_as(
+            let apps: Vec<HowItSignsIn> = sqlx::query_as(
                 "SELECT a.name::text, coalesce(a.title::text, ''), c.redirect_addresses,
                     (SELECT f.host FROM front_checks f
                         WHERE f.organization_id = a.organization_id AND f.app_id = a.id)
@@ -2551,6 +2554,48 @@ pub(crate) mod tests {
         assert_eq!(moving.until().await, None);
         moving.nobody_opened_it().await;
         assert_eq!(moving.keep(&[("1", "robin")], true).await, Ok(()));
+    }
+
+    /// Refusal: an app that is here is held against the one there by what it has itself, and no other organization's
+    /// app is taken for it. The address that Hallkeep gives a front check is no address of the app.
+    #[tokio::test]
+    async fn how_an_app_signs_people_in_is_said_of_ones_own_alone() {
+        let moving = Moving::begin().await;
+        let (fixture, a, b) = (&moving.fixture, &moving.fixture.a, &moving.fixture.b);
+        let name = |of: &str| format!("SELECT name FROM apps WHERE id = '{of}'");
+        let of_a = name(&a.app.as_uuid().to_string());
+        let of_a = fixture.database.value(&of_a).await;
+        let back = async |addresses: &str| {
+            let set = format!(
+                "SET session_replication_role = replica; UPDATE oidc_connections
+                SET redirect_addresses = {addresses} WHERE app_id = '{}'",
+                a.app.as_uuid()
+            );
+            fixture.database.run(set).await;
+            let all = fixture.store.how_apps_sign_in(a.organization).await;
+            let mut all = all.unwrap();
+            let count = format!(
+                "SELECT count(*) FROM apps WHERE organization_id = '{}'",
+                a.organization.as_uuid()
+            );
+            assert_eq!(all.len().to_string(), fixture.database.value(&count).await);
+            all.remove(&of_a).unwrap().1
+        };
+        let host = "SELECT host FROM front_checks WHERE app_id";
+        let host = format!("{host} = '{}'", a.app.as_uuid());
+        let host = fixture.database.value(&host).await;
+        let own = hallkeep_core::back_address(&host);
+        let wiki = "https://wiki.example.com/back".to_owned();
+        let both = format!("ARRAY['{own}', '{wiki}']");
+        assert_eq!(back(&both).await, SignsInBy::Oidc(vec![wiki]));
+        let alone = format!("ARRAY['{own}']");
+        assert_eq!(back(&alone).await, SignsInBy::FrontCheck(host));
+        let gone = "SET session_replication_role = replica; DELETE FROM oidc_connections";
+        fixture.database.run(gone).await;
+        for of in [a, b] {
+            let all = fixture.store.how_apps_sign_in(of.organization).await;
+            assert!(all.unwrap().values().all(|(_, by)| *by == SignsInBy::Saml));
+        }
     }
 
     /// Refusal: an app is never said to know somebody again whom it would take for somebody else, and what can still

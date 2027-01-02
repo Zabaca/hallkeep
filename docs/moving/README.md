@@ -6,6 +6,8 @@ Hallkeep stands beside your authentik under a host name of its own, and the apps
 
 It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
 
+**Words:** people are *brought*, which the owner's page calls copied. An app is *switched* when it asks Hallkeep and no longer authentik. An app's *id* for somebody is the name or number by which it finds their things. A *flow* is a row of pages in authentik that people go through to sign in or to open an app.
+
 **Hallkeep has to be there first,** under its own `https` address, for good, with your organization in it: [Try it](../../README.md#try-it) in the main guide sets it up. Only step 2 needs none.
 
 ## 1. Make a token
@@ -47,21 +49,22 @@ hallkeep import authentik look https://authentik.example.com --into from-authent
 
 Give the same `--let-past` as before. `northwind` is the short name of your organization in Hallkeep. The folder must not be there yet, and only you can open it: `groups.toml`, and a file such as `app-wiki.toml` for each app. They name people, and hold no secret.
 
-For an app that comes for nobody, write into its file whom it is for, in `access`.
-
 ## 3. Ask an owner
 
-This comes before you invite anybody. It reads authentik, brings nobody, and prints two things: a link for an owner of your organization, and the command that brings the people once the owner has said yes.
+This comes before you invite anybody. It reads authentik, brings nobody, and prints two things: a link for an owner of your organization, and the command that brings the people once the owner has said yes. It also names the service accounts there, which are programs and do not come.
+
+1. **Name a mail server of Hallkeep's own:** `HALLKEEP_MAIL_HOST` and the settings beside it. Without one nobody gets a letter, and whoever comes with a password alone cannot set up the second step that the usual rules ask for.
+2. **Make a login for the database that authentik runs on, never for a copy or a backup.** Passwords and the digits of apps come from there. Run [login-2026.11.sql](login-2026.11.sql) or [login-2026.8.sql](login-2026.8.sql) there with `psql`, as authentik's own login, and set a password with `\password hallkeep_import`.
+   - **It ends at the next midnight of that server.** The yes lasts for 24 hours, so if it comes on the next day, run [login-remove.sql](login-remove.sql) and make the login again.
+   - If `\dn+ public` shows a line that begins with `=UC/`, this login can do more than read, and the page says so. It works all the same: give its password to nobody, and remove the login on the same day.
+3. **Put its password into `AUTHENTIK_DATABASE_PASSWORD`,** as you did with the token. Never put it into the address, where the shell's history keeps it.
+4. **Run this at Hallkeep's own machine,** with the settings that Hallkeep runs with, the token of step 1 in `AUTHENTIK_TOKEN`, and the same `--let-past` as before:
 
 ```sh
 hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik
 ```
 
-- Run it **at Hallkeep's own machine,** with the settings that Hallkeep runs with. It needs the token of step 1 in `AUTHENTIK_TOKEN`, and the same `--let-past` as before.
-- For passwords and the digits of apps it reads **the database that authentik runs on, never a copy or a backup.** Make a login for that: run [login-2026.11.sql](login-2026.11.sql) or [login-2026.8.sql](login-2026.8.sql) there with `psql`, as authentik's own login, and set a password with `\password hallkeep_import`. Give it in `AUTHENTIK_DATABASE_PASSWORD`. Never put it into the address, where the shell's history keeps it.
-- Without `--authentik-database` it works too, and then everybody needs a letter to get in.
-- Without a mail server of Hallkeep's own nobody gets a letter, and whoever comes with a password alone cannot set up the second step that the usual rules ask for. Name one first: `HALLKEEP_MAIL_HOST` and the settings beside it.
-- `--unused-days` is how long a password from there is good if nobody uses it here: 90 unless you say otherwise.
+Without `--authentik-database` it works too, and then everybody needs a letter to get in. `--unused-days` is how long a password from there is good if nobody uses it here: 90 unless you say otherwise.
 
 The page has a part for the owner: whose addresses to look at, who comes and who does not, how each gets in the first time, and what they find in their apps. **Only somebody who knows the people can read that part:** an address that somebody wrote for themselves there may be another person's. The part under it, "For whoever runs the move", is yours, and is only there when something is wrong. Read it before the owner says yes, put right what it names, and run the command again: that makes a new page. The yes lasts for a day.
 
@@ -69,11 +72,13 @@ The page has a part for the owner: whose addresses to look at, who comes and who
 
 **Turn off early that people write their own details there,** and do not wait for the page to say so. Whatever somebody wrote before stays written: where an app knows people by it, they start from nothing in that app, and whoever was added before authentik's log begins is shown to the owner with the id, because nobody can look it up.
 
+**Was there an app here before you began?** If it has the short name of another one in authentik, the two are taken for one app. The page and the command ask whether they are, where they share no redirect address: [two apps with one short name](#two-apps-with-one-short-name).
+
 **You answer for the ids that the page speaks of,** not the owner. They are what authentik tells each app of each person. No app was asked whether it knows them by that.
 
 ## 4. Bring them
 
-Within the day, with the same settings, and with the key ring that Hallkeep runs with (`HALLKEEP_KEY_RING_FILE` or `HALLKEEP_KEY_RING`), since the keys of apps with digits are encrypted here:
+Within the day, with the same settings, and with the key ring that Hallkeep runs with (`HALLKEEP_KEY_RING_FILE` or `HALLKEEP_KEY_RING`). It holds the keys with which Hallkeep encrypts its secrets, here those of apps with digits:
 
 ```sh
 hallkeep import authentik people https://authentik.example.com --authentik-database postgres://hallkeep_import@127.0.0.1:5432/authentik --move 019b5e0c-6b1f-7c52-8a43-0d6f1c2b7e90 --into from-authentik
@@ -133,7 +138,11 @@ From 30 days before the first password ends, the console's home says it as well.
 
 ## 5. Bring the groups and the apps
 
-Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. Whoever was brought is one. `hallkeep person invite` sends anybody else a link, and they are a member once they have used it. This and all that follows needs a key for your Hallkeep, as every command does: `hallkeep profile save` keeps it.
+Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. Whoever was brought is one. `hallkeep person invite` sends anybody else a link, and they are a member once they have used it. 
+
+This and all that follows needs a key for your Hallkeep. `hallkeep key create --owner` makes one at Hallkeep's own machine, and prints it once. Give it in `HALLKEEP_KEY`, with the address in `HALLKEEP_SERVER`: `hallkeep profile save` tries both and keeps them.
+
+**For an app that comes for nobody,** write into its file whom it is for, in `access`.
 
 Then the groups, which are in `groups-2.toml` and so on too when there are very many, and after them one app after the other:
 
@@ -223,7 +232,7 @@ For each app you change **three settings, once: the issuer, the client id and th
 5. **If the app gives rights by a group's name, write the new name of the group into its settings:** `check` has both. Otherwise its admins are none from their next sign-in on, and nothing says so. Write down the old one for the way back.
 6. Let one person sign in who is no admin, and see that they find what is theirs. **Then an admin,** and see that they still are one. Both sign out of the app first, or do it in a private window: whoever is signed in goes on as before, and that hides what is wrong.
 
-**Tell your people:** the sign-in page looks different, and asks for a passkey first. Their password from before is under "Another way". Whoever had an app that shows digits uses the same entry, though it still has authentik's name. Recovery codes from authentik do not work.
+**Tell your people before the first app:** the sign-in page looks different, and asks for a passkey first. Their password from before is under "Another way". There they type their email address, not the username that they had at authentik. Whoever had an app that shows digits uses the same entry, though it still has authentik's name. Recovery codes from authentik do not work.
 
 ### What each app needs
 
@@ -275,13 +284,27 @@ It keeps the file from before beside it, and names whoever has an account and no
 
 **For an app that is not in the table,** let one person try who has little in it.
 
-An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
+An app behind a front check, where a proxy asks Hallkeep who somebody is before it lets them through, has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
 
 **End whoever leaves in both, at once,** as since step 4: an app that has moved no longer asks authentik.
 
 **Back:** the three old values that you wrote down, in the same settings, and the old names of groups if you changed any. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
 
 End the token when you are done with `check`.
+
+## Two apps with one short name
+
+By its short name an app here is taken for the one in authentik. Where the two share no redirect address, the page asks the owner, and the command says it again. **It is one app if people find the same things in it at both addresses:** then go on.
+
+**If they are two,** the one here would be told of people by the ids of the other, and could take somebody for somebody else. So the owner does not say yes, and you give the one here another name, before you apply any file from there:
+
+```sh
+hallkeep app change wiki --name handbook
+```
+
+People notice nothing of it. Write the new name into your own files that have the old one. Then make a new page with the command of step 3.
+
+**If the ids were kept already,** let nobody open it, and add it anew under another name: `hallkeep app remove wiki --for-good`, then `hallkeep app add handbook`, or its own file with that name. It gets a new client id and secret, and what was set for it here is gone. Whoever used it before is who they were.
 
 ## An app that was told of somebody too early
 

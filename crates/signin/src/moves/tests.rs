@@ -497,7 +497,7 @@ fn an_id_that_somebody_may_have_written_is_shown_and_comes_before_the_yes() {
     let logins = of(&read, "logins-0");
     assert_eq!(logins.mark, Some(Mark::BeforeYes));
     let more = [
-        "goes on being person3 there",
+        "is still called person3 in Wiki",
         "may have written that themselves",
     ];
     // They come first, before whoever has nothing to be looked at.
@@ -630,7 +630,10 @@ fn a_sign_in_name_that_an_app_is_told_is_shown_person_by_person() {
     let read = read_with_mail(&list);
     let two = of(&read, "logins-0");
     assert_eq!(two.says, "Wiki and Books are also told a sign-in name");
-    assert_eq!(two.names[2].more, ["goes on being person2 there"]);
+    assert_eq!(
+        two.names[2].more,
+        ["is still called person2 in Wiki and Books"]
+    );
     assert_eq!(of(&read, "logins-1").names.len(), 2);
 }
 
@@ -660,7 +663,7 @@ fn whoever_came_with_another_sign_in_name_starts_anew_where_an_app_is_told_it() 
         .iter()
         .any(|line| line.address == list.people[&id(1)].address);
     assert!(!named, "{:?}", logins.names);
-    assert!(!shown.contains("goes on being boss there"), "{shown}");
+    assert!(!shown.contains("is still called boss"), "{shown}");
     let here = of(&read, "logins-here");
     assert_eq!(here.says, "1 person keeps another sign-in name here");
     let more = [
@@ -756,7 +759,7 @@ fn whoever_gets_another_sign_in_name_by_a_yes_is_shown_with_both() {
     );
     let shown = format!("{read:?}");
     assert!(!shown.contains("logins-here"), "{shown}");
-    assert!(shown.contains("goes on being lee there"), "{shown}");
+    assert!(shown.contains("is still called lee in Wiki"), "{shown}");
 }
 
 /// Refusal: an app is told of everybody who came, so whoever stays behind this time or is there no more is named
@@ -1066,7 +1069,8 @@ fn an_app_that_may_be_another_is_shown_before_the_yes() {
         ),
     ] {
         let read = read_with_mail(&with(here, there, &[]));
-        let item = read.items().find(|one| one.says == asks).unwrap();
+        let owner = read.owner.iter().flat_map(|one| &one.items);
+        let item = owner.into_iter().find(|one| one.says == asks).unwrap();
         assert_eq!(item.mark, Some(Mark::BeforeYes));
         let then = item.then.concat();
         for part in [
