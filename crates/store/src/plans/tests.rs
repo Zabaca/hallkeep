@@ -1951,7 +1951,8 @@ async fn whoever_accepts_an_app_while_it_is_removed_is_told() {
         let hold = format!("BEGIN; SELECT FROM app_offers WHERE id = '{offer}' FOR UPDATE");
         holder.execute(AssertSqlSafe(hold)).await.unwrap();
         let removes = async {
-            database.until_one_waits().await;
+            // The accepting one, by what it does: it is the removal that has to come second.
+            database.until_one_waits_at("DELETE FROM app_offers").await;
             if by_plan {
                 store.apply_plan(&by, made.id, now()).await.map(drop)
             } else {

@@ -14,6 +14,7 @@ use hallkeep_core::MoveList;
 use hallkeep_keys::{Totp, text_print};
 use hallkeep_store::testing::until;
 use serde_json::{Value, json};
+use sqlx::Executor;
 use support::authentik::{ItsDatabase, an_app_is_told_of, an_authentik};
 use support::{Browser, Passkey, Server};
 use time::OffsetDateTime;
@@ -251,8 +252,7 @@ impl Move {
 const SLEEPS: &str = "SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event = 'PgSleep'";
 /// The lock is `hallkeep` as a number, which whoever opens the database takes first.
-const SET_UP_ELSEWHERE: &str =
-    "BEGIN; SELECT pg_advisory_xact_lock(7521412065599513968); SELECT pg_sleep(4); COMMIT";
+const SET_UP_ELSEWHERE: &str = "BEGIN; SELECT pg_advisory_xact_lock(7521412065599513968)";
 const WAITS_TO_SET_UP: &str = "SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event = 'advisory'";
 const WORKS: &str = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
@@ -1234,25 +1234,27 @@ async fn a_move_that_is_broken_off_goes_on_with_the_same_command() {
     assert_eq!(there.value(WHOLE).await, "2 2 2 2 2");
 
     // It goes away again, before the command has more of it than a connection: another one sets it up just now.
-    let ((), cut) = tokio::join!(there.server.database.run(SET_UP_ELSEWHERE), async {
-        there.is_slow().await;
-        let cut = there
-            .command(&with)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        until("the command waits", async || {
-            there.value(WAITS_TO_SET_UP).await == "1"
-        })
-        .await;
-        let ends = format!(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-            WHERE datname = '{ours}' AND wait_event = 'advisory'"
-        );
-        there.its.run_beside(ends).await;
-        cut.wait_with_output().unwrap()
-    });
+    // Held until the command was seen to wait for it, however late it starts.
+    let mut elsewhere = there.server.database.superuser().await;
+    elsewhere.execute(SET_UP_ELSEWHERE).await.unwrap();
+    let cut = there
+        .command(&with)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    until("the command waits", async || {
+        there.value(WAITS_TO_SET_UP).await == "1"
+    })
+    .await;
+    let ends = format!(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE datname = '{ours}' AND wait_event = 'advisory'"
+    );
+    there.its.run_beside(ends).await;
+    let cut = cut.wait_with_output().unwrap();
+    elsewhere.execute("COMMIT").await.unwrap();
+    there.server.database.keep(elsewhere).await;
     let said = String::from_utf8(cut.stderr).unwrap();
     assert_eq!(cut.status.code(), Some(1), "{said}");
     assert!(

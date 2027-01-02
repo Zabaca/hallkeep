@@ -439,8 +439,10 @@ async fn leads_to_asking(place: &mut Place, to: &str, open: &Page, says: &str, w
     let page = asked.get(&no_access).await;
     assert!(page.body.contains("You asked for"), "{}", page.body);
     assert!(!page.body.contains(WHOM), "{}", page.body);
+    // The asking first, as the job that passes it on takes them. The other way round each can wait for the
+    // other, and a request that the job makes in between stays.
     place
-        .run("DELETE FROM access_requests; DELETE FROM asked_access")
+        .run("DELETE FROM asked_access; DELETE FROM access_requests")
         .await;
 }
 
