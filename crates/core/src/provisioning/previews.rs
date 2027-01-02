@@ -172,6 +172,16 @@ pub struct Preview {
 pub struct Look {
     pub last: Option<Preview>,
     pub under_way: Option<UnderWay>,
+    /// None as soon as another one is asked for, or an app's list was read since.
+    pub ended: Option<Ended>,
+}
+
+/// A list that somebody asked for and that was given up, since a day went by without it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub at: OffsetDateTime,
+    /// Why it did not come to anything the last time.
+    pub why: String,
 }
 
 /// A list that somebody asked for and that is not read yet.
@@ -204,7 +214,8 @@ pub struct ShownLine {
 /// What would be done in an app, for whoever reads it and says yes.
 pub trait Previews: Storage {
     /// Has the app's list read, for somebody who wants to see what would be done. One that is asked for already does
-    /// for them too. It changes nothing, so it is in no log; who asked stands in the preview.
+    /// for them too: when it waits to be tried again, it is tried now, though no sooner after the last time that somebody
+    /// asked than a new one would be ([`pause_for_new_after`](crate::pause_for_new_after)). It changes nothing, so it is in no log; who asked stands in the preview.
     fn ask_for_preview(
         &self,
         by: &Acting,

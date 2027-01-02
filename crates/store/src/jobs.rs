@@ -21,7 +21,7 @@ use crate::scope::{InOrganization, System, Tx};
 
 /// How long a job that was taken is nobody else's. A copy of the program that stops in the middle
 /// holds it up for no longer. Whoever does it takes less, or it is done twice.
-const TAKEN_FOR: Duration = Duration::minutes(2);
+pub(crate) const TAKEN_FOR: Duration = Duration::minutes(2);
 
 /// How many sign-ins are ended, or jobs given up, in one transaction. Nothing waits for long behind so
 /// many.

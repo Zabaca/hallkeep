@@ -32,7 +32,7 @@ pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use not_theirs::{NotTheirs, points_to};
 pub use previews::{
-    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
+    AGREED_FOR, Ended, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
     ToRead, UnderWay,
 };
 pub use settling::{AccountThere, Found, MADE_LATE, Settled, ShouldBe, Side, StillUsed, ToSettle};

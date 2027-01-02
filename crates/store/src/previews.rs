@@ -6,25 +6,25 @@
 use std::collections::{BTreeMap, HashSet};
 
 use hallkeep_core::provisioning::{
-    AGREED_FOR, Kind, Line, Look, NewPreview, NotTheirs, OwnConnection, Part, Preview, Previews,
-    ProvisioningFailure, SHOWN_FOR, ShownLine, Side, State, StillUsed, ToRead, UnderWay,
+    AGREED_FOR, Ended, Kind, Line, Look, NewPreview, NotTheirs, OwnConnection, Part, Preview,
+    Previews, ProvisioningFailure, SHOWN_FOR, ShownLine, Side, State, StillUsed, ToRead, UnderWay,
 };
 use hallkeep_core::{
     Acting, Actor, AppId, Event, Job, MembershipId, Named, NotAllowed, OrganizationId, Permission,
-    PreviewId, Ref,
+    PreviewId, Ref, pause_for_new_after,
 };
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
 use crate::answers::{named, named_in};
 use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::{Error, Result};
-use crate::jobs::attempts;
+use crate::jobs::{TAKEN_FOR, attempts};
 use crate::manage::each;
 use crate::provisioning::names_there;
 use crate::scope::{InOrganization, ROWS_AT_ONCE, System, Tx};
@@ -176,6 +176,15 @@ impl Tx<InOrganization> {
     /// none, and what was agreed and is not done yet is a question again. Whoever waits is looked at once more: with this one
     /// it can be something that waits for nobody, such as turning off what was to be deleted.
     pub(crate) async fn take_yeses_back(&mut self, app: AppId) -> Result<()> {
+        // Nor is it said of this one that its list could not be read.
+        sqlx::query(
+            "UPDATE jobs SET last_error = NULL WHERE organization_id = $1 AND app_id = $2
+                AND kind = 'read_accounts' AND last_error IS NOT NULL AND done_at IS NOT NULL",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         // Whoever keeps something of an account holds this first.
         sqlx::query(
             "SELECT FROM provisioning WHERE organization_id = $1 AND app_id = $2 FOR NO KEY UPDATE",
@@ -451,15 +460,24 @@ impl Previews for Store {
                 State::Stopped(why) => return Err(ProvisioningFailure::HasStopped(why).into()),
                 State::SettingUp | State::On | State::NewToken => {}
             }
+            // One that waits to be tried again goes now, as if it was never tried: then it waits for a silent app only as
+            // long as a new one. Where the app answers and its list is at fault, nothing else holds it back, so it is
+            // kept when somebody had it go. One whose time is near can be under way, and is left alone.
             sqlx::query(
                 "INSERT INTO jobs (id, organization_id, kind, app_id, data, key)
                 VALUES (gen_random_uuid(), $1, 'read_accounts', $2, jsonb_build_object('asked_by', $3::uuid),
                     concat_ws(' ', 'read_accounts', $2::uuid))
-                ON CONFLICT DO NOTHING",
+                ON CONFLICT (organization_id, person_id, key) WHERE done_at IS NULL DO UPDATE SET
+                    attempts = 0, next_at = now(), last_error = NULL,
+                    data = jobs.data || jsonb_build_object('asked_again', extract(epoch FROM now()))
+                WHERE jobs.last_error IS NOT NULL AND jobs.next_at > now() + $4
+                    AND coalesce((jobs.data ->> 'asked_again')::float8 <= extract(epoch FROM now() - $5), true)",
             )
             .bind(tx.organization())
             .bind(app.as_uuid())
             .bind(asker(by.actor()))
+            .bind(TAKEN_FOR + Duration::MINUTE)
+            .bind(pause_for_new_after(u32::MAX))
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -490,7 +508,23 @@ impl Previews for Store {
             .bind(app.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
+            // A look from after it is kept for as long as this is said.
+            let ended: Option<(OffsetDateTime, String)> = sqlx::query_as(
+                "SELECT j.done_at, j.last_error FROM jobs j
+                WHERE j.organization_id = $1 AND j.app_id = $2 AND j.kind = 'read_accounts'
+                    AND j.last_error IS NOT NULL AND j.done_at > now() - interval '7 days'
+                    AND j.key = concat_ws(' ', 'read_accounts', $2::uuid)
+                    AND NOT EXISTS (SELECT FROM provisioning_previews v
+                        WHERE v.organization_id = $1 AND v.app_id = $2 AND v.made_at >= j.done_at)
+                ORDER BY j.done_at DESC LIMIT 1",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let ended = ended.filter(|_| under_way.is_none());
             let look = Look {
+                ended: ended.map(|(at, why)| Ended { at, why }),
                 last: last.as_ref().map(preview).transpose()?,
                 under_way: under_way.map(|(since, trouble)| UnderWay { since, trouble }),
             };

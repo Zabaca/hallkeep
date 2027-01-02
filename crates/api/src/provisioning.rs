@@ -146,7 +146,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<LookShown>(),
             ask,
         )
-        .more("Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null."),
+        .more("Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. When the list could not be read, it is tried again by itself for a day, more and more seldom. Asked for again meanwhile, it is tried now, about once a minute at most."),
         Route::inside(
             Method::GET,
             "/apps/{app}/provisioning/preview/{preview}/lines",
@@ -485,9 +485,24 @@ pub struct LookShown {
     /// A list that somebody asked for and that is not read yet.
     #[schema(required = true)]
     under_way: Option<UnderWayShown>,
+    /// A list that somebody asked for and that could not be read for a day, so that it is tried no more. Null once another
+    /// one is asked for or was read, and after a week.
+    #[schema(required = true, example = json!(null))]
+    ended: Option<EndedShown>,
     /// Null when there is none, or it is older than a week.
     #[schema(required = true)]
     last: Option<PreviewShown>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = LookEnded)]
+pub struct EndedShown {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    at: OffsetDateTime,
+    /// Why it did not come to anything the last time.
+    #[schema(example = "The app does not answer.")]
+    why: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1292,6 +1307,10 @@ impl From<Look> for LookShown {
             under_way: look.under_way.map(|one| UnderWayShown {
                 since: one.since,
                 trouble: one.trouble,
+            }),
+            ended: look.ended.map(|one| EndedShown {
+                at: one.at,
+                why: one.why,
             }),
             last: look.last.map(PreviewShown::from),
         }

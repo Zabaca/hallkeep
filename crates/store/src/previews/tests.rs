@@ -5,7 +5,6 @@ use hallkeep_core::{
     AppChange, ApprovalFailure, Doing, Jobs, Management, Risk, Role, Whose, Work, decide_key,
 };
 use serde_json::{Value, json};
-use time::Duration;
 
 use super::*;
 use crate::manage::tests::{app, inside, key};
@@ -532,6 +531,147 @@ async fn a_list_is_asked_for_once_and_says_what_is_wrong() {
     gone.await.unwrap();
     let asked = store.ask_for_preview(&setup.by, &setup.app).await;
     assert_eq!(asked, Err(ProvisioningFailure::NotConnected.into()));
+}
+
+/// Whoever asks again has a look that waits for its next try tried now, and however often they ask, the app is not asked
+/// more than a new look would ask it. One that is under way is left to whoever does it.
+#[tokio::test]
+async fn asking_again_has_a_look_that_waits_tried_now_and_no_more_than_once_a_minute() {
+    use hallkeep_core::{Met, pause_for_new_after};
+    let setup = Setup::new().await;
+    let (store, database) = (&setup.fixture.store, &setup.fixture.database);
+    let asks = async || store.ask_for_preview(&setup.by, &setup.app).await.unwrap();
+    let take = async |after: Duration| {
+        let soon = now() + Duration::seconds(1) + after;
+        store.take_jobs(&Doing::default(), soon).await.unwrap()
+    };
+    let none = Duration::ZERO;
+    for met in [Met::Doubt, Met::Silence] {
+        database
+            .run("DELETE FROM jobs; DELETE FROM silent_lines")
+            .await;
+        asks().await;
+        let job = take(none).await.remove(0);
+        // While it is done, however long that takes, nobody else gets it.
+        database.run("UPDATE jobs SET last_error = 'before'").await;
+        asks().await;
+        assert!(take(none).await.is_empty(), "{met:?}");
+
+        // It was tried for so long that it is tried seldom by now.
+        database
+            .run("UPDATE jobs SET created_at = now() - interval '5 hours'")
+            .await;
+        let job = Job {
+            created_at: now() - Duration::hours(5),
+            ..job
+        };
+        store
+            .job_failed(&job, met, "No list.", now())
+            .await
+            .unwrap();
+        database
+            .run("UPDATE jobs SET next_at = now() + interval '15 minutes'")
+            .await;
+        database
+            .run(
+                "UPDATE silent_lines SET failures = 9, next_at = now() + interval '15 minutes',
+            new_at = now() + interval '1 minute'",
+            )
+            .await;
+        let waits = Duration::minutes(2);
+        assert!(take(waits).await.is_empty(), "{met:?}");
+        asks().await;
+        let look = store.last_look(&setup.by, &setup.app).await.unwrap();
+        assert_eq!(look.under_way.unwrap().trouble, None);
+        if met == Met::Silence {
+            // As a new one would: once a minute, and no sooner.
+            assert!(take(none).await.is_empty());
+        }
+        let job = take(if met == Met::Silence { waits } else { none })
+            .await
+            .remove(0);
+        assert_eq!(job.attempts, 1);
+
+        // It fails once more, and somebody goes on pressing.
+        store
+            .job_failed(&job, met, "No list.", now())
+            .await
+            .unwrap();
+        database
+            .run("DELETE FROM silent_lines; UPDATE jobs SET next_at = now() + interval '2 hours'")
+            .await;
+        for _ in 0..3 {
+            asks().await;
+        }
+        assert!(take(none).await.is_empty(), "{met:?}");
+        let before = format!(
+            "UPDATE jobs SET data = data || jsonb_build_object('asked_again',
+            extract(epoch FROM now()) - {})",
+            pause_for_new_after(u32::MAX).whole_seconds()
+        );
+        database.run(before).await;
+        asks().await;
+        assert_eq!(take(none).await.len(), 1, "{met:?}");
+    }
+}
+
+/// A look whose tries are over says when that was and why, until somebody asks again, the list was read or the app is
+/// connected otherwise.
+#[tokio::test]
+async fn a_look_that_was_given_up_says_when_and_why() {
+    let setup = Setup::new().await;
+    let (store, a) = (&setup.fixture.store, setup.a());
+    let look = async || store.last_look(&setup.by, &setup.app).await.unwrap();
+    let ends = async || {
+        setup
+            .fixture
+            .database
+            .run("DELETE FROM jobs; DELETE FROM silent_lines")
+            .await;
+        store.ask_for_preview(&setup.by, &setup.app).await.unwrap();
+        assert_eq!(look().await.ended, None);
+        let soon = now() + Duration::seconds(5);
+        let job = store
+            .take_jobs(&Doing::default(), soon)
+            .await
+            .unwrap()
+            .remove(0);
+        let job = Job {
+            created_at: now() - Duration::days(1),
+            ..job
+        };
+        let failed = store.job_failed(&job, hallkeep_core::Met::Silence, "No answer.", now());
+        assert_eq!(failed.await.unwrap().unwrap().again_at, None);
+        let is = look().await;
+        assert_eq!(is.under_way, None);
+        let ended = is.ended.unwrap();
+        assert_eq!(ended.why, "No answer.");
+        assert!(now() - ended.at < Duration::MINUTE);
+    };
+    ends().await;
+    // Of another organization nobody reads it.
+    let b = &setup.fixture.b;
+    let elsewhere = store
+        .last_look(&Acting::operator(b.organization), &Ref::Id(b.app))
+        .await;
+    assert_eq!(elsewhere.unwrap().ended, None);
+    store.ask_for_preview(&setup.by, &setup.app).await.unwrap();
+    assert_eq!(look().await.ended, None);
+    ends().await;
+    setup.keep(&[(a.member.membership, Kind::Match)]).await;
+    assert_eq!(look().await.ended, None);
+    ends().await;
+    let change = ConnectionChange {
+        closing: Some(hallkeep_core::provisioning::Closing::Delete),
+        ..ConnectionChange::default()
+    };
+    let changed = store.change_provisioning(&setup.by, &setup.app, None, &change);
+    changed.await.unwrap();
+    assert_eq!(look().await.ended, None);
+    ends().await;
+    let long_ago = "SET session_replication_role = replica; UPDATE jobs SET done_at = now() - interval '8 days'";
+    setup.fixture.database.run(long_ago).await;
+    assert_eq!(look().await.ended, None);
 }
 
 /// What was read with a connection is of that connection. One that Hallkeep reads by itself takes away none that

@@ -770,9 +770,16 @@ fn numbers(look: &Value, app: &str) -> String {
             )
         } else {
             format!(
-                "The app's list is not read yet, and it is tried again. The last time: {trouble}"
+                "The app's list is not read yet, and it is tried again by itself. The last time: {trouble} \"hallkeep provisioning preview {app}\" has it tried now."
             )
         });
+    }
+    if !look.pointer("/ended").is_none_or(Value::is_null) {
+        said.push(format!(
+            "The app's list could not be read, and it was tried for the last time at {}: {} \"hallkeep provisioning preview {app}\" asks for it again.",
+            time(look, "/ended/at"),
+            text(look, "/ended/why")
+        ));
     }
     let Some(last) = look.pointer("/last").filter(|last| !last.is_null()) else {
         if said.is_empty() {

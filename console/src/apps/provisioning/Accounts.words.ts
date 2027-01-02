@@ -42,6 +42,10 @@ export const words = {
     `Reading the accounts in ${app}, since ${since}. You can leave this page.`,
   trouble: (app: string) =>
     `${app} did not give its list the last time. It is tried again, and nothing was changed.`,
+  tryNow: "Try it now",
+  tryNowHelp: "If it was tried a few minutes ago, or the app asked to wait, that time goes by first.",
+  ended: (app: string, at: string) =>
+    `${app} did not give its list, and Hallkeep stopped trying ${at}. Nothing was changed by it. You can have it read again below.`,
 
   now: (app: string, known: number | undefined) => {
     const says = `Hallkeep looks after the accounts in ${app}`;

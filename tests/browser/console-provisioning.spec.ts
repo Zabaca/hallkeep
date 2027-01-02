@@ -149,7 +149,7 @@ test("whoever loses an account by the yes is ticked first", async ({ hallkeep, d
   await page.route("**/provisioning/preview**", async (route) => {
     const url = new URL(route.request().url());
     asked.push(`${route.request().method()} ${url.search}`);
-    if (!url.pathname.endsWith("/lines")) return route.fulfill({ json: { under_way: null, last } });
+    if (!url.pathname.endsWith("/lines")) return route.fulfill({ json: { under_way: null, ended: null, last } });
     const from = Number(url.searchParams.get("after") ?? 0);
     const items = Array.from({ length: 50 }, (_, i) => ({
       person: { id: crypto.randomUUID(), name: `Person ${from + i + 1}` },
@@ -578,7 +578,7 @@ test("what is agreed to is what was read, also when the accounts are read again 
     const counts = Object.fromEntries(Object.keys(json.last.counts).map((kind) => [kind, 0]));
     const agreed_at = null;
     const now = { ...json.last, id: last.id, asked_for: true, agreed_at, counts: { ...counts, [last.kind]: 1 } };
-    await route.fulfill({ response: answer, json: { last: now, under_way: null } });
+    await route.fulfill({ response: answer, json: { last: now, under_way: null, ended: null } });
   });
   await page.route(`**${path}/preview/*/lines?**`, (route) => {
     const person = { id: people.get(last.who), name: last.who };
