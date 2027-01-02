@@ -130,22 +130,6 @@ async fn a_customers_account_signs_them_in_at_the_customer() {
     assert!(!page.body.contains("Organization"), "{}", page.body);
 }
 
-/// Refusal R60: somebody else is signed in, and says yes. Whoever has the account goes on to the app that they were
-/// on the way to, at the customer.
-#[tokio::test]
-async fn whoever_takes_the_place_of_another_goes_on_to_the_app() {
-    let all = start().await;
-    assert_eq!(connect(&all, "0042").await.status, 200);
-    let admin = all.signed_in(all.fixture.b.admin.session).await;
-    let (request, came) = comes(&all, &admin, "0042", "").await;
-    let (at, page) = unknown(&all, &admin, &came).await;
-    let done = press(&all, &admin, &at, &page.body, "instead").await;
-    assert_eq!(done.status, 200, "{}", done.body);
-    let on = format!("content=\"0;url={ISSUER}/oauth/authorize?request={request}\"");
-    assert!(done.body.contains(&on), "{}", done.body);
-    assert_eq!(who(&all, &done).await, Some(b(&all)));
-}
-
 /// Refusal R60: where somebody else is signed in there is a question first, and a yes to it leads on to the app, in
 /// through the customer. Somebody whom it does not sign in signs nobody out.
 #[tokio::test]
@@ -178,6 +162,9 @@ async fn a_customers_account_goes_on_to_the_app_after_the_question() {
     let done = press(&all, &browser, &at, &page.body, "instead").await;
     let on = format!("href=\"{ISSUER}/oauth/authorize?request={request}\">Go on to Wiki");
     assert!(done.body.contains(&on), "{}", done.body);
+    // The page goes there by itself too.
+    let going = format!("content=\"0;url={ISSUER}/oauth/authorize?request={request}\"");
+    assert!(done.body.contains(&going), "{}", done.body);
     assert_eq!(who(&all, &done).await, Some(b(&all)));
     assert_eq!(all.fixture.database.value(ended).await, "true");
 }
