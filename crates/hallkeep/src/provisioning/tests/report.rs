@@ -1,7 +1,7 @@
 //! What the report on somebody who leaves says of their account in the app. Refusal R40: somebody who left is not
 //! called closed while their account is open.
 
-use hallkeep_core::provisioning::Closing as Closes;
+use hallkeep_core::provisioning::{Closing as Closes, Previews};
 use hallkeep_core::{AccountState, AppLeft, Departures, ReportLine, Reported};
 
 use super::leaving::is_open;
@@ -558,6 +558,88 @@ async fn an_app_that_is_asked_nothing_any_more_is_to_be_seen_to() {
     world.works(&refuses).await;
     let stopped = world.to_see_to().await;
     assert_eq!(stopped, [(Some(Stopped::TokenRefused), 0, 0)]);
+}
+
+/// Refusal R40. The app's token opens no more, so nobody is closed out of it. Nobody is told that they are about to be.
+#[tokio::test]
+async fn a_token_that_opens_no_more_stops_the_app_and_the_account_is_said_to_be_open() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let id = id_of(&peer, ROBIN).await;
+    // What a database has that lost its key ring, or whose row was changed.
+    world.run("UPDATE provisioning SET token = '\\x01'").await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    assert!(is_open(&peer, &id).await);
+    assert_eq!(world.stopped().await, "token_lost");
+    assert_eq!(world.to_see_to().await, [(Some(Stopped::TokenLost), 0, 0)]);
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::NotSure, true));
+    let account = app.account.unwrap();
+    assert_eq!(account.stopped_by, Some(Stopped::TokenLost));
+    assert!(account.was_open);
+
+    // With the token again it goes on where it was.
+    world.connect(world.token()).await;
+    world.hours(&peer).await;
+    assert!(!is_open(&peer, &id).await);
+    assert_eq!(world.to_see_to().await, []);
+    let (app, needs) = world.says_left().await;
+    assert_eq!((state(&app), needs), (AccountState::Closed, false));
+}
+
+/// A ring key that this copy lacks is no lost token: a database with it starts no copy that lacks it, so this one is
+/// behind the others. The app goes on, and whoever has the ring key closes the account.
+#[tokio::test]
+async fn a_copy_that_lacks_a_ring_key_stops_no_app_for_the_others() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    let id = id_of(&peer, ROBIN).await;
+    let newer = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+    let place = app_token_place(world.fixture.a.organization, world.fixture.a.app);
+    let sealed = newer.seal(&place, TOKEN.as_bytes()).unwrap();
+    let hex: String = sealed
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    world
+        .run(&format!("UPDATE provisioning SET token = '\\x{hex}'"))
+        .await;
+    world.ends_robin().await;
+    world.hours(&peer).await;
+    assert!(is_open(&peer, &id).await);
+    assert_eq!(world.stopped().await, "on");
+
+    world.connect(world.token()).await;
+    world.hours(&peer).await;
+    assert!(!is_open(&peer, &id).await);
+}
+
+/// The same for what looks for who differs, and for what reads the whole list.
+#[tokio::test]
+async fn whatever_asks_the_app_first_stops_it_when_its_token_opens_no_more() {
+    for kind in ["find_accounts", "read_accounts"] {
+        let peer = StandIn::new(STRICT);
+        let world = World::new(peer_ways(&STRICT)).await;
+        world.works(&peer).await;
+        // A new token is tried before anything else.
+        if kind == "find_accounts" {
+            world.connect(world.token()).await;
+            assert_eq!(world.stopped().await, "new_token");
+        } else {
+            let app = Ref::Id(world.fixture.a.app);
+            let asked = world.store().ask_for_preview(&world.by, &app).await;
+            asked.unwrap();
+        }
+        world.run("UPDATE provisioning SET token = '\\x01'").await;
+        let asks = Way::new(&peer, async |_, _| None);
+        world.does_kind(&asks, kind).await;
+        assert_eq!(world.stopped().await, "token_lost", "{kind}");
+        assert_eq!(asks.asked.load(Ordering::Relaxed), 0, "{kind}");
+    }
 }
 
 /// Refusal R40. An account was to be made, nobody heard whether it was, and they left. The report does not say that

@@ -7,6 +7,7 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
+use crate::provisioning::Stopped;
 use crate::{
     Acting, AgentId, AppId, ApprovalId, Given, GroupId, InvitationId, KeyId, KeyLowered, Maker,
     MembershipId, Mention, Named, OutsideLoginId, Role, Storage,
@@ -230,6 +231,10 @@ pub struct AccountNow {
     pub keeps_no_id: bool,
     /// Nothing more is asked of the app until somebody changes how it is connected.
     pub is_stopped: bool,
+    /// Why. None also while it is seen whether a new token is for the same app.
+    pub stopped_by: Option<Stopped>,
+    /// The account was open when the app was read last.
+    pub was_open: bool,
     /// Hallkeep knew of an account of theirs there before the app was connected anew or no more.
     pub was_looked_after: bool,
     /// The app's own ids, where a person is asked which of several accounts is theirs. It is what the app says, and
