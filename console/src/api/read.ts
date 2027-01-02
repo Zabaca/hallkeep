@@ -25,6 +25,23 @@ const FRESH = 5_000;
 /** How much is kept that nobody looks at. */
 const KEPT = 60;
 
+let isHeld = async (): Promise<boolean> => false;
+
+/** Asked before what was read is taken off the page for a refusal: true keeps it there. */
+export const keptWhile = (ask: () => Promise<boolean>): void => {
+  isHeld = ask;
+};
+
+/** Whether somebody else may be at the browser. Then only what is on the screen is remembered. */
+let isShut = false;
+
+/** Says whether somebody else may be there. Once that is over, what is on screen is read again. */
+export const shutAway = (is: boolean): void => {
+  const was = isShut;
+  isShut = is;
+  if (was && !is) readAgain();
+};
+
 /** Who is told that something came, or did not. */
 const watchers = new Set<() => void>();
 const tellWatchers = () => {
@@ -40,6 +57,8 @@ class Reading<T> {
   private readonly keepsFor: number;
   /** Whether what is shown is from before a try that came to nothing. */
   outOfDate = false;
+  /** Whether what is shown was taken from memory, and no answer has come to it since. */
+  private isRemembered = false;
 
   constructor(fetch: () => Promise<Got<T>>, keepsFor: number) {
     this.fetch = fetch;
@@ -49,6 +68,7 @@ class Reading<T> {
   readonly get = (): Load<Got<T>> => this.load;
 
   readonly subscribe = (listener: () => void) => {
+    if (!this.watched && this.load.state === "ready") this.isRemembered = true;
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -59,6 +79,11 @@ class Reading<T> {
   get watched(): boolean {
     return this.listeners.size > 0;
   }
+
+  /** Whoever comes to the page has before them what is on it, wherever it was taken from. */
+  readonly onScreen = (): void => {
+    this.isRemembered = false;
+  };
 
   private set(load: Load<Got<T>>, outOfDate = false): void {
     this.load = load;
@@ -82,7 +107,10 @@ class Reading<T> {
     const turn = this.turn;
     this.at = Date.now();
     const got = await this.fetch();
-    if (turn === this.turn) this.set(ready(got));
+    if (turn === this.turn) {
+      this.isRemembered = false;
+      this.set(ready(got));
+    }
     return got;
   };
 
@@ -95,11 +123,16 @@ class Reading<T> {
     } catch (thrown) {
       if (turn !== this.turn) return;
       const problem = toProblem(thrown);
-      this.at = 0;
       // What was read stays while the server is away or the session is over. When the thing itself
       // is gone or no longer theirs to see, it goes.
-      const stays = !/_not_found$|^not_permitted$/.test(problem.code);
-      if (this.load.state === "ready" && stays) this.set(this.load, true);
+      const isGone = /_not_found$|^not_permitted$/.test(problem.code);
+      const isShown = this.load.state === "ready";
+      // Somebody else's refusal leaves what was on the screen. What came from memory for them goes.
+      const held = isShown && isGone && (await isHeld());
+      const stays = isShown && (!isGone || (held && !this.isRemembered));
+      if (turn !== this.turn) return;
+      this.at = 0;
+      if (stays) this.set(this.load, true);
       else this.set({ state: "failed", problem, retry: this.retry });
     }
   };
@@ -118,7 +151,8 @@ const readings = new Map<string, Reading<unknown>>();
 
 const readingOf = <T>(key: string, fetch: () => Promise<Got<T>>, keepsFor: number): Reading<T> => {
   const known = readings.get(key);
-  if (known !== undefined) return known as Reading<T>;
+  // While somebody else may be there, what is not on the screen is read anew for whoever opens it.
+  if (known !== undefined && (!isShut || known.watched)) return known as Reading<T>;
   for (const [old, reading] of readings) {
     if (readings.size < KEPT) break;
     if (!reading.watched) readings.delete(old);
@@ -158,7 +192,11 @@ export const useOutOfDate = (): boolean =>
 if (typeof document !== "undefined") {
   const look = () => {
     if (document.visibilityState !== "visible") return;
-    for (const reading of readings.values()) if (reading.watched) reading.look();
+    for (const reading of readings.values()) {
+      if (!reading.watched) continue;
+      reading.onScreen();
+      reading.look();
+    }
   };
   document.addEventListener("visibilitychange", look);
   window.addEventListener("focus", look);
