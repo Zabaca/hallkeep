@@ -700,6 +700,77 @@ async fn asking_again_has_a_look_that_waits_tried_within_a_minute() {
     }
 }
 
+/// The look of the night waits for the same app, and a silent one is tried for one of the two at a time. Whoever asks has
+/// it tried all the same, no more than once a minute, reads afterwards why nothing came, and leaves the other as it is.
+#[tokio::test]
+async fn asking_again_has_an_app_tried_where_the_look_of_the_night_waits_too() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    looks.begins().await;
+    looks
+        .run(&format!(
+            "INSERT INTO jobs (id, organization_id, kind, app_id, key)
+            VALUES (gen_random_uuid(), '{0}', 'read_accounts', '{1}', 'read_accounts {1} each night')",
+            a.organization, a.app
+        ))
+        .await;
+    looks
+        .tries_in(Duration::minutes(30), Met::Silence, false)
+        .await;
+    for ask in 1..=6 {
+        let tries = looks
+            .tries_in(Duration::minutes(2), Met::Silence, true)
+            .await;
+        assert!((1..=3).contains(&tries), "{ask}: {tries}");
+        // Once nobody asks any more and it was tried, the page says why it waits.
+        looks.goes_by(Duration::minutes(1)).await;
+        looks.tries(Met::Silence).await;
+        let look = setup.fixture.store.last_look(&setup.by, &setup.app);
+        let trouble = look.await.unwrap().under_way.unwrap().trouble;
+        assert_eq!(trouble.as_deref(), Some("No list."), "{ask}");
+    }
+    let tries = looks.tries_in(Duration::HOUR, Met::Silence, true).await;
+    assert!((50..=64).contains(&tries), "{tries}");
+}
+
+/// Nothing of the look of the night is changed by whoever asks.
+#[tokio::test]
+async fn whoever_asks_again_leaves_the_look_of_the_night_alone() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let a = setup.a();
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    looks
+        .run(&format!(
+            "DELETE FROM jobs; INSERT INTO jobs (id, organization_id, kind, app_id, key)
+            VALUES (gen_random_uuid(), '{0}', 'read_accounts', '{1}', 'read_accounts {1} each night')",
+            a.organization, a.app
+        ))
+        .await;
+    // It failed by itself, so its next try is far away.
+    looks
+        .tries_in(Duration::minutes(22), Met::Doubt, false)
+        .await;
+    let of_the_night = "SELECT concat_ws(' ', attempts, next_at, last_error, data) FROM jobs
+        WHERE key LIKE '% each night'";
+    let before = setup.value(of_the_night).await;
+    assert!(before.contains("No list."), "{before}");
+    looks.asks().await;
+    assert!(looks.tries(Met::Doubt).await);
+    // The second of these finds that of the night alone, since the other was asked for right now.
+    looks.asks().await;
+    looks.asks().await;
+    assert_eq!(setup.value(of_the_night).await, before);
+}
+
 /// However often somebody asks, the app is asked about once a minute at most.
 #[tokio::test]
 async fn whoever_goes_on_asking_has_a_look_tried_once_a_minute_at_most() {
