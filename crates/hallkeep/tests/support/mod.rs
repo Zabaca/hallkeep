@@ -263,6 +263,11 @@ impl Server {
         &self.ring
     }
 
+    /// It starts with this one from now on.
+    pub fn give_ring(&mut self, ring: &str) {
+        ring.clone_into(&mut self.ring);
+    }
+
     /// What the program opens with that is sealed in its database.
     pub fn key_ring(&self) -> KeyRing {
         KeyRing::parse(&self.ring).unwrap()
@@ -298,7 +303,7 @@ impl Server {
     }
 
     /// What it said until it had started, or until it ended.
-    fn try_to_start(&mut self) -> String {
+    pub fn try_to_start(&mut self) -> String {
         let mut process = self
             .serve()
             .stdout(Stdio::piped())

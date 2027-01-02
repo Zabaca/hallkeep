@@ -176,7 +176,7 @@ pub enum RingError {
     )]
     Empty,
     #[error(
-        "This key ring does not open this database: ring key {missing} is not in it. Start Hallkeep with the key ring that holds {missing}, or connect it to the database this key ring belongs to. If that key ring is lost for good, see docs/signing-key.md."
+        "This key ring does not open this database: ring key {missing} is not in it. Start Hallkeep with the key ring that holds {missing}, or connect it to the database this key ring belongs to. If that key ring is lost for good, `hallkeep key-ring lost` says what that costs, and docs/signing-key.md how to go on."
     )]
     WrongRing { missing: String },
     #[error(
@@ -325,6 +325,17 @@ impl KeyRing {
             return Ok(RingCheck::Known);
         }
         Ok(RingCheck::Store(self.seal_as(CHECK, &[])?))
+    }
+
+    /// Whether this is the check value of a ring key that is in the key ring.
+    pub fn open_check(&self, check: &Sealed) -> Result<(), OpenError> {
+        self.open_as(CHECK, check).map(drop)
+    }
+
+    /// What the ring keys are called in messages, the last one last. It is no secret.
+    pub fn names(&self) -> Vec<String> {
+        let all = self.older.iter().chain(std::iter::once(&self.newest));
+        all.map(|key| key.id.to_string()).collect()
     }
 
     fn seal_as(&self, context: &[u8], value: &[u8]) -> Result<Sealed, LibraryFailed> {

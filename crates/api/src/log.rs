@@ -1433,6 +1433,13 @@ pub fn did(event: &Event) -> String {
         Event::KeyMade { agent, .. } => format!("made a key for the agent {}", agent.name),
         Event::KeyEnded { agent, .. } => format!("ended a key of the agent {}", agent.name),
         Event::RingKeyAdded => "began to use a new ring key".to_owned(),
+        Event::RingKeyLost { lost, .. } => {
+            let lost: Vec<_> = lost.iter().map(|(what, count)| secret(what, *count)).collect();
+            format!(
+                "took out what was encrypted with a ring key that is lost: {}",
+                lost.join(", ")
+            )
+        }
         Event::SigningKeyAdded { .. } => "added a signing key".to_owned(),
         Event::SigningKeyActivated { .. } => "began to sign with another signing key".to_owned(),
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
@@ -2337,6 +2344,42 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let entries = entries.map_err(failed)?;
     let entries = List::of(entries, |one| one.id.as_uuid(), EntryShown::from);
     Ok(Answer::of(&entries))
+}
+
+/// What a ring key was lost for, as whoever has to enter it again knows it.
+fn secret(what: &str, count: u32) -> String {
+    let (one, more) = match what {
+        "mail_password" => (
+            "the password of the mail server",
+            "passwords of mail servers",
+        ),
+        "app_token" => (
+            "the token of an app for accounts",
+            "tokens of apps for accounts",
+        ),
+        "outside_secret" => (
+            "the secret of an outside login",
+            "secrets of outside logins",
+        ),
+        "saml_key" => ("a key for SAML", "keys for SAML"),
+        "approval" => (
+            "a request that waited for a yes",
+            "requests that waited for a yes",
+        ),
+        "second_step" => ("an authenticator app", "authenticator apps"),
+        "letter" => ("a letter that waited", "letters that waited"),
+        "signing_key" => ("a signing key", "signing keys"),
+        "ring_check" => ("the mark of the ring key", "marks of ring keys"),
+        _ => (
+            "something that somebody was in the middle of",
+            "things that people were in the middle of",
+        ),
+    };
+    if count == 1 {
+        one.to_owned()
+    } else {
+        format!("{count} {more}")
+    }
 }
 
 #[cfg(test)]

@@ -70,3 +70,17 @@ The lead adds a line here for each thing that somebody notices while an older co
 - Keys are looked up at one moment, and that moment is now after the wait for this command and not before it.
 - Whoever holds the audit log is named. The command waited ten seconds for them and then said that the database is away.
 - A name that an app with SAML was told after the backup is free again. Tried: somebody else who has that address by now is let into the account. Hallkeep cannot know the name, so the command names the apps and the guide says what to look at.
+
+## Result of 53b, the first half: a lost key ring or signing key
+
+`hallkeep key-ring lost` and `hallkeep signing-key new` do what the SQL in `docs/signing-key.md` did, and the guide leads through them. Changing ring keys and signing keys under load is a pull request of its own.
+
+- **What is sealed** is in eleven columns, and `store`'s `lost_keys` goes through all of them. A test holds its list against the columns of the database, so a new one cannot be forgotten.
+- **A wrong key ring** cannot be told from a lost one by the program. So a look names the ring keys that the database was used with, and a yes has to name exactly those. A script that was made for one key ring costs another nothing. The warning stands beside the command to be given, and a yes that names others is not told the right ones.
+- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. What is connected is judged by the rule of 53a, by the same function (`who_is_in_the_way`): anything that may change the tables. It takes the tables first and looks after that. A name for copies that serve, as it was first, missed one behind a pooler and one of an older version.
+- **A copy that starts at that moment** had no connection for some milliseconds after its last look at the key ring. It looks again now, over the connections that it keeps. The names of the missing ring keys are compared inside the transaction, and what was sealed since the look gives all of it up.
+- `signing-key new` takes out only what does not open, so it may run beside one.
+- **An authenticator app that is lost** keeps its place with a secret that nobody has. Without that row somebody would get in with a password alone.
+- **The marks of ring keys** go with them, and the new one gets its mark in the same change: from then on the old key ring is the wrong one.
+- **No migration:** the walls that were there reach everything. The commands do not bring a database up to date either, since it may be the wrong one. They say so and stop.
+- **Organizations that have ended** are gone through as well, since they can be brought back.

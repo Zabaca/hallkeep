@@ -739,6 +739,13 @@ const HELD: &[(&str, Held)] = &[
     ("ending::who_may_be_two_people", Not("the machine itself")),
     ("ending::remove_ended_within", Not("the program itself")),
     ("ending::remove_one", Not("the program itself")),
+    ("lost_keys::lost_sealed", Not("the machine itself")),
+    ("lost_keys::go", Not("the machine itself")),
+    ("lost_keys::second_steps_of", Not("the machine itself")),
+    (
+        "lost_keys::take_out_signing_keys",
+        Not("the machine itself"),
+    ),
     ("restored::restored", Not("the machine itself")),
     ("restored::end_what_came_back", Not("the machine itself")),
     (

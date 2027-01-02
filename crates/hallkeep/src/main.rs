@@ -23,6 +23,7 @@ mod jobs;
 mod key_ring;
 mod keys;
 mod links;
+mod lost_keys;
 mod mail;
 mod memory;
 mod moving;
@@ -53,7 +54,7 @@ mod sockets;
 #[cfg(test)]
 mod strangers;
 
-use config::{AddressSetting, DatabaseSetting, ListenSetting, ServeSettings};
+use config::{AddressSetting, DatabaseSetting, KeyRingSetting, ListenSetting, ServeSettings};
 use mail::MailSettings;
 
 #[cfg(not(panic = "unwind"))]
@@ -72,6 +73,9 @@ enum Command {
     /// The secret, kept outside the database, that opens what the database holds encrypted.
     #[command(subcommand)]
     KeyRing(KeyRingCommand),
+    /// The key that signs what apps are told. Hallkeep makes and changes it by itself.
+    #[command(subcommand)]
+    SigningKey(SigningKeyCommand),
     /// Start Hallkeep. With an empty database it prints a link to set it up with.
     Serve(Box<ServeSettings>),
     /// Say whether the Hallkeep on this machine is ready to sign people in. For whatever watches over
@@ -233,6 +237,42 @@ enum KeyRingCommand {
         #[arg(long)]
         if_missing: bool,
     },
+    /// For when ring keys are lost for good: take everything out of the database that was encrypted with them,
+    /// so that Hallkeep starts again with the key ring that you give here. Without --yes it tries every secret
+    /// with that key ring, says what would stop, and changes nothing.
+    Lost {
+        /// The ring keys that are lost, each by the 16 letters and digits that Hallkeep calls it by
+        #[arg(value_name = "RING_KEY", requires = "yes")]
+        ring_keys: Vec<String>,
+        /// You have looked for them everywhere, and every copy of Hallkeep is stopped
+        #[arg(long, requires = "ring_keys")]
+        yes: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        key_ring: KeyRingSetting,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
+}
+
+#[derive(Subcommand)]
+enum SigningKeyCommand {
+    /// Take out the signing keys that do not open, though the key ring is the right one, so that Hallkeep makes
+    /// a new one. Without --yes it says what would stop, and changes nothing. One that opens always stays.
+    New {
+        /// The rows of the keys cannot be restored, and you want to go on without them
+        #[arg(long)]
+        yes: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        key_ring: KeyRingSetting,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
 }
 
 fn main() -> ExitCode {
@@ -269,11 +309,26 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
             | Command::RemoveName { json: true, .. }
             | Command::Restored { json: true, .. }
             | Command::TestMail { json: true, .. }
+            | Command::KeyRing(KeyRingCommand::Lost { json: true, .. })
+            | Command::SigningKey(SigningKeyCommand::New { json: true, .. })
     );
     let done = match command {
         Command::KeyRing(KeyRingCommand::New { file, if_missing }) => {
             key_ring::new(&file, if_missing)
         }
+        Command::KeyRing(KeyRingCommand::Lost {
+            ring_keys,
+            yes,
+            key_ring,
+            database,
+            ..
+        }) => lost_keys::ring_lost(&database, &key_ring, &ring_keys, yes, json).await,
+        Command::SigningKey(SigningKeyCommand::New {
+            yes,
+            key_ring,
+            database,
+            ..
+        }) => lost_keys::signing_key_new(&database, &key_ring, yes, json).await,
         Command::Serve(settings) => serve::serve(&settings).await,
         Command::Ready(listen) => ready::ready(&listen),
         Command::Migrate(database) => migrate(&database).await,
@@ -385,17 +440,25 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         .and_then(|said| said.rsplit_once(" ["))
         .unwrap_or((&said, "failed"));
     let exit = match code {
-        "value_wrong" | "organization_unclear" | "address_unclear" | "not_sure" => Exit::Usage,
+        "value_wrong"
+        | "organization_unclear"
+        | "address_unclear"
+        | "not_sure"
+        | "ring_key_not_named" => Exit::Usage,
         "address_not_found" | "front_check_not_found" | "organization_not_found" => Exit::NotFound,
         "agent_has_another_role"
         | "name_taken"
         | "address_taken"
         | "address_only_shown"
+        | "changed_meanwhile"
         | "database_in_use"
         | "ended_too_long_ago" => Exit::Conflict,
         _ => Exit::Failed,
     };
-    if json {
+    // One that has more to say than that is JSON already.
+    if json && detail.starts_with('{') {
+        (detail.to_owned(), exit)
+    } else if json {
         // The first sentence says what is wrong, and the rest what to do.
         let (detail, fix) = match detail.split_once(". ") {
             Some((detail, fix)) => (format!("{detail}."), fix),

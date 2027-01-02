@@ -87,32 +87,31 @@ pub struct Opened {
 
 impl Opened {
     pub async fn open(database_url: &str, ring: KeyRing) -> Result<Self, StartError> {
-        let verify = |checks: &[Vec<u8>]| {
-            let checks: Vec<_> = checks.iter().cloned().map(Sealed::from_bytes).collect();
-            ring.verify(&checks)
-        };
         // Once before the database is brought up to date, and once when it has the table for it.
         let store = Store::open_if(database_url, |checks| -> Result<(), StartError> {
             // Whether there is one to store is for the second time.
-            Ok(verify(checks).map(drop)?)
+            Ok(verify(&ring, checks).map(drop)?)
         })
         .await?;
-        store
-            .check_key_ring(|checks| {
-                Ok(match verify(checks)? {
-                    RingCheck::Known => None,
-                    RingCheck::Store(check) => Some(check.as_bytes().to_vec()),
-                })
-            })
-            .await?
-            .map_err(StartError::Ring)?;
         let keys = watch::Sender::new(Err(NoKeys::NotYet));
-        Ok(Self {
+        let opened = Self {
             store,
             ring: Arc::new(ring),
             keys,
             unsaved: Mutex::default(),
-        })
+        };
+        opened.check_ring().await?;
+        Ok(opened)
+    }
+
+    async fn check_ring(&self) -> Result<(), StartError> {
+        let checked = self.store.check_key_ring(|checks| {
+            Ok(match verify(&self.ring, checks)? {
+                RingCheck::Known => None,
+                RingCheck::Store(check) => Some(check.as_bytes().to_vec()),
+            })
+        });
+        checked.await?.map_err(StartError::Ring)
     }
 
     /// For whoever seals or opens what is private.
@@ -125,12 +124,15 @@ impl Opened {
         self.keys.subscribe()
     }
 
-    /// The same, over this many connections to the database.
-    pub fn with_connections(self, connections: u32) -> Self {
-        Self {
+    /// The same, over this many connections to the database. None of them is open yet, and while this copy has none,
+    /// `hallkeep key-ring lost` does not see it. So the key ring is looked at again over one that stays.
+    pub async fn with_connections(self, connections: u32) -> Result<Self, StartError> {
+        let opened = Self {
             store: self.store.with_connections(connections),
             ..self
-        }
+        };
+        opened.check_ring().await?;
+        Ok(opened)
     }
 
     /// The same, with as many letters a day for each organization.
@@ -280,24 +282,30 @@ impl Opened {
     }
 }
 
+fn verify(ring: &KeyRing, checks: &[Vec<u8>]) -> Result<RingCheck, RingError> {
+    let checks: Vec<_> = checks.iter().cloned().map(Sealed::from_bytes).collect();
+    ring.verify(&checks)
+}
+
 fn read(rows: &[SigningKeyRow]) -> Result<Vec<SigningKey>, KeysError> {
-    let read = |row: &SigningKeyRow| {
-        Some(SigningKey {
-            id: row.id,
-            issuer: row.issuer,
-            algorithm: Algorithm::from_name(&row.algorithm)?,
-            state: State::from_name(&row.state)?,
-            since: row.since,
-            private_key: Sealed::from_bytes(row.private_key.clone()),
-            public_key: serde_json::from_value(row.public_key.clone()).ok()?,
-        })
-    };
     rows.iter()
-        .map(|row| read(row).ok_or(KeysError::Unknown { id: row.id }))
+        .map(|row| read_one(row).ok_or(KeysError::Unknown { id: row.id }))
         .collect()
 }
 
-fn read_past(row: &PastKeyRow) -> Result<PastKey, KeysError> {
+pub(crate) fn read_one(row: &SigningKeyRow) -> Option<SigningKey> {
+    Some(SigningKey {
+        id: row.id,
+        issuer: row.issuer,
+        algorithm: Algorithm::from_name(&row.algorithm)?,
+        state: State::from_name(&row.state)?,
+        since: row.since,
+        private_key: Sealed::from_bytes(row.private_key.clone()),
+        public_key: serde_json::from_value(row.public_key.clone()).ok()?,
+    })
+}
+
+pub(crate) fn read_past(row: &PastKeyRow) -> Result<PastKey, KeysError> {
     let read = || {
         Some(PastKey {
             id: row.id,
@@ -595,33 +603,16 @@ mod tests {
         assert_eq!(opened.store.signing_keys(issuer).await.unwrap(), rows);
     }
 
-    /// `docs/signing-key.md` says what to do when a key is lost for good. This does just that.
+    /// Refusal R77. A copy has no connection for a moment as it starts, and then nobody sees that it is there.
     #[tokio::test]
-    async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
-        let guide = include_str!("../../../docs/signing-key.md");
-        let mut steps = guide.split("```sql\n").skip(1);
-        let mut step = || steps.next().unwrap().split("```").next().unwrap();
-        let (one_key, whole_ring) = (step(), step());
+    async fn a_copy_looks_at_its_key_ring_over_the_connections_that_it_keeps() {
         let database = TestDatabase::create().await;
-        let (lost, new) = (ring(), ring());
-        open(&database, &lost).await.unwrap();
-        database
-            .run("INSERT INTO issuers (id, origin, passkey_domain) VALUES (gen_random_uuid(), 'https://login.example.com', 'login.example.com')")
-            .await;
-        let look = async |ring: &str| {
-            let opened = open(&database, ring).await.unwrap();
-            let next = opened.look_after_signing_keys(OffsetDateTime::now_utc());
-            assert_eq!(next.await, EVERY);
-            database.value("SELECT id::text FROM signing_keys").await
-        };
-        let first = look(&lost).await;
-        database.run(one_key).await;
-        let second = look(&lost).await;
-        assert_ne!(first, second);
-        assert_eq!(refused(&database, &new).await, "key_ring_wrong");
-        database.run(whole_ring).await;
-        let third = look(&new).await;
-        assert_ne!(second, third);
+        let (old, new) = (ring(), ring());
+        let starts = open(&database, &old).await.unwrap();
+        database.run("DELETE FROM key_ring_checks").await;
+        open(&database, &new).await.unwrap();
+        let started = starts.with_connections(20).await;
+        assert_eq!(started.err().unwrap().code(), "key_ring_wrong");
     }
 
     #[tokio::test]
