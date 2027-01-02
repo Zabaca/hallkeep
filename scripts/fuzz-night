@@ -258,6 +258,8 @@ end() {
     while read -r target; do
       # What did not run tonight keeps what it had.
       if [ -d "$night/found/$target" ]; then
+        # A round that was cut short has not seen to this.
+        rm -f "$night/found/$target"/finds/slow-unit-*
         rm -rf "${state:?}/$target"
         cp -R "$night/found/$target" "$state/$target"
       fi

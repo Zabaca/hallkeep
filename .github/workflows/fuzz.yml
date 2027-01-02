@@ -123,9 +123,14 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name fuzz-plan --dir target/plan
           export PATH="$RUNNER_TEMP/age:$PATH"
           scripts/fuzz-night open target/plan/plan.age
-          # A machine that was lost left nothing, and goes on from what the last night left.
-          if [ "$ROUND" -gt 1 ] && gh run download "$GITHUB_RUN_ID" --name "fuzz-found-$MACHINE" --dir target/before; then
-            scripts/fuzz-night open "target/before/found.$MACHINE.age"
+          # A machine that was lost left nothing, and goes on from what the last night left. What was left and cannot
+          # be had fails the round, so that it is not written over.
+          if [ "$ROUND" -gt 1 ]; then
+            left="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=fuzz-found-$MACHINE" --jq .total_count)"
+            if [ "$left" != 0 ]; then
+              gh run download "$GITHUB_RUN_ID" --name "fuzz-found-$MACHINE" --dir target/before
+              scripts/fuzz-night open "target/before/found.$MACHINE.age"
+            fi
           fi
         env:
           GH_TOKEN: ${{ github.token }}

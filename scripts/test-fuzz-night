@@ -26,7 +26,7 @@ echo "$*" >>asked
 # The run is cancelled while this is asked for, with something found if it was trying inputs.
 if [ -e cut-at ] && [[ "$*" == *"$(cat cut-at)"* ]]; then
   for one in "$@"; do
-    case "$one" in -artifact_prefix=*) echo bad >"${one#*=}crash-1" ;; esac
+    case "$one" in -artifact_prefix=*) echo bad >"${one#*=}crash-1" && echo slow >"${one#*=}slow-unit-1" ;; esac
   done
   kill -TERM "$PPID"
   sleep 1
@@ -228,6 +228,7 @@ if scripts/fuzz-night end >>public 2>&1; then wrong "a run that was cut short is
 [ -e target/fuzz-night/state/one/finds/crash-1 ] || wrong "what a round found before it was cut short is lost"
 [ -e target/fuzz-night/state/one/inputs/new ] || wrong "a round that was cut short loses the inputs"
 grep -q "^### one fails since a run that was cut short$" "$told" || wrong "it does not say since when, of a cut run: $(cat "$told")"
+[ ! -e target/fuzz-night/state/one/finds/slow-unit-1 ] || wrong "one that was only slow is a find when the round is cut short"
 
 echo finds >does.one
 fresh_plan
@@ -310,6 +311,8 @@ done
 grep -q "if: \${{ always() && needs.plan.result == 'success' }}" "$workflow" ||
   wrong "a run that is cancelled leaves nothing to the next night"
 if grep -q "if: \${{ !cancelled() }}" "$workflow"; then wrong "a step of a cancelled run does not run"; fi
+grep -q 'artifacts?name=fuzz-found-$MACHINE' "$workflow" ||
+  wrong "what a round left and could not be had is written over, as if the machine had been lost"
 grep -q "queue: max" "$workflow" || wrong "a run that waits is cancelled by the next one"
 
 [ -z "$bad" ] || exit 1
