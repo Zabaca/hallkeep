@@ -634,3 +634,135 @@ test("one question of who is there that gets no answer takes nothing off the pag
   await page.waitForTimeout(1000);
   await expect(secret).toHaveText(value);
 });
+
+/** Holds back the answer to a POST of `of`, which is made all the same, until it is let come. */
+async function heldBack(page: Page, of: RegExp) {
+  let made = (_: Record<string, unknown>) => {};
+  const answer = new Promise<Record<string, unknown>>((resolve) => {
+    made = resolve;
+  });
+  let open = () => {};
+  const until = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  await page.route(of, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    made(await response.json());
+    await until;
+    await route.fulfill({ response });
+  });
+  const letCome = async () => {
+    const came = page.waitForResponse((one) => one.request().method() === "POST" && of.test(one.url()));
+    open();
+    await (await came).finished();
+    await page.waitForTimeout(500);
+  };
+  return { answer, letCome };
+}
+
+/** The console finds that Noor is there, and they look at the page first. */
+async function looksFirst(page: Page) {
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toContainText("Noor Haddad is signed in now", { timeout: 300 });
+  }).toPass();
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+
+const main = (page: Page, name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
+
+/** To an app by way of another page, without loading anything anew. */
+async function opens(page: Page, app: string) {
+  await main(page, "People").click();
+  await main(page, "Apps").click();
+  await page.getByRole("list", { name: "Apps", exact: true }).getByText(app).first().click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(app);
+}
+
+const clientSecret = (answer: Record<string, unknown>) =>
+  (answer.settings as { client_secret: string }).client_secret;
+
+/** Robin asks for a new secret of the wiki, and goes back in the browser before the answer is there. */
+async function leftWhileMade(hallkeep: Hallkeep, page: Page) {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.getByRole("list", { name: "Apps", exact: true }).getByText("Wiki").first().click();
+  const held = await heldBack(page, /\/apps\/[^/]+\/secret$/);
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await dialog(page).getByRole("button", { name: "Yes, make a new secret" }).click();
+  const value = clientSecret(await held.answer);
+  await page.goBack();
+  await expect(page).toHaveURL(`${home}/apps`);
+  await expect(dialog(page)).toHaveCount(0);
+  return { held, value };
+}
+
+test("who comes back alone finds the new secret that they asked for", async ({ hallkeep, device: _, page }) => {
+  const { held, value } = await leftWhileMade(hallkeep, page);
+  await held.letCome();
+  await opens(page, "Wiki");
+  await expect(beside(page).locator(".secret-value code").first()).toHaveText(value);
+});
+
+test("a new client secret is kept only for who made it", async ({ hallkeep, context, device: _, page }) => {
+  const { held, value } = await leftWhileMade(hallkeep, page);
+  await held.letCome();
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await opens(page, "Wiki");
+  await expect(beside(page).getByText("Client ID").first()).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(value);
+});
+
+test("a new proxy key is kept only for who made it", async ({ hallkeep, context, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any`);
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("No, it has none", { exact: true }).check();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await opens(page, "Rota");
+  const held = await heldBack(page, /\/front-check\/proxy-key$/);
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await dialog(page).getByRole("button", { name: "Yes, make a new key" }).click();
+  const { proxy_key: value } = (await held.answer) as { proxy_key: string };
+  await page.goBack();
+  await expect(dialog(page)).toHaveCount(0);
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await held.letCome();
+  await opens(page, "Rota");
+  await expect(beside(page).getByRole("group", { name: /^Which/ })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(value);
+});
+
+test("the secret of an app that was just added is kept only for who made it", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.getByRole("button", { name: "Add an app" }).or(page.getByRole("link", { name: "Add an app" })).click();
+  await page.getByText("Any app with OpenID Connect").click();
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("Yes", { exact: true }).check();
+  const held = await heldBack(page, /\/organizations\/[^/]+\/apps$/);
+  await page.getByRole("button", { name: "Add the app" }).click();
+  const value = clientSecret(await held.answer);
+  await page.goBack();
+  await expect(page.getByLabel("What is it called?")).toHaveCount(0);
+  await somebodyElse(context, hallkeep, page);
+  await looksFirst(page);
+  await held.letCome();
+  // Who may open it would be written next: that is not sent, and is said.
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await opens(page, "Rota");
+  await expect(beside(page).getByText("Client ID").first()).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(value);
+});

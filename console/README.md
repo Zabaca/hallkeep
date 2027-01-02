@@ -35,7 +35,7 @@ What is filled in is kept in the tab until it is saved, so a session that ends l
 
 **Nothing is changed in another's name.** Somebody else can sign in from another tab, so `api/client.ts` asks who is signed in before every change (`session/who.ts`) and sends nothing for another person, nor where `/me` no longer names anybody; the page stays, a read that is refused to them takes nothing off it, and nothing that is off the screen is shown to them from memory (`api/read.ts`), until whoever is there says what to do. Signing in leaves the page, so a dialog says what to copy first. A change is two requests of the 100 at once for that reason. A list that is sent one line at a time stops at `somebody_else` and `not_sent`, as `people/Add.tsx` does.
 
-**What is shown once** is a `SecretOnce`, and `styles/shared.css` never hides it, or what holds it, behind something that is still loading. One that is kept in memory until it is saved is forgotten once they go on without it (`whenLeft` in `lib/holding.ts`).
+**What is shown once** is a `SecretOnce`, and `styles/shared.css` never hides it, or what holds it, behind something that is still loading. One that is kept in memory until it is saved is forgotten once they go on without it (`whenLeft` in `lib/holding.ts`). It is kept only for who made it: once somebody else is there, what is not on the screen is forgotten (`useOnScreen` in `apps/made.ts`).
 
 **How it shows errors.** Throw nothing and catch nothing: every part that acts or loads shows the API's problem with its fix, at the field that it names when the form has a `Field` of that name. The end of a session is seen to by the frame.
 
