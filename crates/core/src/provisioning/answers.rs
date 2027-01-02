@@ -105,6 +105,10 @@ pub struct AccountShown {
     pub user_name: String,
     #[serde(default)]
     pub addresses: Vec<String>,
+    /// What stands in it and is not known as theirs: some of the addresses, or the user name or the name where it has no
+    /// address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strange: Vec<String>,
 }
 
 /// Whose accounts wait for a person, for whoever reads it and says yes by name.

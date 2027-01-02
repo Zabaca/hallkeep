@@ -1125,8 +1125,12 @@ fn of<I>(one: &Mention<I>) -> String {
 }
 
 /// Another organization. Whoever offers it something knows no more than its id.
+fn is_by_id(one: &Mention<OrganizationId>) -> bool {
+    one.title == one.id.to_string()
+}
+
 fn other_one(one: &Mention<OrganizationId>) -> String {
-    if one.title == one.id.to_string() {
+    if is_by_id(one) {
         format!("with the id {}", one.id)
     } else {
         of(one)
@@ -1309,6 +1313,18 @@ fn said_not_theirs(many: u32, mut named: Vec<String>) -> String {
     format!(" Somebody had said of {named} that the account is not theirs.")
 }
 
+/// What the agent calls somebody whom it invites. The log does not have it, so it stands beside the change, and only where
+/// each has one is it known whose it is.
+fn name_given<'a>(event: &Event, asked: &'a Asked) -> Option<&'a str> {
+    let invites = |event: &&Event| matches!(event, Event::InvitationMade { .. });
+    let mut all = asked.events.iter().filter(invites);
+    if all.clone().count() != asked.names_given.len() {
+        return None;
+    }
+    let at = all.position(|one| one == event)?;
+    asked.names_given.get(at).map(String::as_str)
+}
+
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
     // Whoever signs up can open the app, and no owner has to say so first.
@@ -1327,7 +1343,10 @@ fn shall(event: &Event, asked: &Asked) -> String {
             of(app)
         );
     }
-    let will = will(event, &asked.known);
+    let mut will = will(event, &asked.known);
+    if let Some(name) = name_given(event, asked) {
+        will.push_str(&format!(" The agent calls them {}.", quoted(name)));
+    }
     if let Some(to_take) = to_take(event, asked) {
         return format!("{will} {to_take}");
     }
@@ -1368,17 +1387,29 @@ fn shall(event: &Event, asked: &Asked) -> String {
 }
 
 /// Which account it is, by all that tells it from the others that the app shows. An app can have two that are called
-/// alike and have the same address, and never two with one id.
+/// alike and have the same address, and never two with one id. What is not known as theirs is marked and comes first, since
+/// of many addresses only some are told.
 fn which(account: &AccountShown) -> String {
+    let is_strange = |one: &String| account.strange.contains(one);
+    let marked = |one: &String| {
+        let mark = if is_strange(one) {
+            " (not known as theirs)"
+        } else {
+            ""
+        };
+        quoted(one) + mark
+    };
     let mut says = Vec::new();
     if let Some(name) = account.name.as_ref().filter(|name| !name.is_empty()) {
-        says.push(format!("the name {}", quoted(name)));
+        says.push(format!("the name {}", marked(name)));
     }
     let is_said = account.addresses.contains(&account.user_name);
     if !account.user_name.is_empty() && !is_said {
-        says.push(format!("the user name {}", quoted(&account.user_name)));
+        says.push(format!("the user name {}", marked(&account.user_name)));
     }
-    let addresses: Vec<_> = account.addresses.iter().map(|one| quoted(one)).collect();
+    let mut addresses: Vec<_> = account.addresses.iter().collect();
+    addresses.sort_by_key(|one| !is_strange(one));
+    let addresses: Vec<_> = addresses.into_iter().map(marked).collect();
     if !addresses.is_empty() {
         let are = if addresses.len() == 1 {
             "address"
@@ -1721,10 +1752,14 @@ fn will(event: &Event, known: &[Known]) -> String {
                 settings::say(changes)
             )
         }
-        Event::SignInRulesChanged { changes } => format!(
-            "Change what everyone here needs to sign in. {}",
-            settings::say(changes)
-        ),
+        Event::SignInRulesChanged { changes } => {
+            let mut says = vec![format!(
+                "Change what everyone here needs to sign in. {}",
+                settings::say(changes)
+            )];
+            says.extend(settings::what_rules_mean(changes));
+            says.join(" ")
+        }
         // Whoever says yes says whose word is taken for who somebody is.
         Event::OutsideLoginAdded { login, set_up } if set_up.kind == "saml" => format!(
             "Add the outside login {} by SAML, turned off. {}",
@@ -1742,6 +1777,12 @@ fn will(event: &Event, known: &[Known]) -> String {
                 settings::say(changes),
                 by_saml(set_up)
             )];
+            says.extend(still_marked(set_up));
+            if hallkeep_core::takes_a_known_key(changes) && !set_up.key_may_be_known.is_empty() {
+                says.push(
+                    "What goes by this is another one, so say no if that one was meant.".to_owned(),
+                );
+            }
             says.extend(to_one_in_use(changes, set_up).map(str::to_owned));
             says.join(" ")
         }
@@ -1815,6 +1856,9 @@ fn will(event: &Event, known: &[Known]) -> String {
             login,
             set_up,
             before,
+            // Said of each certificate and of the addresses by what is believed.
+            kept: _,
+            names_are_addresses: _,
         } => {
             let leads_to = quoted(log::where_to(set_up));
             let mut says = vec![format!(
@@ -1826,6 +1870,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             }
             let only = set_up.only.as_deref().map(quoted);
             says.push(who_joins(&set_up.lets_in, only.as_deref()));
+            says.extend(still_marked(set_up));
             says.extend(before.iter().map(|before| what_was_before(before, known)));
             says.extend(open_to(set_up).map(|them| {
                 format!("It is open to the customers of {them}, so their people come in by it again too. How many that are is not known here.")
@@ -1862,9 +1907,14 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app)
         ),
         Event::AppOffered { app, to } => format!(
-            "Offer the app {} to the organization {}. Once it accepts, that organization decides who of its people can open it.",
+            "Offer the app {} to the organization {}. Once it accepts, that organization decides who of its people can open it.{}",
             of(app),
-            other_one(to)
+            other_one(to),
+            if is_by_id(to) {
+                " Hallkeep does not tell you what it is called: compare this id with the one that they gave you."
+            } else {
+                ""
+            }
         ),
         Event::SignUpTurnedOn {
             app,
@@ -2031,7 +2081,10 @@ fn will(event: &Event, known: &[Known]) -> String {
                     proxy_networks.join(", ")
                 )
             };
-            format!("End the front check of the app {}.{networks}", of(app))
+            format!(
+                "End the front check of the app {}. Its proxy is refused from then on, and nobody reaches the app through it.{networks}",
+                of(app)
+            )
         }
         Event::SamlKeyActivated {
             fingerprint,
@@ -2257,6 +2310,18 @@ fn will(event: &Event, known: &[Known]) -> String {
         // Nobody asks for these, and one that comes later is still told.
         other => format!("It {}.", by_others(&log::did(other))),
     }
+}
+
+/// Of which certificates that stay somebody said that others may have the key.
+fn still_marked(set_up: &OutsideLoginNoted) -> Option<String> {
+    let known = &set_up.key_may_be_known;
+    (!known.is_empty()).then(|| {
+        format!(
+            "Somebody said here that others may have the key to {}, and this login goes on believing {}.",
+            listed(known),
+            if known.len() == 1 { "it" } else { "them" }
+        )
+    })
 }
 
 /// What whoever says yes to a change of a login by SAML has to know, where people come in by it or could.
@@ -3542,6 +3607,8 @@ mod tests {
         };
         let both = |apps: &[&str]| {
             let on = Event::OutsideLoginTurnedOn {
+                kept: Vec::new(),
+                names_are_addresses: false,
                 login: login(),
                 set_up: set_up(apps),
                 before: None,
@@ -3659,6 +3726,8 @@ mod tests {
     #[test]
     fn turning_on_an_outside_login_says_who_is_believed_from_then_on() {
         let on = |set_up_by, owners| Event::OutsideLoginTurnedOn {
+            kept: Vec::new(),
+            names_are_addresses: false,
             login: Named {
                 id: hallkeep_core::OutsideLoginId::new(),
                 name: "Work".to_owned(),
@@ -4234,6 +4303,7 @@ mod tests {
                     "kim@example.com".to_owned(),
                     "office@example.com".to_owned(),
                 ],
+                strange: Vec::new(),
             }],
             ..asked(vec![Event::AccountAnswered {
                 app: app("Wiki"),
@@ -4285,6 +4355,7 @@ mod tests {
                 name: None,
                 user_name: "robin@example.com".to_owned(),
                 addresses: vec!["robin@example.com".to_owned()],
+                strange: Vec::new(),
             };
         }
         let words = said(&bare);
@@ -4293,5 +4364,139 @@ mod tests {
         bare.accounts.clear();
         let words = said(&bare);
         assert!(words.ends_with("Look at it there first."), "{words}");
+    }
+
+    /// What is not known as theirs is marked, and stands among the first though the app has it last.
+    #[test]
+    fn an_address_that_is_not_known_as_theirs_is_marked_and_comes_first() {
+        let mut account = AccountShown {
+            member: MembershipId::new(),
+            id: "7".to_owned(),
+            name: None,
+            user_name: "kim".to_owned(),
+            addresses: (0..12).map(|n| format!("kim{n}@example.com")).collect(),
+            strange: vec!["kim11@example.com".to_owned()],
+        };
+        let said = without_marks(&which(&account));
+        let first = "The app shows it with the user name \"kim\", the addresses \"kim11@example.com\" (not known as theirs), \"kim0@example.com\", ";
+        assert!(said.starts_with(first), "{said}");
+        assert_eq!(said.matches("not known").count(), 1);
+        // One without an address is known by what it is called.
+        account.addresses.clear();
+        account.strange = vec!["kim".to_owned()];
+        assert_eq!(
+            without_marks(&which(&account)),
+            "The app shows it with the user name \"kim\" (not known as theirs) and the id \"7\"."
+        );
+    }
+
+    #[test]
+    fn whoever_is_invited_is_told_by_the_name_that_the_agent_gave() {
+        let invited = |address: &str| Event::InvitationMade {
+            invitation: hallkeep_core::InvitationId::new(),
+            address: address.to_owned(),
+            role: Role::Admin,
+            groups: Vec::new(),
+            app: None,
+            app_role: None,
+            by_hand: false,
+            handed: false,
+            by_app: None,
+        };
+        let said = |names: &[&str]| {
+            let asked = Asked {
+                names_given: names.iter().map(|&name| name.to_owned()).collect(),
+                ..asked(vec![invited("a@example.com"), invited("b@example.com")])
+            };
+            asked
+                .events
+                .iter()
+                .map(|event| without_marks(&shall(event, &asked)))
+                .collect::<Vec<_>>()
+        };
+        let all = said(&["Ana", "Ben"]);
+        assert!(
+            all[0].contains("a@example.com") && all[0].ends_with(" The agent calls them \"Ana\".")
+        );
+        assert!(
+            all[1].ends_with(" The agent calls them \"Ben\"."),
+            "{all:?}"
+        );
+        // Of which one it is, nobody knows.
+        assert!(!said(&["Ana"]).concat().contains("calls them"));
+    }
+
+    #[test]
+    fn an_offer_to_an_id_says_that_it_is_to_be_compared() {
+        let id = OrganizationId::new();
+        let to = |title: &str| Event::AppOffered {
+            app: app("Wiki"),
+            to: Mention {
+                id,
+                name: title.to_owned(),
+                title: title.to_owned(),
+            },
+        };
+        let by_id = will(&to(&id.to_string()), &[]);
+        assert!(by_id.ends_with("compare this id with the one that they gave you."));
+        assert!(!will(&to("Lakeside"), &[]).contains("compare"));
+    }
+
+    /// Whoever takes another one away than the marked one reads so before the yes, and not only after it.
+    #[test]
+    fn a_certificate_whose_key_others_may_have_is_named_while_it_stays() {
+        let said = |because: &str, known: &[&str]| {
+            let change = |field: &str, from: &str, to: &str| Change {
+                field: field.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            };
+            let set_up = serde_json::json!({ "kind": "saml", "lets_in": "here_or_invited", "on": true,
+                "certificates": ["AA"], "key_may_be_known": known });
+            let event = Event::OutsideLoginChanged {
+                login: Named {
+                    id: hallkeep_core::OutsideLoginId::new(),
+                    name: "Work".to_owned(),
+                },
+                changes: vec![
+                    change("certificates", "AA, BB", "AA"),
+                    change("taken_because", "", because),
+                ],
+                set_up: serde_json::from_value(set_up).unwrap(),
+            };
+            (without_marks(&will(&event, &[])), log::did(&event))
+        };
+        let marked = "Somebody said here that others may have the key to AA, and this login goes on believing it.";
+        let another = "What goes by this is another one, so say no if that one was meant.";
+        let after = ". It goes on believing the certificate AA, whose key others may have";
+        let (asks, did) = said("key_may_be_known", &["AA"]);
+        assert!(asks.contains(&format!("{marked} {another}")), "{asks}");
+        assert!(did.ends_with(after), "{did}");
+        let (asks, did) = said("replaced", &["AA"]);
+        assert!(asks.contains(marked) && !asks.contains(another), "{asks}");
+        assert!(!did.contains(after), "{did}");
+        let (asks, did) = said("key_may_be_known", &[]);
+        assert!(!asks.contains("goes on believing") && !did.contains(after));
+    }
+
+    #[test]
+    fn a_change_of_the_sign_in_rules_says_what_it_comes_to() {
+        let said = |field: &str, from: &str, to: &str| {
+            let changes = vec![Change {
+                field: field.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }];
+            without_marks(&will(&Event::SignInRulesChanged { changes }, &[]))
+        };
+        assert!(said("second_step", "true", "false").ends_with("that alone lets people in."));
+        assert!(said("second_step", "false", "true").ends_with("would then need a recovery."));
+        let fewer = said("methods", "passkey, password", "passkey");
+        assert!(
+            fewer.contains("Signing in with a password no longer counts."),
+            "{fewer}"
+        );
+        let more = said("methods", "passkey", "passkey, password");
+        assert!(!more.contains("no longer counts"), "{more}");
     }
 }

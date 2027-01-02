@@ -55,7 +55,17 @@ pub async fn compared<S: Storage>(
             .storage
             .weigh_rules(by, None, &change, OffsetDateTime::now_utc());
         says = match touches.await {
-            Ok(touches) => counted(touches, stricter),
+            Ok(touches) if stricter => counted(touches, stricter),
+            // Nobody gets in less easily, and for whom it counts is said all the same.
+            Ok(touches) => {
+                let everybody = match touches.people {
+                    1 => "It counts for the 1 person who belongs here.".to_owned(),
+                    people => format!("It counts for all {people} people who belong here."),
+                };
+                let mut says = vec![everybody];
+                says.extend(counted(touches, stricter));
+                says
+            }
             Err(_) => vec!["How many people this touches could not be counted.".to_owned()],
         };
     }

@@ -23,6 +23,30 @@ pub fn say_of_new(changes: &[Change]) -> String {
     each.collect::<Vec<_>>().join(" ")
 }
 
+/// What a change of the sign-in rules comes to for people, as Settings says it beside the rules.
+pub fn what_rules_mean(changes: &[Change]) -> Vec<String> {
+    let mut says = Vec::new();
+    for change in changes {
+        match (change.field.as_str(), change.to.as_str()) {
+            ("methods", to) => {
+                let stays: Vec<_> = to.split(", ").collect();
+                let gone = change.from.split(", ").filter(|way| !stays.contains(way));
+                let gone: Vec<_> = gone.filter(|way| !way.is_empty()).collect();
+                if !gone.is_empty() {
+                    says.push(format!(
+                        "Signing in with {} no longer counts. Whoever has only that may not get in any more and would then need a recovery.",
+                        methods(&gone.join(", "))
+                    ));
+                }
+            }
+            ("second_step", "true") => says.push("Whoever has no passkey and no second step may not get in any more and would then need a recovery.".to_owned()),
+            ("second_step", _) => says.push("Where a password or a code by mail is taken, that alone lets people in.".to_owned()),
+            _ => {}
+        }
+    }
+    says
+}
+
 /// A sign-in rule by name, and what it says as it stands, for where what is now stands beside what would be.
 /// None for what is no rule of those.
 pub fn rule(field: &str, value: &str) -> Option<(&'static str, String)> {

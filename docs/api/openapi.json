@@ -2629,6 +2629,13 @@
             "description": "Whether people with an address at that domain can join without being invited.",
             "type": "boolean"
           },
+          "kept": {
+            "description": "Of a login by SAML that was turned on: the fingerprints of the certificates that the last try showed nothing of,\nand that stayed by the word of whoever turned it on. Absent when there were none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "key": {
             "description": "The id of the key.",
             "format": "uuid",
@@ -2639,6 +2646,11 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "kind_asked": {
+            "description": "Of what an agent asked for: the kind of the entry that it writes once it is done. Absent where `what` says enough.",
+            "example": "sign_up_turned_on",
+            "type": "string"
           },
           "known_until": {
             "description": "The newest thing that the backup knew of, when the database was restored from one. What came after the backup\nis missing here.",
@@ -2666,6 +2678,10 @@
             "description": "The yes to what comes from another login server.",
             "format": "uuid",
             "type": "string"
+          },
+          "names_are_addresses": {
+            "description": "Of the same: true when its server told people apart by their email address, and whoever turned it on took that.",
+            "type": "boolean"
           },
           "on_date": {
             "description": "The date on which they were to leave, when Hallkeep ended their membership by it.",
@@ -8089,6 +8105,13 @@
             "description": "Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.",
             "example": "https://login.northwind.example",
             "type": "string"
+          },
+          "key_may_be_known": {
+            "description": "Of `saml` alone: those of them of which somebody had said that others may have the key. Absent when there are none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "kind": {
             "description": "`google`, `github`, `open_id` or `saml`.",

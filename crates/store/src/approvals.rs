@@ -1710,6 +1710,10 @@ fn as_text(did: &Did, to_take: &[(Uuid, String, String)]) -> Result<String> {
     if !did.accounts.is_empty() {
         text.push_str(&serde_json::to_string(&did.accounts).map_err(|_| encoding())?);
     }
+    // The same. The log does not have it, and whoever says yes reads it.
+    if !did.names_given.is_empty() {
+        text.push_str(&serde_json::to_string(&did.names_given).map_err(|_| encoding())?);
+    }
     // The same. No event has the id of a role that is new, so it would be another one each time.
     if !to_take.is_empty() {
         text.push_str(&serde_json::to_string(to_take).map_err(|_| encoding())?);

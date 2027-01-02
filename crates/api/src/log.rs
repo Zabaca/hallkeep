@@ -398,6 +398,9 @@ pub struct Details {
     /// The agent that had asked for what was answered. `what` and whom or what it is about are with it.
     #[schema(nullable = false)]
     asked_by: Option<Who>,
+    /// Of what an agent asked for: the kind of the entry that it writes once it is done. Absent where `what` says enough.
+    #[schema(nullable = false, example = "sign_up_turned_on")]
+    kind_asked: Option<String>,
     /// How many more things an agent asked for at once than the one that is told of here.
     #[schema(nullable = false)]
     more: Option<usize>,
@@ -516,6 +519,13 @@ pub struct Details {
     /// How the outside login is set up, after a change as it is with it. Of one that was removed, how it was.
     #[schema(nullable = false)]
     set_up: Option<OutsideLoginSetUp>,
+    /// Of a login by SAML that was turned on: the fingerprints of the certificates that the last try showed nothing of,
+    /// and that stayed by the word of whoever turned it on. Absent when there were none.
+    #[schema(nullable = false)]
+    kept: Option<Vec<String>>,
+    /// Of the same: true when its server told people apart by their email address, and whoever turned it on took that.
+    #[schema(nullable = false)]
+    names_are_addresses: Option<bool>,
     /// Of somebody who came by a server that speaks SAML: the fingerprint of the certificate that signed for them.
     #[schema(nullable = false)]
     certificate: Option<String>,
@@ -546,6 +556,9 @@ pub struct OutsideLoginSetUp {
     /// Of `saml` alone: the fingerprints of the certificates that answers are taken by. Absent when there are none.
     #[schema(nullable = false)]
     certificates: Option<Vec<String>>,
+    /// Of `saml` alone: those of them of which somebody had said that others may have the key. Absent when there are none.
+    #[schema(nullable = false)]
+    key_may_be_known: Option<Vec<String>>,
     /// True when people came in by it at that time. Absent when nobody could.
     #[schema(nullable = false)]
     on: Option<bool>,
@@ -915,6 +928,15 @@ fn leads_to(login: &Named<OutsideLoginId>, set_up: &OutsideLoginNoted) -> String
     format!("{}, which leads to {}", login.name, where_to(set_up))
 }
 
+fn these_certificates(fingerprints: &[String]) -> String {
+    let what = if fingerprints.len() == 1 {
+        "the certificate"
+    } else {
+        "the certificates"
+    };
+    format!("{what} {}", listed(fingerprints))
+}
+
 pub(crate) fn where_to(set_up: &OutsideLoginNoted) -> &str {
     match (&set_up.issuer, set_up.kind.as_str()) {
         // Whoever sets it up writes the issuer as they like, and people are sent to the address.
@@ -952,12 +974,45 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         role,
         outside_login,
         outside_field,
+        kind_asked,
         ..
     } = about;
     let outside = outside_login.as_ref().map(|one| &one.name);
     let member = member.as_ref().map(|one| one.name.as_str());
     let app = app.as_ref().map(|one| format!("the app {}", one.title));
-    let asked = match (what, member, address, app) {
+    let an_app = || app.clone().unwrap_or_else(|| "an app".to_owned());
+    let login = || {
+        outside.map_or_else(
+            || "an outside login".to_owned(),
+            |name| format!("the outside login {name}"),
+        )
+    };
+    // One reason stands for several things, so the entry that it writes once it is done says which of them it is.
+    let by_kind = match kind_asked.as_deref() {
+        Some("organization_made") => Some(format!("open {} to a new customer", an_app())),
+        Some("sign_up_turned_on") => Some(format!("let people sign up to {}", an_app())),
+        Some("sign_up_changed") => Some(format!("let more people sign up to {}", an_app())),
+        Some("customer_making_turned_on") => {
+            Some(format!("let {} make its own customers", an_app()))
+        }
+        Some("domain_joins_changed") => {
+            Some("let people with an address at a domain join by themselves".to_owned())
+        }
+        Some("app_offered") => Some(format!("open {} to another organization", an_app())),
+        Some("front_check_ended") => Some(format!("end the front check of {}", an_app())),
+        Some("outside_login_opened") => {
+            Some(format!("open {} to the customers of {}", login(), an_app()))
+        }
+        Some("outside_login_closed") => Some(format!(
+            "close {} to the customers of {}",
+            login(),
+            an_app()
+        )),
+        Some("outside_login_turned_off") => Some(format!("turn off {}", login())),
+        Some("outside_login_removed") => Some(format!("remove {}", login())),
+        _ => None,
+    };
+    let asked = by_kind.or_else(|| match (what, member, address, app.clone()) {
         ("makes_owner" | "makes_admin", Some(member), ..) => {
             let role = role.map_or("an admin", words::a);
             Some(format!("make {member} {role}"))
@@ -997,10 +1052,8 @@ fn asked_for(what: &str, about: &Gravest) -> String {
             Some(format!("have less asked of whoever signs in to {app}"))
         }
         ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
-        ("opens_to_others", _, _, app) => {
-            let app = app.unwrap_or_else(|| "an app".to_owned());
-            Some(format!("open {app} to another organization"))
-        }
+        // An entry from before does not say to whom.
+        ("opens_to_others", ..) => Some(format!("open {} to others", an_app())),
         ("takes_in_app", _, _, Some(app)) => {
             Some(format!("take in {app} from another organization"))
         }
@@ -1047,7 +1100,7 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         ("changes_sign_in_page", ..) => Some("change what the sign-in page shows".to_owned()),
         // From before it was written down, or by a later version.
         _ => None,
-    };
+    });
     let Some(asked) = asked else {
         return format!("asked for an approval ({})", what.replace('_', " "));
     };
@@ -1479,8 +1532,17 @@ pub fn did(event: &Event) -> String {
             changes,
             set_up,
         } => {
+            let known = &set_up.key_may_be_known;
+            let stays = if hallkeep_core::takes_a_known_key(changes) && !known.is_empty() {
+                format!(
+                    ". It goes on believing {}, whose key others may have",
+                    these_certificates(known)
+                )
+            } else {
+                String::new()
+            };
             format!(
-                "changed the outside login {}: {}",
+                "changed the outside login {}: {}{stays}",
                 leads_to(login, set_up),
                 fields(changes)
             )
@@ -1499,8 +1561,24 @@ pub fn did(event: &Event) -> String {
         Event::OutsideLoginRemoved { login, set_up, .. } => {
             format!("removed the outside login {}", leads_to(login, set_up))
         }
-        Event::OutsideLoginTurnedOn { login, set_up, .. } => {
-            format!("turned on the outside login {}", leads_to(login, set_up))
+        Event::OutsideLoginTurnedOn {
+            login,
+            set_up,
+            kept,
+            names_are_addresses,
+            ..
+        } => {
+            let mut said = format!("turned on the outside login {}", leads_to(login, set_up));
+            if !kept.is_empty() {
+                said.push_str(&format!(
+                    ", and kept {}, of which the last try shows nothing",
+                    these_certificates(kept)
+                ));
+            }
+            if *names_are_addresses {
+                said.push_str(", and took it that its server tells people apart by their email address");
+            }
+            said
         }
         Event::OutsideLoginTurnedOff { login, set_up, .. } => {
             format!("turned off the outside login {}", leads_to(login, set_up))
@@ -2473,6 +2551,46 @@ mod tests {
             (
                 json!({ "approval": id, "what": "makes_key", "agent": { "id": id, "name": "deploy" } }),
                 "asked to give the agent deploy a key",
+            ),
+            (
+                json!({ "approval": id, "what": "opens_to_others", "kind_asked": "sign_up_changed" }),
+                "asked to let more people sign up to an app",
+            ),
+            (
+                json!({ "approval": id, "what": "opens_to_others", "kind_asked": "customer_making_turned_on" }),
+                "asked to let an app make its own customers",
+            ),
+            (
+                json!({ "approval": id, "what": "opens_to_others", "kind_asked": "app_offered" }),
+                "asked to open an app to another organization",
+            ),
+            (
+                json!({ "approval": id, "what": "opens_to_others", "kind_asked": "organization_made" }),
+                "asked to open an app to a new customer",
+            ),
+            (
+                json!({ "approval": id, "what": "opens_to_others", "kind_asked": "domain_joins_changed" }),
+                "asked to let people with an address at a domain join by themselves",
+            ),
+            (
+                json!({ "approval": id, "what": "opens_to_others", "outside_login": northwind, "kind_asked": "outside_login_opened" }),
+                "asked to open the outside login Northwind to the customers of an app",
+            ),
+            (
+                json!({ "approval": id, "what": "changes_sign_in_rules", "outside_login": northwind, "kind_asked": "outside_login_turned_off" }),
+                "asked to turn off the outside login Northwind",
+            ),
+            (
+                json!({ "approval": id, "what": "changes_sign_in_rules", "outside_login": northwind, "kind_asked": "outside_login_closed" }),
+                "asked to close the outside login Northwind to the customers of an app",
+            ),
+            (
+                json!({ "approval": id, "what": "loses_for_good", "outside_login": northwind, "kind_asked": "outside_login_removed" }),
+                "asked to remove the outside login Northwind",
+            ),
+            (
+                json!({ "approval": id, "what": "changes_sign_in_rules", "kind_asked": "front_check_ended" }),
+                "asked to end the front check of an app",
             ),
             (
                 json!({ "approval": id, "what": "stops_sign_in", "outside_login": northwind }),

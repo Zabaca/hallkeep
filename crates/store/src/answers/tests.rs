@@ -82,6 +82,8 @@ async fn an_agents_yes_to_one_account_waits_for_a_person() {
         panic!("it was done")
     };
     assert_eq!(asked.risks, [Risk::ChangesWhoIsWho].into());
+    // Whoever says yes is shown what in it is not known as theirs.
+    assert_eq!(asked.accounts[0].strange, ["office@example.com"]);
     let said = store.say_not_theirs(&agent, &app, whom, now()).await;
     let Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) = said else {
         panic!("it was done")

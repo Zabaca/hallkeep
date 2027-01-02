@@ -7,7 +7,7 @@ use hallkeep_core::{
     Acting, Actor, AgentId, Change, Event, JOINED_LATELY, LastTry, MOST_SHOWN, Maker, MembershipId,
     Method, Named, NotAllowed, OrganizationFailure, OutsideBefore, OutsideLetIn,
     OutsideLoginFailure, OutsideLoginId, OutsideLoginSettings, Permission, PersonId, Ref, Role,
-    Rules, RulesChange, Through, TurnOnOutside, Weighing, WhoCameBy,
+    Rules, RulesChange, TheirSaml, Through, TurnOnOutside, Weighing, WhoCameBy,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -171,6 +171,9 @@ impl Tx<InOrganization> {
                 return Err(OutsideLoginFailure::NamesAreAddresses.into());
             }
         }
+        let server = is.kind.saml();
+        let kept = server.map_or_else(Vec::new, TheirSaml::kept_by_word);
+        let names_are_addresses = server.is_some_and(TheirSaml::names_are_addresses);
         let was = self.rules(None).await?.rules;
         // Rules that cannot be read are refused by this as well.
         let (then, changes) = was.changed(&was.with_outside().unwrap_or_default())?;
@@ -202,6 +205,8 @@ impl Tx<InOrganization> {
         let event = Event::OutsideLoginTurnedOn {
             login: named(&is),
             set_up: (&OutsideLoginSettings { on: true, ..is }).into(),
+            kept,
+            names_are_addresses,
             before,
         };
         self.record(by.actor(), &event).await?;

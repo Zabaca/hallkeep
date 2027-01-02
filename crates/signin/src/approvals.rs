@@ -285,6 +285,8 @@ enum Piece {
     /// What stands before the @ of an address, and from it on: it is broken there or not at all, so
     /// that whoever answers reads it as one thing (R38).
     Address(String, String),
+    /// A word with a hyphen, as the name of an agent often is. It is not broken there where it fits on a line.
+    Whole(String),
 }
 
 fn pieces(text: &str) -> Vec<Piece> {
@@ -292,19 +294,20 @@ fn pieces(text: &str) -> Vec<Piece> {
     let mut words = String::new();
     for chunk in text.split_inclusive(' ') {
         let word = chunk.trim_end_matches(' ');
-        match word
-            .split_once('@')
-            .filter(|(before, _)| !before.is_empty())
-        {
-            Some((before, after)) => {
-                if !words.is_empty() {
-                    all.push(Piece::Words(std::mem::take(&mut words)));
-                }
-                all.push(Piece::Address(before.to_owned(), format!("@{after}")));
-                words.push_str(chunk.strip_prefix(word).unwrap_or_default());
+        let halves = word.split_once('@');
+        let piece = match halves.filter(|(before, _)| !before.is_empty()) {
+            Some((before, after)) => Piece::Address(before.to_owned(), format!("@{after}")),
+            None if word.contains('-') => Piece::Whole(word.to_owned()),
+            None => {
+                words.push_str(chunk);
+                continue;
             }
-            None => words.push_str(chunk),
+        };
+        if !words.is_empty() {
+            all.push(Piece::Words(std::mem::take(&mut words)));
         }
+        all.push(piece);
+        words.push_str(chunk.strip_prefix(word).unwrap_or_default());
     }
     if !words.is_empty() {
         all.push(Piece::Words(words));
@@ -347,6 +350,10 @@ struct Seen {
     by: Acting,
     organization: Mention<OrganizationId>,
     approval: ApprovalId,
+}
+
+fn page_of(seen: &Seen) -> String {
+    format!("/approvals/{}/{}", seen.organization.name, seen.approval)
 }
 
 impl<S: Storage> App<S> {
@@ -438,7 +445,7 @@ impl<S: Storage> App<S> {
             );
             (said, no.reason.clone())
         });
-        let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
+        let path = page_of(&seen);
         let mut page = show(&ApprovalPage {
             frame: Frame::of(here),
             here: here.link(&path),
@@ -571,8 +578,8 @@ async fn answer<S: Storage, A: Approves>(
         Answer::Yes => approver.allow(&seen.by, seen.approval, sent.seen).await,
         Answer::No => {
             let typed = sent.reason.trim();
-            let reason = one_line(typed, LONGEST_REASON);
-            if reason.is_err() && !typed.is_empty() {
+            let reason = one_line(typed, LONGEST_REASON).ok();
+            if reason.is_none() && !typed.is_empty() {
                 let trouble = Some((UNFIT_REASON.0.to_owned(), UNFIT_REASON.1.to_owned()));
                 return app
                     .show_approval(&here, &approver, seen, trouble, sent.reason)
@@ -581,23 +588,31 @@ async fn answer<S: Storage, A: Approves>(
             let now = OffsetDateTime::now_utc();
             let refused = app
                 .storage
-                .refuse(&seen.by, seen.approval, reason.ok().as_deref(), now)
+                .refuse(&seen.by, seen.approval, reason.as_deref(), now)
                 .await;
             match refused.map_err(Into::into) {
                 Ok(_) => Ok(()),
                 Err(Failure::NotFound(_)) => return Err(Problem::NotFound),
-                // The page says who may, or what became of it.
-                Err(Failure::Approval(_) | Failure::NotAllowed(NotAllowed::Permission)) => Ok(()),
+                // The page says who may, or what became of it. What they wrote is nowhere else, so it is given back.
+                Err(Failure::Approval(_) | Failure::NotAllowed(NotAllowed::Permission)) => {
+                    let Some(reason) = reason else {
+                        return Ok(Redirect::to(&here.link(&page_of(&seen))).into_response());
+                    };
+                    let trouble = Some((
+                        "Your no was not taken, and what you wrote was not kept.".to_owned(),
+                        format!("You wrote: {reason}"),
+                    ));
+                    return app
+                        .show_approval(&here, &approver, seen, trouble, reason)
+                        .await;
+                }
                 Err(error) => return Err(failed(error)),
             }
         }
     };
     match done {
         // So that loading the page again sends nothing again (refusal R8).
-        Ok(()) => {
-            let page = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
-            Ok(Redirect::to(&here.link(&page)).into_response())
-        }
+        Ok(()) => Ok(Redirect::to(&here.link(&page_of(&seen))).into_response()),
         Err(NotDone { detail, fix, .. }) => {
             let trouble = Some((detail, fix));
             app.show_approval(&here, &approver, seen, trouble, String::new())
@@ -647,6 +662,11 @@ mod tests {
             ]
         );
         assert_eq!(pieces("open @here"), [words("open @here")]);
+        let whole = Piece::Whole("\"ops-agent\"".to_owned());
+        assert_eq!(
+            pieces("the \"ops-agent\" asks"),
+            [words("the "), whole, words(" asks")]
+        );
     }
 
     #[test]

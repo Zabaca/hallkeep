@@ -122,6 +122,7 @@ macro_rules! question {
             ", ",
             account_of!("given_up,step"),
             ", waits -> 'may_be_there'), 'null') AS account,
+    ARRAY(SELECT DISTINCT one #>> '{}' FROM jsonb_path_query(waits, '$.**.strange[*].address') one ORDER BY 1) AS strange,
     sha256(convert_to(waits::text, 'UTF8')) AS read"
         )
     };
@@ -384,6 +385,7 @@ fn account(row: &PgRow, member: MembershipId) -> Result<AccountShown> {
         name,
         user_name,
         addresses,
+        strange: row.try_get("strange")?,
     })
 }
 

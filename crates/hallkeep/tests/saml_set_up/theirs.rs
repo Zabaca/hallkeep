@@ -473,6 +473,16 @@ async fn a_login_by_saml_is_turned_on_for_the_list_that_was_read() {
     let is_on = turns_on(kept, version).await.good();
     assert_eq!(is_on["enabled"], true);
     assert!(!note(&is_on, "not_audited") && !note(&is_on, "is_off"));
+    // The log keeps what they gave their word on.
+    let log = "/api/v1/organizations/org-a/audit-log?kind=outside_login_turned_on";
+    let entry = api.get(log, &admin).await.good()["items"][0].clone();
+    assert_eq!(entry["details"]["kept"], json!([other["fingerprint"]]));
+    let sentence = entry["sentence"].as_str().unwrap();
+    let kept = format!(
+        "and kept the certificate {}, of which the last try shows nothing, and took it that its server tells people apart by their email address",
+        other["fingerprint"].as_str().unwrap()
+    );
+    assert!(sentence.contains(&kept), "{sentence}");
     assert_eq!(is_on["saml"]["certificates"][0]["is_new"], false);
 
     // What the guide has to copy turns on one of which nothing is to be said, and gives no word for whoever copies it.

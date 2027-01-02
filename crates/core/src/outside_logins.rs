@@ -425,6 +425,11 @@ impl TheirSaml {
             .collect()
     }
 
+    /// Those that stay by the word of whoever turns it on.
+    pub fn kept_by_word(&self) -> Vec<String> {
+        fingerprints(self.not_kept(&[]))
+    }
+
     /// The one that ends last, when that is as soon as our own is told of. It goes on counting after that day, so it is
     /// told of until there is another.
     pub fn ends_soon(&self, now: OffsetDateTime) -> Option<&TheirCertificate> {
@@ -458,8 +463,8 @@ fn is_in(all: &[TheirCertificate], one: &TheirCertificate) -> bool {
     all.iter().any(|other| other.fingerprint == one.fingerprint)
 }
 
-fn fingerprints(certificates: &[TheirCertificate]) -> Vec<String> {
-    let each = certificates.iter();
+fn fingerprints<'a>(all: impl IntoIterator<Item = &'a TheirCertificate>) -> Vec<String> {
+    let each = all.into_iter();
     each.map(|one| shown_fingerprint(&one.fingerprint))
         .collect()
 }
@@ -611,6 +616,9 @@ pub struct OutsideLoginNoted {
     /// Of the same, the fingerprint of each certificate that answers are taken by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub certificates: Vec<String>,
+    /// Those of them of which somebody said before that others may have the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_may_be_known: Vec<String>,
     /// Whether people came in by it when this was done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on: bool,
@@ -649,6 +657,13 @@ impl From<&OutsideLoginSettings> for OutsideLoginNoted {
             issuer: login.kind.issuer().map(str::to_owned),
             sign_in_address: saml.and_then(|server| server.sign_in.clone()),
             certificates: saml.map_or_else(Vec::new, |server| fingerprints(&server.certificates)),
+            key_may_be_known: saml.map_or_else(Vec::new, |server| {
+                let known = server
+                    .certificates
+                    .iter()
+                    .filter(|one| one.key_may_be_known);
+                fingerprints(known)
+            }),
             client_id: login.client_id.clone(),
             only: login.only.as_ref().map(OnlyIf::in_a_line),
             lets_in: login.lets_in.as_str().to_owned(),

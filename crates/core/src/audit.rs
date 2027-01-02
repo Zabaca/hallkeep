@@ -989,6 +989,13 @@ pub enum Event {
     OutsideLoginTurnedOn {
         login: Named<OutsideLoginId>,
         set_up: OutsideLoginNoted,
+        /// The fingerprints of the certificates that did not sign the last try, and stay by the word of whoever turned it
+        /// on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kept: Vec<String>,
+        /// Whoever turned it on was told that the server calls people by their email address, and said that it may.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        names_are_addresses: bool,
         /// For whoever says yes to an agent, and in no entry of the log.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<Box<OutsideBefore>>,
@@ -1219,6 +1226,9 @@ pub struct Gravest {
     /// Whom that login believes, where this changes it: `certificates` or `sign_in_address`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outside_field: Option<String>,
+    /// The kind of the entry that it writes once it is done, where why somebody is asked does not say what for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind_asked: Option<String>,
     /// How many people would lose something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -1597,6 +1607,7 @@ mod tests {
         };
         let named_google = json!({ "id": id, "name": "Google" });
         let bare = OutsideLoginNoted {
+            key_may_be_known: Vec::new(),
             kind: "google".to_owned(),
             issuer: None,
             client_id: None,
@@ -1610,6 +1621,7 @@ mod tests {
             customers_of: Vec::new(),
         };
         let whole = OutsideLoginNoted {
+            key_may_be_known: Vec::new(),
             kind: "open_id".to_owned(),
             issuer: Some("https://login.example.com".to_owned()),
             client_id: Some("hallkeep".to_owned()),
@@ -2821,6 +2833,8 @@ mod tests {
             ),
             (
                 Event::OutsideLoginTurnedOn {
+                    kept: Vec::new(),
+                    names_are_addresses: false,
                     login: google.clone(),
                     set_up: whole.clone(),
                     before: Some(Box::new(OutsideBefore {
