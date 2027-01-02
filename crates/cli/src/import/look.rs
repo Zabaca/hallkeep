@@ -516,7 +516,7 @@ fn people(seen: &Seen) -> String {
     if password > 0 {
         lines.push("With Hallkeep's usual rules, whoever has nothing beside a password sets it up at the first sign-in.".to_owned());
     }
-    lines.push("Not all of them come: whoever can write their own address there, is locked or has none stays behind. The page that \"hallkeep import authentik people\" makes names each of these.".to_owned());
+    lines.push("Whoever of them can write their own address there, is locked or has none does not come. The page that \"hallkeep import authentik people\" makes names each of these, if there are any.".to_owned());
     lines.join("\n")
 }
 

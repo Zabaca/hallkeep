@@ -7,11 +7,11 @@ mod ids;
 
 use std::collections::BTreeMap;
 
-use hallkeep_authentik::{Connection, Reading, Why};
+use hallkeep_authentik::{Reading, Why};
 use hallkeep_cli::{Exit, PeopleToBring, Problem, SHELLS, Source, one_word};
 use hallkeep_core::{
     ComesIn, HereAlready, KeptId, MOVE_LASTS, Mention, MoveId, MoveList, NewMove, OrganizationId,
-    SignIns, SignsInBy, day_and_time,
+    SignIns, day_and_time,
 };
 use hallkeep_keys::text_print;
 use hallkeep_store::{SetupError, Store};
@@ -200,6 +200,7 @@ async fn read(
     let until = store.no_ids_until(to.id).await.map_err(stored)?;
     list.set_no_ids_until(&until, &kept);
     held_against_those_here(&mut list, &reading, store, to, &kept).await?;
+    list.ask_no_more(&store.said_to_be_one(to.id).await.map_err(stored)?);
     if list.people.is_empty() {
         let mut why: Vec<_> = list.stay.iter().map(|one| one.why).collect();
         why.dedup();
@@ -228,15 +229,8 @@ async fn held_against_those_here(
     to: &Mention<OrganizationId>,
     kept: &[KeptId],
 ) -> Result<(), Problem> {
-    let there = reading.moving.apps.iter().filter_map(|(id, app)| {
-        let by = match &app.connection {
-            Connection::Oidc(oidc) => SignsInBy::Oidc(oidc.redirect_addresses.clone()),
-            Connection::FrontCheck { host } => SignsInBy::FrontCheck(host.clone()),
-            Connection::Saml(_) => SignsInBy::Saml,
-            Connection::None => return None,
-        };
-        Some((id.0.clone(), by))
-    });
+    let there = reading.moving.apps.iter();
+    let there = there.filter_map(|(id, app)| Some((id.0.clone(), app.connection.signs_in_by()?)));
     let here = store.how_apps_sign_in(to.id).await.map_err(stored)?;
     list.set_perhaps_another(&here, &there.collect(), kept);
     Ok(())
@@ -366,6 +360,7 @@ mod tests {
                 open_to_others: false,
                 lack_ids: 0,
                 perhaps_another: None,
+                called_here: None,
             }],
             let_past: Vec::new(),
             unused_days: 90,

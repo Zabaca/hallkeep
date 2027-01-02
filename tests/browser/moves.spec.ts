@@ -134,7 +134,9 @@ function odd() {
     title: "Staff handbook",
     here: { oidc: ["https://handbook.example.com/oauth/callback"] },
     there: { oidc: ["https://wiki.example.com/auth/openid-connect/callback"] },
+    id: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
     get_ids: 10,
+    kept: 0,
   };
   grafana.ids = { nobody: "login_can_change" };
   nextcloud.open_here = 11;

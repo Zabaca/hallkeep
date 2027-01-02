@@ -2478,7 +2478,7 @@ async fn an_app_that_was_here_before_is_not_taken_for_another_without_a_word() {
         asks,
         old,
         new,
-        "told of 2 people",
+        "told of up to 2 people",
         "Look at this before you say yes",
     ] {
         assert!(page.contains(part), "{part}: {page}");
@@ -2491,6 +2491,16 @@ async fn an_app_that_was_here_before_is_not_taken_for_another_without_a_word() {
         assert!(said.contains(part), "{part}: {said}");
     }
     assert!(!said.contains("it knows 2 of 2 again"), "{said}");
+
+    // The next run says it again, and the next page does not: an owner read it and said yes.
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(
+        said.contains(may_be) && !said.contains("it knows"),
+        "{said}"
+    );
+    let (_, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(!page.contains(asks), "{page}");
 
     // With one address of both it is the same app, and nothing is said.
     there
@@ -2520,4 +2530,117 @@ async fn an_app_that_was_here_before_is_not_taken_for_another_without_a_word() {
         !said.contains(may_be) && said.contains("it knows 2 of 2 again"),
         "{said}"
     );
+}
+
+/// Refusal R41: that an app may be another is said for as long as no owner has read it, also of one that was added
+/// while the people came, and however the run ends. `check` is no yes to it, and whoever knows it from before is not
+/// sent to the way that would give the wrong app the same ids again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_of_which_no_owner_read_is_said_to_be_another_until_one_has() {
+    let all = [
+        person(1, "Kim Aziz"),
+        person(2, "Lee Boro"),
+        person(3, "Max Cole"),
+    ];
+    let mut there = Move::of(all.to_vec()).await;
+    let key = there.key().await;
+    let id = there.agreed().await;
+    let with = format!("--move {id}");
+    let may_be = "It may be another app than Wiki";
+    let asks = "Is Wiki at the old login the same app as Desk here?";
+
+    let back = "https://desk.example.com/back";
+    let add = ["app", "add", "desk", "--title", "Desk", "--redirect", back];
+    there.types_elsewhere(&key, &add);
+
+    there.slow_third().await;
+    let mut first = there.command(&with);
+    let first = first.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let first = first.unwrap();
+    there.is_slow().await;
+    // By hand, since a command waits until the third one is in.
+    let named =
+        "SET session_replication_role = replica; UPDATE apps SET name = 'wiki' WHERE name = 'desk'";
+    there.server.database.run(named).await;
+    let done = first.wait_with_output().unwrap();
+    let said = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+    assert!(
+        said.contains(may_be) && said.contains("an id is kept of 3 of 3."),
+        "{said}"
+    );
+    there
+        .server
+        .database
+        .run("DROP TRIGGER slow ON known_elsewhere")
+        .await;
+    for _ in 0..2 {
+        let (exit, said) = there.types(&with);
+        assert!(exit == 0 && said.contains(may_be), "{said}");
+        assert!(!said.contains("it knows 3 of 3 again"), "{said}");
+    }
+
+    // Whoever can open it is known to it as authentik has them, and it is no yes.
+    for number in 1..=3 {
+        let who = format!("person{number}@example.com");
+        let grant = ["access", "grant", "--app", "wiki", "--person", &who];
+        there.types_elsewhere(&key, &grant);
+    }
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!((exit, &app["switch"]), (11, &json!("needs_more")), "{said}");
+    assert!(
+        said.contains(may_be) && !said.contains("it can be switched"),
+        "{said}"
+    );
+
+    // The page of the next day asks, and says that the ids are there already.
+    let (id, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    for part in [
+        asks,
+        back,
+        "knows 3 people by",
+        "added anew under another short name",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    for untrue in ["makes nobody somebody else", "find their own things again"] {
+        assert!(!page.contains(untrue), "{untrue}: {page}");
+    }
+
+    // One of them opened it from here, and no id is kept of anybody.
+    let opened = "SET session_replication_role = replica; DELETE FROM app_person_ids;
+        INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+        SELECT m.organization_id, m.id, a.id, now(), 'wiki', 'Desk' FROM memberships m, apps a
+        WHERE m.address = 'person3@example.com' AND a.name = 'wiki'";
+    there.server.database.run(opened).await;
+    there.says_yes(&path).await;
+    // The run ends at the ids, and says it all the same.
+    let fails = "CREATE FUNCTION fails() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+        CREATE TRIGGER fails BEFORE INSERT ON app_person_ids FOR EACH ROW EXECUTE FUNCTION fails()";
+    there.server.database.run(fails).await;
+    let (exit, said) = there.types(&format!("--move {id}"));
+    assert!(
+        exit != 0 && said.contains("It stopped at the ids of wiki"),
+        "{said}"
+    );
+    assert!(said.contains(may_be), "{said}");
+    let works = "DROP TRIGGER fails ON app_person_ids";
+    there.server.database.run(works).await;
+    let (_, said) = there.types(&format!("--move {id}"));
+    assert!(
+        said.contains("First settle what is said above") && !said.contains("What works is to add"),
+        "{said}"
+    );
+    let (_, path) = there.asks();
+    let page = there.owner.0.get(&path).await.body;
+    assert!(!page.contains(asks), "{page}");
+    let (exit, said, app) = there.checks(&key, "wiki");
+    assert_eq!((exit, &app["switch"]), (11, &json!("no")), "{said}");
+    let (first, then) = (
+        said.find(may_be),
+        said.find("If it is the same app, go by this"),
+    );
+    assert!(first.is_some() && first < then, "{said}");
+    assert!(then < said.find("--for-good"), "{said}");
 }

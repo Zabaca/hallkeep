@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, Actor, AllKnownAgain, App, AppHere, AppId, ApprovalFailure, ApprovalState, AskedAbout,
-    AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, Failure, HereAlready,
-    IdAtApp, IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS, Meets,
-    MembershipId, Mention, Move, MoveId, MoveRefused, MoveShown, Moves, Named, NewMove, NotAllowed,
-    OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, SignsInBy, Thing, Through,
-    WhyLoginStays, WhyStays, can_be_called, is_back_address, who_waits_in_vain,
+    Acting, Actor, AllKnownAgain, App, AppBeside, AppHere, AppId, ApprovalFailure, ApprovalState,
+    AskedAbout, AskedAgain, Beside, Brought, CameFromThere, Comes, ComesPassword, Event, Failure,
+    HereAlready, IdAtApp, IdsLookedAt, IdsMissing, KeptId, KnownAgain, LoginHere, MOVE_LASTS,
+    Meets, MembershipId, Mention, Move, MoveId, MoveList, MoveRefused, MoveShown, Moves, Named,
+    NewMove, NotAllowed, OrganizationId, OwnerWaits, Permission, PersonId, Ref, Role, SignsInBy,
+    Thing, Through, WhyLoginStays, WhyStays, can_be_called, is_back_address, who_waits_in_vain,
 };
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
@@ -57,8 +57,8 @@ struct NameByNow {
     is_free: bool,
 }
 
-/// An app's short name, its title, its redirect addresses and the host of its front check.
-type HowItSignsIn = (String, String, Option<Vec<String>>, Option<String>);
+/// An app's short name, its id, its title, its redirect addresses and the host of its front check.
+type HowItSignsIn = (String, Uuid, String, Option<Vec<String>>, Option<String>);
 
 /// So many get another name in one change, unless some of them wait for each other's.
 const NAMES_AT_ONCE: usize = 500;
@@ -332,10 +332,10 @@ impl Store {
     pub async fn how_apps_sign_in(
         &self,
         of: OrganizationId,
-    ) -> Result<BTreeMap<String, (String, SignsInBy)>> {
+    ) -> Result<BTreeMap<String, AppBeside>> {
         self.in_organization(of, |mut tx| async move {
             let apps: Vec<HowItSignsIn> = sqlx::query_as(
-                "SELECT a.name::text, coalesce(a.title::text, ''), c.redirect_addresses,
+                "SELECT a.name::text, a.id, coalesce(a.title::text, ''), c.redirect_addresses,
                     (SELECT f.host FROM front_checks f
                         WHERE f.organization_id = a.organization_id AND f.app_id = a.id)
                 FROM apps a
@@ -345,7 +345,7 @@ impl Store {
             .bind(tx.organization())
             .fetch_all(tx.connection())
             .await?;
-            let apps = apps.into_iter().map(|(name, title, addresses, host)| {
+            let apps = apps.into_iter().map(|(name, id, title, addresses, host)| {
                 let addresses = addresses.map(|mut all| {
                     all.retain(|address| !is_back_address(address));
                     all
@@ -356,10 +356,28 @@ impl Store {
                     (Some(none), Some(host)) if none.is_empty() => SignsInBy::FrontCheck(host),
                     (Some(addresses), _) => SignsInBy::Oidc(addresses),
                 };
-                (name, (title, by))
+                let id = AppId::from_uuid(id);
+                (name, AppBeside { id, title, by })
             });
             let apps = apps.collect();
             Ok((tx, apps))
+        })
+        .await
+    }
+
+    /// Of which apps an owner has read that each may be another than the one of its short name there, and said yes:
+    /// what they read of it, as [`MoveList::asks_whether_one`] gave it.
+    pub async fn said_to_be_one(&self, of: OrganizationId) -> Result<BTreeMap<AppId, String>> {
+        self.in_organization(of, |mut tx| async move {
+            let said: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT app_id, asked FROM said_to_be_one WHERE organization_id = $1",
+            )
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+            let said = said.into_iter();
+            let said = said.map(|(id, asked)| (AppId::from_uuid(id), asked));
+            Ok((tx, said.collect()))
         })
         .await
     }
@@ -484,6 +502,25 @@ impl Store {
             .bind(tx.organization())
             .bind(id.as_uuid())
             .bind(member.as_uuid())
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            // A list that cannot be read asked nothing, and then the next page asks.
+            let list = serde_json::from_str::<MoveList>(&shown.shown).ok();
+            let asked = list.iter().flat_map(MoveList::asks_whether_one);
+            let (apps, asked): (Vec<_>, Vec<_>) =
+                asked.map(|(app, asked)| (app.as_uuid(), asked)).unzip();
+            sqlx::query(
+                "INSERT INTO said_to_be_one (organization_id, app_id, asked, said_at)
+                SELECT a.organization_id, a.id, r.asked, $4
+                FROM unnest($2::uuid[], $3::text[]) AS r (id, asked)
+                JOIN apps a ON a.organization_id = $1 AND a.id = r.id
+                ON CONFLICT (organization_id, app_id)
+                    DO UPDATE SET asked = excluded.asked, said_at = excluded.said_at",
+            )
+            .bind(tx.organization())
+            .bind(apps)
+            .bind(asked)
             .bind(now)
             .execute(tx.connection())
             .await?;
@@ -2579,7 +2616,7 @@ pub(crate) mod tests {
                 a.organization.as_uuid()
             );
             assert_eq!(all.len().to_string(), fixture.database.value(&count).await);
-            all.remove(&of_a).unwrap().1
+            all.remove(&of_a).unwrap().by
         };
         let host = "SELECT host FROM front_checks WHERE app_id";
         let host = format!("{host} = '{}'", a.app.as_uuid());
@@ -2594,7 +2631,7 @@ pub(crate) mod tests {
         fixture.database.run(gone).await;
         for of in [a, b] {
             let all = fixture.store.how_apps_sign_in(of.organization).await;
-            assert!(all.unwrap().values().all(|(_, by)| *by == SignsInBy::Saml));
+            assert!(all.unwrap().values().all(|one| one.by == SignsInBy::Saml));
         }
     }
 

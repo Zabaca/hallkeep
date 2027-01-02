@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    AppComes, AppHere, CameFromThere, ChangedOwn, ChangedThere, ComesIn, HereAlready, IdsOf,
-    KeptId, KeptOtherwise, LetPast, LoginHere, LoginThere, Method, OwnerWaits, PasswordThere,
-    PersonComes, Rules, SignsInBy, Stays, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds, WhyShut,
-    WhyStays,
+    AppBeside, AppComes, AppHere, AppId, CameFromThere, ChangedOwn, ChangedThere, ComesIn,
+    HereAlready, IdsOf, KeptId, KeptOtherwise, LetPast, LoginHere, LoginThere, Method, OwnerWaits,
+    PasswordThere, PersonComes, Rules, SignsInBy, Stays, WhyLetter, WhyLoginStays, WhyNoId,
+    WhyNoIds, WhyShut, WhyStays,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -74,6 +74,7 @@ fn list(count: usize) -> MoveList {
             open_to_others: false,
             lack_ids: 0,
             perhaps_another: None,
+            called_here: None,
         }],
         let_past: Vec::new(),
         unused_days: 90,
@@ -1041,23 +1042,51 @@ fn an_app_that_may_be_another_is_shown_before_the_yes() {
     let with = |here: SignsInBy, there: SignsInBy, kept: &[KeptId]| {
         let mut list = list(3);
         list.set_ids_here(kept);
-        let here = BTreeMap::from([("wiki".to_owned(), ("Desk".to_owned(), here))]);
+        let desk = AppBeside {
+            id: AppId::from_uuid(uuid::Uuid::from_u128(7)),
+            title: "Desk".to_owned(),
+            by: here,
+        };
+        let here = BTreeMap::from([("wiki".to_owned(), desk)]);
         list.set_perhaps_another(&here, &BTreeMap::from([("wiki".to_owned(), there)]), kept);
         list
     };
     let asks = "Is Wiki at the old login the same app as Desk here?";
     let right = "everybody will find their own things again";
-    for (here, there) in [
-        (oidc(&[old]), oidc(&[old])),
+    // The title is another, so an owner reads what is here and where, and is asked nothing.
+    let at_old = format!("is called Desk here, at {old}");
+    for (here, there, called) in [
+        (oidc(&[old]), oidc(&[old]), &*at_old),
         (
             oidc(&[new, old]),
             oidc(&["https://other.example.com/", old]),
+            &at_old,
         ),
-        (front("wiki.example.com"), front("WIKI.example.com")),
-        (SignsInBy::Saml, SignsInBy::Saml),
+        (
+            front("wiki.example.com"),
+            front("WIKI.example.com"),
+            "is called Desk here, at wiki.example.com",
+        ),
+        (SignsInBy::Saml, SignsInBy::Saml, "is called Desk here\""),
     ] {
-        let read = format!("{:?}", read_with_mail(&with(here, there, &[])));
+        let mut list = with(here, there, &[]);
+        let read = format!("{:?}", read_with_mail(&list));
         assert!(!read.contains(asks) && read.contains(right), "{read}");
+        assert!(read.contains(called), "{read}");
+        // Also where it is not among those in which everybody finds their own.
+        list.apps[0].without.insert(id(0), WhyNoId::Invalid);
+        let read = format!("{:?}", read_with_mail(&list));
+        assert!(read.contains(called) && !read.contains(right), "{read}");
+    }
+    // Two programs on somebody's own machine easily have the same address there.
+    for own in [
+        "http://localhost:8000/callback",
+        "http://127.0.0.1:8000/callback",
+        "http://[::1]:8000/callback",
+        "http://wiki.localhost/callback",
+    ] {
+        let list = with(oidc(&[new, own]), oidc(&[own, old]), &[]);
+        assert!(says_of_all(&read_with_mail(&list)).contains(asks), "{own}");
     }
     for (here, there, says) in [
         (oidc(&[new]), oidc(&[old]), [new, old]),
@@ -1077,7 +1106,7 @@ fn an_app_that_may_be_another_is_shown_before_the_yes() {
             says[0],
             says[1],
             "\"wiki\"",
-            "told of 3 people",
+            "told of up to 3 people",
             "taken for somebody else",
             "the same app if",
             "do not say yes",
@@ -1098,7 +1127,6 @@ fn an_app_that_may_be_another_is_shown_before_the_yes() {
     let item = saml.items().find(|one| one.says == asks).unwrap();
     assert!(item.mark.is_none() && item.then.concat().contains("signs people in by SAML"));
     assert!(item.then.concat().contains("copies nothing for it"));
-    // An owner said yes to it, and nobody gets one any more. Then one of them does.
     let kept = |who: usize| KeptId {
         app: "wiki".to_owned(),
         id_there: Some(id(who)),
@@ -1108,14 +1136,46 @@ fn an_app_that_may_be_another_is_shown_before_the_yes() {
         is_here: true,
         told: false,
     };
-    let all = [kept(0), kept(1), kept(2)];
-    let perhaps = |kept: &[KeptId]| {
-        with(oidc(&[new]), oidc(&[old]), kept).apps[0]
-            .perhaps_another
-            .clone()
-    };
-    assert_eq!(perhaps(&all), None);
-    assert_eq!(perhaps(&all[1..]).unwrap().get_ids, 1);
+    // Once an owner has said yes to it nobody is asked, until something of it is another.
+    let said = |list: &MoveList| list.asks_whether_one().collect::<BTreeMap<_, _>>();
+    let asked = |list: &MoveList| list.apps[0].perhaps_another.is_some();
+    let of = said(&with(oidc(&[new]), oidc(&[old]), &[]));
+    for (here, there, kept_now, is_asked) in [
+        (oidc(&[new]), oidc(&[old]), 0, false),
+        (oidc(&[new]), oidc(&[old]), 2, false),
+        (oidc(&["https://third.example.com/"]), oidc(&[old]), 0, true),
+        (oidc(&[new]), oidc(&["https://third.example.com/"]), 0, true),
+    ] {
+        let kept: Vec<_> = (0..kept_now).map(kept).collect();
+        let mut list = with(here, there, &kept);
+        list.ask_no_more(&of);
+        assert_eq!(asked(&list), is_asked, "{list:?}");
+    }
+    // One of which nothing is to be copied was no question, and no yes answers it.
+    let mut saml = with(SignsInBy::Saml, oidc(&[old]), &[]);
+    assert_eq!(said(&saml), BTreeMap::new());
+    saml.ask_no_more(&of);
+    assert!(asked(&saml));
+    // An earlier yes copied for it before anybody read this.
+    for (kept, more) in [
+        (vec![kept(0), kept(1), kept(2)], None),
+        (vec![kept(1), kept(2)], Some("for up to 1 person more")),
+    ] {
+        let read = read_with_mail(&with(oidc(&[new]), oidc(&[old]), &kept));
+        let item = read.items().find(|one| one.says == asks).unwrap();
+        assert_eq!(item.mark, Some(Mark::BeforeYes));
+        let then = item.then.concat();
+        let count = format!("knows {} people by", kept.len());
+        for part in [&*count, "taken for somebody else", "added anew"] {
+            assert!(then.contains(part), "{part}: {then}");
+        }
+        assert!(!then.contains("nobody somebody else"), "{then}");
+        assert_eq!(then.contains("This yes would"), more.is_some(), "{then}");
+        assert!(more.is_none_or(|more| then.contains(more)), "{then}");
+        let read = read_with_mail(&with(oidc(&[new]), oidc(&[old]), &kept));
+        assert!(says_of_all(&read).contains("another short name is not enough"));
+        assert!(!says_of_all(&read).contains(right));
+    }
 }
 
 fn says_of_all(read: &Read) -> String {

@@ -72,7 +72,7 @@ The page has a part for the owner: whose addresses to look at, who comes and who
 
 **Turn off early that people write their own details there,** and do not wait for the page to say so. Whatever somebody wrote before stays written: where an app knows people by it, they start from nothing in that app, and whoever was added before authentik's log begins is shown to the owner with the id, because nobody can look it up.
 
-**Was there an app here before you began?** If it has the short name of another one in authentik, the two are taken for one app. The page and the command ask whether they are, where they share no redirect address: [two apps with one short name](#two-apps-with-one-short-name).
+**Was there an app here before you began?** If it has the short name of another one in authentik, the two are taken for one app. The page and the command ask whether they are, where nothing shows it: [two apps with one short name](#two-apps-with-one-short-name).
 
 **You answer for the ids that the page speaks of,** not the owner. They are what authentik tells each app of each person. No app was asked whether it knows them by that.
 
@@ -199,6 +199,7 @@ hallkeep import authentik check https://authentik.example.com wiki
 |---|---|
 | **Do not switch this app with the three settings alone** | It is told the same of everybody who was looked at, and it needs more on the day of the switch: the new name of a group, or a change to its own accounts. Nobody can see from here whether that is done. Note it, and check again with `--noted groups` or `--noted accounts`, as it says |
 | ... these are not in the same groups | Somebody who can open the app is in a group there and not here, or here and not there. By it an admin could be none any more, or somebody else one. Put them into the same groups with the command that it gives, and check again. Only where it is meant to be so, give `--noted members` |
+| ... it may be another app than the one there | Both have one short name and share no address. See [two apps with one short name](#two-apps-with-one-short-name). Only if you know that it is one app, give `--noted same-app` |
 | **It can be switched** | It is told the same of everybody who was looked at, and you have noted what else it needs, as far as our templates know it. It says how many were looked at, and **how many were not, with their names: the yes is not about those.** They joined here meanwhile, or are no members here yet |
 | **Do not switch this app**: none is kept | Give the command of step 6. If its day is over, the one of step 3: the new page says of whom it can be put right. Then check again. Let nobody open the app from here before |
 | ... another one is kept than authentik tells it today | The same |
@@ -294,7 +295,7 @@ End the token when you are done with `check`.
 
 ## Two apps with one short name
 
-By its short name an app here is taken for the one in authentik. Where the two share no redirect address, the page asks the owner, and the command says it again. **It is one app if people find the same things in it at both addresses:** then go on.
+By its short name an app here is taken for the one in authentik. Where the two share no redirect address, the page asks an owner until one has said yes to it, and the command and `check` say it each time. An address on people's own machines, such as `http://localhost:8000/`, does not count: many programs have the same. **It is one app if people find the same things in it at both addresses:** then go on, and give `check` `--noted same-app`.
 
 **If they are two,** the one here would be told of people by the ids of the other, and could take somebody for somebody else. So the owner does not say yes, and you give the one here another name, before you apply any file from there:
 

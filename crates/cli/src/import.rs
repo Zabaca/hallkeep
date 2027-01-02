@@ -124,6 +124,8 @@ pub enum Noted {
     Accounts,
     /// Somebody who can open it is in a group in one of the two alone, and that is meant
     Members,
+    /// It is the same app as the one there, though nothing shows it: people find the same things in both
+    SameApp,
 }
 
 impl Noted {
@@ -132,6 +134,7 @@ impl Noted {
             Self::Groups => "groups",
             Self::Accounts => "accounts",
             Self::Members => "members",
+            Self::SameApp => "same-app",
         }
     }
 }

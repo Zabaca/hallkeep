@@ -5,9 +5,9 @@
 use std::collections::BTreeMap;
 
 use hallkeep_core::{
-    AppComes, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, KeptOtherwise, MoveList,
-    OwnerWaits, PerhapsAnother, PersonComes, Rules, WhyLetter, WhyLoginStays, WhyNoId, WhyNoIds,
-    WhyShut, WhyStays, day_and_time,
+    AppComes, CalledHere, CameBefore, ComesIn, FirstDay, HereAlready, IdsOf, KeptOtherwise,
+    MoveList, OwnerWaits, PerhapsAnother, PersonComes, Rules, WhyLetter, WhyLoginStays, WhyNoId,
+    WhyNoIds, WhyShut, WhyStays, day_and_time,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -869,6 +869,12 @@ fn in_their_apps(list: &MoveList) -> Chapter {
                     && (app.open_here == 0 || !list.is_told_another_login(app))
             }
         };
+        items.extend(
+            app.perhaps_another
+                .as_ref()
+                .map(|one| perhaps_another(app, one)),
+        );
+        let called_here = app.called_here.as_ref().map(called_here);
         let left_out = if is_opened_by_none {
             Some("nobody who comes can open it today")
         } else if app.ids == IdsOf::Nobody(WhyNoIds::NotConnected) {
@@ -879,7 +885,7 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         if let Some(why) = left_out {
             not_in_it.push(Line {
                 name: title.clone(),
-                more: vec![why.to_owned()],
+                more: [why.to_owned()].into_iter().chain(called_here).collect(),
                 ..Line::default()
             });
             continue;
@@ -908,15 +914,15 @@ fn in_their_apps(list: &MoveList) -> Chapter {
         if !ids.is_empty() && loses_nobody && !is_in_doubt(list, app) && app.open_here > 0 {
             good.push(Line {
                 name: title.clone(),
-                more: vec![opens.clone()],
+                more: [opens.clone()].into_iter().chain(called_here).collect(),
                 ..Line::default()
             });
+        } else if let Some(called) = called_here {
+            items.push(Item {
+                says: format!("{title} {called}"),
+                ..Item::default()
+            });
         }
-        items.extend(
-            app.perhaps_another
-                .as_ref()
-                .map(|one| perhaps_another(app, one)),
-        );
         items.extend(
             app.no_ids_until
                 .map(|until| no_ids_before(app, ids.len(), until)),
@@ -1265,6 +1271,15 @@ fn kept_otherwise(app: &AppComes) -> impl Iterator<Item = Item> {
     both.chain(right)
 }
 
+/// Both have an address in common, so nothing is asked. The title is another, and an owner can see by it that the one
+/// here is not what they think.
+fn called_here(one: &CalledHere) -> String {
+    match &one.at {
+        Some(at) => format!("is called {} here, at {at}", one.title),
+        None => format!("is called {} here", one.title),
+    }
+}
+
 /// An app was here before under the short name of this one, and shares no address with it.
 fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
     let title = &app.title;
@@ -1278,16 +1293,32 @@ fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
         one.there.says(),
         one.here.says()
     ));
-    if one.get_ids == 0 {
+    if !one.is_asked() {
         return item.then("This yes copies nothing for it, so it makes nobody somebody else there. Tell whoever runs the move if these are two apps.");
     }
-    item.then("It is the same app if people find the same things in it at both addresses: it moved, or somebody added it here by hand for this move. Then there is nothing to do about it.")
-        .then(format!(
-            "If they are two apps, do not say yes. The one here would be told of {} by what the other app knows them by. Whoever opens it could be taken for somebody else there and see that person's things, or find none of their own. Whoever opened it from here before stays who they are.",
+    let item = item.then("It is the same app if people find the same things in it at both addresses: it moved, or somebody added it here by hand for this move. Then there is nothing to do about it.");
+    let harm = "could be taken for somebody else there and see that person's things, or find none of their own. Whoever opened it from here before stays who they are.";
+    let item = if one.kept == 0 {
+        item.then(format!(
+            "If they are two apps, do not say yes. The one here would be told of up to {} by what the other app knows them by. Whoever opens it {harm}",
             people(one.get_ids)
         ))
         .then("In that case have whoever runs the move give the one here another short name, and have the list read again.")
-        .mark(Mark::BeforeYes)
+    } else {
+        let more = match one.get_ids {
+            0 => String::new(),
+            more => format!(
+                " This yes would do the same for up to {} more.",
+                many(more, "person", "people")
+            ),
+        };
+        item.then(format!(
+            "If they are two apps, do not say yes, and tell whoever runs the move at once. An earlier yes copied for the one here what the other app knows {} by. Whoever of them opens it {harm}{more}",
+            people(one.kept)
+        ))
+        .then("In that case nobody may open the one here until it was added anew under another short name. Whoever runs the move finds below how.")
+    };
+    item.mark(Mark::BeforeYes)
 }
 
 /// It goes by the closing alone, and says so of the app whoever came from there.
@@ -1508,14 +1539,19 @@ fn for_the_helper(list: &MoveList, around: &Around) -> Vec<Item> {
                 vec!["Two people have the same id for it, or ids that differ only in capitals, or an id has a letter that no app can be told. Change that in authentik.".to_owned()],
             );
         }
-        if app.perhaps_another.is_some()
+        if let Some(one) = &app.perhaps_another
             && let Some(name) = &app.name
         {
+            let fix = if one.kept > 0 {
+                "If they are two apps, another short name is not enough: an earlier yes kept ids of the other at the one here. Let nobody open it, and do what docs/moving says under \"Two apps with one short name\" for ids that were kept already. Then have the list read again.".to_owned()
+            } else {
+                format!(
+                    "If they are two apps, give the one here another short name with \"hallkeep app change {name} --name\" and the new one, before you apply any file: app-{name}.toml would give the one here the addresses of the other. Then have the list read again. Files that name the old one have to be changed too."
+                )
+            };
             add(
                 format!("{title}: another app may have its short name here"),
-                vec![format!(
-                    "If they are two apps, give the one here another short name with \"hallkeep app change {name} --name\" and the new one, before you apply any file: app-{name}.toml would give the one here the addresses of the other. Then have the list read again. Files that name the old one have to be changed too."
-                )],
+                vec![fix],
             );
         }
         let mut lose = list.who_loses(app);

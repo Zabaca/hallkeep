@@ -416,6 +416,7 @@ impl Reading {
             open_to_others: false,
             lack_ids: 0,
             perhaps_another: None,
+            called_here: None,
         };
         let ids = list.ids_of(&comes);
         let mut without = without(&ids);
