@@ -61,7 +61,7 @@ impl Held {
                 "sign_up_address_held",
                 "Letters enough went to this address today",
                 format!(
-                    "Look at the newest one, also in the spam folder. The next can go out {wait}. Whoever has been here before signs in as always."
+                    "Look at the newest one, also in the spam folder. The next can go out {wait}. This holds up no sign-in of somebody who has been here before."
                 ),
             ),
             Self::Network => (
@@ -75,7 +75,7 @@ impl Held {
                 "sign_up_held",
                 "Many are signing up just now",
                 format!(
-                    "Nothing is wrong with your address, and no letter was sent. Try again {wait}. Whoever has been here before signs in as always."
+                    "Nothing is wrong with your address, and no letter was sent. Try again {wait}. This holds up no sign-in of somebody who has been here before."
                 ),
             ),
             Self::Domain => (
@@ -96,14 +96,22 @@ impl Held {
     }
 }
 
-/// How long something takes, as one says it, and never less than it is.
-fn in_about(wait: Duration) -> String {
+/// So many minutes as [`in_about`] says, and never less than it is: whole hours from the first on.
+fn minutes_said(wait: Duration) -> u64 {
     let minutes = wait.whole_seconds().max(1).unsigned_abs().div_ceil(60);
     match minutes {
+        ..=60 => minutes,
+        _ => minutes.div_ceil(60) * 60,
+    }
+}
+
+/// How long something takes, as one says it.
+fn in_about(wait: Duration) -> String {
+    match minutes_said(wait) {
         1 => "in a minute".to_owned(),
-        2..60 => format!("in {minutes} minutes"),
         60 => "in an hour".to_owned(),
-        _ => format!("in {} hours", minutes.div_ceil(60)),
+        minutes @ ..60 => format!("in {minutes} minutes"),
+        minutes => format!("in {} hours", minutes / 60),
     }
 }
 
@@ -498,8 +506,14 @@ impl Problem {
             }
         };
         if let Self::TooManyTries { wait } | Self::SignUpHeld { wait, .. } = self {
-            let wait = wait.whole_seconds().max(1).into();
-            response.headers_mut().insert(header::RETRY_AFTER, wait);
+            let wait = match self {
+                // As long as the page says.
+                Self::SignUpHeld { .. } if *wait > A_MOMENT => minutes_said(*wait) * 60,
+                _ => wait.whole_seconds().max(1).unsigned_abs(),
+            };
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, wait.into());
         }
         if let Self::Outage { outage, .. } = self
             && let Some(wait) = outage.retry_after()
@@ -607,6 +621,31 @@ mod tests {
             for one in [problem(A_MOMENT), longer] {
                 assert_eq!(one.status(), StatusCode::TOO_MANY_REQUESTS);
             }
+        }
+    }
+
+    /// Whoever asks by a program is told the same time as whoever reads the page, and never less than it takes.
+    #[test]
+    fn the_header_says_the_time_that_the_page_says() {
+        for (wait, says, header) in [
+            (1, "Try again in a moment", "1"),
+            (3, "in a minute.", "60"),
+            (60, "in a minute.", "60"),
+            (61, "in 2 minutes.", "120"),
+            (3_541, "in an hour.", "3600"),
+            (3_601, "in 2 hours.", "7200"),
+            (15 * 3_600, "in 15 hours.", "54000"),
+        ] {
+            let wait = Duration::seconds(wait);
+            let problem = Problem::SignUpHeld {
+                by: Held::App,
+                wait,
+            };
+            let shown = problem.shown();
+            let told = format!("{}. {}", shown.title, shown.detail);
+            assert!(told.contains(says), "{told}");
+            let answer = problem.answer(&HeaderMap::new());
+            assert_eq!(answer.headers()[header::RETRY_AFTER], header);
         }
     }
 

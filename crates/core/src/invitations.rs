@@ -47,6 +47,8 @@ pub struct Invitation {
     /// The app that they can open once they join, when the invitation itself gives one.
     pub app: Option<Mention<AppId>>,
     pub made_by: Maker,
+    /// The key of that app made it, and nobody of the organization. Then `made_by` says nothing.
+    pub is_by_app: bool,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub state: InvitationState,
