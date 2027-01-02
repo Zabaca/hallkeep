@@ -18,10 +18,12 @@ import {
   type App,
   activeOf,
   begin,
-  end,
+  isBelow,
+  isOver,
   isTurnedBack,
   type Key,
   type Login,
+  leaveAtOnce,
   type Now,
   newOf,
   oldOf,
@@ -151,6 +153,7 @@ const Whole = ({
           )}
         </div>
         {!isDone && said?.problem !== undefined && <ProblemView problem={said.problem} />}
+        {said?.problem?.code === "saml_key_not_found" && isBelow(now) && <p>{words.onlyOne}</p>}
         {!isDone && said?.old !== undefined && (
           <p>
             <b>{isWhole ? words.halfway : words.halfwayShut}</b>
@@ -184,15 +187,19 @@ const Whole = ({
               }
             />
           )}
-          {may && !back && isWhole && next !== undefined && onOld.length === all.length && (
+          {may && !back && isWhole && onOld.length === all.length && next && !isOver(old) && (
             <Away next={next} done={done} />
           )}
           {active.certificate !== null && ends !== undefined && <b>{ends.detail}</b>}
+          {/* Nobody knows which apps have it, also while the old one does not open. */}
+          {!isWhole && stage === "changed" && active.certificate !== null && (
+            <OneCertificate of={active.certificate} />
+          )}
           {may && stage === "changed" && isWhole && (
             <div className="stack-tight">
               {active.certificate !== null && <OneCertificate of={active.certificate} />}
               <p>{words.finish(users.length)}</p>
-              <EndIt old={old} done={done} />
+              <EndIt old={old} apps={all} done={done} />
             </div>
           )}
         </>
@@ -260,15 +267,18 @@ const begun = ({ stage, users }: Now): string => {
 const Away = ({ next, done }: { next: Key; done: Done }) => {
   const api = useApi();
   return (
-    <ActionButton
-      label={words.drop}
-      busyLabel={words.dropping}
-      action={() =>
-        done(takeAway(api, next), ({ stage }) =>
-          stage === "one" ? words.dropped : words.since(words.isDropped),
-        )
-      }
-    />
+    <div className="stack-tight">
+      <p className="help">{words.dropNote}</p>
+      <ActionButton
+        label={words.drop}
+        busyLabel={words.dropping}
+        action={() =>
+          done(takeAway(api, next), ({ stage }) =>
+            stage === "one" ? words.dropped : words.since(words.isDropped),
+          )
+        }
+      />
+    </div>
   );
 };
 
@@ -334,7 +344,7 @@ const Open = ({ login, app }: { login: Login; app: App }) =>
     </div>
   );
 
-const EndIt = ({ old, done }: { old: Key; done: Done }) => {
+const EndIt = ({ old, apps, done }: { old: Key; apps: readonly App[]; done: Done }) => {
   const api = useApi();
   return (
     <Confirm
@@ -345,7 +355,7 @@ const EndIt = ({ old, done }: { old: Key; done: Done }) => {
         label: words.endYes,
         busyLabel: words.ending,
         action: () =>
-          done(end(api, old), ({ stage }) =>
+          done(leaveAtOnce(api, old, { all: apps, stop: [] }), ({ stage }) =>
             stage === "one" ? words.ended : words.since(words.isEnded),
           ),
       }}

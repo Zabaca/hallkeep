@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Api } from "../../../api/client.ts";
+import { ProblemError } from "../../../lib/problem.ts";
 import {
   type App,
   answeredWith,
@@ -7,6 +8,7 @@ import {
   endShut,
   hadOld,
   isBelow,
+  isOver,
   type Key,
   type Login,
   leaveAtOnce,
@@ -150,12 +152,18 @@ test("what stands below is the new one only where it is alone and opens", () => 
   expect(at(login([now, old]))).toBe(false);
 });
 
+/** What happens beside whoever is here, right before the first thing that is asked. */
+type Meanwhile = (is: Login, apps: App[]) => Login;
+
 /** The API as far as keys go, which notes what it was asked, refuses what the real one does, and can fail once. */
-const api = (first: Login, failsAt?: string, apps: App[] = [wiki]) => {
+const api = (first: Login, failsAt?: string, apps: App[] = [wiki], meanwhile?: Meanwhile) => {
   let is = first;
   let fails = failsAt;
+  let happens = meanwhile;
   const asked: string[] = [];
   const answers = async (what: string, next: () => Login) => {
+    is = happens?.(is, apps) ?? is;
+    happens = undefined;
     asked.push(what);
     if (fails === what) {
       fails = undefined;
@@ -164,9 +172,10 @@ const api = (first: Login, failsAt?: string, apps: App[] = [wiki]) => {
     is = next();
     return { value: is, version: undefined };
   };
-  const refuse = (is: boolean, why: string) => {
-    if (is) throw new Error(why);
+  const refuse = (is: boolean, code: string) => {
+    if (is) throw new ProblemError({ code, title: code, detail: "" });
   };
+  const short = ({ id, title }: App) => ({ id, name: id, title });
   const of = {
     // One on each page, so that whoever reads the first alone is found out.
     get: async (path: string, _: object, query?: { after?: string }) => {
@@ -179,7 +188,7 @@ const api = (first: Login, failsAt?: string, apps: App[] = [wiki]) => {
     post: (
       path: string,
       { saml_key: id }: { saml_key: string },
-      body?: { apps_stay?: boolean },
+      body?: { apps_stay?: boolean; app?: string },
     ) => {
       if (path === "/saml/keys") {
         return answers("make", () => {
@@ -187,16 +196,28 @@ const api = (first: Login, failsAt?: string, apps: App[] = [wiki]) => {
           return { ...is, keys: [...is.keys, key("b-made", "next")] };
         });
       }
-      const what = `sign ${id} ${body?.apps_stay === true ? "new" : "every"}`;
-      return answers(what, () => {
+      const whom = body?.app ?? (body?.apps_stay === true ? "new" : "every");
+      return answers(`sign ${id} ${whom}`, () => {
         const signs = is.keys.find((one) => one.id === id);
-        const isWayOut = signs?.state === "active" && is.keys.every((one) => !one.certificate);
+        refuse(signs === undefined, "saml_key_not_found");
+        const isActive = signs?.state === "active";
+        const isWayOut = isActive && whom === "every" && is.keys.every((one) => !one.certificate);
         refuse(signs?.certificate === null && !isWayOut, "saml_key_closed");
+        const isPast = signs !== undefined && isOver(signs);
+        refuse(isPast && !(isActive && whom !== body?.app), "saml_key_over");
+        const staying = is.apps_staying;
+        if (body?.app !== undefined) {
+          const others = staying.filter((one) => one.id !== whom);
+          const app = apps.find((one) => one.id === whom) as App;
+          return { ...is, apps_staying: isActive ? others : [...others, short(app)] };
+        }
+        if (isActive) return whom === "new" ? is : { ...is, apps_staying: [] };
+        // Each stays with the one that it is answered with.
+        const stays = apps.filter((one) => one.saml && !staying.some(({ id }) => id === one.id));
         return {
           ...is,
           keys: is.keys.map((one) => ({ ...one, state: one.id === id ? "active" : "former" })),
-          apps_staying:
-            body?.apps_stay === true ? [{ id: "wiki", name: "wiki", title: "Wiki" }] : [],
+          apps_staying: whom === "new" ? stays.map(short) : [],
         };
       });
     },
@@ -236,7 +257,7 @@ describe("a new one", () => {
   });
 
   test("takes the place of one that somebody may have, whatever stops on the way", async () => {
-    for (const stops of ["make", "sign b-made every", "end a-one"]) {
+    for (const stops of ["make", "sign b-made new", "sign b-made wiki", "end a-one"]) {
       const { api: it, asked } = api(login([one]), stops);
       await expect(leaveAtOnce(it, one, told)).rejects.toThrow();
       const got = await leaveAtOnce(it, one, told);
@@ -253,14 +274,14 @@ describe("a new one", () => {
     const old = key("a-one", "former");
     const { api: it, asked } = api(login([key("b-new", "active"), old], ["wiki"]));
     await leaveAtOnce(it, old, told);
-    expect(asked).toEqual(["sign b-new every", "end a-one"]);
+    expect(asked).toEqual(["sign b-new wiki", "end a-one"]);
   });
 
   test("goes again as long as no app is on it, and not once one is", async () => {
     const [now, old] = [key("b-new", "active"), key("a-old", "former")];
     const begun = api(login([now, old], ["wiki"]));
     await takeAway(begun.api, now);
-    expect(begun.asked).toEqual(["sign a-old every", "end b-new"]);
+    expect(begun.asked).toEqual(["sign a-old new", "end b-new"]);
     const unused = api(login([key("a-old", "active"), key("b-new", "next")]));
     await takeAway(unused.api, now);
     expect(unused.asked).toEqual(["end b-new"]);
@@ -274,12 +295,32 @@ describe("a new one", () => {
       expect(await code(takeAway(it, now))).toBe("saml_apps_changed");
       expect(asked).toEqual([]);
     }
-    // Ended by somebody else, or it is the one that was left.
-    for (const keys of [[key("a-old", "active")], [now]]) {
-      const { api: it, asked } = api(login(keys));
-      await takeAway(it, now);
+    // Somebody else has ended it: that is what was pressed for.
+    const gone = api(login([key("a-old", "active")]));
+    await takeAway(gone.api, now);
+    expect(gone.asked).toEqual([]);
+  });
+
+  test("does not go when it is the one that is left, or the only one that opens", async () => {
+    const [now, old] = [key("b-new", "active"), key("a-old", "former")];
+    const next = key("b-new", "next");
+    for (const [is, why] of [
+      [login([now]), "saml_apps_changed"],
+      [login([now, closed(old)], ["wiki"]), "saml_key_closed"],
+      [login([closed(key("a-old", "active")), next]), "saml_key_closed"],
+    ] as const) {
+      const { api: it, asked } = api(is);
+      expect(await code(takeAway(it, now))).toBe(why);
       expect(asked).toEqual([]);
     }
+  });
+
+  test("stays for an app that goes over to it at that very moment", async () => {
+    const [now, old] = [key("b-new", "active"), key("a-old", "former")];
+    const over: Meanwhile = (is) => ({ ...is, apps_staying: [] });
+    const { api: it, left } = api(login([now, old], ["wiki"]), undefined, [wiki], over);
+    expect(await code(takeAway(it, now))).toBe("saml_key_signs");
+    expect(left()).toContain("b-new");
   });
 });
 
@@ -308,7 +349,31 @@ describe("nothing is ended", () => {
     const chat = { ...app("chat"), saml: null };
     const { api: it, asked } = api(login([now, old], ["wiki"]), undefined, [...all, chat]);
     await leaveAtOnce(it, old, { all, stop: all });
-    expect(asked).toEqual(["sign b-new every", "end a-old"]);
+    expect(asked).toEqual(["sign b-new wiki", "end a-old"]);
+  });
+
+  test("when an app that nobody was told of comes at that very moment", async () => {
+    const ledger = app("ledger");
+    const comes: Meanwhile = (is, apps) => {
+      apps.push(ledger);
+      return is;
+    };
+    const one = key("a-old", "active");
+    const { api: it, asked, left } = api(login([one]), undefined, [wiki], comes);
+    const told = { all: [wiki], stop: [wiki] };
+    expect(await code(leaveAtOnce(it, one, told))).toBe("saml_key_signs");
+    expect(asked).toEqual(["make", "sign b-made new", "sign b-made wiki", "end a-old"]);
+    expect(left()).toEqual(["a-old", "b-made"]);
+    // It is named, and then it goes too.
+    await leaveAtOnce(it, one, { all: [wiki, ledger], stop: [ledger] });
+    expect(left()).toEqual(["b-made"]);
+  });
+
+  test("but for one that signs past its end, to which apps go at once", async () => {
+    const past = { pem: "", fingerprint: "", ends_at: "2020-01-01T12:00:00Z" };
+    const { api: it, asked } = api(login([{ ...now, certificate: past }, old], ["wiki"]));
+    await leaveAtOnce(it, old, { all: [wiki], stop: [wiki] });
+    expect(asked).toEqual(["sign b-new wiki", "sign b-new every", "end a-old"]);
   });
 
   test("and whoever pressed is told all the same where somebody else was quicker", async () => {
@@ -357,30 +422,64 @@ describe("what does not open is ended", () => {
     for (const staying of [[], ["wiki"]]) {
       const { asked, left } = await ends([old, now], staying);
       const first = staying.length === 0 ? [] : ["sign a-old every"];
-      expect(asked).toEqual([...first, "end b-new", "make", "sign b-made every", "end a-old"]);
+      expect(asked).toEqual([
+        ...first,
+        "end b-new",
+        "make",
+        "sign b-made new",
+        "sign b-made wiki",
+        "sign b-made notes",
+        "end a-old",
+      ]);
       expect(left).toEqual(["b-made"]);
     }
   });
 
   test("with both of them, when it stopped on the way", async () => {
-    for (const stops of ["sign a-old every", "end b-new", "make", "sign b-made every", "end a-old"])
+    for (const stops of [
+      "sign a-old every",
+      "end b-new",
+      "make",
+      "sign b-made new",
+      "sign b-made notes",
+      "end a-old",
+    ])
       expect((await ends([old, now], ["wiki"], stops)).left).toEqual(["b-made"]);
   });
 
   test("and never the other one, which opens", async () => {
     const [signs, before] = [key("b-new", "active"), key("a-old", "former")];
     expect(await ends([closed(signs), before], [])).toEqual({
-      asked: ["sign a-old every", "end b-new"],
+      asked: ["sign a-old new", "sign a-old wiki", "sign a-old notes", "end b-new"],
       left: ["a-old"],
     });
     expect(await ends([signs, closed(before)], ["wiki"])).toEqual({
-      asked: ["sign b-new every", "end a-old"],
+      asked: ["sign b-new wiki", "end a-old"],
       left: ["b-new"],
     });
     expect(await ends([signs, closed(before)], [])).toEqual({
       asked: ["end a-old"],
       left: ["b-new"],
     });
+  });
+
+  test("with the other one where that is past its end, which the API says", async () => {
+    const ends = (ends_at: string, state: Key["state"]) => ({
+      ...key("a-old", state),
+      certificate: { pem: "", fingerprint: "", ends_at },
+    });
+    const past = "2020-01-01T12:00:00Z";
+    const signs = closed(key("b-new", "active"));
+    const run = async (beside: Key, isBoth: boolean) => {
+      const made = api(login([signs, beside]), undefined, [wiki, notes]);
+      const said = await code(endShut(made.api, [signs], told, isBoth));
+      return [said, made.left()];
+    };
+    expect(await run(ends(past, "former"), true)).toEqual(["done", ["b-made"]]);
+    // Nobody was told that both go.
+    expect(await run(ends(past, "former"), false)).toEqual(["saml_key_over", ["b-new", "a-old"]]);
+    // The clock of whoever is here was wrong: it is good, so it stays.
+    expect(await run(ends("2099-01-01T12:00:00Z", "former"), true)).toEqual(["done", ["a-old"]]);
   });
 
   test("and not where an app would stop of which nobody was told", async () => {

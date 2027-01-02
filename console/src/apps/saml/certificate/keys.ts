@@ -1,5 +1,5 @@
-import type { Answer, Api } from "../../../api/client.ts";
-import { ProblemError } from "../../../lib/problem.ts";
+import type { Answer, Api, Got } from "../../../api/client.ts";
+import { ProblemError, toProblem } from "../../../lib/problem.ts";
 import { words } from "./Certificate.words.ts";
 
 export type Login = Answer<"get", "/saml">;
@@ -30,6 +30,10 @@ export const oldOf = (login: Login): Key | undefined =>
 
 /** One that does not open signs nothing, and its certificate is shown to nobody. */
 export const opens = (key: Key): boolean => key.certificate !== null;
+
+/** Whether it is past its end: then no app can go over to it. */
+export const isOver = (key: Key, now = Date.now()): boolean =>
+  key.certificate !== null && Date.parse(key.certificate.ends_at) <= now;
 
 /** Whether apps are given the old one, though there is a new one. Those that stay are on the new one then. */
 export const isTurnedBack = (login: Login): boolean =>
@@ -183,8 +187,29 @@ const holdTo = async (api: Api, login: Login, ends: readonly Key[], told: Told):
   throw appsChanged();
 };
 
+const otherShut = () => new ProblemError({ code: "saml_key_closed", ...words.otherShut });
+
 /**
- * Every app goes over to another one than this at once, and this one ends. Pressed again, it goes on where it stopped.
+ * Each app that whoever pressed was told of goes over, one by one. One that was added just then stays where it is, and
+ * keeps the old one from being ended.
+ */
+const allGoOver = async (api: Api, to: Key, from: Got<Login>, told: Told): Promise<void> => {
+  let got = from;
+  for (const app of told.stop) {
+    if (!got.value.apps_staying.some((one) => one.id === app.id)) continue;
+    try {
+      got = await goOver(api, to, app.id);
+    } catch (thrown) {
+      // No app by itself goes over to one that signs past its end. All at once do.
+      if (toProblem(thrown).code !== "saml_key_over") throw thrown;
+      await signWith(api, to, {});
+      return;
+    }
+  }
+};
+
+/**
+ * Every app goes over to another one than this, and this one ends. Pressed again, it goes on where it stopped.
  * `goes` hears of it before the first change, and not when nothing is done.
  */
 export const leaveAtOnce = async (api: Api, old: Key, told: Told, goes?: () => void) => {
@@ -194,27 +219,25 @@ export const leaveAtOnce = async (api: Api, old: Key, told: Told, goes?: () => v
     return got;
   }
   // To end this one would leave one that lets nobody in.
-  if (got.value.keys.some((key) => key.id !== old.id && !opens(key))) {
-    throw new ProblemError({ code: "saml_key_closed", ...words.otherShut });
-  }
+  if (got.value.keys.some((key) => key.id !== old.id && !opens(key))) throw otherShut();
   await holdTo(api, got.value, [old], told);
   goes?.();
   if (activeOf(got.value)?.id === old.id) {
     if (besideOf(got.value) === undefined) got = await api.post("/saml/keys", {}, undefined);
     const other = besideOf(got.value);
-    if (other !== undefined) await signWith(api, other, {});
-  } else {
-    const other = activeOf(got.value);
-    if (other !== undefined && got.value.apps_staying.length > 0) await signWith(api, other, {});
+    if (other !== undefined) got = await signWith(api, other, { apps_stay: true });
   }
+  const to = activeOf(got.value);
+  if (to !== undefined) await allGoOver(api, to, got, told);
   return end(api, old);
 };
 
 /**
  * Ends what does not open. The apps that were answered with it go over to the other one, or to a new one where none
  * opens. Never one that opens again: then whoever runs Hallkeep has put the key ring back, and every app gets in.
+ * `isBoth` when whoever pressed was told that the other one goes too, since it is past its end.
  */
-export const endShut = async (api: Api, shut: readonly Key[], told: Told) => {
+export const endShut = async (api: Api, shut: readonly Key[], told: Told, isBoth = false) => {
   const got = await api.get("/saml", {});
   const login = got.value;
   const still = login.keys.filter((key) => shut.some((one) => one.id === key.id));
@@ -222,23 +245,38 @@ export const endShut = async (api: Api, shut: readonly Key[], told: Told) => {
   if (first === undefined) return got;
   if (still.some(opens)) throw new ProblemError({ code: "saml_key_opens", ...words.opensAgain });
   const [active, beside] = [activeOf(login), besideOf(login)];
-  if (still.length < 2 || active === undefined || beside === undefined) {
-    return leaveAtOnce(api, first, told);
+  if (active === undefined || beside === undefined) return leaveAtOnce(api, first, told);
+  if (still.length === 2) {
+    // There is room for two, so the one beside goes first. It ends once no app stays with it.
+    await holdTo(api, login, still, told);
+    if (login.apps_staying.length > 0) await signWith(api, active, {});
+    await end(api, beside);
+  } else if (isBoth && first.id === active.id && opens(beside)) {
+    await holdTo(api, login, [first], told);
+    try {
+      await signWith(api, beside, { apps_stay: true });
+    } catch (thrown) {
+      // Whether it is past its end is for the API to say, and not for the clock of whoever is here.
+      if (toProblem(thrown).code !== "saml_key_over") throw thrown;
+      await end(api, beside);
+    }
   }
-  // There is room for two, so the one beside goes first. It ends once no app stays with it.
-  await holdTo(api, login, still, told);
-  if (login.apps_staying.length > 0) await signWith(api, active, {});
-  await end(api, beside);
-  return leaveAtOnce(api, active, told);
+  return leaveAtOnce(api, first, told);
 };
 
-/** The new one goes again, as long as no app is answered with it. */
+/**
+ * The new one goes again, as long as no app is answered with it and the old one opens. One that goes over to it just then
+ * stays with it, and the API does not end it.
+ */
 export const takeAway = async (api: Api, next: Key) => {
   const got = await api.get("/saml", {});
   const login = got.value;
+  if (!login.keys.some((key) => key.id === next.id)) return got;
   const old = login.keys.find((key) => key.id !== next.id);
-  if (old === undefined || !login.keys.some((key) => key.id === next.id)) return got;
+  // It is the one that is left.
+  if (old === undefined) throw appsChanged();
+  if (!opens(old)) throw otherShut();
   if (answeredWith(await appsNow(api), login, next).length > 0) throw appsChanged();
-  if (activeOf(login)?.id === next.id) await signWith(api, old, {});
+  if (activeOf(login)?.id === next.id) await signWith(api, old, { apps_stay: true });
   return end(api, next);
 };

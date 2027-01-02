@@ -8,7 +8,7 @@ import type { Done } from "./EachApp.tsx";
 import { type App, isBelow, type Key, leaveAtOnce } from "./keys.ts";
 
 /**
- * Somebody may have the key: what they can do until the certificate is out of each app, and the way to have every
+ * Somebody else may have the key: what they can do until the certificate is out of each app, and the way to have every
  * app go over at once. `out` are those that let nobody in after that.
  */
 export const Theft = ({

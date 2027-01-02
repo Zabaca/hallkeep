@@ -43,13 +43,20 @@ export const words = {
     "Each app stays with the old one until you change it, and people notice nothing. One kind of app is different: it reads our metadata again by itself and keeps only the last certificate. Then it lets nobody in until you change it here, so change that one first.",
   /** Said before it is made. */
   canGo:
-    "From then on there are two, until you end one. As long as no app uses the new one, you can take it away again.",
+    "From then on there are two, until you end one. As long as no app uses the new one, you can go back to one.",
   made: "A new certificate is there, and no app uses it.",
   use: "Begin to use it",
   using: "Beginning…",
-  drop: "Take it away again",
-  dropping: "Taking it away…",
-  dropped: "The new certificate is gone. Nothing else is changed.",
+  drop: "Go back to one certificate",
+  dropping: "Going back…",
+  /** Hallkeep does not know which apps have it, and one that takes a single one has lost the old one by it. */
+  dropNote:
+    "The new one is ended then. If you put it into an app in place of the old one, put the old one back first: until then that app lets nobody in.",
+  dropped:
+    "The new certificate is gone, and each app is answered with the old one, which stands below. If you put the new one into an app in place of the old one, put the old one back: until then that app lets nobody in.",
+  /** After something was refused since somebody else has ended the other one. */
+  onlyOne:
+    "One certificate is left, which stands below. An app that does not have it lets nobody in: put it in there.",
   begun:
     "The new certificate is made. Each app still uses the old one. If one lets nobody in from now on, it took the new certificate by itself: change that one first.",
   begunAlone: "The new certificate is made. No app used the old one.",
@@ -123,14 +130,15 @@ export const words = {
   isEnded: "The old certificate is ended.",
   ended: "The old certificate is ended. One is left, and every app is answered with it.",
 
-  somebody: "Somebody may have the key",
+  somebody: "Somebody else may have its key",
   /** Said first, since ending the key here does not stop it. */
   theft: (n: number) =>
     `With it they can sign in to ${n === 1 ? "this app" : "these apps"} as anybody, until the old certificate is out of the app. Only you can take it out, in ${n === 1 ? "the app itself" : "each app"}:`,
   /** `one` is what it is called, when it is one alone. */
   know: (n: number, one: string | undefined) =>
     `I know that nobody gets in to ${one === undefined ? `these ${n} until each` : `${one} until it`} has the new one`,
-  knowNote: "Whoever is in an app already stays in, and so does somebody who came in with the key.",
+  knowNote:
+    "Whoever is in an app already stays in, and so does somebody who came in with the key. Hallkeep cannot end that: end the sessions in the apps themselves.",
   tickFirst: "Tick this first.",
   allNow: (n: number, one: string | undefined, isLast: boolean) =>
     isLast
@@ -153,13 +161,18 @@ export const words = {
     isBelow = true,
   ) => {
     if (all.length === 0) return "The old key is ended. No app trusted it.";
+    // Of a theft alone: when none was stolen nobody came in with it.
+    const sessions =
+      stolen.length === 0
+        ? ""
+        : " Apps are told nothing, and whoever came in with it stays in: then see whom each app let in, and end the sessions in the apps themselves.";
     const which =
       stolen.length === 0
         ? "its certificate"
         : stolen.length === 1
           ? `the certificate with the fingerprint ${stolen[0]}`
           : `the certificates with the fingerprints ${stolen.join(" and ")}`;
-    const out = `The old key is ended here. Take ${which} out of ${all.length === 1 ? all[0] : `every app that may still have it: ${all.join(", ")}`}. Until then, whoever has the key can sign in there as anybody.`;
+    const out = `The old key is ended here. Take ${which} out of ${all.length === 1 ? all[0] : `every app that may still have it: ${all.join(", ")}`}. Until then, whoever has the key can sign in there as anybody.${sessions}`;
     if (!isBelow) return `${out} ${SINCE}`;
     if (changed.length === 0) {
       return `${out} An app that does not have the new certificate, which stands below, lets nobody in.`;
@@ -169,7 +182,7 @@ export const words = {
     return `${out} Then put the new certificate, which stands below, into ${those}: before that nobody gets in there.`;
   },
   halfway:
-    'The old key is not ended yet. The button under "Somebody may have the key" goes on where it stopped.',
+    'The old key is not ended yet. The button under "Somebody else may have its key" goes on where it stopped.',
   /** The other one does not open, so nobody can go over to it and the button is not there. */
   halfwayShut: "The old key is not ended yet. End the one that does not open first.",
   shutFirst: (isNew: boolean) =>
@@ -196,15 +209,25 @@ export const words = {
     /** `stop` are those that nobody gets in to. */
     none: (n: number) =>
       `${n === 1 ? "Its key does" : "There are two certificates, and the keys of both do"} not open, so nobody can sign in to an app with SAML.`,
-    one: (isNew: boolean, signs: boolean, stop: readonly string[]) => {
+    one: (isNew: boolean, signs: boolean, stop: readonly string[], all: number) => {
       const added = signs ? " Nobody would get in to an app that is added now." : "";
       const which = `The key of the ${isNew ? "new" : "old"} certificate does not open.`;
+      const other = isNew ? "old" : "new";
+      if (all === 0) return `${which} No app uses SAML now.${added}`;
       return stop.length === 0
-        ? `${which} No app is answered with it, so nobody is kept out.${added}`
+        ? `${which} No app is answered with it. ${count(all)} ${all === 1 ? "is" : "are"} answered with the ${other} one, and one that does not have that lets nobody in.${added}`
         : `${which} Nobody can sign in to ${these(stop)}, which ${stop.length === 1 ? "is" : "are"} answered with it.${added}`;
     },
     first:
       "Whoever runs Hallkeep finds in its log why. If they can mend it, all goes on as it was, and nothing is to be done here. Only if the key is lost for good, go on here.",
+    /** Of an old one that no app is answered with: to mend it changes nothing for an app that lacks the new one. */
+    firstNew:
+      "Put the new certificate, which stands below, into each app that does not have it. There is a way back to the old one only if whoever runs Hallkeep can mend it: its log says why it does not open.",
+    /** The other one opens, and is past its end. */
+    over: (day: string) =>
+      `The other certificate ended on ${day}, so no app can go over to it. Both are ended here, and a new one is made.`,
+    overStays: (day: string) =>
+      `The other certificate ended on ${day}, so no app can go over to it, and some apps stay with it. So nothing can be changed here before whoever runs Hallkeep has mended the key.`,
     end: (isNew: boolean) => `End the ${isNew ? "new" : "old"} certificate, which does not open`,
     renew: (n: number) =>
       n === 0
@@ -217,20 +240,20 @@ export const words = {
     /** `isLeft` when there is another one that opens. */
     stops: (stop: readonly string[], isLeft: boolean) =>
       stop.length === 0
-        ? "No app stops: none is answered with it."
+        ? "No app is answered with it. One that does not have the other certificate lets nobody in now, and that stays so until you put it in."
         : `${these(stop)}: nobody gets in until you put the ${isLeft ? "other" : "new"} certificate into ${stop.length === 1 ? "it" : "each"}.`,
     yes: (n: number) => (n === 1 ? "Yes, end it" : "Yes, end both"),
     keep: (n: number) => (n === 1 ? "Keep it" : "Keep both"),
     ended: (stop: readonly string[]) =>
       stop.length === 0
-        ? "The certificate that did not open is ended. One is left."
+        ? "The certificate that did not open is ended. One is left, which stands below: an app that does not have it lets nobody in."
         : `The certificate that did not open is ended. ${these(stop)} ${stop.length === 1 ? "is" : "are"} answered with the one that stands below. Put it into ${stop.length === 1 ? "the app if it does" : "each app that does"} not have it: before that nobody gets in there.`,
     isEnded: "The certificate that did not open is ended.",
   },
 
   gone: {
     title: "Ended here",
-    what: "An app trusts a certificate until it is taken out of the app itself, also when it was ended here. Until then, whoever has the key to it can sign in there as anybody. If you cannot say that nobody has it, look in each app.",
+    what: "An app trusts a certificate until it is taken out of the app itself, also when it was ended here. Until then, whoever has the key to it can sign in there as anybody. If you cannot say that nobody has it, look in each app, and end the sessions there.",
     list: "Certificates that were ended",
     on: (when: string) => `Ended ${when}.`,
     /** An app that shows what it has can show this, where it shows no fingerprint or another kind of one. */
