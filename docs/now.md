@@ -26,6 +26,7 @@
 | Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344, with hk-r301-a and hk-r301-b |
 | Piece 17 | hk-piece-17: done | PR 298 at 3027583d1: both say yes and found the same step back; one fix round with hk-piece-17 (letter `later-17-saml-many.md`), then hk-r298-b |
 | Piece 21 | hk-piece-21 | branch `later-21-moving`; two readers |
+| Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25 | branch `times-in-turns`; the lead reads it |
 | Next, as builders are free: 22, 23; 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
