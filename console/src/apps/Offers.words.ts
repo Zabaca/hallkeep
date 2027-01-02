@@ -10,6 +10,8 @@ export const words = {
     `With a yes, you can let people in to ${quoted(app)}, and nobody gets in before. Whoever of you opens it is made known to ${quoted(owner)}, by name and address. ${quoted(owner)} also learns the name and the id of this organization.`,
   /** Anybody can call an organization anything, and nobody here has seen this one before. */
   names: "Both names are the other organization's own words. Accept only what you expected.",
+  meanwhile: (owner: string, app: string) =>
+    `The offer of ${quoted(app)} by ${quoted(owner)} is not there any more: somebody answered it or took it back meanwhile.`,
   since: "Offered",
   others: "Whoever manages the apps here answers this.",
   accept: { label: (app: string) => `Accept ${app}`, busy: "Accepting…" },

@@ -472,6 +472,60 @@ async fn an_account_there_alone_makes_no_network_known() {
     }
 }
 
+/// Whoever gets no turn can press once more and be on the way to the same app, or sign in another way, both as they set
+/// off and as they come back. In a browser that did not set off nothing is said of where that was going.
+#[tokio::test]
+async fn whoever_finds_many_there_has_a_way_on() {
+    let all = Arc::new(start().await);
+    let from = [198, 51, 100, 8];
+    all.theirs.is("nobodys", ADDRESS);
+    let on_the_way = format!("?request={}", Uuid::now_v7());
+    let to = format!("{}{on_the_way}", way(all.login.id));
+    let mut ready = Vec::new();
+    for _ in 0..4 {
+        let browser = stranger();
+        let page = all.asks_from(from, &browser, &to, None).await;
+        let query = all.there(location(&page));
+        ready.push((browser, format!("/outside/back/{}?{query}", all.login.id)));
+    }
+    let (last, last_at) = ready.pop().unwrap();
+    // This one's server is not known yet, so that it has to be asked before anybody goes there.
+    let other = add(&all.fixture, &all.ring, &all.by, THEIRS).await;
+    on(&all, other.id).await;
+    let to_other = format!("{}{on_the_way}", way(other.id));
+
+    // Longer than anybody waits for a turn.
+    all.theirs.most.store(0, Ordering::Relaxed);
+    all.theirs.takes.store(9000, Ordering::Relaxed);
+    let mut first = JoinSet::new();
+    for (browser, at) in ready {
+        let all = all.clone();
+        first.spawn(async move { all.asks_from(from, &browser, &at, None).await.status });
+    }
+    while all.theirs.most.load(Ordering::Relaxed) < 3 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(!first.is_empty());
+    }
+    let new = stranger();
+    let (back, off) = tokio::join!(
+        all.asks_from(from, &last, &last_at, None),
+        all.asks_from(from, &new, &to_other, None),
+    );
+    for (page, again) in [(&back, &to), (&off, &to_other)] {
+        assert_eq!(page.status, 503, "{}", page.body);
+        for told in [
+            "Many are signing in through other servers just now".to_owned(),
+            format!(r#"href="{ISSUER}{again}">Try again</a>"#),
+            format!(r#"href="{ISSUER}/sign-in{on_the_way}">Sign in another way</a>"#),
+        ] {
+            assert!(page.body.contains(&told), "{told}: {}", page.body);
+        }
+        assert!(!page.body.contains(ADDRESS), "{}", page.body);
+    }
+    leads_nowhere(&back);
+    assert_eq!(first.join_all().await, [303; 3]);
+}
+
 /// Refusal R60: somebody had a person's sign-in for a moment, and connected an account of their own. The person finds
 /// it among what gets somebody in as them, and takes it off.
 #[tokio::test]

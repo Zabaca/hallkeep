@@ -469,7 +469,7 @@ test("what is pasted for the metadata and is something else is called what it is
   // A link without its https:// gets it, and what stands behind this one is a page to sign in.
   await read(page, "handbook.example.com/metadata");
   await expect(wrong).toContainText("The link gives a web page, such as a page to sign in, and not the metadata.");
-  await expect(wrong).toContainText("Open the link yourself and paste what is there");
+  await expect(wrong).toContainText("Open the link yourself, signed in to the app, and paste the file's text.");
   expect(sent).toEqual([{ address: "https://handbook.example.com/metadata" }]);
 });
 
