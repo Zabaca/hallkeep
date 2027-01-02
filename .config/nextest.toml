@@ -36,3 +36,9 @@ priority = 50
 [[profile.mutants.overrides]]
 filter = "test(=others_are_answered_while_a_plan_is_worked_out)"
 threads-required = "num-test-threads"
+
+# It asks every route there is, which takes more than five minutes on a slow machine of GitHub's. Ended there, it
+# would have every mutant that no test notices look like one that never ends.
+[[profile.mutants.overrides]]
+filter = "test(=no_route_reaches_another_organization)"
+slow-timeout = { period = "60s", terminate-after = 20, on-timeout = "pass" }

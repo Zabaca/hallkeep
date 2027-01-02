@@ -4,16 +4,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, AccessId, Acting, Actor, AppId, ApprovalId, ApprovalState, ByName, Event,
-    FEW_LETTERS_OF_OWN_CUSTOMER, FailedLetter, Failure, FullySignedIn, GroupId, Holder as GivenTo,
-    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
-    InvitationState, Invitations, Invited, InvitedAs, InvitedThere, InvitedTo, JobId, Keeps, KeyId,
-    LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, MeansVersion,
-    Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation, NewLink,
-    NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission, PersonId, Place,
-    ProofRow, Ref, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing,
-    Through, ToJoin, WhoInvited, highest, mailbox, may_invite, still_invites, within_makers,
+    Accepted, AccessId, Acting, Actor, AppId, ApprovalId, ApprovalState, BroughtApp, ByName, Event,
+    FEW_LETTERS_OF_OWN_CUSTOMER, FailedLetter, Failure, FullySignedIn, GroupId, HadMailbox,
+    Holder as GivenTo, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
+    InvitationId, InvitationState, Invitations, Invited, InvitedAs, InvitedThere, InvitedTo, JobId,
+    Keeps, KeyId, LETTERS_OF_ONE_OWN_CUSTOMER, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
+    MeansVersion, Member, MemberChange, MembershipId, Mention, NameParts, Named, NewInvitation,
+    NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS,
+    OWN_LOGIN_GONE, OWN_SERVER_GONE, OfApp, OfLink, Once, Opens, OrganizationId, Page, Permission,
+    PersonId, Place, ProofRow, Ref, Role, RoleId, Rules, SENT_AGAIN_AFTER, Sending, SessionId,
+    Sorted, Thing, Through, ToJoin, WhoInvited, highest, mailbox, may_invite, still_invites,
+    within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -154,9 +155,9 @@ impl Invitations for Store {
         .await
     }
 
-    async fn who_left(&self, by: &Acting, address: &str) -> Result<Option<Named<MembershipId>>> {
+    async fn who_left(&self, by: &Acting, address: &str) -> Result<Option<HadMailbox>> {
         self.read(by, |mut tx| async move {
-            let left = tx.who_left(address).await?;
+            let left = tx.who_had_the_mailbox(address).await?;
             Ok((tx, left))
         })
         .await
@@ -724,6 +725,7 @@ impl Store {
                     let look = inside.look_set(None).await?;
                     let was_here = inside.who_left(&used.address).await?.is_some();
                     let app = inside.brought_app(&link).await?;
+                    let opens = inside.opens_by_groups(&link).await?;
                     let (inside, customer_of) = inside.customer_of_what().await?;
                     let mut finding = inside.enter(System::FindPerson).await?;
                     let mut holder = Holder::Nobody;
@@ -746,6 +748,7 @@ impl Store {
                             brought.push((link, id));
                             to
                         }),
+                        opens,
                         customer_of,
                     };
                     found.insert(link, OfLink::Says(Box::new(invited)));
@@ -1046,6 +1049,14 @@ impl Tx<InOrganization> {
         if let Some(letter) = &link.letter {
             self.queue(&letter.job).await?;
         }
+        let app_role = match to.with_app.and_then(|with| with.role) {
+            Some(role) => {
+                let name = sqlx::query_scalar("SELECT key::text FROM roles WHERE id = $1");
+                let name = name.bind(role.as_uuid());
+                Some(name.fetch_one(self.connection()).await?)
+            }
+            None => None,
+        };
         let made = self.invitation(id, now).await?;
         let event = Event::InvitationMade {
             invitation: id,
@@ -1053,6 +1064,7 @@ impl Tx<InOrganization> {
             role: made.role,
             groups: made.groups,
             app: made.app,
+            app_role,
             by_hand: link.letter.is_none(),
             handed: link.handed,
             by_app: to.by_app.clone(),
@@ -1110,6 +1122,42 @@ impl Tx<InOrganization> {
         Ok(left.map(|(id, Called(name))| Named {
             id: MembershipId::from_uuid(id),
             name,
+        }))
+    }
+
+    /// The same for whoever invites, who reads it: also by an address that they had here before, or by one that differs
+    /// in what stands behind a `+`, since the apps may still know them by either. Nobody is kept out by it, and whoever
+    /// has the link is told only of the very address ([`Self::who_left`]).
+    async fn who_had_the_mailbox(&mut self, address: &str) -> Result<Option<HadMailbox>> {
+        let theirs = mailbox(address);
+        let domain = theirs.rsplit_once('@').map_or("", |(_, domain)| domain);
+        // Both are one, as `mailbox` has it.
+        let domains = match domain {
+            "gmail.com" => vec![domain, "googlemail.com"],
+            _ => vec![domain],
+        };
+        // The last address of each first, and then the ones from before.
+        let had: Vec<(Uuid, Called, String)> = sqlx::query_as(
+            "SELECT m.id, m.name::text, had.address FROM memberships m
+            CROSS JOIN LATERAL unnest(m.address_key || m.earlier_addresses)
+                WITH ORDINALITY AS had (address, place)
+            WHERE m.organization_id = $1 AND m.ended_at IS NOT NULL
+                AND split_part(had.address, '@', 2) = ANY ($2)
+            ORDER BY m.ended_at DESC, m.id, had.place",
+        )
+        .bind(self.organization())
+        .bind(&domains)
+        .fetch_all(self.connection())
+        .await?;
+        let same = |one: &&(Uuid, Called, String)| one.2.eq_ignore_ascii_case(address);
+        let found = had.iter().find(same);
+        let found = found.or_else(|| had.iter().find(|(.., one)| mailbox(one) == theirs));
+        Ok(found.map(|(id, Called(name), address)| HadMailbox {
+            who: Named {
+                id: MembershipId::from_uuid(*id),
+                name: name.clone(),
+            },
+            address: address.clone(),
         }))
     }
 
@@ -1383,25 +1431,52 @@ impl Tx<InOrganization> {
     }
 
     /// What the link says of the app that it brings.
-    async fn brought_app(&mut self, link: &[u8]) -> Result<Option<(AppId, InvitedTo)>> {
-        let row: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
-            "SELECT a.id, a.title::text, o.owner_title::text FROM invitations i
+    async fn brought_app(&mut self, link: &[u8]) -> Result<Option<(AppId, BroughtApp)>> {
+        type Row = (Uuid, String, Option<String>, Option<Called>, bool);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT a.id, a.title::text, o.owner_title::text, r.title::text, a.disabled_at IS NULL
+            FROM invitations i
             JOIN app_organizations o ON o.app_id = i.gives_app
                 AND o.served_organization_id = i.organization_id
             JOIN apps a ON a.id = o.app_id
+            LEFT JOIN roles r ON r.app_id = i.gives_app AND r.id = i.gives_role
             WHERE i.organization_id = $1 AND i.token_hash = $2",
         )
         .bind(self.organization())
         .bind(link)
         .fetch_optional(self.connection())
         .await?;
-        Ok(row.and_then(|(app, title, owner)| {
-            let to = InvitedTo {
-                title,
-                owner_title: owner?,
+        Ok(row.and_then(|(app, title, owner, role, is_on)| {
+            let to = BroughtApp {
+                of: InvitedTo {
+                    title,
+                    owner_title: owner?,
+                },
+                role: role.map(|Called(role)| role),
+                is_on,
             };
             Some((AppId::from_uuid(app), to))
         }))
+    }
+
+    /// The titles of the other apps that are open to the groups of an invitation now, which whoever joins by it is in.
+    async fn opens_by_groups(&mut self, link: &[u8]) -> Result<Vec<String>> {
+        let titles: Vec<Called> = sqlx::query_scalar(
+            "SELECT a.title::text FROM apps a
+            WHERE a.disabled_at IS NULL AND a.id IN (
+                SELECT x.app_id FROM invitations i
+                JOIN invitation_groups g ON g.organization_id = i.organization_id
+                    AND g.invitation_id = i.id
+                JOIN access x ON x.organization_id = g.organization_id AND x.group_id = g.group_id
+                WHERE i.organization_id = $1 AND i.token_hash = $2
+                    AND x.app_id IS DISTINCT FROM i.gives_app)
+            ORDER BY lower(a.title), a.id",
+        )
+        .bind(self.organization())
+        .bind(link)
+        .fetch_all(self.connection())
+        .await?;
+        Ok(titles.into_iter().map(|Called(title)| title).collect())
     }
 
     /// What somebody is told of it before they accept.
@@ -3786,7 +3861,7 @@ pub(crate) mod tests {
         let by = inside(store, a, &a.admin).await;
         let left = async |address: &str| {
             let left = store.who_left(&by, address).await.unwrap();
-            left.map(|left| left.id)
+            left.map(|left| left.who.id)
         };
         assert_eq!(left("member@example.com").await, None, "still here");
         let ended = store.end_membership(&by, a.member.membership, now()).await;
@@ -3806,6 +3881,51 @@ pub(crate) mod tests {
                 "{address}"
             );
             assert_eq!(left(address).await.is_some(), was_here, "{address}");
+        }
+    }
+
+    /// Whoever invites reads of each address that leads to the same mailbox, the very one first, and never of somebody
+    /// who is still here or belongs elsewhere.
+    #[tokio::test]
+    async fn whoever_had_the_mailbox_is_told_to_whoever_invites() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        for (member, address) in [
+            (&a.member, "robin.ito@googlemail.com"),
+            (&a.member, "r.ito@example.com"),
+            (&a.ended, "robinito+home@gmail.com"),
+            (&b.ended, "elsewhere@gmail.com"),
+        ] {
+            let id = member.membership;
+            let set = format!("UPDATE memberships SET address = '{address}' WHERE id = '{id}'");
+            fixture.database.run(set).await;
+        }
+        let had = async |address: &str| {
+            let left = store.who_left(&by, address).await.unwrap();
+            left.map(|left| (left.who.id, left.address))
+        };
+        let (member, ended) = (a.member.membership, a.ended.membership);
+        let is = |who, address: &str| Some((who, address.to_owned()));
+        let home = "robinito+home@gmail.com";
+        // One is still here, and the other left.
+        assert_eq!(had("robinito@gmail.com").await, is(ended, home));
+        assert_eq!(had("r.ito@example.com").await, None);
+        let gone = store.end_membership(&by, member, now()).await;
+        gone.unwrap();
+        let old = "robin.ito@googlemail.com";
+        assert_eq!(had("robinito@gmail.com").await, is(member, old));
+        assert_eq!(had("RobinIto+home@gmail.com").await, is(ended, home));
+        assert_eq!(
+            had("r.ito+x@example.com").await,
+            is(member, "r.ito@example.com")
+        );
+        for other in [
+            "elsewhere@gmail.com",
+            "rito@example.com",
+            "robinito@example.com",
+        ] {
+            assert_eq!(had(other).await, None, "{other}");
         }
     }
 

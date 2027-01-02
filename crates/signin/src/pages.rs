@@ -710,7 +710,7 @@ fn ids_of(own: &OwnAddress) -> String {
 }
 
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
-fn listed<T: AsRef<str>>(names: &[T]) -> String {
+pub fn listed<T: AsRef<str>>(names: &[T]) -> String {
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match names.as_slice() {
         [] => String::new(),

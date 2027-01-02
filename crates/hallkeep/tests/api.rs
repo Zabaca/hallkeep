@@ -5758,7 +5758,9 @@ async fn few_letters_try_a_mail_server_without_a_login() {
     assert!((86_000..=86_400).contains(&wait), "{wait}");
     assert!(refused.json()["fix"].as_str().unwrap().contains("login"));
     assert_eq!(refused.problem(), "too_many_letters");
-    let login = json!({ "login": "hallkeep", "password": "correct-horse-battery" });
+    let login = json!({
+        "host": "smtp.example.com", "login": "hallkeep", "password": "correct-horse-battery",
+    });
     let with = api.patch(&mail, login, &agent).await.good();
     assert_eq!(with["notes"], json!([]));
     assert_eq!(try_it("robin@example.com").await.good()["sent"], true);
@@ -5805,7 +5807,9 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
             "password",
         ),
         (
-            json!({ "security": "none", "login": "a", "password": "b" }),
+            json!({
+                "host": "smtp.example.com", "security": "none", "login": "a", "password": "b",
+            }),
             "request_wrong",
             "security",
         ),
@@ -5838,7 +5842,9 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
         said.push(refused.text);
     }
     // Another password for the same login, and another sender.
-    let change = json!({ "password": format!("{secret}-2"), "sender": "other@example.com" });
+    let change = json!({
+        "host": "smtp.example.com", "password": format!("{secret}-2"), "sender": "other@example.com",
+    });
     let changed = api.patch(&mail, change, &agent).await;
     assert_eq!(changed.header("etag"), etag(first + 1));
     said.push(changed.text);
@@ -5873,6 +5879,101 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     let much = api.post(&test, to("robin@example.com"), &agent).await;
     assert_eq!(much.problem(), "too_many_letters");
     assert!(!much.header("retry-after").is_empty());
+}
+
+/// Somebody else can have named another server meanwhile. So a password says which one it is for, by its name
+/// or by the version that was read.
+#[tokio::test]
+async fn a_mail_password_goes_to_no_server_that_whoever_sent_it_did_not_name() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    api.delete(&mail, &agent).await.good();
+    let set = async |host: &str| {
+        let whole = json!({
+            "host": host, "login": "hallkeep", "password": "the first one",
+            "sender": "login@example.com",
+        });
+        api.patch(&mail, whole, &agent).await
+    };
+    let at = async |version: &str, body: Value| {
+        let request = api.request(&Method::PATCH, &mail, &agent).json(&body);
+        api.send(request.header("if-match", version)).await
+    };
+    let kept = async || {
+        let kept = "SELECT concat_ws(' ', host, login, version, md5(password)) FROM mail_settings
+            WHERE host LIKE 'smtp%'";
+        api.fixture.database.value(kept).await
+    };
+    let new = json!({ "login": "hallkeep", "password": "a", "sender": "login@example.com" });
+    let new = api.patch(&mail, new, &agent).await;
+    assert_eq!(new.json()["field"], "host", "{}", new.text);
+    let read = etag(version(&set("smtp.example.com").await));
+    set("smtp.elsewhere.example").await.good();
+    let before = kept().await;
+    let secret = "correct-horse-battery";
+    for body in [
+        json!({ "password": secret }),
+        json!({ "password": secret, "login": "hallkeep" }),
+        json!({ "password": secret, "sender": "other@example.com", "port": 465 }),
+    ] {
+        // Any version will do is no answer to which server it is for.
+        for refused in [
+            api.patch(&mail, body.clone(), &agent).await,
+            at("*", body.clone()).await,
+        ] {
+            assert_eq!(refused.json()["field"], "host", "{body}");
+            assert_eq!(refused.json()["faults"][0]["code"], "field_missing");
+            assert_eq!(refused.problem(), "request_wrong", "{body}");
+            // It says which one that would have been.
+            assert!(refused.text.contains("smtp.elsewhere.example"));
+            assert!(!refused.text.contains(secret));
+        }
+        assert_eq!(at(&read, body).await.problem(), "version_old");
+    }
+    // One that is wrong is told once.
+    let wrong = json!({ "password": secret, "host": "a b" });
+    let wrong = api.patch(&mail, wrong, &agent).await.json();
+    assert_eq!(wrong["faults"].as_array().unwrap().len(), 1, "{wrong}");
+    assert_eq!(kept().await, before);
+
+    // By its name it goes there, and nowhere else.
+    let named = json!({ "password": secret, "host": "smtp.example.com" });
+    let named = api.patch(&mail, named, &agent).await;
+    let now = etag(version(&named));
+    assert_eq!(named.good()["server"]["host"], "smtp.example.com");
+    let there = at(&now, json!({ "password": "another one" })).await.good();
+    assert_eq!(there["server"]["host"], "smtp.example.com");
+    // What has no password in it needs neither.
+    let sender = json!({ "sender": "other@example.com" });
+    api.patch(&mail, sender, &agent).await.good();
+    let none = api.patch(&mail, json!({ "login": null }), &agent).await;
+    assert_eq!(none.good()["server"]["login"], Value::Null);
+}
+
+/// Whoever is second writes over the first or is told of them, and never that a right name is none.
+#[tokio::test]
+async fn two_admins_can_name_the_same_mail_server_for_the_first_time() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    for version in [None, Some("\"0\"")] {
+        api.delete(&mail, &agent).await.good();
+        let first = json!({ "host": "smtp.example.com", "sender": "login@example.com" });
+        let name = async || {
+            let request = api.request(&Method::PATCH, &mail, &agent).json(&first);
+            let request = match version {
+                Some(version) => request.header("if-match", version),
+                None => request,
+            };
+            api.send(request).await
+        };
+        let (one, other) = tokio::join!(name(), name());
+        let mut both = [one.status, other.status];
+        both.sort_unstable();
+        let second = if version.is_some() { 412 } else { 200 };
+        assert_eq!(both, [200, second], "{} {}", one.text, other.text);
+    }
 }
 
 /// Refusal R26. What an app says of an account is read by people. An agent gets who it is about.

@@ -146,7 +146,7 @@ export const toSend = (fields: Fields) => {
   const addresses = fields.addresses.map((one, at) => {
     if (one.trim() === "") throw missing(`saml.addresses[${at}]`, words.noAddress);
     const address = withScheme(one);
-    // The API says only that one of them is none, and of no field.
+    // Said before anything is sent, and in plainer words than the API has for it.
     const url = placeOf(address) === undefined ? undefined : new URL(address);
     const not =
       url === undefined

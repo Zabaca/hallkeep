@@ -1,6 +1,7 @@
 //! Apps with SAML, what they know the organization's login by, and its keys (ticket 32). `Command` in `commands`
 //! flattens it. What every app has is under `app`.
 
+use std::collections::HashSet;
 use std::io::Read;
 
 use clap::{Args, Subcommand};
@@ -11,7 +12,7 @@ use crate::place::Place;
 use crate::problem::Problem;
 use crate::run::{ALL, Done, Said, app_shown, by_saml, named, notes, person_among, person_id};
 use crate::server::{Ask, Server};
-use crate::shown::{SHELLS, clean, flag, in_quotes, items, pairs, table, text};
+use crate::shown::{SHELLS, clean, flag, in_quotes, items, pairs, quoted, table, text};
 
 /// Bytes of a file that are read. The server takes no more of an app's metadata.
 const LONGEST_FILE: u64 = 256 * 1024;
@@ -237,7 +238,9 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
                 None => json!({ "address": address }),
             };
             let said = server.ask(Ask::post(&["saml", "metadata"], from)).await;
-            return Ok(Said::new(said.map_err(Problem::by_flags)?, metadata));
+            let said = said.map_err(Problem::by_flags)?;
+            let here = at_the_same_address(server, &said).await;
+            return Ok(Said::new(said, |said| metadata(said, here.as_deref())));
         }
         SamlCommand::Add {
             name,
@@ -300,7 +303,15 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
         SamlCommand::People { app } => {
             let app = named(app)?;
             let people = server.list(|| Ask::get(&["apps", app, "saml", "people"]), ALL);
-            return Ok(Said::new(people.await?, people_shown));
+            let people = people.await?;
+            let left = if items(&people, "/items").is_empty() {
+                Some(HashSet::new())
+            } else {
+                who_left(server).await
+            };
+            return Ok(Said::new(people, |people| {
+                people_shown(people, left.as_ref())
+            }));
         }
         SamlCommand::GiveId {
             app,
@@ -323,7 +334,7 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
             return Ok(Said::new(given.await?, |given| {
                 format!(
                     "{} is {} at the app from now on, and opens there what belongs to that.",
-                    text(given, "/person/name"),
+                    quoted(given, "/person/name"),
                     text(given, "/id_there")
                 )
             }));
@@ -336,7 +347,7 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
             return Ok(Said::new(server.ask(ask).await?, |who| {
                 format!(
                     "{} has no id of their own at the app any more. They are called there what everybody is, and the app can take them for somebody new.",
-                    text(who, "/name")
+                    quoted(who, "/name")
                 )
             }));
         }
@@ -465,8 +476,27 @@ fn put(body: &mut Value, name: &str, value: Value) {
     }
 }
 
+/// The app here that has the metadata's id and one of its addresses, if there is one: it is changed, and
+/// not added again. What cannot be read counts as none, and then adding it is refused as ever.
+async fn at_the_same_address(server: &Server, said: &Value) -> Option<String> {
+    let theirs = items(said, "/addresses");
+    for one in items(said, "/same_id") {
+        let called = one.get("name").and_then(Value::as_str)?;
+        let ask = Ask::get(&["apps", named(called).ok()?]);
+        let app = server.ask(ask).await.ok()?;
+        let is_there = items(&app, "/saml/addresses")
+            .iter()
+            .any(|has| theirs.iter().any(|one| one["address"] == has["address"]));
+        if is_there {
+            return Some(called.to_owned());
+        }
+    }
+    None
+}
+
 /// What the app says of itself. Somebody else may have written it, so it is for a person to look at.
-fn metadata(said: &Value) -> String {
+/// `here` is the app that is at one of these addresses already.
+fn metadata(said: &Value, here: Option<&str>) -> String {
     let addresses: Vec<_> = items(said, "/addresses")
         .iter()
         .map(address_shown)
@@ -498,14 +528,31 @@ fn metadata(said: &Value) -> String {
     let same: Vec<_> = same
         .map(|one| format!("\n  {} ({})", text(one, "/title"), text(one, "/name")))
         .collect();
-    if !same.is_empty() {
+    if !same.is_empty() && here.is_none() {
         shown.push_str(&format!(
             "\n\nThis id is here already, and they would count as one app:{}\nIf it is another account at the service, with people of its own, add --another-account.",
             same.concat()
         ));
     }
-    shown.push_str(&notes(said));
+    // The server's notes are about how to add it.
+    if here.is_none() {
+        shown.push_str(&notes(said));
+    }
     shown.push_str("\n\nNothing shows that this is the app's own. People are sent to these addresses with who they are, so look whether they are the app's.");
+    if let Some(app) = here {
+        shown.push_str(&format!(
+            "\n\nThe app {app} is here already, with this id at one of these addresses, so it is not added again."
+        ));
+        match changes(app, said) {
+            Some(command) => shown.push_str(&format!(
+                " This says how it would be with the addresses above in place of all that it has, and changes nothing; without --look it is done. {SHELLS}\n\n  {command}"
+            )),
+            None => shown.push_str(&format!(
+                " What is to be other is changed with \"hallkeep saml change {app}\"."
+            )),
+        }
+        return shown;
+    }
     match adds(said) {
         Some(command) => {
             shown.push_str(" Then add it under a short name.");
@@ -530,18 +577,31 @@ const NAMED_FROM: &str = "/naming/from";
 fn adds(said: &Value) -> Option<String> {
     let id = said.get("id").and_then(Value::as_str)?;
     let mut command = format!("hallkeep saml add NAME --id={}", in_quotes(id)?);
-    for one in items(said, "/addresses") {
-        let mut address = one.get("address").and_then(Value::as_str)?.to_owned();
-        if let Some(number) = one.get("number").and_then(Value::as_u64) {
-            address = format!("{number}={address}");
-        }
-        command.push_str(&format!(" --address={}", in_quotes(&address)?));
-    }
+    command.push_str(&addresses_of(said)?);
     // A new app gets their address without it.
     if text(said, NAMED_FROM) == "permanent_id" {
         command.push_str(" --name-from permanent_id");
     }
     Some(command)
+}
+
+/// The command that shows what the metadata's addresses would change of an app that is here.
+fn changes(app: &str, said: &Value) -> Option<String> {
+    let addresses = addresses_of(said)?;
+    Some(format!("hallkeep saml change {app} --look{addresses}"))
+}
+
+/// The metadata's addresses as a command takes them. None when one is not the same to every shell.
+fn addresses_of(said: &Value) -> Option<String> {
+    let mut all = String::new();
+    for one in items(said, "/addresses") {
+        let mut address = one.get("address").and_then(Value::as_str)?.to_owned();
+        if let Some(number) = one.get("number").and_then(Value::as_u64) {
+            address = format!("{number}={address}");
+        }
+        all.push_str(&format!(" --address={}", in_quotes(&address)?));
+    }
+    Some(all)
 }
 
 /// Where an app takes answers, with its number.
@@ -554,22 +614,38 @@ pub(crate) fn address_shown(one: &Value) -> String {
     }
 }
 
-fn people_shown(people: &Value) -> String {
+/// The ids of the people who have left, and none where that cannot be read.
+async fn who_left(server: &Server) -> Option<HashSet<String>> {
+    let ask = || Ask::get(&["people"]).with("ended", Some("true"));
+    let all = server.list(ask, ALL).await.ok()?;
+    let left = items(&all, "/items").iter();
+    let left = left.filter(|one| !text(one, "/ended_at").is_empty());
+    Some(left.map(|one| text(one, "/id")).collect())
+}
+
+fn people_shown(people: &Value, left: Option<&HashSet<String>>) -> String {
     let people = items(people, "/items").iter();
     let rows: Vec<_> = people
         .map(|one| {
-            [
-                text(one, "/person/name"),
-                text(one, "/id_there"),
-                text(one, "/person/id"),
-            ]
+            let (name, id) = (text(one, "/person/name"), text(one, "/person/id"));
+            let name = match left {
+                Some(left) if left.contains(&id) => format!("{name} (has left)"),
+                _ => name,
+            };
+            [name, text(one, "/id_there"), id]
         })
         .collect();
     if rows.is_empty() {
         return "Nobody has an id of their own there. They are called as \"hallkeep app show\" says."
             .to_owned();
     }
-    table(["NAME", "IS THERE", "ID"], rows)
+    let said = table(["NAME", "IS THERE", "ID"], rows);
+    match left {
+        Some(_) => said,
+        None => format!(
+            "{said}\n\nWhether any of them has left could not be looked up, so this does not say that nobody has."
+        ),
+    }
 }
 
 fn shown(login: &Value, begins: &str) -> String {
@@ -700,9 +776,10 @@ mod tests {
         ] {
             assert_eq!(of(ends, "https://notes.example.com"), None);
             assert_eq!(of("notes", ends), None);
-            let said = metadata(&json!({ "id": ends, "addresses": [
+            let said = json!({ "id": ends, "addresses": [
                 { "address": "https://notes.example.com/saml", "number": null },
-            ] }));
+            ] });
+            let said = metadata(&said, None);
             assert!(
                 said.contains("Type it by hand") && !said.contains("NAME"),
                 "{said}"
@@ -714,10 +791,11 @@ mod tests {
     #[test]
     fn a_command_without_the_certificates_says_so() {
         let of = |signs: bool, certificates: Value| {
-            metadata(&json!({
+            let said = json!({
                 "id": "notes", "signs_requests": signs, "certificates": certificates,
                 "addresses": [{ "address": "https://notes.example.com/saml", "number": null }],
-            }))
+            });
+            metadata(&said, None)
         };
         let left_out = "The command leaves out";
         assert!(!of(false, json!([])).contains(left_out));
