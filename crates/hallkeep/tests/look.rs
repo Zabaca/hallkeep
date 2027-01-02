@@ -47,9 +47,16 @@ async fn set(owner: &mut Browser, path: &str, look: Value) {
 }
 
 /// A page of the way in in its two halves: the question, and the answer.
-fn halves(page: &Page) -> (&str, &str) {
+/// The side of the question, with the links that go with it and come last, and the side of the answer.
+fn halves(page: &Page) -> (String, &str) {
     let (question, answer) = page.body.split_once("<div class=\"answer").unwrap();
-    (question, answer)
+    let Some((answer, links)) = answer.split_once("<p class=\"small links\">") else {
+        return (question.to_owned(), answer);
+    };
+    // The side of the answer has ended before them.
+    let [opened, closed] = ["<div", "</div"].map(|tag| answer.matches(tag).count());
+    assert_eq!(closed, opened + 1, "{answer}");
+    (format!("{question}{links}"), answer)
 }
 
 fn shows_nothing(page: &Page, of: &str) {

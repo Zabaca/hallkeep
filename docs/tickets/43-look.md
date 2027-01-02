@@ -61,7 +61,7 @@ The crate `crates/look`, two sums with no database and no requests.
 
 Where this differs from "Build" above or from ticket 40's row, this is the proposal and the difference is named under "For the lead".
 
-**One rule carries it.** A sign-in page has two sides. Where somebody types, presses, or reads that something is wrong is the answer side. **Nothing of a look is ever there but the colour,** and Hallkeep's sums choose what is written on it. A picture, a line and links stand on the question side only, in boxes of a fixed size.
+**One rule carries it.** A sign-in page has two sides. Where somebody types, presses, or reads that something is wrong is the answer side. **Nothing of a look is ever there but the colour,** and Hallkeep's sums choose what is written on it. A picture, a line and links stand on the question side only, in boxes of a fixed size. (Since 2027-01-01 the links come last on the page, so that by Tab the way in comes first: under the question on a wide screen, and on a phone below the answer side, which ends before them.)
 
 ### What somebody sees
 

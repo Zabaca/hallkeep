@@ -509,9 +509,13 @@ async fn signing_out_after_days_ends_what_the_apps_kept_going() {
 
         if by_the_app {
             // It is this browser's own, so nobody is asked.
+            let typed = SESSION.replace("session", "typed");
+            browser.cookies.insert(typed.clone(), "a.b".to_owned());
             let page = browser.get(&wiki.signing_out(&one, &[])).await;
             assert!(page.header("location").starts_with(&bye(&wiki)));
             assert!(!browser.cookies.contains_key(SESSION));
+            // Nor does the next one there read whose address was typed.
+            assert!(!browser.cookies.contains_key(&typed));
         } else {
             // To look at the page ends nothing, and it does not say who it was.
             let page = browser.get("/sign-out").await;

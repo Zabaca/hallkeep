@@ -410,6 +410,7 @@ async fn an_address_that_was_typed_is_gone_once_somebody_is_in_or_has_left() {
     assert!(!kept(&browser));
 
     // By a passkey too, which says nothing of an address.
+    browser.sign_out().await;
     password(&mut browser, ROBIN, "seven green goats").await;
     assert!(kept(&browser));
     let done = browser.sign_in("/sign-in", &mut place.passkey).await;
@@ -426,7 +427,7 @@ async fn an_address_that_was_typed_is_gone_once_somebody_is_in_or_has_left() {
     );
     assert!(!kept(&browser));
 
-    password(&mut browser, ROBIN, PASSWORD).await;
+    browser.sign_in("/sign-in", &mut place.passkey).await;
     let form = browser.get("/passkeys/new").await.form_token();
     place
         .run("UPDATE session_proofs SET proven_at = now() - interval '16 minutes'")
@@ -434,9 +435,8 @@ async fn an_address_that_was_typed_is_gone_once_somebody_is_in_or_has_left() {
     let named = [("name", "Key in the safe")];
     let to = browser.send_in("/passkeys/new", &form, &named).await;
     assert!(kept(&browser), "{}", to.body);
-    let to = to.onward().replace("/sign-in", "/sign-in/password");
-    let sent = [("address", ROBIN), ("password", PASSWORD)];
-    let back = browser.fill_in(&to, &sent).await.onward();
+    let to = to.onward();
+    let back = browser.sign_in(&to, &mut place.passkey).await.onward();
     assert!(kept(&browser));
     let page = browser.get(&back).await;
     assert!(page.body.contains("Key in the safe"), "{}", page.body);

@@ -1,4 +1,5 @@
-<fieldset class="f choice"{% if wrong_old.is_some() %} aria-describedby="old-wrong"{% endif %}>
+{% if wrong_old.is_some() %}<script src="/assets/{{ frame.assets }}/scripts/focus.js" defer></script>
+{% endif %}<fieldset class="f choice"{% if wrong_old.is_some() %} aria-describedby="old-wrong"{% endif %}>
 <legend>What should happen with how you signed in before?</legend>
 {% if keys.count > 0 %}{% if keys.are_few() %}<p class="hint">{{ keys.said() }}: {{ keys.agents|join(", ") }}.</p>{% else %}<details><summary>{{ keys.said() }}</summary><p class="hint">{{ keys.agents|join(", ") }}</p></details>{% endif %}{% endif %}
 {% if !accounts.is_empty() %}<p class="hint">With an account elsewhere: {% for one in accounts %}<bdi>{{ one }}</bdi>{% if !loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
