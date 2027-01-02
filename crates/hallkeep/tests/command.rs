@@ -3069,14 +3069,26 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
         &whole.replace(&of_first, &format!("{of_leaked}{of_first}")),
     );
     let alone = file("alone.xml", &whole.replace(&of_first, &of_leaked));
-    let leaked = file("leaked.pem", &leaked);
+    let leaked_file = file("leaked.pem", &leaked);
     owner
-        .types_words(&["outside-login", "add-certificate", &id, &leaked])
+        .types_words(&["outside-login", "add-certificate", &id, &leaked_file])
         .good();
     let leaked = fingerprints()
         .into_iter()
         .find(|one| *one != left[0])
         .unwrap();
+    // Another login has it too, and is off.
+    owner
+        .types("outside-login add saml --title Dentists")
+        .good();
+    let listed = owner.types("outside-login list --json").good();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let mut logins = listed["logins"].as_array().unwrap().iter();
+    let other = logins.find(|one| one["title"] == "Dentists").unwrap();
+    let other = other["id"].as_str().unwrap().to_owned();
+    owner
+        .types_words(&["outside-login", "add-certificate", &other, &leaked_file])
+        .good();
     let take = format!("outside-login remove-certificate {id} {leaked} --because key-may-be-known");
     let taken = owner.types(&take).good();
     assert!(
@@ -3084,6 +3096,27 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
         "{taken}"
     );
     assert!(!taken.contains('{'), "{taken}");
+    assert!(taken.contains("is still at \"Dentists\", so"), "{taken}");
+    // There it stays when the metadata that names it is read, and that is said. It goes only when somebody takes it.
+    let its = std::fs::read_to_string(&both).unwrap();
+    let its = its.replace("northwind.example/metadata", "dentists.example/metadata");
+    let its = file("dentists.xml", &its);
+    let set_other = ["outside-login", "set", &other, "--metadata-file", &its];
+    let said = owner.types_words(&set_other).good();
+    assert!(said.contains(&format!("Still there: {leaked}.")), "{said}");
+    let take = format!("remove-certificate {other} {leaked} --because key-may-be-known\"");
+    assert!(said.contains(&take), "{said}");
+    assert!(!said.contains("Left out: "), "{said}");
+    let shown = owner
+        .types(&format!("outside-login show {other} --json"))
+        .good();
+    let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    let there = shown["saml"]["certificates"].as_array().unwrap();
+    assert_eq!(there.len(), 2, "{shown}");
+    assert!(
+        there.iter().any(|one| one["fingerprint"] == leaked),
+        "{shown}"
+    );
     let read = owner
         .types_words(&["outside-login", "read", "--file", &both])
         .good();
@@ -3107,6 +3140,7 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
         .types_words(&[set.as_slice(), &[&both]].concat())
         .good();
     assert!(set.contains(&format!("Left out: {leaked}.")), "{set}");
+    assert!(!set.contains("Still there: "), "{set}");
     assert_eq!(fingerprints(), std::slice::from_ref(&old));
     // As it was before, for what follows.
     owner
