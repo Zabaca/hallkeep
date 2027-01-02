@@ -114,6 +114,7 @@ recovery_links    |      | su   | su   |      | operator i, find_person s, jobs 
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
+said_to_be_one    | siud |      |      |      |
 saml_addresses    | siud |      |      |      | find_app s
 saml_app_ids      | siu  |      |      |      |
 saml_apps_staying | siud |      |      |      |

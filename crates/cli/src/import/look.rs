@@ -278,7 +278,11 @@ fn words(seen: &Seen, report: &Value) -> String {
     let mut said = vec![format!(
         "An authentik {} with {}, {} and {}. Nothing was changed there.",
         clean(&moving.version),
-        many(moving.people.len(), "person who comes", "people who come"),
+        many(
+            moving.people.len(),
+            "person who can sign in",
+            "people who can sign in"
+        ),
         many(moving.groups.len(), "group", "groups"),
         many(moving.apps.len(), "app", "apps"),
     )];
@@ -512,6 +516,7 @@ fn people(seen: &Seen) -> String {
     if password > 0 {
         lines.push("With Hallkeep's usual rules, whoever has nothing beside a password sets it up at the first sign-in.".to_owned());
     }
+    lines.push("Whoever of them can write their own address there, is locked or has none does not come. The page that \"hallkeep import authentik people\" makes names each of these, if there are any.".to_owned());
     lines.join("\n")
 }
 

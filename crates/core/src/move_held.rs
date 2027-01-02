@@ -519,6 +519,9 @@ mod tests {
             nobody_knows: Vec::new(),
             no_ids_until: None,
             open_to_others: false,
+            lack_ids: 0,
+            perhaps_another: None,
+            called_here: None,
         }];
         list
     }
