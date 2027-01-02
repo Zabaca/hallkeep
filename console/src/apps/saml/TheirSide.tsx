@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi } from "../../api/organization.ts";
 import { ActionButton } from "../../kit/Button.tsx";
 import { Field } from "../../kit/Form.tsx";
-import { readTheirs } from "./read-theirs.ts";
+import { mayBeKey, readTheirs } from "./read-theirs.ts";
 import { words } from "./TheirSide.words.ts";
 import { filledFrom } from "./theirs.ts";
 
@@ -22,6 +22,7 @@ export const TheirSide = ({
   const [notes, setNotes] = useState<readonly string[] | undefined>(undefined);
   const read = async () => {
     setNotes(undefined);
+    if (mayBeKey(pasted)) setPasted("");
     const said = await readTheirs(api, pasted);
     fill(filledFrom(blanks, said));
     // What to do about it is said in this page's words: the API's are for who writes the request.

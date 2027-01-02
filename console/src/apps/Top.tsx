@@ -10,6 +10,7 @@ import { Steps } from "../kit/Steps.tsx";
 import { isTyping, moveFocus } from "../lib/focus.ts";
 import { ready } from "../lib/load.ts";
 import { hostOf } from "./address.ts";
+import { useAfterTurningOn } from "./after-turning-on.ts";
 import { Explained, type Explanation, MayMiss, offers } from "./Explained.tsx";
 import { heldTo } from "./held-to.ts";
 import { fresh, keep, lacksIds, unseen } from "./made.ts";
@@ -66,6 +67,7 @@ export const Top = ({
   const organization = useOrganization();
   const { app } = parts;
   const box = useRef<HTMLDivElement>(null);
+  const turnedOn = useAfterTurningOn(app.enabled, box);
   const was = useRef(stage.is);
   const moves = parts.watching && ["stuck", "again", "works"].includes(stage.is);
   // After a press that mends, the button is gone: the focus goes on to opening the app.
@@ -94,7 +96,9 @@ export const Top = ({
                   heldTo(read, async (version) => {
                     const params = { app: app.id };
                     const on = { enabled: true };
-                    read.put(await api.patch("/apps/{app}", params, on, { version }));
+                    const made = await api.patch("/apps/{app}", params, on, { version });
+                    turnedOn();
+                    read.put(made);
                     readAgain();
                   })
                 }

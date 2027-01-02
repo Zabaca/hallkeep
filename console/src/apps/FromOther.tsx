@@ -9,6 +9,7 @@ import { byName } from "../lib/by-name.ts";
 import { type Load, ready } from "../lib/load.ts";
 import type { Problem } from "../lib/problem.ts";
 import { words } from "./FromOther.words.ts";
+import { useIsHere } from "./use-is-here.ts";
 import { Who } from "./Who.tsx";
 import { theDate } from "./when.ts";
 import "./apps.css";
@@ -50,6 +51,7 @@ export default function FromOther({ id, missing }: { id: string; missing?: Probl
 
 const Page = ({ app }: { app: Opened }) => {
   const organization = useOrganization();
+  const [isWhoHere, whoIsHere] = useIsHere();
   return (
     <>
       <div className="stack-tight">
@@ -60,11 +62,23 @@ const Page = ({ app }: { app: Opened }) => {
         )}
         <p>{app.enabled ? words.whose(app.from, app.title) : words.offKept}</p>
       </div>
-      <Who app={app.id} title={app.title} lacking={null} notLookedUp={false} calm={!app.enabled} />
-      {organization.may("manage_apps") && <GiveUp app={app} />}
-      <div>
-        <CopyAs command={`hallkeep access list --app ${app.id}`} />
-      </div>
+      <Who
+        app={app.id}
+        title={app.title}
+        lacking={null}
+        notLookedUp={false}
+        calm={!app.enabled}
+        onHere={whoIsHere}
+      />
+      {/* As on the page of an app of one's own: nothing moves under a finger. */}
+      {isWhoHere && (
+        <>
+          {organization.may("manage_apps") && <GiveUp app={app} />}
+          <div>
+            <CopyAs command={`hallkeep access list --app ${app.id}`} />
+          </div>
+        </>
+      )}
     </>
   );
 };

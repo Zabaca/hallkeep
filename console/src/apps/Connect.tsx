@@ -7,7 +7,7 @@ import { oneWord } from "./as-text.ts";
 import { words } from "./Connect.words.ts";
 import { GiveBack } from "./GiveBack.tsx";
 import type { OidcApp } from "./oidc.ts";
-import { PutInto, PutNotes } from "./PutInto.tsx";
+import { PutFirst, PutInto, PutNotes } from "./PutInto.tsx";
 import { ClientSecret, type Users } from "./Secret.tsx";
 import { toldOf } from "./told.ts";
 
@@ -30,13 +30,15 @@ export const Connect = ({
   const { settings } = app;
   const exact = (label: string, value: string) => ({ label, value, exact: true });
   const [back] = app.oidc.redirect_addresses;
-  const command = `hallkeep app add ${app.name} --public --redirect ${oneWord(back ?? "ADDRESS") ?? "ADDRESS"}`;
+  const word = back === undefined ? undefined : oneWord(back);
+  const command = `hallkeep app add ${app.name} --public --redirect ${word ?? "ADDRESS"}`;
   // What the app's template said, when it was added by one on this visit.
   const told = toldOf(app);
   if (told !== undefined) {
     const put = (secret: string | undefined) => <PutInto told={told} secret={secret} />;
     return (
       <>
+        <PutFirst told={told} />
         {app.oidc.public ? (
           put(undefined)
         ) : (
@@ -83,6 +85,11 @@ export const Connect = ({
           <div className="stack-tight">
             <p>{words.public}</p>
             <Values label={words.command} of={ready([exact(words.command, command)])} />
+            {word === undefined && (
+              <p className="help">
+                {back === undefined ? words.noRedirect(app.title) : words.typeRedirect(back)}
+              </p>
+            )}
           </div>
         )}
       </details>
