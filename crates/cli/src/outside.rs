@@ -166,7 +166,8 @@ pub enum OutsideCommand {
         /// The account's id, from "accounts"
         account: String,
     },
-    /// Remove one that is off, with its secret.
+    /// Remove one that is off, with its secret. An account is known by the login that it was connected by last, so
+    /// whoever had connected theirs by another login at the same server before connects it there again.
     Remove {
         /// Its id, from "hallkeep outside-login list"
         login: String,
@@ -527,7 +528,10 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                     "saml" => "certificates",
                     _ => "secret",
                 };
-                format!("{} is removed, with its {with}.", text(login, "/title"))
+                format!(
+                    "{} is removed, with its {with}. Whoever had connected their account by another login at the same server before connects it there again.",
+                    text(login, "/title")
+                )
             }));
         }
     };

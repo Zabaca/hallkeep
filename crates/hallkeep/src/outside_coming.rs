@@ -482,6 +482,36 @@ async fn the_page_of_an_unknown_account_says_nothing_of_its_address() {
     assert!(told.iter().all(|one| one == first), "{told:?}");
 }
 
+/// An account is known by the login that it was connected by last, also once that one is removed, as its removal says.
+#[tokio::test]
+async fn an_account_that_went_over_to_another_login_is_connected_again_when_that_one_goes() {
+    let mut all = start().await;
+    let first = all.login.id;
+    let second = add(&all.fixture, &all.ring, &all.by, THEIRS).await.id;
+    on(&all, second).await;
+    let member = all.fixture.a.member.person.as_uuid().to_string();
+    let browser = all.signed_in(all.fixture.a.member.session).await;
+    location(&connects(&all, &browser, "theirs").await);
+    all.login.id = second;
+    location(&connects(&all, &browser, "theirs").await);
+    all.login.id = first;
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, None);
+    let off = format!("UPDATE outside_logins SET disabled_at = now() WHERE id = '{second}'");
+    all.fixture.database.run(off).await;
+    let removed = all
+        .fixture
+        .store
+        .remove_outside_login(&all.by, second, None)
+        .await;
+    removed.unwrap();
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, None);
+    location(&connects(&all, &browser, "theirs").await);
+    let came = comes(&all, &stranger(), "theirs", ADDRESS).await;
+    assert_eq!(who(&all, &came).await, Some(member));
+}
+
 /// Refusal R60: whoever was ended there is known by the subject, whatever address they come with, also after the login
 /// was made again. The page says so only to that account.
 #[tokio::test]

@@ -47,6 +47,13 @@ fn what_an_admin_types_is_looked_at_before_anybody_is_asked() {
         let fault = set_up(at(unfit, None), US, OUR_SECRET).err();
         assert_eq!(fault, Some(Fault::UnfitIssuer), "{unfit}");
     }
+    for capitals in [
+        "https://Login.example.com",
+        "https://LOGIN.EXAMPLE.COM:8443/of/People",
+    ] {
+        let fault = set_up(at(capitals, None), US, OUR_SECRET).err();
+        assert_eq!(fault, Some(Fault::HostInCapitals), "{capitals}");
+    }
     for known in [
         "https://accounts.google.com",
         "https://github.com/login/oauth",

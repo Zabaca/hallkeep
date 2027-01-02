@@ -1059,6 +1059,28 @@ async fn a_login_that_the_api_made_is_tried_on_its_page() {
     assert!(all.was_tried().await);
 }
 
+/// A secret that was locked with a key that is gone is said to be that, and the same secret mends it.
+#[tokio::test]
+async fn a_secret_that_does_not_open_is_saved_again() {
+    let all = All::start().await;
+    let admin = all.admin().await;
+    let lost = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+    let login = add(&all.fixture, &lost, &all.by, THEIRS).await;
+    let at = all.page_of(&all.fixture.a, login.id);
+    let page = all.asks(&admin, &at, None).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    for says in ["Save the secret here again", "You can mend this"] {
+        assert!(page.body.contains(says), "{says}: {}", page.body);
+    }
+    assert!(!page.body.contains("<form"), "{}", page.body);
+    let (key, path) = (all.key().await, format!("outside-logins/{}", login.id));
+    let again = json!({ "client_secret": OUR_SECRET });
+    let (status, said) = all.asks_by("PATCH", &key, &path, again, None).await;
+    assert_eq!(status, 200, "{said}");
+    let page = all.asks(&admin, &at, None).await;
+    assert!(page.body.contains("Go on to People"), "{}", page.body);
+}
+
 /// A client secret that is sent alone is for the server that the login was made for. Whatever somebody else changed
 /// meanwhile, it cannot be another one.
 #[tokio::test]

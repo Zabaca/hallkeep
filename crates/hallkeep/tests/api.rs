@@ -1417,6 +1417,8 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
         a.admin.membership.to_string(),
         a.member.membership.to_string(),
     );
+    // A key that somebody made who had signed in by something else goes on, and the rule says so.
+    let agent = api.admin(a).await;
     let sets = async |by: &As, owners: Value| {
         let body = json!({ "methods": ["outside_login"], "owners_with_passkey": owners });
         let asked = Asked {
@@ -1477,6 +1479,7 @@ async fn everybody_has_to_come_through_it_by_the_word_of_an_owner_who_is_there()
     assert!(refused.status >= 400, "{}", refused.text);
     let named = api.console(a.admin.person).await;
     api.get("/api/v1/organizations/org-a", &named).await.good();
+    api.get("/api/v1/organizations/org-a", &agent).await.good();
 }
 
 /// Refusal R60: whoever turns an outside login on answers for what it is, so they say which one they read. A key

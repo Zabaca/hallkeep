@@ -159,6 +159,11 @@ fn breaks(letter: char) -> bool {
     letter.is_control() || matches!(letter, '\u{2028}' | '\u{2029}')
 }
 
+/// Whether there is a mark in it that turns the direction of writing, which changes how what stands around it reads.
+pub fn turns_writing(text: &str) -> bool {
+    text.chars().any(turns)
+}
+
 /// The marks that turn the direction of all that comes after them. The three that only stand for a letter of
 /// one direction, U+200E, U+200F and U+061C, are left out like anything else that is not seen.
 fn turns(letter: char) -> bool {

@@ -389,7 +389,13 @@ pub fn whole<S: Storage>(
     };
     let place = outside_secret_place(of, settings.id);
     let opened = app.ring.open(&place, &Sealed::from_bytes(secret.0.clone()));
-    let opened = opened.map_err(Problem::failed)?;
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(why) => {
+            tracing::error!(login = %settings.id, "the secret of an outside login could not be opened: {why}");
+            return Ok(Some(Err(Fault::SecretLost)));
+        }
+    };
     let secret = std::str::from_utf8(opened.expose()).map_err(Problem::failed)?;
     let returns_to = outside_returns_to(&here.site.issuer, settings.id);
     let returns_to = Url::parse(&returns_to).map_err(Problem::failed)?;

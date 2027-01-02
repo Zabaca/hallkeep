@@ -993,14 +993,14 @@ async fn noted<S: Storage>(
 }
 
 /// What brings back somebody whom the account alone does not, also with an invitation.
-fn without_the_account<S: Storage>(app: &App<S>, here: &Here) -> String {
+fn without_the_account<S: Storage>(app: &App<S>, here: &Here, login: &str) -> String {
     let or_by_code = if app.sends_mail && here.site.takes.email_code {
         " or by a code to your email address"
     } else {
         ""
     };
     format!(
-        "If that is wrong, ask an admin there to invite you at the address that you had there, and open the link of that invitation. If you had anything else, such as a passkey, sign in there with that{or_by_code}. If you cannot, you can join there as somebody new. An app may not know you from before then, and this account does not sign you in."
+        "If that is wrong, ask an admin there to invite you at the address that you had there, and open the link of that invitation. If you had anything else, such as a passkey, sign in there with that{or_by_code}. If you cannot, you can join there as somebody new. An app may not know you from before then, and this account does not sign you in: use another {login} account, or something of your own where they take that. If they take nothing else, an admin there can change that."
     )
 }
 
