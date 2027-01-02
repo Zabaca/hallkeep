@@ -563,22 +563,43 @@ test("what somebody else saved first is named, and nothing is saved over it", as
     },
   });
   expect(dentists.ok(), await dentists.text()).toBe(true);
+  const saml = { certificates: [known] };
+  const labs = await page.request.post(at, {
+    headers,
+    data: { kind: "saml", title: "Labs", issuer: "https://labs.example", saml },
+  });
+  expect(labs.ok(), await labs.text()).toBe(true);
   await page.reload();
   await panel.getByRole("button", { name: /^Take away / }).click();
   await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
   await expect(panel).toContainText("Another login that has one already keeps it");
   await page.getByRole("button", { name: "Take it away" }).click();
-  await expect(panel).toContainText("still at Dentists, where nobody comes in while it is off.");
+  await expect(panel).toContainText(
+    "still at Dentists and Labs, where nobody comes in while it is off.",
+  );
   await expect(panel.getByText("still at Dentists")).toBeInViewport();
   await shown(page, "saml-known-elsewhere");
   // Its name leads there in a tab of its own, so that what is said here stays.
   const opened = page.waitForEvent("popup");
-  await panel.getByRole("link", { name: "Dentists" }).click();
+  await panel.getByRole("link", { name: "Labs" }).click();
   const inItsOwn = beside(await opened);
-  await expect(inItsOwn.getByRole("heading", { name: "Dentists" })).toBeVisible();
+  await expect(inItsOwn.getByRole("heading", { name: "Labs" })).toBeVisible();
   await expect(inItsOwn).not.toContainText("still at");
+  // There the certificate is marked, for as long as it is there.
+  await expect(inItsOwn).toContainText("Somebody said here that others may have its key");
+  await expect(panel).toContainText("Each opens in a tab of its own.");
+  await expect(panel).toContainText("still at Dentists and Labs, where");
+  // Whoever takes it away there and comes back is not sent there once more.
+  await inItsOwn.getByRole("button", { name: /^Take away / }).click();
+  await inItsOwn.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await inItsOwn.getByRole("button", { name: "Take it away" }).click();
+  await expect(inItsOwn).toContainText("is gone, and no login here takes one with it");
   await (await opened).close();
-  await expect(panel).toContainText("still at Dentists");
+  // What was read a moment ago is not read again only because somebody looks.
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(panel).toContainText("still at Dentists, where", { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
   await page.goto(`${home}/settings?open=outside.${(await dentists.json()).id}`);
   await expect(panel.getByRole("heading", { name: "Dentists" })).toBeVisible();
   await expect(panel).not.toContainText("still at");
@@ -608,6 +629,16 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await page.getByRole("button", { name: "Save it" }).first().click();
   await expect(panel.getByRole("heading", { name: "Try it" })).toBeVisible();
   await expect(panel.getByRole("button", { name: /^Take away / })).toHaveCount(3);
+  // One is marked, and whoever is about to take another one away for that reason reads which.
+  const list = panel.getByRole("list", { name: "Certificates that Hallkeep takes answers by" });
+  await expect(list.getByText("Somebody said here that others may have its key")).toHaveCount(1);
+  const unmarked = list.getByRole("listitem").filter({ hasNotText: "Somebody said here" }).first();
+  await unmarked.getByRole("button", { name: /^Take away / }).click();
+  await expect(panel).not.toContainText("Nobody said so of this one.");
+  await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await panel.getByText("Nobody said so of this one.").scrollIntoViewIfNeeded();
+  await shown(page, "saml-not-the-marked-one");
+  await page.getByRole("button", { name: "Keep it" }).click();
   await page.goto(`${home}/settings?open=outside.${id}`);
   await page.reload();
   await fill.fill(metadata(known));

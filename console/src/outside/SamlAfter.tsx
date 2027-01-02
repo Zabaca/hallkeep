@@ -1,12 +1,12 @@
 import { Fragment } from "react";
 import { useOrganization } from "../api/organization.ts";
+import { useRead } from "../api/read.ts";
 import { addressIn, thingId } from "../app/areas.ts";
 import type { Login } from "./outside.ts";
 import { words as saml } from "./Saml.words.ts";
+import { type Others, stillAt } from "./saml.ts";
 
 const words = saml.certificates.still;
-
-type Others = NonNullable<Login["key_still_at"]>;
 
 /** What the answer said that took a certificate away since others may have its key. */
 export type After = { others: Others | undefined; unread: string | undefined; rest: string };
@@ -19,19 +19,27 @@ export const afterOneWent = (login: Login): After | undefined => {
   return rest === undefined ? undefined : { others, unread, rest };
 };
 
-/** Where that key still counts comes first, since something is to be done about it. */
-export const AfterOneWent = ({ of: { others = [], unread, rest } }: { of: After }) => (
-  <>
-    {unread !== undefined && (
-      <p>
-        <b>{unread}</b>
-      </p>
-    )}
-    <Still at={others.filter((one) => one.enabled)} then={words.on} />
-    <Still at={others.filter((one) => !one.enabled)} then={words.off} />
-    <p>{rest}</p>
-  </>
-);
+/**
+ * Where that key still counts comes first, since something is to be done about it. It is read again when somebody
+ * comes back from there, and a login whose certificate went is named no more.
+ */
+export const AfterOneWent = ({ of: { others: then = [], unread, rest } }: { of: After }) => {
+  const all = useRead("/outside-logins", {}).load;
+  const others = all.state === "ready" ? stillAt(then, all.value.logins) : then;
+  return (
+    <>
+      {unread !== undefined && (
+        <p>
+          <b>{unread}</b>
+        </p>
+      )}
+      <Still at={others.filter((one) => one.enabled)} then={words.on} />
+      <Still at={others.filter((one) => !one.enabled)} then={words.off} />
+      {others.length > 0 && <p>{words.tab}</p>}
+      <p>{rest}</p>
+    </>
+  );
+};
 
 /** Each opens in a tab of its own: nothing says this again, and there may be another one to go to. */
 const Still = ({ at, then }: { at: Others; then: string }) => {

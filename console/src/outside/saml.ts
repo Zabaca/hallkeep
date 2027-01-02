@@ -61,19 +61,32 @@ export const fromMetadata = (login: Login, read: readonly InMetadata[]) => {
   const has = login.saml?.certificates.map((one) => one.fingerprint) ?? [];
   const isHere = (one: InMetadata) => has.includes(one.fingerprint);
   const fresh = read.filter((one) => !isHere(one) && !one.key_may_be_known);
-  const names = (all: readonly InMetadata[]) => all.map((one) => one.fingerprint);
+  const names = (all: readonly { fingerprint: string }[]) => all.map((one) => one.fingerprint);
+  const known = names(
+    [...read, ...(login.saml?.certificates ?? [])].filter((one) => one.key_may_be_known),
+  );
   return {
     /** What the login then has of those in there. */
     taken: read.filter((one) => isHere(one) || !one.key_may_be_known),
     leftOut: names(read.filter((one) => !isHere(one) && one.key_may_be_known)),
-    /** Here, though others may have the key. */
-    stillThere: names(read.filter((one) => isHere(one) && one.key_may_be_known)),
-    /** Here, and not in there. */
-    notNamed: has.filter((one) => !names(read).includes(one)),
+    /** Here, though others may have the key, whether it is in there or not. */
+    stillThere: has.filter((one) => known.includes(one)),
+    /** Here, and not in there, with nothing said of its key. */
+    notNamed: has.filter((one) => !names(read).includes(one) && !known.includes(one)),
     /** What is sent: what stays by its fingerprint, and the new ones whole. */
     all: [...has, ...fresh.map((one) => one.pem)],
   };
 };
+
+export type Others = NonNullable<Login["key_still_at"]>;
+
+/** Of those, where one of the certificates is there yet, each as its login now is. */
+export const stillAt = (others: Others, logins: readonly Login[]): Others =>
+  others.flatMap((one) => {
+    const now = logins.find(({ id }) => id === one.id);
+    const has = now?.saml?.certificates.some((it) => one.certificates.includes(it.fingerprint));
+    return now && has ? [{ ...one, title: now.title, enabled: now.enabled }] : [];
+  });
 
 /** What whoever turns it on has said, of the login as they read it. */
 export interface Said {
@@ -232,6 +245,15 @@ export const warningOf = (
   }[is];
   return said !== undefined && isKnown ? `${certificates.allTheSame} ${said}` : said;
 };
+
+/**
+ * Those of which somebody said that others may have the key, where another one is about to go for that reason. Whoever
+ * followed the link from another login may have meant one of these, and a key that is said to be known is out for good.
+ */
+export const markedInstead = (server: Server, one: Certificate, because: Why): string[] =>
+  because !== "key_may_be_known" || one.key_may_be_known
+    ? []
+    : server.certificates.filter((other) => other.key_may_be_known).map((it) => it.fingerprint);
 
 /** A certificate's last day, by the clock that the API and the sign-in pages go by. */
 export const lastDay = (at: string, now = new Date()): string => {

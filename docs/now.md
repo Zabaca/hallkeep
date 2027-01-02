@@ -23,8 +23,7 @@
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Tests that are red by chance | hk-piece-25 | PR 311 (branch `tests-by-chance`): one point in its first round, then hk-r297-b |
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
-| A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`; hk-r305-a and hk-r305-b |
-| 53a: backup, restore and what comes after one | hk-53a | PR 316 at 77eae0aeb: hk-r316-b got through by the guide and holds it for one sentence in it; hk-r305-a still reads; then one round (letter `53a-restored.md`). Home's part is a second pull request, branch `53a-home` |
+| 53a: backup, restore and what comes after one | hk-53a: done | PR 316 at 7949714bb after its round, with hk-r305-a again; PR 318 at 9b529f817 (Home says what is left), on PR 316, with hk-r316-b |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17 | PR 314: hk-r306-b says yes, hk-r303-a no; one fix round (letter `53b-round.md`), then both again. Goes in after PR 316 |
 | 53b, second half: changing keys under load | hk-piece-17 | PR 315, on PR 314: hk-r306-a says yes to 56b7ba998; four small points with the join of PR 314's round (letter `53b-under-load.md`), then a short look |
 | 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
