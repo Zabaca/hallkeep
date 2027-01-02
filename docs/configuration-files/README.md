@@ -163,7 +163,7 @@ With `--json`, `empty` says whether the organization is as the file says already
 
 People and their invitations, keys and agents, and what one organization offers to another. They are given once, end by themselves or need someone else's answer, so there is no state to keep in a file. No plan puts anybody out of the organization: `hallkeep person end` does.
 
-The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`.
+The pictures of the sign-in pages are not in one: they are set with `hallkeep look picture`, and applying a file leaves them. The rest of a look is, in `[organization.look]` and `[apps.NAME.look]`. A title or a line that is there already is taken as it is, also where a newer Hallkeep would refuse it as a new one; `hallkeep check`, which asks no server, names those.
 
 Who owns the organization that is made for those who sign up to an app is not in one. Where each makes their own, an export has `own = true` without `keeps_apart`: it changes nothing there, and whoever applies it elsewhere says that themselves.
 

@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use hallkeep_config::{EXAMPLE, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
+use hallkeep_config::{EXAMPLE, Fault, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
 use hallkeep_core::plain_or;
 use serde_json::{Map, Value, json};
 
@@ -259,17 +259,19 @@ fn read(file: &Path, text: &str, name: &str, issuer: Option<&str>) -> Result<Fil
 
 /// In the form in which the server says it.
 fn wrong(file: &Path, faults: &Faults) -> Problem {
-    let told = faults.first.iter().map(|fault| {
-        json!({
-            "field": fault.at,
-            "line": fault.spot.line,
-            "column": fault.spot.column,
-            "code": fault.code.as_str(),
-            "detail": fault.detail,
-            "fix": fault.fix,
-        })
-    });
+    let told = faults.first.iter().map(told);
     in_file(file, told.collect(), faults.count)
+}
+
+fn told(fault: &Fault) -> Value {
+    json!({
+        "field": fault.at,
+        "line": fault.spot.line,
+        "column": fault.spot.column,
+        "code": fault.code.as_str(),
+        "detail": fault.detail,
+        "fix": fault.fix,
+    })
 }
 
 fn in_file(file: &Path, faults: Vec<Value>, count: usize) -> Problem {
@@ -297,7 +299,9 @@ fn check(file: &Path, issuer: Option<&str>) -> Done {
         json!({ "at": one.at, kind: from })
     });
     let secrets: Vec<_> = secrets.collect();
-    let answer = json!({ "file": shown(file), "secrets": secrets });
+    // Only the server knows what is there already.
+    let doubts: Vec<_> = read.doubts.iter().map(|one| told(&one.fault)).collect();
+    let answer = json!({ "file": shown(file), "secrets": secrets, "only_if_there": doubts });
     Ok(Said::new(answer, |answer| {
         let mut said = format!(
             "Nothing is wrong with {}. What it changes, and whether everyone in it is there, \"hallkeep plan\" says.",
@@ -315,6 +319,21 @@ fn check(file: &Path, issuer: Option<&str>) -> Done {
                 name => format!("the variable {name}"),
             };
             said.push_str(&format!("\n  {}  {from}", text(one, "/at")));
+        }
+        let doubts = items(answer, "/only_if_there");
+        if !doubts.is_empty() {
+            said.push_str(
+                "\n\nThis is taken only where it is there already, and refused when it is new:",
+            );
+        }
+        for one in doubts {
+            said.push_str(&format!(
+                "\n  line {}, {}: {} {}",
+                text(one, "/line"),
+                text(one, "/field"),
+                text(one, "/detail"),
+                text(one, "/fix")
+            ));
         }
         said
     }))

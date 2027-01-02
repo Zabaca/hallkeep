@@ -552,7 +552,7 @@ enum Answer {
 
 /// What is said of a reason that cannot be kept, and what to do. Nothing was answered then.
 const UNFIT_REASON: (&str, &str) = (
-    "Nothing was answered yet: your reason is longer than 500 characters, or has a mark that turns the direction of writing, or a character that not every device can show.",
+    "Nothing was answered yet: your reason is longer than 500 characters, or has a mark that turns the direction of writing, a character that not every device can show, or a letter with more marks over or under it than any writing has.",
     "Change it, or empty it, and say no again.",
 );
 

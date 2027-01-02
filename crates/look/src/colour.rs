@@ -120,7 +120,7 @@ pub fn accent_for(colour: &str) -> Result<Shades, Refused> {
     })
 }
 
-fn to_linear(c: f64) -> f64 {
+pub(crate) fn to_linear(c: f64) -> f64 {
     if c <= 0.04045 {
         c / 12.92
     } else {
