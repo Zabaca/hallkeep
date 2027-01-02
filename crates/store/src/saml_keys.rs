@@ -239,7 +239,7 @@ impl Tx<InOrganization> {
         // Of the key as it was found, so that a yes is for this one and for how it stood there.
         let event = Event::SamlKeyActivated {
             key,
-            fingerprint: shown_fingerprint(digest(&SHA256, &beside.certificate).as_ref()),
+            fingerprint: print_of(beside),
             expires_at: beside.ends_at,
             back: beside.state == SamlKeyState::Former,
             since: beside.since,
@@ -317,7 +317,7 @@ impl Tx<InOrganization> {
         let event = Event::SamlAppKeyChanged {
             app: app.clone(),
             key: key.id,
-            fingerprint: shown_fingerprint(digest(&SHA256, &key.certificate).as_ref()),
+            fingerprint: print_of(key),
             expires_at: key.ends_at,
             back: key.state == SamlKeyState::Former,
         };
@@ -464,8 +464,9 @@ impl Tx<InOrganization> {
     }
 }
 
-pub(crate) fn print_of(certificate: &[u8]) -> Vec<u8> {
-    digest(&SHA256, certificate).as_ref().to_vec()
+/// As it is told in the log.
+pub(crate) fn print_of(key: &SamlKey) -> String {
+    shown_fingerprint(digest(&SHA256, &key.certificate).as_ref())
 }
 
 /// The apps that stay with this key.

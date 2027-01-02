@@ -14,6 +14,16 @@
 
 - **From 40-3, an organization that was ended:** a copy from before its end has it open again. A copy from between its end and its way back has it ended, and `serve` removes it at the start when 30 days are over by then, which may be just what somebody restored the copy for. The rehearsal says how to look at an old copy without that.
 
+## Three parts, each a pull request of its own (the lead, 2 January 2027)
+
+| Part | What | Owns | Numbers |
+|---|---|---|---|
+| **53a** | Backup and restore by Postgres's own commands, as a guide (`docs/backups.md`): the role that reads every organization's rows, kept apart from the program's; the key ring apart. After a restore the program is told so by a command: sessions, codes, links and refresh tokens end, and what it cannot know (who was offboarded since, which key was replaced since, an organization near its end) is asked or shown, before anybody is let in. `scripts/rehearse-loss` does it all with a real database: gone and restored from an hour ago, a copy of the program killed as it writes, a clock that is wrong by five minutes, a disk that is full | `docs/backups.md`, the script, a new file each in `store`, `cli` and `hallkeep` | migration 0098 if it needs one; R76 |
+| **53b** | The commands for a signing key that does not open and for a key ring that is lost for good (from 03 and `docs/signing-key.md`), which work while `serve` does not start; and changing the key ring and the signing keys under load | `keys`, `docs/signing-key.md`, a new file each in `store`, `cli` and `hallkeep` | migration 0099 if it needs one; R77 |
+| **53c** | Upgrades: each migration runs while the old version serves, and the old version still runs after it, one version back, with load on | a script and the notes on updating | none |
+
+No command of our own that copies the database: Postgres has good ones, and ours would be one more thing that can be wrong on the worst day. 53a and 53b go side by side, 53c after them.
+
 ## Done when
 
 Each rehearsal is a script with its result, and a fresh agent did the restore from the docs alone.
@@ -26,3 +36,15 @@ The lead adds a line here for each thing that somebody notices while an older co
 - Looking at apps waits for about a tenth of a second while the wall on them is changed (0043, PR 135).
 - Sign-in can take about a second longer once, while the columns for a first and a last name come (0036, PR 123).
 - An older copy cannot send a sign-out letter to an app that kept its old id for somebody, and gives it up; move no app before all copies are new (0046, PR 148).
+
+## Result of 53b, the first half: a lost key ring or signing key
+
+`hallkeep key-ring lost` and `hallkeep signing-key new` do what the SQL in `docs/signing-key.md` did, and the guide leads through them. Changing ring keys and signing keys under load is a pull request of its own.
+
+- **What is sealed** is in eleven columns, and `store`'s `lost_keys` goes through all of them. A test holds its list against the columns of the database, so a new one cannot be forgotten.
+- **A wrong key ring** cannot be told from a lost one by the program. So a look names the ring keys that the database was used with, and a yes has to name exactly those. A script that was made for one key ring costs another nothing.
+- **Beside a Hallkeep that serves** `key-ring lost` refuses: that one has the right key ring, and would seal more with it. It is known by the name of its connections, also under another login of the database. `signing-key new` takes out only what does not open, so it may run beside one.
+- **An authenticator app that is lost** keeps its place with a secret that nobody has. Without that row somebody would get in with a password alone.
+- **The marks of ring keys** go with them, and the new one gets its mark in the same change: from then on the old key ring is the wrong one.
+- **No migration:** the walls that were there reach everything. The commands do not bring a database up to date either, since it may be the wrong one. They say so and stop.
+- **Organizations that have ended** are gone through as well, since they can be brought back.

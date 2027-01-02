@@ -79,6 +79,16 @@ The audit log says which ring keys were given up and how much of what was lost. 
 
 If a ring key turns up later, what was sealed with it is gone from the database all the same. Only the backup from step 1 has it.
 
+## A key for SAML that does not open
+
+This is for one organization whose key was changed in the database, with a key ring that is the right one. The commands above leave such a key as it is. Until every app has the new certificate, nobody signs in to that app:
+
+1. `hallkeep saml show` lists the keys. If there is one beside the one that signs, end it first: `hallkeep saml end-key <id>`. When that is refused since the key still signs for some apps, say `hallkeep saml sign-with <id of the one that signs>` before it: then none stays with the old one.
+2. `hallkeep saml new-key` makes the next one and prints its certificate. Give that to each app.
+3. `hallkeep saml sign-with <id>` goes over to it, and `hallkeep saml end-key <id>` ends the one that does not open.
+
+The console does these three with one button: Settings, "The certificate that apps trust". It says first which apps let nobody in until they have the new one.
+
 ## After a backup was restored: the key for SAML
 
 This is for organizations with apps that use SAML. Each organization signs for those with a key of its own, which is in the database too. If it went over to another key after the backup was made, **the key from before signs again**. Neither Hallkeep's pages nor its audit log can know that, since both come from the backup.

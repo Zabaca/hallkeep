@@ -6,14 +6,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use hallkeep_core::SamlGiven;
 use hallkeep_core::{Acting, Actor, Event, NewSamlKey, OrganizationId, PersonId, SamlKeyId};
-use hallkeep_core::{SamlGiven, shown_fingerprint};
 use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::error::Result;
+use crate::saml_keys::print_of;
 use crate::scope::{AsPerson, InOrganization, Mode, Settings, System, Tx};
 use crate::setup::{SERVES, SETUP_LOCK};
 use crate::signing::SigningKeyChange;
@@ -127,8 +128,8 @@ pub struct TakeOut {
     /// The mark of the key ring that is used from now on, unless the database has it.
     pub check: Option<Vec<u8>>,
     /// A key for each organization that needs a new one. It takes a while to make one, and no transaction is open
-    /// meanwhile.
-    pub saml: HashMap<Uuid, NewSamlKey>,
+    /// meanwhile. With whoever adds it.
+    pub saml: HashMap<Uuid, (Acting, NewSamlKey)>,
     pub now: OffsetDateTime,
 }
 
@@ -475,7 +476,7 @@ impl<E, J: Fn(&SealedValue) -> std::result::Result<Judged, E>> Walk<'_, J> {
             .await?;
             let event = Event::SamlKeyActivated {
                 key: stays.id,
-                fingerprint: shown_fingerprint(&crate::saml_keys::print_of(&stays.certificate)),
+                fingerprint: print_of(stays),
                 expires_at: stays.ends_at,
                 back: stays.state == hallkeep_core::SamlKeyState::Former,
                 since: stays.since,
@@ -495,9 +496,8 @@ impl<E, J: Fn(&SealedValue) -> std::result::Result<Judged, E>> Walk<'_, J> {
             tx.record(Actor::Operator, &Event::SamlKeyEnded { key })
                 .await?;
         }
-        if let (None, Some(new)) = (stays, new) {
-            let by = Acting::operator(organization);
-            tx.add_saml_key(&by, new, true, now).await?;
+        if let (None, Some((by, new))) = (stays, new) {
+            tx.add_saml_key(by, new, true, now).await?;
         }
         Ok(Ok(()))
     }

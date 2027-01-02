@@ -1,6 +1,7 @@
 //! A key ring, one of its keys or a signing key that is lost for good, by the commands (refusal R77).
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 

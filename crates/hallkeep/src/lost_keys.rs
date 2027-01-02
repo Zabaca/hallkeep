@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use hallkeep_core::Acting;
 use hallkeep_keys::{
     KeyRing, LibraryFailed, OpenError, Place, Purpose, RingCheck, Sealed, SigningKeyError, Totp,
 };
@@ -155,7 +156,7 @@ pub async fn ring_lost(
         let made = spawn_blocking(move || new_key(&ring, id, now)).await;
         let made = made.map_err(|_| library(LibraryFailed))?;
         let made = made.map_err(|error| format!("{error} [{}]", error.code()))?;
-        saml.insert(id.as_uuid(), made);
+        saml.insert(id.as_uuid(), (Acting::operator(id), made));
     }
     let check = ring.verify(&tried.checks);
     let check = match check.map_err(|error| format!("{error} [{}]", error.code()))? {
