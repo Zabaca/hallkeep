@@ -433,6 +433,9 @@ async fn a_lost_key_ring_is_given_up_and_hallkeep_goes_on_with_another() {
     for secret in [SECRET, old.trim(), new.trim()] {
         assert!(!logged.contains(secret));
     }
+    // Two starts wrote one each before this.
+    let added = "SELECT count(*) FROM audit_log WHERE kind = 'ring_key_added'";
+    assert_eq!(lost.value(added).await, "3");
     for id in [a, b] {
         let own = format!(
             "SELECT count(*) FROM audit_log WHERE kind = 'ring_key_lost' AND organization_id = '{id}'"
@@ -459,6 +462,12 @@ async fn only_what_was_sealed_with_the_lost_key_goes() {
     let (gone, kept) = (line(), line());
     let lost = Lost::with(&gone, Some(&kept)).await;
     let (a, b) = (lost.a, lost.b);
+    // Its ring key is there, so nobody says of it that it is lost.
+    lost.run(format!(
+        "UPDATE outside_secrets SET sealed = set_byte(sealed, length(sealed) - 1, get_byte(sealed, length(sealed) - 1) # 1)
+        WHERE organization_id = '{b}'"
+    ))
+    .await;
     let rows = async |table: &str, of: Uuid| {
         let rows = format!(
             "SELECT coalesce(string_agg(t::text, ';' ORDER BY t::text), '') FROM {table} t WHERE organization_id = '{of}'"
@@ -491,8 +500,10 @@ async fn only_what_was_sealed_with_the_lost_key_goes() {
         assert_ne!(rows(table, a).await, of_a, "{table}");
         assert_eq!(rows(table, b).await, of_b, "{table}");
     }
+    assert_eq!(told["others"], 1);
     for (table, opens, there) in lost.opening(&ring(&kept), None).await {
-        assert_eq!(opens, there, "{table}");
+        let changed = usize::from(table == "outside_secrets");
+        assert_eq!(opens + changed, there, "{table}");
     }
 }
 
