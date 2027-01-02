@@ -107,9 +107,9 @@ const Whole = ({
   }, [said]);
   const done: Done = async (made, says, of) => {
     try {
-      // The answer first: when it cannot be read again, the page is no older than what it says.
+      // The answer has what is to be said, so that waits for no other reading. Once those come, it is chosen again.
       put(await made);
-      await readAgain();
+      readAgain().catch(() => {});
       setSaid({ says, app: of?.app });
     } catch (thrown) {
       const problem = toProblem(thrown);

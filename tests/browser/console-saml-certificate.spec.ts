@@ -599,8 +599,19 @@ test("it says what it is for, and offers only what can be so", async ({ hallkeep
   await expect(beside(page)).toContainText("It goes into the app's own settings for SAML");
   await expect(beside(page)).toContainText("As long as no app uses the new one, you can go back to one.");
   await make(page).click();
+  // What was done is said also while something else on the page is slow to come.
+  let goesOn = () => {};
+  const waits = new Promise<void>((resolve) => {
+    goesOn = resolve;
+  });
+  await page.route("**/rules", async (route) => {
+    await waits;
+    await route.fallback();
+  });
   await away.click();
   await expect(page.getByText("The new certificate is gone, and each app is answered with the old one")).toBeVisible();
+  goesOn();
+  await page.unroute("**/rules");
   expect((await login(page, hallkeep)).keys.map((key) => key.id)).toEqual([first?.id]);
 
   await make(page).click();
