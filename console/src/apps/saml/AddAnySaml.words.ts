@@ -25,5 +25,6 @@ export const words = {
     launch: "Where people open it",
     name: "Its short name",
     who: "Who can use it",
+    fromFile: "What its file filled in",
   },
 } as const;
