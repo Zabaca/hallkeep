@@ -2612,9 +2612,16 @@ mod tests {
         let database = TestDatabase::create_for(&login).await;
         let options = options(&database.url_as(&login)).unwrap();
         let only = options.connect().await.unwrap();
-        let error = connect(&options, Duration::from_millis(300))
-            .await
-            .unwrap_err();
+        let mut patience = Duration::from_millis(300);
+        let error = loop {
+            let error = connect(&options, patience).await.unwrap_err();
+            // On a busy machine the database may not have answered at all in so short a time.
+            let silent = error.to_string().contains("it does not answer");
+            if !silent || patience > PATIENCE {
+                break error;
+            }
+            patience *= 2;
+        };
         assert!(
             error.to_string().contains("too many connections"),
             "{error}"

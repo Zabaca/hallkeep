@@ -971,7 +971,10 @@ pub(crate) mod tests {
         member: &Member,
         through: Option<OrganizationId>,
     ) -> Result<CodeIssued> {
-        let code = new_code(Uuid::now_v7().as_bytes()[15], None);
+        // No two alike, and none like those that the tests below make of one byte repeated: an app is
+        // opened many times, and a code that is there already is refused.
+        let mut code = new_code(0, None);
+        code.hash[..16].copy_from_slice(Uuid::now_v7().as_bytes());
         let granted = granted_through(store, app, member, through).await;
         store.issue_code(granted, &code, now()).await
     }
