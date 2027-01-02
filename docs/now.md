@@ -22,12 +22,12 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 10, and two rows of `later.md` on what is shown once | hk-piece-10: done | PR 297 at 53564284c: its last round is done, with hk-r297-b; held if it still blocks. A small one follows it (letter `after-297.md`) |
-| Piece 20, and the two rows of `later.md` marked with it | hk-piece-20: done | PR 301 at f33cd3344: both say yes; goes in when its checks are green |
 | Piece 21 | hk-piece-21: done | PR 300 at 2235ed85f: hk-r300-b says yes, with two points for one round (letter `later-21-round.md`), sent when hk-r300-a has reported |
 | Tests that compare two times take them in turns (`nobodys_hash_costs_what_ours_cost` was red by chance in PR 300) | hk-piece-25: done | PR 302 at 084395ae9: read by the lead, cleared; goes in when its checks are green (Docker Hub was away once). |
 | Piece 23 | hk-piece-9 | branch `later-23-accounts`; two readers for 728 |
 | Piece 27 (tests alone) | hk-piece-25 | branch `later-27-guards`; one reader |
-| Next, as builders are free: 22 once PR 301 is in (from the branch `45i-signs`, which no longer joins cleanly); 18 after piece 10; 2 once PR 279 is decided | nobody | |
+| Piece 22, from the branch `45i-signs`, which no longer joins cleanly | hk-piece-20 | branch `later-22-outside-console`; two readers |
+| Next, as builders are free: 18 after piece 10; 2 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
 
