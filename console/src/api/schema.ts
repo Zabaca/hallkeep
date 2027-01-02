@@ -1680,7 +1680,7 @@ export interface paths {
         head?: never;
         /**
          * Names a mail server of the organization's own, or changes what is sent of it.
-         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` with it, or the version that you read as `If-Match`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
+         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` and `port` with it, or the version that you read as `If-Match`. New settings need no `port`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
          */
         patch: operations["change_mail"];
         trace?: never;
@@ -5543,8 +5543,8 @@ export interface components {
             /** @description Null takes the login and the password away. */
             login?: string | null;
             /**
-             * @description It is kept sealed, and never shown again. A login that is new needs one. It needs `host` beside it, or
-             *     `If-Match`.
+             * @description It is kept sealed, and never shown again. A login that is new needs one. It needs `host` and `port` beside it,
+             *     or `If-Match`. New settings need no `port`.
              */
             password?: string;
             /**
