@@ -1680,7 +1680,7 @@ export interface paths {
         head?: never;
         /**
          * Names a mail server of the organization's own, or changes what is sent of it.
-         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
+         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` with it, or the version that you read as `If-Match`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
          */
         patch: operations["change_mail"];
         trace?: never;
@@ -3045,7 +3045,7 @@ export interface components {
             /**
              * Format: int64
              * @description Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -3258,7 +3258,7 @@ export interface components {
             /**
              * Format: int64
              * @description Goes up with each change.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -4857,7 +4857,7 @@ export interface components {
             /**
              * Format: int64
              * @description Goes up with each change of these. Who is in the group does not count.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -5504,7 +5504,7 @@ export interface components {
              * Format: int64
              * @description Goes up with each change, and is 0 when there is no server of its own. Send it as `If-Match` with
              *     a change that rests on what you read.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -5537,7 +5537,10 @@ export interface components {
             host?: string;
             /** @description Null takes the login and the password away. */
             login?: string | null;
-            /** @description It is kept sealed, and never shown again. A login that is new needs one. */
+            /**
+             * @description It is kept sealed, and never shown again. A login that is new needs one. It needs `host` beside it, or
+             *     `If-Match`.
+             */
             password?: string;
             /**
              * Format: int32
@@ -5951,7 +5954,7 @@ export interface components {
              * Format: int64
              * @description Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change
              *     that rests on what you read.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -6108,7 +6111,7 @@ export interface components {
             /**
              * Format: int64
              * @description Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
-             * @example 1
+             * @example 3
              */
             version: number;
             /**
@@ -6714,7 +6717,7 @@ export interface components {
              * Format: int64
              * @description Goes up with each change of a name or of the address. Send it as `If-Match` with a change that
              *     rests on what you read.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -8178,7 +8181,7 @@ export interface components {
             /**
              * Format: int64
              * @description That of the organization, which goes up with each change of its settings too.
-             * @example 1
+             * @example 3
              */
             version: number;
         };
@@ -8986,7 +8989,7 @@ export interface operations {
                      *       "name": "northwind",
                      *       "set_by_file": "hallkeep.toml",
                      *       "title": "Northwind Dental",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Organization"];
@@ -9000,7 +9003,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -9043,7 +9046,7 @@ export interface operations {
                      *       "name": "northwind",
                      *       "set_by_file": "hallkeep.toml",
                      *       "title": "Northwind Dental",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Organization"];
@@ -10477,7 +10480,7 @@ export interface operations {
                      *           },
                      *           "template": "grafana",
                      *           "title": "Grafana",
-                     *           "version": 1
+                     *           "version": 3
                      *         }
                      *       ],
                      *       "next": null
@@ -10654,7 +10657,7 @@ export interface operations {
                      *       },
                      *       "template": "grafana",
                      *       "title": "Grafana",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppInFull"];
@@ -10787,7 +10790,7 @@ export interface operations {
                      *       },
                      *       "template": "grafana",
                      *       "title": "Grafana",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppInFull"];
@@ -11189,7 +11192,7 @@ export interface operations {
                      *       },
                      *       "template": "grafana",
                      *       "title": "Grafana",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppToShow"];
@@ -11209,7 +11212,7 @@ export interface operations {
             };
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -11281,7 +11284,7 @@ export interface operations {
                      *       },
                      *       "template": "grafana",
                      *       "title": "Grafana",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["App"];
@@ -11364,7 +11367,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -11546,7 +11549,7 @@ export interface operations {
                      *       },
                      *       "template": "grafana",
                      *       "title": "Grafana",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppToShow"];
@@ -12495,7 +12498,7 @@ export interface operations {
                  */
                 "Idempotency-Key"?: string;
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -12691,7 +12694,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -12823,7 +12826,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -12971,7 +12974,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -13183,7 +13186,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -13343,7 +13346,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -13505,7 +13508,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -13655,7 +13658,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -13817,7 +13820,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -14593,7 +14596,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -14739,7 +14742,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -15841,7 +15844,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -16032,7 +16035,7 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "editor",
                      *           "title": "Editor",
-                     *           "version": 1
+                     *           "version": 3
                      *         }
                      *       ],
                      *       "next": null
@@ -16104,7 +16107,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "title": "Editor",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppRoleSet"];
@@ -16135,7 +16138,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "title": "Editor",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppRoleSet"];
@@ -16247,7 +16250,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "editor",
                      *       "title": "Editor",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppRole"];
@@ -16261,7 +16264,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -16291,7 +16294,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "editor",
                      *       "title": "Editor",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppRole"];
@@ -16374,7 +16377,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -16425,7 +16428,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "title": "Editor",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppRoleSet"];
@@ -16930,7 +16933,7 @@ export interface operations {
             };
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -17072,7 +17075,7 @@ export interface operations {
                      *       },
                      *       "template": "grafana",
                      *       "title": "Grafana",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["AppInFull"];
@@ -17224,7 +17227,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -18937,7 +18940,7 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "staff",
                      *           "title": "Staff",
-                     *           "version": 1
+                     *           "version": 3
                      *         }
                      *       ],
                      *       "next": null
@@ -19000,7 +19003,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
                      *       "title": "Staff",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -19024,7 +19027,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
                      *       "title": "Staff",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -19135,7 +19138,7 @@ export interface operations {
                      *       "name": "staff",
                      *       "set_by_file": "hallkeep.toml",
                      *       "title": "Staff",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["GroupToShow"];
@@ -19171,7 +19174,7 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
                      *       "title": "Staff",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -19254,7 +19257,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -19297,7 +19300,7 @@ export interface operations {
                      *       "name": "staff",
                      *       "set_by_file": "hallkeep.toml",
                      *       "title": "Staff",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["GroupToShow"];
@@ -19447,7 +19450,7 @@ export interface operations {
                      *           "roles": [
                      *             "admin"
                      *           ],
-                     *           "version": 1
+                     *           "version": 3
                      *         }
                      *       ],
                      *       "next": null,
@@ -19528,7 +19531,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Person"];
@@ -19667,7 +19670,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Person"];
@@ -21173,7 +21176,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -21331,7 +21334,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -21491,7 +21494,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -21639,7 +21642,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -21799,7 +21802,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -22018,7 +22021,7 @@ export interface operations {
                      *         "sender_name": "Northwind Dental"
                      *       },
                      *       "through": "own",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["MailSettings"];
@@ -22032,7 +22035,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -22074,7 +22077,7 @@ export interface operations {
                      *         "sender_name": "Northwind Dental"
                      *       },
                      *       "through": "own",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["MailSettings"];
@@ -22157,7 +22160,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -22212,7 +22215,7 @@ export interface operations {
                      *         "sender_name": "Northwind Dental"
                      *       },
                      *       "through": "own",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["MailSettings"];
@@ -22546,7 +22549,7 @@ export interface operations {
                      *           "roles": [
                      *             "admin"
                      *           ],
-                     *           "version": 1
+                     *           "version": 3
                      *         }
                      *       ],
                      *       "next": null,
@@ -23044,7 +23047,7 @@ export interface operations {
                      *             "name": "deploy-agent"
                      *           },
                      *           "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *           "version": 1,
+                     *           "version": 3,
                      *           "who_could_come": "Everybody with an account of northwind.example at Google."
                      *         }
                      *       ]
@@ -23201,7 +23204,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -23320,7 +23323,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -23641,7 +23644,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -23656,7 +23659,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -23778,7 +23781,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -23862,7 +23865,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -23999,7 +24002,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -24201,7 +24204,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -24403,7 +24406,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -24706,7 +24709,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -24790,7 +24793,7 @@ export interface operations {
             query?: never;
             header: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match": string;
@@ -24922,7 +24925,7 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "try_address": "https://login.example.com/outside/try/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "version": 1,
+                     *       "version": 3,
                      *       "who_could_come": "Everybody with an account of northwind.example at Google."
                      *     }
                      */
@@ -25101,7 +25104,7 @@ export interface operations {
                      *           "roles": [
                      *             "admin"
                      *           ],
-                     *           "version": 1
+                     *           "version": 3
                      *         }
                      *       ],
                      *       "next": null,
@@ -25187,7 +25190,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["PersonToShow"];
@@ -25468,7 +25471,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -25551,7 +25554,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["PersonChanged"];
@@ -26471,7 +26474,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Person"];
@@ -26975,7 +26978,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["Person"];
@@ -27124,7 +27127,7 @@ export interface operations {
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["PersonLowered"];
@@ -27792,7 +27795,7 @@ export interface operations {
                      *       "owners_with_passkey": [],
                      *       "second_step": true,
                      *       "set_by_file": "hallkeep.toml",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["SignInRules"];
@@ -27806,7 +27809,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -27859,7 +27862,7 @@ export interface operations {
                      *       "owners_with_passkey": [],
                      *       "second_step": true,
                      *       "set_by_file": "hallkeep.toml",
-                     *       "version": 1
+                     *       "version": 3
                      *     }
                      */
                     "application/json": components["schemas"]["SignInRules"];
@@ -27942,7 +27945,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`. Send back a number that an answer gave you, also for what you just made: a first one is mostly not 1.
                  * @example "3"
                  */
                 "If-Match"?: string;

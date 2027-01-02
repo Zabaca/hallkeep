@@ -2139,6 +2139,15 @@ async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
         .types("mail change --host smtp.example.com")
         .bad(7, "password_needed_again");
     assert!(said.contains("--password-file"), "{said}");
+    // Alone it could go to a server that somebody else named meanwhile.
+    let alone = format!("mail change --password-file {file}");
+    let said = owner.types(&alone).bad(7, "request_wrong");
+    assert!(
+        said.contains("--host") && said.contains("with --if-version "),
+        "{said}"
+    );
+    assert!(!said.contains(secret), "{said}");
+    owner.types(&format!("{alone} --host 127.0.0.1")).good();
     let said = owner.types("mail change --login=").good();
     assert!(said.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{said}");
     assert!(

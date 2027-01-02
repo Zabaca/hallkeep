@@ -544,11 +544,55 @@ impl Sent {
         };
         let (becomes, _) = was.changed(&change);
         setup.fits(&becomes).map_err(|why| {
-            let field = format!("saml.{}", why.field);
-            Fault::new(field, Code::ValueWrong, why.detail, AS_THE_APP_SAYS)
+            let found = match why.field {
+                "addresses" => unfit_addresses(&becomes, setup),
+                _ => Vec::new(),
+            };
+            let fault = |field, detail| {
+                let field = format!("saml.{field}");
+                Fault::new(field, Code::ValueWrong, detail, AS_THE_APP_SAYS)
+            };
+            if found.is_empty() {
+                return Problem::from(fault(why.field.to_owned(), why.detail));
+            }
+            let found = found.into_iter();
+            Problem::faults(
+                found
+                    .map(|(at, detail)| fault(format!("addresses[{at}]"), detail))
+                    .collect(),
+            )
         })?;
         Ok((change, becomes))
     }
+}
+
+/// Which of the addresses cannot be, and why: each that cannot be by itself, or else the first that does not go
+/// with those before it. None when it is not about one of them.
+fn unfit_addresses(connection: &SamlConnection, setup: &dyn SamlSetup) -> Vec<(usize, String)> {
+    let all = &connection.addresses;
+    // The rest fits already, and would be read again for each.
+    let usual = SamlConnection {
+        id: connection.id.clone(),
+        ..SamlConnection::unsaid()
+    };
+    let why = |some: &[SamlAddress]| {
+        let with = SamlConnection {
+            addresses: some.to_vec(),
+            ..usual.clone()
+        };
+        let why = setup.fits(&with).err();
+        why.filter(|why| why.field == "addresses")
+            .map(|why| why.detail)
+    };
+    let alone = all.iter().enumerate();
+    let alone: Vec<_> = alone
+        .filter_map(|(at, one)| Some((at, why(std::slice::from_ref(one))?)))
+        .collect();
+    if !alone.is_empty() {
+        return alone;
+    }
+    let first = (0..all.len()).find_map(|at| Some((at, why(all.get(..=at)?)?)));
+    first.into_iter().collect()
 }
 
 /// What an app has beside its connection, whichever that is.
