@@ -88,6 +88,7 @@ class Client:
     def __init__(self, visitor=None):
         self.cookies = {}
         self.visitor = visitor
+        self.asked = 0
 
     def request(self, method, url, body=None, headers=None):
         parts = urllib.parse.urlsplit(url)
@@ -101,6 +102,7 @@ class Client:
         if jar:
             sent["Cookie"] = "; ".join(f"{name}={value}" for name, value in jar.items())
         sent.update(headers or {})
+        self.asked += 1
         kept = self.connections.__dict__
         for tried in (1, 2):
             connection = kept.get(parts.netloc)
@@ -304,13 +306,14 @@ def loading(process, asked, from_when, until_when, results):
                         kept = Client(visitor(turn))
                         sign_in(server, kept, app, person, password)
                     client = kept
+                asked_before = client.asked
                 began = time.time()
                 sign_in(server, client, app, person, password)
                 ended = time.time()
                 # Those that end in the window, also when they began before it: one can take longer than it.
                 if from_when <= ended <= until_when:
                     with lock:
-                        ok.append(ended - began)
+                        ok.append((ended - began, client.asked - asked_before))
             except Exception as raised:  # noqa: BLE001: whatever it is, it is counted and the first one told
                 kept = None
                 if time.time() >= from_when:
@@ -342,7 +345,8 @@ def load(asked):
     got = [results.get() for _ in processes]
     for process in processes:
         process.join()
-    times = sorted(one for ok, _, _ in got for one in ok)
+    times = sorted(took for ok, _, _ in got for took, _ in ok)
+    requests = sorted(count for ok, _, _ in got for _, count in ok)
     return {
         "ok": len(times),
         "failed": sum(failed for _, failed, _ in got),
@@ -350,6 +354,7 @@ def load(asked):
         "per_second": len(times) / asked["seconds"],
         "p50_ms": 1000 * times[len(times) // 2] if times else None,
         "p95_ms": 1000 * times[len(times) * 95 // 100] if times else None,
+        "requests": requests[len(requests) // 2] if requests else None,
         "from": from_when,
         "until": until_when,
     }
@@ -521,7 +526,7 @@ def fill_authentik(asked):
         time.sleep(1)
     else:
         raise Refused("the outpost does not take the front check")
-    return {"apps": apps, "version": api(f"{base}/admin/version/", token)["version_current"]}
+    return {"apps": apps}
 
 
 def wait(asked):
@@ -976,7 +981,7 @@ def memory(results, stack, turn, when, sampler, among=None):
     database = stack.database()
     program = [one for one in stack.services() if one != database]
     for what in ("pss", "cgroup"):
-        for part, names in (("program", program), ("database", [database])):
+        for part, names in (("program", program), ("database", [database]), ("both", stack.services())):
             sums = [
                 sum(one["of"][name][what] for name in names)
                 for one in (sampler.samples if among is None else among)
@@ -1038,7 +1043,6 @@ def measure(results, server, people, turn):
             stack.env["PROXY_KEY"] = filled["proxy_key"]
         else:
             filled = inside("fill-authentik", token=first["token"], people=people, apps=apps, password=password)
-            keep("version", filled["version"])
         stack.sql("VACUUM ANALYZE")
         keep("fill_s", time.time() - began)
         say(f"  filled with {people} people and {apps} apps in {time.time() - began:.0f} s")
@@ -1085,17 +1089,20 @@ def measure(results, server, people, turn):
         sh("docker", "update", "--cpuset-cpus", f"1-{os.cpu_count() - 1}", NAME)
         inside("wait", server=server)
         for way, at_once in (("password", BY_PASSWORD), ("session", BY_SESSION)):
+            # Those with a session sign in with their password first, which has to be over before it counts.
+            warm = 15 if way == "password" else 45
             with Sampler(stack.containers()) as sampler:
                 got = inside(
                     "load", server=server, way=way, apps=filled["apps"], people=people, password=password,
-                    at_once=at_once, processes=os.cpu_count() - 1, warm=15, seconds=seconds,
+                    at_once=at_once, processes=os.cpu_count() - 1, warm=warm, seconds=seconds,
                 )  # fmt: skip
             among = [one for one in sampler.samples if got["from"] <= one["at"] <= got["until"]]
-            used = 0.0
+            used = {}
             for name in stack.services():
                 cpu = sampler.of(name, "cpu", among)
-                used += (cpu[-1] - cpu[0]) / (among[-1]["at"] - among[0]["at"])
-            got["processors_used"] = used
+                used[name] = (cpu[-1] - cpu[0]) / (among[-1]["at"] - among[0]["at"])
+            got["processors_used"] = sum(used.values())
+            got["database_used"] = used[stack.database()]
             if not got["ok"]:
                 raise Refused(f"nobody got in by {way}: {got['failed']} failed, {got['error']}")
             keep(f"load_{way}", got)
@@ -1195,6 +1202,8 @@ ROWS = (
     ("Memory at rest, database, MB (PSS)", "rest_pss_database_mb", 0),
     ("Memory at rest, program, MB (cgroup)", "rest_cgroup_program_mb", 0),
     ("Memory at rest, database, MB (cgroup)", "rest_cgroup_database_mb", 0),
+    ("Memory at rest, both together, MB (PSS)", "rest_pss_both_mb", 0),
+    ("Memory at rest, both together, MB (cgroup)", "rest_cgroup_both_mb", 0),
     ("Most under sign-ins with a password, program, MB (PSS)", "load_password_pss_program_mb", 0),
     ("Most under sign-ins with a password, database, MB (PSS)", "load_password_pss_database_mb", 0),
     ("Most under sign-ins with a session, program, MB (PSS)", "load_session_pss_program_mb", 0),
@@ -1206,11 +1215,15 @@ ROWS = (
     ("... 95 of 100 within, ms", ("load_password", "p95_ms"), 0),
     ("... failed", ("load_password", "failed"), 0),
     ("... processors used of the one", ("load_password", "processors_used"), 2),
+    ("... of that the database", ("load_password", "database_used"), 2),
+    ("... requests in one sign-in", ("load_password", "requests"), 0),
     ("Sign-ins a second with a session there, one processor", ("load_session", "per_second"), 1),
     ("... half of them within, ms", ("load_session", "p50_ms"), 0),
     ("... 95 of 100 within, ms", ("load_session", "p95_ms"), 0),
     ("... failed", ("load_session", "failed"), 0),
     ("... processors used of the one", ("load_session", "processors_used"), 2),
+    ("... of that the database", ("load_session", "database_used"), 2),
+    ("... requests in one sign-in", ("load_session", "requests"), 0),
     ("A request through the front check, ms", ("front", "checked_ms"), 2),
     ("The same request without it, ms", ("front", "plain_ms"), 2),
     ("What the front check adds, ms", ("front", "added_ms"), 2),
@@ -1243,7 +1256,7 @@ def table(folder):
             else:
                 cells.append(middle(of(column, name), digits))
         lines.append(f"| {words} | " + " | ".join(cells) + " |")
-    for name, words in (("password_hash", "Password hash"), ("postgres", "Postgres"), ("version", "Release")):
+    for name, words in (("password_hash", "Password hash"), ("postgres", "Postgres")):
         cells = [" and ".join(sorted({str(value) for value in of(column, name)})) or "" for column in columns]
         lines.append(f"| {words} | " + " | ".join(f"`{cell}`" if cell else "" for cell in cells) + " |")
 
