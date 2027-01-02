@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Is scripts/samael-newer red for a newer samael, and for no answer, and green otherwise? With something
+# instead of curl. Part of `scripts/check source`.
+set -euo pipefail
+scripts="$(cd "$(dirname "$0")" && pwd)"
+
+there="$(mktemp -d)"
+trap 'rm -rf "$there"' EXIT
+cd "$there"
+
+bad=""
+wrong() {
+  echo "scripts/test-samael-newer: $*" >&2
+  bad=yes
+}
+
+mkdir bin scripts
+cp "$scripts/samael-newer" scripts/
+echo 'samael = { version = "=0.1.0", default-features = false }' >Cargo.toml
+printf '#!/usr/bin/env bash\ncat index\n' >bin/curl
+chmod +x bin/curl
+export PATH="$there/bin:$PATH"
+unset GITHUB_STEP_SUMMARY
+
+# index <version> <taken back>...: what crates.io says there is.
+index() {
+  : >index
+  while [ $# -gt 0 ]; do
+    echo "{\"name\":\"samael\",\"vers\":\"$1\",\"yanked\":$2}" >>index
+    shift 2
+  done
+}
+
+index 0.0.22 false 0.1.0 false
+scripts/samael-newer >said 2>&1 || wrong "what we have is the newest, and it is red: $(cat said)"
+index 0.1.0 false 0.2.0 true 0.3.0-rc.1 false
+scripts/samael-newer >said 2>&1 || wrong "one that was taken back, or is not done, counts: $(cat said)"
+index 0.1.0 false 0.9.0 false 0.10.0 false
+if scripts/samael-newer >said 2>&1; then wrong "a newer one is green"; fi
+grep -q "samael 0.10.0" said && [ "$(wc -l <said)" -eq 1 ] || wrong "it does not say which in one sentence: $(cat said)"
+if GITHUB_STEP_SUMMARY="$there/summary" scripts/samael-newer >/dev/null 2>&1; then wrong "a newer one is green in CI"; fi
+grep -q "samael 0.10.0" summary || wrong "the summary of the run does not say it"
+: >index
+if scripts/samael-newer >said 2>&1; then wrong "an empty answer is green"; fi
+printf '#!/usr/bin/env bash\nexit 22\n' >bin/curl
+if scripts/samael-newer >said 2>&1; then wrong "no answer is green"; fi
+index 0.1.0 false
+printf '#!/usr/bin/env bash\ncat index\n' >bin/curl
+echo 'samael = { version = "0.1", default-features = false }' >Cargo.toml
+if scripts/samael-newer >said 2>&1; then wrong "it is green without a version that is pinned"; fi
+
+[ -z "$bad" ] || exit 1
+echo "A newer samael is told, and so is no answer."
