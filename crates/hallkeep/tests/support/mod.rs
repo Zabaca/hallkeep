@@ -5,6 +5,7 @@
 
 pub mod authentik;
 pub mod helper;
+pub mod wiki;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};

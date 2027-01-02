@@ -12,7 +12,7 @@ use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Event, Failure,
     MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Ref,
-    Risk, RulesCompared, Thing, Through, ToAsk, Told, Yes, without_marks,
+    Risk, RulesCompared, Thing, Through, ToAsk, Told, Yes, takes_a_known_key, without_marks,
 };
 use hallkeep_keys::{Place, Purpose, Sealed, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -25,10 +25,11 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::wrong;
 use crate::keys::KeyShown;
+use crate::outside_logins::{KeyStillAt, still_known};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Takes, page, page_by_name, search};
 use crate::secrets::Secrets;
-use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
+use crate::shown::{ActorShown, List, Note, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
 mod compared;
@@ -315,6 +316,14 @@ pub struct ApprovalShown {
     /// Null when nobody did, or that no is kept no longer, and for one that waits no more.
     #[schema(required = true, example = json!(null))]
     said_no_before: Option<SaidNoShown>,
+    /// Of one that is `approved`: what is still to be done, as it is now.
+    #[schema(example = json!([]))]
+    notes: Vec<Note>,
+    /// Only of one that is `approved` and took a certificate away since others may have its key: the outside logins that
+    /// have one now with a key of which somebody said so. Left out when they could not be read, which a note says then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    key_still_at: Option<Vec<KeyStillAt>>,
 }
 
 /// That a person said no to the same before.
@@ -377,8 +386,17 @@ impl ApprovalShown {
                 times: no.times,
                 or_more: no.or_more,
             }),
+            notes: Vec::new(),
+            key_still_at: None,
         }
     }
+}
+
+/// Whether a person allowed that a certificate goes since others may have its key. The answer to that change had what
+/// is left to do at other logins, and nobody was there to read it, so it is looked up for whoever reads this.
+fn took_a_known_key(approval: &Approval) -> bool {
+    let takes = |event: &Event| matches!(event, Event::OutsideLoginChanged { changes, .. } if takes_a_known_key(changes));
+    approval.state == ApprovalState::Approved && approval.asked.events.iter().any(takes)
 }
 
 /// The change was not made yet: a person has to allow it. This is no error, and there is nothing to
@@ -524,7 +542,20 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     let found = call.storage.approvals(&call.by, filter, page, call.now);
     let found = found.await.map_err(failed)?;
-    let shown = |one| ApprovalShown::of(one, &call.by, &call.issuer, call.organization());
+    // Looked up once for all of them, and only where one is there.
+    let still = match found.items.iter().any(took_a_known_key) {
+        true => still_known(&call.storage, &call.by).await,
+        false => (None, None),
+    };
+    let shown = |one| {
+        let took = took_a_known_key(&one);
+        let mut shown = ApprovalShown::of(one, &call.by, &call.issuer, call.organization());
+        if took {
+            shown.key_still_at.clone_from(&still.0);
+            shown.notes.extend(still.1.clone());
+        }
+        shown
+    };
     Ok(Answer::of(&List::of(found, |one| one.id.as_uuid(), shown)))
 }
 
@@ -532,7 +563,13 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("approval", ApprovalId::from_uuid, Thing::Approval)?;
     let found = call.storage.approval(&call.by, id, call.now).await;
     let found = found.map_err(failed)?;
-    let shown = ApprovalShown::of(found, &call.by, &call.issuer, call.organization());
+    let took = took_a_known_key(&found);
+    let mut shown = ApprovalShown::of(found, &call.by, &call.issuer, call.organization());
+    if took {
+        let (others, note) = still_known(&call.storage, &call.by).await;
+        shown.key_still_at = others;
+        shown.notes.extend(note);
+    }
     Ok(Answer::of(&shown))
 }
 
@@ -951,6 +988,10 @@ impl<S: Storage> Approver<S> {
             && approval.state == ApprovalState::Approved
         {
             notes.extend(plans::left_to_do(&self.app, by, id).await);
+        }
+        if took_a_known_key(approval) {
+            let (_, note) = still_known(&self.app.storage, by).await;
+            notes.extend(note.map(|note| note.detail));
         }
         let read = words::for_reader(asked, by);
         let (mut says, folds) = words::parts(&read, &approval.agent);

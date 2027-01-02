@@ -5,10 +5,16 @@
 
 mod support;
 
+use std::process::Stdio;
+use std::str::FromStr;
+use std::time::Duration;
+
 use hallkeep_core::SamlLogins;
 use hallkeep_keys::{KeyRing, Place, Purpose, Sealed};
 use hallkeep_saml_sign_in::new_key;
 use hallkeep_store::testing::{Fixture, TestDatabase};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{ConnectOptions, Connection, Executor, PgConnection};
 use support::{Server, command, run};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -253,6 +259,60 @@ impl Lost {
     fn says(&self, ring: &str, arguments: &[&str]) -> (bool, String) {
         says(&self.server.database, ring, arguments)
     }
+
+    /// The same with nobody else connected.
+    async fn alone(&self, ring: &str, arguments: &[&str]) -> (bool, String) {
+        self.leave().await;
+        self.says(ring, arguments)
+    }
+
+    /// Ends the connections of the test itself, which count as somebody else's.
+    async fn leave(&self) {
+        let mut db = self.server.database.superuser().await;
+        sqlx::query(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        db.close().await.unwrap();
+    }
+
+    async fn connect_as(&self, name: &str) -> PgConnection {
+        let options = PgConnectOptions::from_str(&self.server.database.url()).unwrap();
+        let mut there = options.application_name(name).connect().await.unwrap();
+        there.execute("SET search_path = hallkeep").await.unwrap();
+        there
+    }
+}
+
+/// Where another connection is. Opening the database takes the lock of the setup too, for a moment: so each of these
+/// says more than that.
+const YES_FINDS_A_TABLE_HELD: &str = "state = 'idle in transaction' AND query = 'ROLLBACK TO SAVEPOINT looks'
+    AND EXISTS (SELECT FROM pg_locks l WHERE l.pid = a.pid AND locktype = 'advisory' AND granted AND classid = 1751215212)";
+const YES_STANDS_AT_ITS_LAST_STEP: &str = "EXISTS (SELECT FROM pg_locks l
+    WHERE l.pid = a.pid AND locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = 53)";
+const A_COPY_WAITS_AT_THE_SETUP: &str = "EXISTS (SELECT FROM pg_locks l
+    WHERE l.pid = a.pid AND locktype = 'advisory' AND NOT granted AND classid = 1751215212)";
+
+async fn until(psql: &mut PgConnection, place: &str) {
+    let there = format!(
+        "SELECT count(*) FROM pg_stat_activity a WHERE datname = current_database() AND {place}"
+    );
+    for _ in 0..1000 {
+        // In a transaction the list stays as it was first seen.
+        psql.execute("SELECT pg_stat_clear_snapshot()")
+            .await
+            .unwrap();
+        let there = sqlx::query_scalar(sqlx::AssertSqlSafe(there.clone()));
+        let there: i64 = there.fetch_one(&mut *psql).await.unwrap();
+        if there > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nobody is there: {place}");
 }
 
 fn says(database: &TestDatabase, ring: &str, arguments: &[&str]) -> (bool, String) {
@@ -281,7 +341,9 @@ fn bytes(hex: &str) -> Vec<u8> {
 #[tokio::test]
 async fn a_wrong_key_ring_takes_nothing_out() {
     let (right, wrong) = (line(), line());
-    let mut lost = Lost::with(&right, None).await;
+    let lost = Lost::with(&right, None).await;
+    lost.run("UPDATE second_steps SET confirmed_at = now() WHERE id <> (SELECT min(id::text)::uuid FROM second_steps)")
+        .await;
     let before = lost.all().await;
     let (right_name, other_name) = (name(&right), name(&wrong));
 
@@ -292,8 +354,13 @@ async fn a_wrong_key_ring_takes_nothing_out() {
         "wrong file",
         &format!("hk_ring_{right_name}"),
         &format!("This one has {other_name}"),
-        "Authenticator apps of people: ",
+        "Authenticator apps of people: 6.",
+        "Authenticator apps that somebody was only setting up: 1.",
         "Mail servers of organizations: 2",
+        "enters both again: Organization a (org-a), Organization b (org-b).",
+        "loses theirs: Wiki of Organization a (org-a), Wiki of Organization b (org-b).",
+        // Right beside the command.
+        &format!("if a line with hk_ring_{right_name} still exists anywhere, it opens all of this"),
         "Outside logins: ",
         "Apps in which Hallkeep looks after the accounts: 2",
         "The certificate that apps trust",
@@ -313,29 +380,170 @@ async fn a_wrong_key_ring_takes_nothing_out() {
         let (good, said) = lost.says(&wrong, &arguments);
         assert!(!good && said.contains(code), "{said}");
         assert!(!said.contains(whole));
+        // Or the next yes would be given without a look.
+        assert!(named.contains(&right_name.as_str()) || !said.contains(&right_name));
     }
+    let (good, said) = lost.says(&wrong, &["key-ring", "lost", "--json"]);
+    let told: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert!(
+        !good && told["code"] == "not_sure" && told["done"] == false,
+        "{said}"
+    );
+    assert_eq!(told["ring_keys"], serde_json::json!([right_name]));
+    assert_eq!(told["lost"]["second_step_begun"], 1);
+    assert_eq!(
+        told["to_enter_again"].as_array().unwrap().len(),
+        6,
+        "{said}"
+    );
+    let (good, said) = lost.says(&right, &["key-ring", "lost", "--json"]);
+    let told: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert!(good && told["ring_keys"] == serde_json::json!([]), "{said}");
     // A yes names what is lost.
     assert!(!lost.says(&wrong, &["key-ring", "lost", "--yes"]).0);
     let (good, said) = lost.says(&right, &["key-ring", "lost"]);
     assert!(good && said.contains("No ring key is missing"), "{said}");
     assert_eq!(lost.all().await, before);
 
-    // One that serves has the right one.
-    lost.server.start_again();
-    lost.server.stop();
-    lost.run("DELETE FROM audit_log WHERE kind = 'never'").await;
-    let _serves = lost.server.copy();
     let sure = ["key-ring", "lost", &right_name, "--yes"];
-    let before = lost.opening(&ring(&right), None).await;
+    // Behind a pooler it has another name, and an older one has none.
+    let pooler = lost.connect_as("some pooler").await;
     let (good, said) = lost.says(&wrong, &sure);
-    assert!(!good && said.contains("[hallkeep_serves]"), "{said}");
-    assert!(said.contains("HALLKEEP_KEY_RING_FILE"), "{said}");
-    assert!(
-        lost.says(&wrong, &["key-ring", "lost"])
-            .1
-            .contains("is at work on this database")
-    );
+    assert!(!good && said.contains("[database_in_use]"), "{said}");
+    assert!(said.contains("some pooler"), "{said}");
+    pooler.close().await.unwrap();
+    assert_eq!(lost.all().await, before);
+
+    // One that serves has the right one, and can be the last that has it.
+    let _serves = lost.server.copy();
+    let before = lost.opening(&ring(&right), None).await;
+    for sure in [&sure[..], &["key-ring", "lost"]] {
+        let (good, said) = lost.says(&wrong, sure);
+        assert!(!good, "{said}");
+        for part in [
+            "hallkeep 0",
+            "as the role postgres, from ",
+            ", since 2",
+            "HALLKEEP_KEY_RING_FILE",
+            "do not stop it yet",
+        ] {
+            assert!(said.contains(part), "{part} is not in: {said}");
+        }
+    }
     assert_eq!(lost.opening(&ring(&right), None).await, before);
+}
+
+/// Refusal R77. Something is sealed between the look and the yes, which the yes does not name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_sealed_since_the_look_gives_all_of_it_up() {
+    let (old, new, third) = (line(), line(), line());
+    let lost = Lost::with(&old, None).await;
+    let b = lost.b;
+    lost.run(format!(
+        "DELETE FROM saml_keys WHERE organization_id = '{b}'"
+    ))
+    .await;
+    let place = |purpose| Place {
+        purpose,
+        owner: b,
+        row: b,
+    };
+    let password = ring(&third).seal(&place(Purpose::MailPassword), SECRET.as_bytes());
+    let organization = hallkeep_core::OrganizationId::from_uuid(b);
+    let key = new_key(&ring(&old), organization, OffsetDateTime::now_utc()).unwrap();
+    let certificate = hex(&key.certificate);
+    let private_key = hex(&key.private_key.0);
+    // By the lost one, where the change has no new key for SAML ready; and by a third ring key.
+    for write in [
+        format!(
+            "INSERT INTO saml_keys
+                (organization_id, id, signs, has_signed, since, certificate, ends_at, private_key)
+            VALUES ('{b}', '{}', true, true, now(), decode('{certificate}', 'hex'),
+                now() + interval '5 years', decode('{private_key}', 'hex'))",
+            key.id
+        ),
+        format!(
+            "UPDATE mail_settings SET password = decode('{}', 'hex') WHERE organization_id = '{b}'",
+            hex(password.unwrap().as_bytes())
+        ),
+    ] {
+        lost.leave().await;
+        let mut psql = lost.connect_as("psql").await;
+        psql.execute("BEGIN; LOCK TABLE signing_keys IN ROW EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        // A `psql` is no Hallkeep, so this one may stay.
+        let sure = ["key-ring", "lost", &name(&old), "--yes"];
+        let (good, said) = tokio::task::block_in_place(|| {
+            std::thread::scope(|all| {
+                let yes = all.spawn(|| lost.says(&new, &sure));
+                tokio::runtime::Handle::current().block_on(async {
+                    until(&mut psql, YES_FINDS_A_TABLE_HELD).await;
+                    psql.execute(sqlx::AssertSqlSafe(write)).await.unwrap();
+                    psql.execute("COMMIT").await.unwrap();
+                });
+                yes.join().unwrap()
+            })
+        });
+        psql.close().await.unwrap();
+        assert!(!good && said.contains("[changed_meanwhile]"), "{said}");
+        let gone = "SELECT count(*) FROM audit_log WHERE kind = 'ring_key_lost'";
+        assert_eq!(lost.value(gone).await, "0");
+        let old = lost.opening(&ring(&old), Some(lost.a)).await;
+        assert!(
+            old.iter().all(|(_, opens, there)| opens == there),
+            "{old:?}"
+        );
+        assert!(
+            old.iter()
+                .any(|(table, opens, _)| *table == "mail_settings" && *opens == 1)
+        );
+    }
+}
+
+/// Refusal R77. It waits until the yes is over, and then its key ring is the wrong one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hallkeep_that_starts_meanwhile_waits_and_looks_again() {
+    let (old, new) = (line(), line());
+    let mut lost = Lost::with(&old, None).await;
+    // It stands still at its last step for as long as this says.
+    lost.run(
+        "CREATE FUNCTION public.stands() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            IF NEW.kind = 'ring_key_lost' THEN PERFORM pg_advisory_xact_lock(53); END IF;
+            RETURN NEW; END $$;
+        CREATE TRIGGER stands BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION public.stands()",
+    )
+    .await;
+    lost.leave().await;
+    let mut psql = lost.connect_as("psql").await;
+    psql.execute("SELECT pg_advisory_lock(53)").await.unwrap();
+    let mut yes = command(
+        &lost.server.database,
+        &["key-ring", "lost", &name(&old), "--yes"],
+    );
+    let yes = yes
+        .env(KeyRing::VARIABLE, &new)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let yes = yes.spawn().unwrap();
+    until(&mut psql, YES_STANDS_AT_ITS_LAST_STEP).await;
+    let said = tokio::task::block_in_place(|| {
+        std::thread::scope(|all| {
+            let starts = all.spawn(|| lost.server.try_to_start());
+            tokio::runtime::Handle::current().block_on(async {
+                until(&mut psql, A_COPY_WAITS_AT_THE_SETUP).await;
+                psql.execute("SELECT pg_advisory_unlock(53)").await.unwrap();
+            });
+            starts.join().unwrap()
+        })
+    });
+    let yes = yes.wait_with_output().unwrap();
+    assert!(
+        yes.status.success(),
+        "{}",
+        String::from_utf8_lossy(&yes.stderr)
+    );
+    assert!(said.contains("[key_ring_wrong]"), "{said}");
 }
 
 /// Refusal R77. A look brings no database up to date, and an empty one stays empty.
@@ -380,11 +588,11 @@ async fn a_lost_key_ring_is_given_up_and_hallkeep_goes_on_with_another() {
     .await;
     let before = lost.all().await;
     let sure = ["key-ring", "lost", &old_name, "--yes"];
-    assert!(!lost.says(&new, &sure).0);
+    assert!(!lost.alone(&new, &sure).await.0);
     assert_eq!(lost.all().await, before);
     lost.run("DROP TRIGGER stops ON audit_log").await;
 
-    let (good, said) = lost.says(&new, &sure);
+    let (good, said) = lost.alone(&new, &sure).await;
     assert!(good && said.starts_with("Done."), "{said}");
     // Whatever is left opens with the new one, and nobody gets in with less than before.
     let left = lost.opening(&ring(&new), None).await;
@@ -492,7 +700,9 @@ async fn only_what_was_sealed_with_the_lost_key_goes() {
     assert!(said.contains("Mail servers of organizations: 1"), "{said}");
     assert!(!said.contains(&name(&kept)), "{said}");
 
-    let (good, said) = lost.says(&kept, &["key-ring", "lost", &gone_name, "--yes", "--json"]);
+    let (good, said) = lost
+        .alone(&kept, &["key-ring", "lost", &gone_name, "--yes", "--json"])
+        .await;
     assert!(good, "{said}");
     let told: serde_json::Value = serde_json::from_str(&said).unwrap();
     assert_eq!(told["ring_keys"], serde_json::json!([gone_name]));
@@ -501,7 +711,7 @@ async fn only_what_was_sealed_with_the_lost_key_goes() {
         assert_ne!(rows(table, a).await, of_a, "{table}");
         assert_eq!(rows(table, b).await, of_b, "{table}");
     }
-    assert_eq!(told["others"], 1);
+    assert_eq!(told["others"]["outside_secret"], 1);
     for (table, opens, there) in lost.opening(&ring(&kept), None).await {
         let changed = usize::from(table == "outside_secrets");
         assert_eq!(opens + changed, there, "{table}");
@@ -548,7 +758,9 @@ async fn a_key_for_saml_that_opens_takes_the_place_of_a_lost_one() {
         "{said}"
     );
     assert!(!said.contains("gets a new certificate"), "{said}");
-    let (good, said) = lost.says(&kept, &["key-ring", "lost", &name(&gone), "--yes"]);
+    let (good, said) = lost
+        .alone(&kept, &["key-ring", "lost", &name(&gone), "--yes"])
+        .await;
     assert!(good, "{said}");
     assert_eq!(signs(lost.a).await, next.id.to_string());
     assert_eq!(signs(lost.b).await, stays.id.to_string());
@@ -578,22 +790,27 @@ async fn a_key_for_saml_that_is_of_no_use_is_not_gone_over_to() {
     let were = lost
         .value("SELECT string_agg(id::text, ',') FROM saml_keys")
         .await;
-    let (good, said) = lost.says(&kept, &["key-ring", "lost", &name(&gone), "--yes"]);
+    let (good, said) = lost
+        .alone(&kept, &["key-ring", "lost", &name(&gone), "--yes"])
+        .await;
     assert!(good, "{said}");
     assert_eq!(
         said.matches("gets a new certificate for SAML").count(),
         2,
         "{said}"
     );
-    let now_there = lost
+    let signs = lost
         .value("SELECT string_agg(id::text, ',') FROM saml_keys WHERE signs")
         .await;
-    assert_eq!(now_there.split(',').count(), 2);
-    assert!(now_there.split(',').all(|key| !were.contains(key)));
-    assert_eq!(lost.value("SELECT count(*) FROM saml_keys").await, "2");
-    for (table, opens, there) in lost.opening(&ring(&kept), None).await {
-        assert_eq!(opens, there, "{table}");
-    }
+    assert_eq!(signs.split(',').count(), 2);
+    assert!(signs.split(',').all(|key| !were.contains(key)));
+    // Those are not lost, so they stay as they are, as it says.
+    assert_eq!(
+        lost.value("SELECT count(*) FROM saml_keys WHERE NOT signs")
+            .await,
+        "2"
+    );
+    assert!(said.contains("1 more do not open"), "{said}");
 }
 
 /// A signing key whose row was changed goes, and no other. Hallkeep may be at work meanwhile.
@@ -660,6 +877,9 @@ async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.success(), lead_on, "{words:?}: {said}");
         assert!(lead_on || said.contains("[not_sure]"), "{said}");
+        // What it says to give next has the same key ring.
+        let same = format!("--yes --key-ring-file {file}\"");
+        assert!(lead_on || ring.is_some() || said.contains(&same), "{said}");
     };
     give(&lost, Some(&right), false);
     give(&lost, Some(&right), true);
@@ -669,6 +889,7 @@ async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
 
     give(&lost, None, true);
     give(&lost, None, false);
+    lost.leave().await;
     give(&lost, None, true);
     assert_eq!(
         given,

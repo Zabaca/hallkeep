@@ -4,7 +4,7 @@
 //! Looking and taking out go through the same rows by the same code, so what is said before is what is done.
 //! A column for something sealed that is new belongs in here: a test holds the list against the database.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::SamlGiven;
 use hallkeep_core::{Acting, Actor, Event, NewSamlKey, OrganizationId, PersonId, SamlKeyId};
@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::Result;
+use crate::restored::Connected;
 use crate::saml_keys::print_of;
 use crate::scope::{AsPerson, InOrganization, Mode, Settings, System, Tx};
-use crate::setup::{SERVES, SETUP_LOCK};
+use crate::setup::SETUP_LOCK;
 use crate::signing::SigningKeyChange;
 
 /// What a sealed value is, with the word for it in the audit log.
@@ -26,6 +27,8 @@ pub enum SealedWhat {
     /// The mark by which a wrong key ring is noticed. It belongs to nobody.
     RingCheck,
     SecondStep,
+    /// One that somebody began to set up and never showed the digits of.
+    SecondStepBegun,
     Letter,
     EmailCode,
     MailPassword,
@@ -37,10 +40,11 @@ pub enum SealedWhat {
 }
 
 impl SealedWhat {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::SigningKey,
         Self::RingCheck,
         Self::SecondStep,
+        Self::SecondStepBegun,
         Self::Letter,
         Self::EmailCode,
         Self::MailPassword,
@@ -56,6 +60,7 @@ impl SealedWhat {
             Self::SigningKey => "signing_key",
             Self::RingCheck => "ring_check",
             Self::SecondStep => "second_step",
+            Self::SecondStepBegun => "second_step_begun",
             Self::Letter => "letter",
             Self::EmailCode => "email_code",
             Self::MailPassword => "mail_password",
@@ -87,6 +92,8 @@ pub enum Judged {
     Opens,
     /// The ring key that it was sealed with is not in the key ring.
     Lost {
+        /// What that one is called.
+        ring_key: String,
         /// For a second step and an app's token: one that nobody knows, sealed anew. It takes the place of the
         /// lost one, so that nothing lets anybody in with less than before, and each page says what it says of
         /// a wrong one.
@@ -94,6 +101,16 @@ pub enum Judged {
     },
     /// Its ring key is there and it does not open: it was changed, or a later version wrote it. It stays.
     Other,
+}
+
+/// What an admin enters again, by where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LostThing {
+    pub what: SealedWhat,
+    /// The organization's short name and title.
+    pub organization: (String, String),
+    /// The title of the app or the outside login. A mail server is the organization's only one.
+    pub title: Option<String>,
 }
 
 /// The keys of one organization for SAML, where something of them is lost.
@@ -111,20 +128,24 @@ pub struct LostSaml {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LostSealed {
     pub opens: usize,
-    pub others: usize,
+    /// Those that stay as they are though they do not open.
+    pub others: BTreeMap<SealedWhat, u32>,
+    /// The ring keys that something was sealed with and that are not in the key ring.
+    pub missing: BTreeSet<String>,
     pub lost: BTreeMap<SealedWhat, u32>,
+    pub things: Vec<LostThing>,
     pub saml: Vec<LostSaml>,
-    /// How many connections a Hallkeep that serves has to this database now. With any, nothing is taken out.
-    pub serving: i64,
-    /// An organization needs a key that was not made for it: something changed since the look. Nothing was done.
+    /// Who else is connected to this database now. With any, nothing is taken out.
+    pub connected: Vec<Connected>,
+    /// Something is lost that the change does not name: it was sealed since the look. Nothing was done.
     pub is_outdated: bool,
 }
 
 /// What is done with what is lost.
 #[derive(Debug)]
 pub struct TakeOut {
-    /// The ring keys that are given up, for the log.
-    pub ring_keys: Vec<String>,
+    /// The ring keys that are given up. What was sealed with any other goes with none of them.
+    pub ring_keys: BTreeSet<String>,
     /// The mark of the key ring that is used from now on, unless the database has it.
     pub check: Option<Vec<u8>>,
     /// A key for each organization that needs a new one. It takes a while to make one, and no transaction is open
@@ -133,14 +154,26 @@ pub struct TakeOut {
     pub now: OffsetDateTime,
 }
 
+impl LostSealed {
+    fn is_outdated(&self, change: Option<&TakeOut>) -> bool {
+        self.is_outdated || change.is_some_and(|change| change.ring_keys != self.missing)
+    }
+}
+
+/// Every table with something sealed in it. Nobody reads or writes them meanwhile, and a copy that starts looks at the
+/// first of them over a connection that it keeps: so it has done that and is seen, or it waits.
+const HOLD_SEALED: &str =
+    "key_ring_checks, signing_keys, second_steps, jobs, email_codes, outside_begun,
+    mail_settings, approvals, saml_keys, provisioning, outside_secrets";
 /// How many people are asked for in one trip.
 const AT_ONCE: usize = 500;
 /// What stands at a letter that nobody can open any more.
 const LETTER_LOST: &str = "The ring key that this was sealed with is lost.";
 
 impl Store {
-    /// Tries every sealed value there is. With `change`, whatever is lost goes, all of it or nothing, unless a
-    /// Hallkeep serves from this database: that one has a key ring, and what it seals now would be lost next.
+    /// Tries every sealed value there is. With `change`, whatever is lost goes, all of it or nothing. Nothing
+    /// does while anybody else is connected: a Hallkeep that serves has a key ring, and what it seals now would be
+    /// lost next.
     pub async fn lost_sealed<E>(
         &self,
         judge: impl Fn(&SealedValue) -> std::result::Result<Judged, E>,
@@ -149,32 +182,34 @@ impl Store {
         let judge = &judge;
         let mode = change.map_or(Mode::OneMoment, |_| Mode::Changes);
         self.run(mode, System::Signing, |mut tx| async move {
-            if change.is_some() {
-                // Whoever starts waits here, and then meets a database that knows its key ring no more.
+            let connected = if change.is_some() {
+                // Whoever starts waits for this, and then meets a database that knows its key ring no more.
                 sqlx::query("SELECT pg_advisory_xact_lock($1)")
                     .bind(SETUP_LOCK)
                     .execute(tx.connection())
                     .await?;
-                tx.lock("key_ring_checks").await?;
-                tx.lock("signing_keys").await?;
+                tx.who_is_in_the_way(HOLD_SEALED).await?
+            } else {
+                tx.who_else_is_connected(true).await?
+            };
+            let found = LostSealed {
+                connected,
+                ..LostSealed::default()
+            };
+            if change.is_some() && !found.connected.is_empty() {
+                return Ok((tx.give_up(), Ok(found)));
             }
-            let serving = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity
-                WHERE datname = current_database() AND application_name = $1",
-            )
-            .bind(SERVES)
-            .fetch_one(tx.connection())
-            .await?;
             let mut walk = Walk {
                 judge,
-                change: change.filter(|_| serving == 0),
-                found: LostSealed {
-                    serving,
-                    ..LostSealed::default()
-                },
+                change,
+                found,
             };
             match walk.go(tx).await? {
-                Ok(tx) if walk.found.is_outdated => Ok((tx.give_up(), Ok(walk.found))),
+                // Held against the names here, where all of it can still be given up.
+                Ok(tx) if walk.found.is_outdated(change) => {
+                    walk.found.is_outdated = true;
+                    Ok((tx.give_up(), Ok(walk.found)))
+                }
                 Ok(tx) => Ok((tx.anywhere(), Ok(walk.found))),
                 Err((tx, error)) => Ok((tx.give_up(), Err(error))),
             }
@@ -234,8 +269,9 @@ impl<E, J: Fn(&SealedValue) -> std::result::Result<Judged, E>> Walk<'_, J> {
         for value in rows {
             match (self.judge)(&value)? {
                 Judged::Opens => self.found.opens += 1,
-                Judged::Other => self.found.others += 1,
-                Judged::Lost { instead } => {
+                Judged::Other => *self.found.others.entry(value.what).or_default() += 1,
+                Judged::Lost { ring_key, instead } => {
+                    self.found.missing.insert(ring_key);
                     *self.found.lost.entry(value.what).or_default() += 1;
                     lost.push((value, instead));
                 }
@@ -326,7 +362,7 @@ impl<E, J: Fn(&SealedValue) -> std::result::Result<Judged, E>> Walk<'_, J> {
                     break;
                 }
                 let mut there = tx.as_person(PersonId::from_uuid(one.owner)).await?;
-                there.lose_second_step(one.row, &instead).await?;
+                there.lose_second_step(&one, &instead).await?;
                 tx = there.enter(System::Operator).await?;
             }
         }
@@ -377,6 +413,9 @@ impl<E, J: Fn(&SealedValue) -> std::result::Result<Judged, E>> Walk<'_, J> {
             Err(error) => return Ok(Err((tx, error))),
         };
         for (one, instead) in &lost {
+            if let Some(thing) = tx.named(one).await? {
+                self.found.things.push(thing);
+            }
             if self.change.is_some() {
                 tx.lose(one, instead).await?;
             }
@@ -485,9 +524,8 @@ impl<E, J: Fn(&SealedValue) -> std::result::Result<Judged, E>> Walk<'_, J> {
             };
             tx.record(Actor::Operator, &event).await?;
         }
-        let over = beside.filter(|_| stays.is_none()).map(|beside| beside.id);
-        let over = over.filter(|over| !gone.contains(over));
-        for key in gone.into_iter().chain(over) {
+        // One beside it that is of no use, since it ran out or was changed, stays as it is: it is not lost.
+        for key in gone {
             sqlx::query("DELETE FROM saml_keys WHERE organization_id = $1 AND id = $2")
                 .bind(tx.organization())
                 .bind(key.as_uuid())
@@ -508,7 +546,7 @@ fn lost_event(change: &TakeOut, lost: &BTreeMap<SealedWhat, u32>) -> Event {
         .iter()
         .map(|(what, count)| (what.name().to_owned(), *count));
     Event::RingKeyLost {
-        ring_keys: change.ring_keys.clone(),
+        ring_keys: change.ring_keys.iter().cloned().collect(),
         lost: named.collect(),
     }
 }
@@ -551,7 +589,7 @@ impl Tx<System> {
             let there: Settings = AsPerson::new(PersonId::from_uuid(*id)).into();
             // A UUID cannot hold a quote.
             asked += &format!(
-                "{}; SELECT 'second_step' AS what, person_id AS owner, id AS row, sealed FROM second_steps
+                "{}; SELECT CASE WHEN confirmed_at IS NULL THEN 'second_step_begun' ELSE 'second_step' END AS what, person_id AS owner, id AS row, sealed FROM second_steps
                 WHERE person_id = '{id}' AND kind = 'totp'; ",
                 there.sql()
             );
@@ -567,29 +605,52 @@ impl Tx<System> {
 impl Tx<AsPerson> {
     /// They still have a second step, or whoever knows their password alone would get in and set up another. Its
     /// digits are never right any more. One that was only begun goes.
-    async fn lose_second_step(&mut self, step: Uuid, instead: &[u8]) -> Result<()> {
-        let person = self.person();
-        let kept = sqlx::query(
-            "UPDATE second_steps SET sealed = $3
-            WHERE person_id = $1 AND id = $2 AND confirmed_at IS NOT NULL",
-        )
-        .bind(person)
-        .bind(step)
-        .bind(instead)
-        .execute(self.connection())
-        .await?;
-        if kept.rows_affected() == 0 {
-            sqlx::query("DELETE FROM second_steps WHERE person_id = $1 AND id = $2")
-                .bind(person)
-                .bind(step)
-                .execute(self.connection())
-                .await?;
-        }
+    async fn lose_second_step(&mut self, step: &SealedValue, instead: &[u8]) -> Result<()> {
+        let query = if step.what == SealedWhat::SecondStep {
+            sqlx::query("UPDATE second_steps SET sealed = $3 WHERE person_id = $1 AND id = $2")
+        } else {
+            sqlx::query(
+                "DELETE FROM second_steps WHERE person_id = $1 AND id = $2 AND $3 <> ''::bytea",
+            )
+        };
+        query
+            .bind(self.person())
+            .bind(step.row)
+            .bind(instead)
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 }
 
 impl Tx<InOrganization> {
+    /// Nothing for what nobody enters again.
+    async fn named(&mut self, one: &SealedValue) -> Result<Option<LostThing>> {
+        let title = match one.what {
+            SealedWhat::MailPassword => "SELECT NULL WHERE $2::uuid IS NOT NULL",
+            SealedWhat::AppToken => {
+                "SELECT title::text FROM apps WHERE organization_id = $1 AND id = $2"
+            }
+            SealedWhat::OutsideSecret => {
+                "SELECT title::text FROM outside_logins WHERE organization_id = $1 AND id = $2"
+            }
+            _ => return Ok(None),
+        };
+        let sql =
+            format!("SELECT name::text, title::text, ({title}) FROM organizations WHERE id = $1");
+        let (name, organization, title): (String, String, Option<String>) =
+            sqlx::query_as(AssertSqlSafe(sql))
+                .bind(self.organization())
+                .bind(one.row)
+                .fetch_one(self.connection())
+                .await?;
+        Ok(Some(LostThing {
+            what: one.what,
+            organization: (name, organization),
+            title,
+        }))
+    }
+
     async fn lose(&mut self, one: &SealedValue, instead: &[u8]) -> Result<()> {
         let sql = match one.what {
             // Where it is and who it writes as stay. Without a login the server says what is missing.

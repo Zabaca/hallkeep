@@ -44,7 +44,7 @@ impl From<Error> for Failure {
         match error {
             Error::Management(failure) => failure,
             Error::NotAllowed(why) => Self::NotAllowed(why),
-            Error::Unavailable => Self::Unavailable,
+            Error::Unavailable | Error::Full => Self::Unavailable,
             Error::Busy | Error::TooLong => Self::Busy,
             Error::Interrupted => Self::Interrupted,
             Error::Reference => Self::Gone,

@@ -29,6 +29,7 @@ use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{Judged, before, listed, mention, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
+use crate::restored::LETTER_LOST;
 use crate::scope::{Anywhere, AsPerson, InOrganization, Joining, Mode, System, Tx};
 use crate::sessions::hold;
 use crate::tokens::Ended;
@@ -41,7 +42,13 @@ const MAY_NOT_NOW: &str = "Whoever invited may not give this any more, so the le
 const ENDED_BEFORE: &str =
     "The organization ended before this letter went out. Send the invitation again.";
 /// What Hallkeep says of a letter by itself, also of one for the installation's mail server.
-const OWN_WORDS: [&str; 4] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE, ENDED_BEFORE];
+const OWN_WORDS: [&str; 5] = [
+    NOT_NEEDED,
+    MAY_NOT_NOW,
+    OWN_SERVER_GONE,
+    ENDED_BEFORE,
+    LETTER_LOST,
+];
 
 /// Whose letters those of an organization are counted with that came of somebody who signed up.
 pub(crate) struct CountsFor {

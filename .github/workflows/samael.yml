@@ -1,0 +1,23 @@
+# Asks every week whether there is a newer `samael` than the one that is pinned, the library that reads a customer's
+# signed answer (scripts/samael-newer). It opens nothing and changes nothing: the run is red, with one sentence, as
+# for a known vulnerability. Not on a pull request: what others publish must not hold one up. The sweep (sweep.yml)
+# starts it too, when the timer has not come for a week. Actions are pinned by commit, as in touched.yml.
+name: samael
+
+on:
+  schedule:
+    - cron: '23 13 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/samael-newer

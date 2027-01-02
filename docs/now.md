@@ -21,13 +21,13 @@
 | 51a: the nights of mutants: on `main` (PR 281) since 2 January | done | each morning read the night's summary; about 15 nights for the first round |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| A small one after PR 303 | hk-piece-9: done | PR 312 at 61e82e887, with hk-r303-b |
 | Tests that are red by chance | hk-piece-25 | PR 311 (branch `tests-by-chance`): one point in its first round, then hk-r297-b |
 | The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
-| A small one after PR 305 | hk-piece-20 | branch `after-305`; hk-r305-a and hk-r305-b read it |
-| Piece 26 | hk-piece-10: done | PR 309 at 02e95eceb: cleared; goes in when its checks are green |
-| 53a: backup, restore and what comes after one | hk-53a | branch `53a-restored`; two readers |
-| 53b: a lost key ring or signing key, by commands | hk-piece-17 | branch `53b-lost-keys`; two readers |
+| A certificate whose key somebody else may have is marked on its login, at any time | hk-piece-20 | branch `known-key-marked`; hk-r305-a and hk-r305-b |
+| 53a: backup, restore and what comes after one | hk-53a | PR 316 at 77eae0aeb: hk-r316-b got through by the guide and holds it for one sentence in it; hk-r305-a still reads; then one round (letter `53a-restored.md`). Home's part is a second pull request, branch `53a-home` |
+| 53b: a lost key ring or signing key, by commands | hk-piece-17 | PR 314: hk-r306-b says yes, hk-r303-a no; one fix round (letter `53b-round.md`), then both again. Goes in after PR 316 |
+| 53b, second half: changing keys under load | hk-piece-17 | PR 315, on PR 314: hk-r306-a says yes to 56b7ba998; four small points with the join of PR 314's round (letter `53b-under-load.md`), then a short look |
+| 52a: numbers beside authentik, the script and the table; 52b (what stands out, mended) after it | hk-piece-10 | branch `52a-numbers`, measured on a machine of GitHub's; one reader |
 | Next, as builders are free: 24 (with 54); 2 and 19 once PR 279 is decided | nobody | |
 
 **Attack gaps the first wave named, for a later pass (not confirmed holes)**: area 1's runtime sign-in flows (password and second step, emailed code, recovery, TOTP replay, last-passkey removal, step-up) were read and rest on the `means.rs` refusal suite, not driven alone; area 6's slower outside-login starving sign-ins (stage-6 letter item 1, the more severe, not reproduced in budget, gated because only we set outside logins until 4b/41) and the authentik importer (read only); the front-check proxy path-normalising (area 4's, leads in `../hallkeep-wt/attack/notes-for-later-waves.md`).
@@ -37,7 +37,7 @@
 **The list for later, sorted (hk-later, 2 January)** in `../hallkeep-wt/lists/later-by-area.md`: 803 rows, 5 strong (being mended), 179 worth mending in 27 pieces, 68 for the honest list, 26 said twice, 22 gone, 503 dropped. The 27 pieces are a queue, drawn from only as worktrees free (about six at once); the blocking finds of an area go before its pieces. No piece starts before the branch it may clash with is in: 2 after `agents-and-lost-tokens`, 7 after `leaver-left-open`, 19 after both. Each builder first makes the fault happen, since nothing here was run. 688 (an account turned on again in an app stays open) may be a mend, not the honest list; 504 heads piece 20, 382 heads piece 17.
 
 **Beside it**
-1. `main`: green in all there is at 8723893c8 (53291665460, 2 January; PRs 297 to 302 in it). The ones after it judge PRs 303 to 308.
+1. `main`: green in all there is at 6356bade8 (53300044799, 2 January; PRs 304, 307 and 308 in it). The ones after it judge PRs 303, 305, 306, 309 and 313.
 2. The nights of mutants judge what decides who gets in first, since PR 281 (2 January); about 15 nights for the first round. **A red one means something now:** a survivor that nobody was told of, which gets a test or a row, or a night that broke.
 3. Each morning both nights: `gh run list --workflow fuzz.yml`, `--workflow mutants.yml`. A find is opened with the command in the run's summary, privately, and mended by letter only. **A fuzz round's job is green whatever it finds: only `end` says.**
 

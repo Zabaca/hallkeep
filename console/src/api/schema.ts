@@ -3567,8 +3567,18 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61
              */
             key: string;
+            /**
+             * @description Only of one that is `approved` and took a certificate away since others may have its key: the outside logins that
+             *     have one now with a key of which somebody said so. Left out when they could not be read, which a note says then.
+             */
+            key_still_at?: components["schemas"]["OutsideLoginKeyStillAt"][];
             /** @description The least role of whoever may allow it. */
             needs_role: components["schemas"]["Role"];
+            /**
+             * @description Of one that is `approved`: what is still to be done, as it is now.
+             * @example []
+             */
+            notes: components["schemas"]["Note"][];
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * @description Where a person reads it and answers.
@@ -3725,6 +3735,11 @@ export interface components {
              * @description The id of the approval, and what was answered.
              */
             approval?: string;
+            /**
+             * Format: int64
+             * @description How many approvals that waited.
+             */
+            approvals?: number;
             approved?: boolean;
             /**
              * @description Whether the apps that were there stayed with the key that they were answered with, each until it goes over by
@@ -3839,6 +3854,11 @@ export interface components {
              * @description The id of the invitation, whom it is for, and what comes with it.
              */
             invitation?: string;
+            /**
+             * Format: int64
+             * @description How many open invitations.
+             */
+            invitations?: number;
             /** @description Whether people with an address at that domain can join without being invited. */
             joins?: boolean;
             /**
@@ -3846,6 +3866,17 @@ export interface components {
              * @description The id of the key.
              */
             key?: string;
+            /**
+             * Format: int64
+             * @description How many keys of agents.
+             */
+            keys?: number;
+            /**
+             * Format: date-time
+             * @description The newest thing that the backup knew of, when the database was restored from one. What came after the backup
+             *     is missing here.
+             */
+            known_until?: string;
             /** @description Which line of a report on somebody who left was ticked, or lost its tick. */
             line?: components["schemas"]["TickedLine"];
             /** @description The outside login, by its title. */
@@ -3923,6 +3954,11 @@ export interface components {
              *     is in the log about the same one is found by it, with `about`.
              */
             sign_in?: string | null;
+            /**
+             * Format: int64
+             * @description How many sign-ins to apps of this organization ended with that, as the next three.
+             */
+            sign_ins?: number;
             /**
              * Format: date-time
              * @description Since when that key had stood beside the one that signed.
@@ -4026,7 +4062,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -6103,6 +6139,12 @@ export interface components {
              * @example null
              */
             issuer: string | null;
+            /**
+             * @description Only in the answer that took a certificate away since others may have its key: the other logins that still have
+             *     one with that key. Left out when they could not be read, which a note says then. Where a person had to allow it
+             *     first, the approval says so.
+             */
+            key_still_at?: components["schemas"]["OutsideLoginKeyStillAt"][];
             kind: components["schemas"]["OutsideLoginKind"];
             lets_in: components["schemas"]["OutsideLoginLetsIn"];
             /** @description What is to be done. */
@@ -6231,6 +6273,21 @@ export interface components {
             member: string;
             /** @example Robin Vega */
             name: string;
+        };
+        /** @description Another login that has a certificate with a key that others may have. */
+        OutsideLoginKeyStillAt: {
+            /**
+             * @description Whether people sign in by it, so that whoever has the key can too.
+             * @example true
+             */
+            enabled: boolean;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @example Dentists */
+            title: string;
         };
         /**
          * @description Which server says who somebody is.
@@ -9156,7 +9213,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -9425,7 +9490,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -9674,7 +9747,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -9799,7 +9880,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -9916,7 +10005,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -10231,7 +10328,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -10332,7 +10437,15 @@ export interface operations {
                      *           "expires_at": "2027-01-11T09:30:00Z",
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *           "key_still_at": [
+                     *             {
+                     *               "enabled": true,
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "title": "Dentists"
+                     *             }
+                     *           ],
                      *           "needs_role": "admin",
+                     *           "notes": [],
                      *           "on_word_of": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
@@ -10415,7 +10528,15 @@ export interface operations {
                      *       "expires_at": "2027-01-11T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "needs_role": "admin",
+                     *       "notes": [],
                      *       "on_word_of": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "Robin Vega"
@@ -10900,7 +11021,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -11055,7 +11184,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -11394,7 +11531,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -11659,7 +11804,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -11800,7 +11953,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -11905,7 +12066,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -12121,7 +12290,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -12271,7 +12448,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -12721,7 +12906,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -12853,7 +13046,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -13001,7 +13202,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -13138,7 +13347,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -13387,7 +13604,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -13556,7 +13781,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -13713,7 +13946,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -13882,7 +14123,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -14039,7 +14288,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -14224,7 +14481,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -14381,7 +14646,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -14594,7 +14867,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -14811,7 +15092,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -14968,7 +15257,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -15108,7 +15405,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -15333,7 +15638,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -15594,7 +15907,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -15857,7 +16178,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -15971,7 +16300,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -16127,7 +16464,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -16348,7 +16693,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -16504,7 +16857,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -16638,7 +16999,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -16786,7 +17155,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -16951,7 +17328,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -17054,7 +17439,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -17285,7 +17678,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -17511,7 +17912,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -17649,7 +18058,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -17700,7 +18117,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -17801,7 +18218,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "ring_key_lost" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "database_restored" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -18176,7 +18593,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -18336,7 +18761,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -18446,7 +18879,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -18556,7 +18997,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -18666,7 +19115,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -18776,7 +19233,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -18887,7 +19352,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -19242,7 +19715,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -19389,7 +19870,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -19515,7 +20004,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -19746,7 +20243,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -19885,7 +20390,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -20198,7 +20711,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -20399,7 +20920,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -20547,7 +21076,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -20796,7 +21333,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -20914,7 +21459,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -21091,7 +21644,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -21265,7 +21826,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -21510,7 +22079,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -21677,7 +22254,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -21832,7 +22417,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -21999,7 +22592,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -22154,7 +22755,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -22364,7 +22973,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -22503,7 +23120,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -22668,7 +23293,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -23022,7 +23655,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -23127,7 +23768,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -23214,6 +23863,13 @@ export interface operations {
                      *           "has_secret": true,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "issuer": null,
+                     *           "key_still_at": [
+                     *             {
+                     *               "enabled": true,
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "title": "Dentists"
+                     *             }
+                     *           ],
                      *           "kind": "google",
                      *           "lets_in": "here_or_invited",
                      *           "notes": [
@@ -23372,6 +24028,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -23492,6 +24155,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -23615,7 +24285,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -23732,7 +24410,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -23815,6 +24501,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -23953,6 +24646,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -24076,7 +24776,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -24175,6 +24883,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -24298,7 +25013,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -24378,6 +25101,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -24501,7 +25231,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -24581,6 +25319,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -24704,7 +25449,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -24885,6 +25638,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -25008,7 +25768,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -25102,6 +25870,13 @@ export interface operations {
                      *       "has_secret": true,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "issuer": null,
+                     *       "key_still_at": [
+                     *         {
+                     *           "enabled": true,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "title": "Dentists"
+                     *         }
+                     *       ],
                      *       "kind": "google",
                      *       "lets_in": "here_or_invited",
                      *       "notes": [
@@ -25225,7 +26000,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -25692,7 +26475,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -25858,7 +26649,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -26265,7 +27064,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -26379,7 +27186,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -26495,7 +27310,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -26602,7 +27425,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -26783,7 +27614,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -26936,7 +27775,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -27041,7 +27888,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -27141,7 +27996,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -27287,7 +28150,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -27436,7 +28307,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -27942,7 +28821,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -28171,7 +29058,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -28306,7 +29201,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -28489,7 +29392,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -28617,7 +29528,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -28754,7 +29673,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
@@ -28896,7 +29823,15 @@ export interface operations {
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *         "key_still_at": [
+                     *           {
+                     *             "enabled": true,
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Dentists"
+                     *           }
+                     *         ],
                      *         "needs_role": "admin",
+                     *         "notes": [],
                      *         "on_word_of": {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"

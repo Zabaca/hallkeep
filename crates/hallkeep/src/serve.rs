@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
 use crate::connections::most_open;
 use crate::jobs::{self, Others, Places, beat::Letters};
-use crate::keys::Opened;
+use crate::keys::{Opened, StartError};
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
@@ -194,9 +194,11 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
             opening.await
         }
     };
-    let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
+    let said = |error: StartError| format!("{error} [{}]", error.code());
+    let opened = opened.map_err(said)?.with_connections(config.connections);
     let opened = opened
-        .with_connections(config.connections)
+        .await
+        .map_err(said)?
         .with_letters_a_day(config.letters_a_day)
         .with_sign_up_letters(config.sign_ups.letters_a_day);
     let store = opened.store();

@@ -11,6 +11,7 @@ This page is how to begin. The others are in [docs](docs), and all of it is at h
 - [a company's own login, by SAML](docs/saml-login/README.md), which is new and not audited
 - [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
 - [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)
+- [backups, and what to do after a restore](docs/backups.md)
 - [when the key ring is lost](docs/signing-key.md)
 
 ## Try it
