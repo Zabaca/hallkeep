@@ -105,6 +105,11 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if !work.mailer.has_server() {
         tracing::info!("Hallkeep has no mail server, so links are shown to be passed on.");
     }
+    // So that it can be seen which copy has a newer one already, before that is the one that seals.
+    tracing::info!(
+        ring_keys = opened.ring().names().join(" "),
+        "These ring keys are in the key ring, and the last one seals."
+    );
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {

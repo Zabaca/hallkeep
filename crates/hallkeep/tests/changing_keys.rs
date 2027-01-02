@@ -242,6 +242,14 @@ impl Running {
             tokio::task::block_in_place(|| copy.stop());
             self.goes_on().await;
             let copy = tokio::task::block_in_place(|| self.server.copy());
+            // By this whoever does it sees that the copy has the newer one.
+            let names = ring.lines().map(|line| &line[8..24]);
+            let names = names.collect::<Vec<_>>().join(" ");
+            assert!(
+                copy.said.contains(&format!("ring_keys=\"{names}\"")),
+                "{}",
+                copy.said
+            );
             self.load.there.write().await.push(copy.base.clone());
             self.copies.push(copy);
             self.goes_on().await;
@@ -257,7 +265,7 @@ impl Running {
         self.server.database.value(sql).await
     }
 
-    /// Everybody who is on the way gets there, and no letter was given up.
+    /// Everybody who is on the way gets there, and each letter went out the first time.
     async fn ends(mut self) {
         self.load.is_over.store(true, Ordering::Relaxed);
         while let Some(ended) = self.work.join_next().await {
@@ -265,8 +273,8 @@ impl Running {
         }
         let waits = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND sealed IS NOT NULL";
         until("no letter waits", async || self.value(waits).await == "0").await;
-        let given_up = "SELECT count(*) FROM jobs WHERE last_error IS NOT NULL";
-        assert_eq!(self.value(given_up).await, "0");
+        let failed = "SELECT count(*) FROM jobs WHERE last_error IS NOT NULL OR attempts > 1";
+        assert_eq!(self.value(failed).await, "0");
     }
 }
 
