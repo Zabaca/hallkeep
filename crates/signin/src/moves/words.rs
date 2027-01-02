@@ -773,7 +773,7 @@ fn first_time(list: &MoveList, around: &Around) -> Chapter {
     let takes_minutes = "Your rules ask for more than a password. They show a code that is sent to their address and then follow the page: it takes some minutes, once. Tell them before their first app is switched.";
     let items = [
         password,
-        digits.map(|item| item.then("Recovery codes from the old login do not work here.")),
+        digits.map(|item| item.then("In that app it is the same entry as for the old login. Recovery codes from the old login do not work here.")),
         step.map(|item| item.then(takes_minutes)),
         another.map(|item| item.then(takes_minutes)),
         by_code.map(|item| item.then("Your rules take no password.")),
@@ -1281,7 +1281,7 @@ fn perhaps_another(app: &AppComes, one: &PerhapsAnother) -> Item {
     if one.get_ids == 0 {
         return item.then("This yes copies nothing for it, so it makes nobody somebody else there. Tell whoever runs the move if these are two apps.");
     }
-    item.then("It is the same app if people find the same things in it at both addresses: it moved, or somebody added it here by hand for this move. Then all is right, and you can say yes.")
+    item.then("It is the same app if people find the same things in it at both addresses: it moved, or somebody added it here by hand for this move. Then there is nothing to do about it.")
         .then(format!(
             "If they are two apps, do not say yes. The one here would be told of {} by what the other app knows them by. Whoever opens it could be taken for somebody else there and see that person's things, or find none of their own. Whoever opened it from here before stays who they are.",
             people(one.get_ids)
