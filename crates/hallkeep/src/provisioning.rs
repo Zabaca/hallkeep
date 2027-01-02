@@ -774,6 +774,7 @@ impl<S: Sends> Accounts<'_, S> {
             tells,
             touches,
             deletes: step.account().map(|account| (&account.id, is_agreed)),
+            closes: matches!(step, Step::Close { .. }),
             stopped: OnceLock::new(),
             wrote: AtomicBool::new(false),
         };
@@ -958,6 +959,7 @@ impl<S: Sends> Accounts<'_, S> {
             tells,
             touches: Some(touched),
             deletes: None,
+            closes: false,
             stopped: OnceLock::new(),
             wrote: AtomicBool::new(false),
         };
@@ -1130,7 +1132,7 @@ fn beside(step: &Step) -> Vec<MembershipId> {
 /// The way to an app for one step. Many questions can lie between what was read here and the moment when something is
 /// written there, each of half a minute, and what is deleted does not come back. So it is read once more right before
 /// each request that is more than a question. Only then it is noted what the app is told, and that it is to make an
-/// account.
+/// account, and the log has what goes out.
 struct AsRead<'a, S> {
     accounts: &'a Accounts<'a, S>,
     to: &'a ToSettle,
@@ -1140,6 +1142,8 @@ struct AsRead<'a, S> {
     touches: Option<Touched>,
     /// The account that it may be told to delete, and whether a person has said yes to that.
     deletes: Option<(&'a AccountId, bool)>,
+    /// Whether whatever else is written turns the account off.
+    closes: bool,
     /// Why nothing was sent.
     stopped: OnceLock<Stop>,
     /// Whether the app has taken anything that would change what it has.
@@ -1187,6 +1191,14 @@ impl<S: Sends> AsRead<'_, S> {
                 MayDelete::NoRoom => return Err(Stop::TooMany),
                 MayDelete::Changed => return Err(Stop::Again),
             }
+        } else {
+            let did = match method {
+                _ if self.closes => AccountDid::TurnedOff,
+                Method::Post => AccountDid::Made,
+                _ => AccountDid::Changed,
+            };
+            let logged = store.log_account_write(owner, app, member, did);
+            logged.await.map_err(NotDone::silence)?;
         }
         Ok(())
     }

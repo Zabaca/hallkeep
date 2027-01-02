@@ -43,7 +43,7 @@ words!(
         /// not theirs.
         AddressTaken = "address_taken",
         /// They can open the app and nothing is done, since they have not shown that their address is theirs. So the
-        /// app may not be told of them.
+        /// app may not be told of them. The account that is known as theirs stays as it was, and is in the line.
         NotTold = "not_told",
         /// Its person has left or lost the app, and still has it without this organization. Nothing is done with it.
         Stays = "stays",

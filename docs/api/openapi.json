@@ -505,6 +505,17 @@
       "AccountsLook": {
         "description": "The last look at the accounts in an app.",
         "properties": {
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LookEnded",
+                "description": "A list that somebody asked for and that could not be read for a day, so that it is tried no more. Null once another\none is asked for or was read, and after a week."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last": {
             "oneOf": [
               {
@@ -530,6 +541,7 @@
         },
         "required": [
           "under_way",
+          "ended",
           "last"
         ],
         "type": "object"
@@ -2946,6 +2958,7 @@
               "account_answered",
               "account_deletion_sent",
               "account_stays",
+              "account_write_sent",
               "account_written",
               "signed_up",
               "joined_by_outside_login",
@@ -5902,6 +5915,25 @@
           "shown",
           "notes",
           "version"
+        ],
+        "type": "object"
+      },
+      "LookEnded": {
+        "properties": {
+          "at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why it did not come to anything the last time.",
+            "example": "The app does not answer.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "why"
         ],
         "type": "object"
       },
@@ -19436,6 +19468,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19496,7 +19532,7 @@
         "summary": "Shows what would be done with the accounts in an app, in numbers, as it was read last."
       },
       "post": {
-        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.",
+        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. When the list could not be read, it is tried again by itself for a day, more and more seldom. Asked for again meanwhile, it is tried now, about once a minute at most. Needs the permission `manage_apps`.",
         "operationId": "preview_accounts",
         "parameters": [
           {
@@ -19523,6 +19559,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19858,6 +19898,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -22564,6 +22608,7 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_write_sent",
                 "account_written",
                 "signed_up",
                 "joined_by_outside_login",
@@ -22854,6 +22899,7 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_write_sent",
                 "account_written",
                 "signed_up",
                 "joined_by_outside_login",

@@ -304,7 +304,8 @@ told!(
         Fits,
         /// None is made for them, since one has their address of which somebody has said that it is not theirs.
         AddressTaken,
-        /// They have not shown that their address is theirs, so the app may not be told of them. Nothing is done.
+        /// They have not shown that their address is theirs, so the app may not be told of them. None is made, and the
+        /// one that is known as theirs stays as it was. It is in the line.
         NotTold,
         /// It is no longer theirs by this organization, and stays as it is because they still have the app.
         Stays,
@@ -1721,7 +1722,7 @@ pub(crate) fn why(puzzle: Puzzle, takes_a_yes: bool) -> Note {
         Puzzle::MayBeThere => return may_have_been_made(),
         Puzzle::NotTold => (
             "not_told",
-            "They have not shown here that their address is theirs, so the app is not told of them.",
+            "They have not shown here that their address is theirs, so the app is not told of them. An account that they have there stays as it was.",
             "They can do that on the page of their apps. Hallkeep then goes on by itself, within an hour.",
         ),
         Puzzle::SeveralAccounts(many) => {

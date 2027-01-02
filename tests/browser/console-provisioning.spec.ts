@@ -186,6 +186,77 @@ test("whoever loses an account by the yes is ticked first", async ({ hallkeep, d
   app.close();
 });
 
+test("a look in trouble is tried now when somebody asks, and one that was given up says so", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { at, path } = await recall(hallkeep, page);
+  const app = await AccountsApp.open();
+  app.token = "the-token";
+  await ask(page, hallkeep, "PATCH", path, { address: app.address, token: app.token });
+  const since = new Date().toISOString();
+  const kinds = ["asks", "delete", "delete_at_once", "make", "match", "change", "turn_off", "fits"];
+  const none = Object.fromEntries(
+    [...kinds, "address_taken", "not_told", "stays", "of_others", "of_nobody"].map((kind) => [kind, 0]),
+  );
+  const last = {
+    id: crypto.randomUUID(),
+    made_at: since,
+    good_until: new Date(Date.now() + 3_600_000).toISOString(),
+    asked_for: true,
+    counts: { ...none, not_told: 1 },
+    said_not_theirs: none,
+    unread: 0,
+    left_out: 0,
+    agreed_at: null,
+  };
+  const trouble = "The app did not answer.";
+  const inTrouble = { under_way: { since, trouble }, ended: null, last: null };
+  const over = { under_way: null, ended: { at: since, why: trouble }, last: null };
+  const theirs = { id: "7", name: "Mia Chen", user_name: "mia.old@example.com", addresses: [], open: true };
+  const line = {
+    person: { id: crypto.randomUUID(), name: "Mia Chen" },
+    address: "mia.new@example.com",
+    kind: "not_told",
+    others: [],
+    said_not_theirs: false,
+    step: { account: theirs, changes: [], strange: [], why: null, trouble: null },
+  };
+  let now: object = inTrouble;
+  let asked = 0;
+  await page.route("**/provisioning/preview**", async (route) => {
+    const isLines = new URL(route.request().url()).pathname.endsWith("/lines");
+    if (route.request().method() === "POST") {
+      asked += 1;
+      now = { ...inTrouble, under_way: { since, trouble: null } };
+    }
+    return route.fulfill({ json: isLines ? { items: [line], next: null } : now });
+  });
+  await page.goto(at);
+  const here = section(page);
+  await expect(here).toContainText(trouble);
+  await here.getByRole("button", { name: "Try it now" }).click();
+  await expect.poll(() => asked).toBe(1);
+  await expect(here.getByRole("button", { name: "Try it now" })).toHaveCount(0);
+
+  now = over;
+  await page.reload();
+  await expect(here.getByRole("status").filter({ hasText: trouble })).toBeVisible();
+  await expect(here.getByRole("button", { name: "Read the accounts in Patient recall" })).toBeVisible();
+  if (process.env.SHOTS !== undefined) await here.screenshot({ path: "shots/console-accounts-given-up.png" });
+
+  // An account of somebody whose address is not shown any more stays, and the page has it.
+  now = { ...over, ended: null, last };
+  await page.reload();
+  await expect(here).toContainText("1 person has yet to show their address");
+  await expect(here).toContainText("one that they have stays as it was");
+  await expect(here).toContainText("mia.old@example.com");
+  if (process.env.SHOTS !== undefined) await here.screenshot({ path: "shots/console-accounts-stays.png" });
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  app.close();
+});
+
 test("an app that stops says why, and a token goes to no address that somebody else saved", async ({
   hallkeep,
   device: _,

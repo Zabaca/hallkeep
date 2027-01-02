@@ -399,7 +399,10 @@ async fn how_accounts_are_looked_after_is_in_a_file_and_connecting_is_not() {
     let over = || json!({ "takes_over": "main" });
     let plan = api.plan("a.toml", deletes, over(), &owner).await.good();
     assert_eq!(plan["takes_away"], false);
-    assert!(note(&plan, "accounts_deleted").is_some(), "{plan}");
+    // Nobody has said yet whose the workspace is, and so none is deleted without a word.
+    let says = note(&plan, "accounts_deleted").unwrap();
+    let first = "Where nobody has said that an app's workspace is this organization's alone, somebody is asked about each account first.";
+    assert!(says.contains(first), "{says}");
     let done = api.apply(&plan, &owner).await.good();
     assert!(note(&done, "accounts_deleted").is_some(), "{done}");
     let after = is().await;

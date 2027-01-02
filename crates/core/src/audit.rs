@@ -900,6 +900,13 @@ pub enum Event {
         /// Whether a person said yes to deleting this one, and not only to how the app is looked after.
         agreed: bool,
     },
+    /// An app is asked to make, change or turn off somebody's account. It is written down right before, since what was asked
+    /// for may be done though no answer came, or nobody was left here to hear it. What is asked again is there once a day.
+    AccountWriteSent {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        did: AccountDid,
+    },
     /// The app has taken what Hallkeep sent about somebody's account.
     AccountWritten {
         app: Mention<AppId>,
@@ -1010,7 +1017,7 @@ pub enum Event {
     },
 }
 
-/// What was done with an account in an app.
+/// What was done with an account in an app, or is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountDid {
@@ -1334,6 +1341,7 @@ impl Event {
             | Self::AccountAnswered { .. }
             | Self::AccountDeletionSent { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWriteSent { .. }
             | Self::AccountWritten { .. }
             // 44. A change takes the login's edition away, and what it proved goes with that.
             | Self::OutsideLoginAdded { .. }
@@ -1465,6 +1473,7 @@ impl Event {
         "account_answered",
         "account_deletion_sent",
         "account_stays",
+        "account_write_sent",
         "account_written",
         // 40
         "signed_up",
@@ -2587,6 +2596,14 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "account_stays", "app": wiki, "member": robin }),
+            ),
+            (
+                Event::AccountWriteSent {
+                    app: app.clone(),
+                    member: member.clone(),
+                    did: AccountDid::Made,
+                },
+                json!({ "kind": "account_write_sent", "app": wiki, "member": robin, "did": "made" }),
             ),
             (
                 Event::AccountWritten {

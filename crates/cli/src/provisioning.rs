@@ -705,7 +705,7 @@ const KINDS: &[(&str, &str, &str)] = &[
     (
         "not_told",
         "Not told of, having shown no address",
-        "nothing is done: they have not shown that the address is theirs",
+        "nothing is done, and an account that they have stays as it was: they have not shown that the address is theirs",
     ),
     (
         "address_taken",

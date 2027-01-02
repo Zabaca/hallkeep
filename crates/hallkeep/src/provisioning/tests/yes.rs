@@ -443,6 +443,46 @@ async fn whoever_may_not_be_told_of_is_shown_apart() {
     assert_eq!(world.waits().await, []);
 }
 
+/// Somebody who had an account and whose address is not shown any more keeps it as it was, and their line has it. It is
+/// not said to be somebody else's, and nobody else's stands there.
+#[tokio::test]
+async fn an_account_of_whoever_may_not_be_told_of_any_more_stands_in_their_line() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.works(&peer).await;
+    world
+        .run(&format!(
+            "UPDATE person_emails SET verified_at = NULL WHERE person_id = '{}'",
+            world.robin().person.as_uuid()
+        ))
+        .await;
+    peer.put_there(there("nobody@example.com")).await;
+    let before = peer.all().await;
+    let preview = world.reads(&peer).await;
+    let says = world.says(preview).await;
+    let of: Vec<_> = says
+        .iter()
+        .map(|(name, kind)| (name.as_str(), *kind))
+        .collect();
+    assert!(of.contains(&("member", Kind::NotTold)), "{of:?}");
+    assert!(of.contains(&("", Kind::OfNobody)), "{of:?}");
+    assert!(of.iter().all(|(_, kind)| *kind != Kind::OfOthers), "{of:?}");
+    assert_eq!(of.len(), 4, "{of:?}");
+    let lines = world.lines(preview).await;
+    let own = lines
+        .iter()
+        .find(|line| line.kind == Kind::NotTold)
+        .unwrap();
+    let step: Value = serde_json::from_str(own.step.as_deref().unwrap()).unwrap();
+    let theirs = before
+        .iter()
+        .find(|one| address(one) == "member-a@example.com");
+    assert_eq!(step["account"]["id"], theirs.unwrap()["id"]);
+    assert_eq!(own.others, []);
+    world.hours(&peer).await;
+    assert_eq!(peer.all().await, before);
+}
+
 /// A list that cannot be read says why. One that asks to wait goes on where it stopped, and an app that is looked after
 /// goes on when only its list is at fault.
 #[tokio::test]

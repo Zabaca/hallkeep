@@ -250,6 +250,11 @@ fn one(change: &Change) -> (String, Option<String>) {
                 "What is found to differ in the app at night is put right without asking anyone.",
             );
         }
+        "provisioning.own_workspace" if on && from == "true" => {
+            return alone(
+                "An owner says too that its workspace is this organization's alone. From then on that counts for the accounts of owners as well: whoever of them loses this app here has theirs turned off or deleted without being asked about, also if somebody outside this organization uses it.",
+            );
+        }
         "provisioning.own_workspace" if on => {
             return alone(
                 "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
@@ -698,6 +703,12 @@ mod tests {
                 "false",
                 "true",
                 "Somebody says that its workspace is this organization's alone. Accounts of whoever loses this app here are then turned off or deleted without asking, also if somebody outside this organization uses them.",
+            ),
+            (
+                "own_workspace",
+                "true",
+                "true",
+                "An owner says too that its workspace is this organization's alone. From then on that counts for the accounts of owners as well: whoever of them loses this app here has theirs turned off or deleted without being asked about, also if somebody outside this organization uses it.",
             ),
             (
                 "own_workspace",

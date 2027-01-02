@@ -235,6 +235,112 @@ async fn the_log_has_what_the_app_took_and_nothing_that_it_did_not() {
     assert_eq!(world.written().await, format!("{made}, turned_off member"));
 }
 
+impl World {
+    /// What the log has of what an app was about to be sent, as `written` has it.
+    async fn sent(&self) -> String {
+        let log = "SELECT coalesce(string_agg(concat_ws(' ', details ->> 'did', details #>> '{member,name}'),
+            ', ' ORDER BY details ->> 'did', details #>> '{member,name}'), '')
+            FROM audit_log WHERE kind = 'account_write_sent'";
+        self.value(log).await
+    }
+
+    /// Our program ends right after the app has done the first thing that changes what it has.
+    async fn ends_after_a_write(&self, peer: &StandIn) {
+        let writes = peer.writes();
+        for after in 0..50 {
+            let way = Breaks {
+                peer,
+                how: How::Dies,
+                after,
+                asked: AtomicUsize::new(0),
+                died: Notify::new(),
+            };
+            tokio::select! {
+                () = self.works(&way) => panic!("it was never stopped"),
+                () = way.died.notified() => {}
+            }
+            if peer.writes() > writes {
+                return;
+            }
+            self.later().await;
+        }
+        panic!("nothing was written");
+    }
+}
+
+/// What is sent is in the log before it goes out. So where our program ends between that and the app's answer, somebody
+/// reads that there was something.
+#[tokio::test]
+async fn the_log_has_what_goes_out_also_where_we_stop_before_the_answer() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world
+        .run(
+            "DELETE FROM access WHERE membership_id IS NOT NULL;
+            SET session_replication_role = replica;
+            UPDATE memberships SET address_said = false WHERE name <> 'member'",
+        )
+        .await;
+    world.wants().await;
+    world.ends_after_a_write(&peer).await;
+    assert_eq!(world.written().await, "");
+    assert_eq!(world.sent().await, "made member");
+    world.later().await;
+    world.works(&peer).await;
+
+    world.leaves(world.robin()).await;
+    world.ends_after_a_write(&peer).await;
+    assert_eq!(world.sent().await, "made member, turned_off member");
+    assert!(!world.written().await.contains("turned_off"));
+}
+
+/// An app that refuses is asked again and again. That is one entry in a day and not one for each time, until it takes
+/// something.
+#[tokio::test]
+async fn what_goes_out_again_is_in_the_log_once() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let fails = Way::new(&peer, async |_, method| {
+        if method == Method::Get {
+            None
+        } else {
+            says(503)
+        }
+    });
+    world.works(&fails).await;
+    let sent = world.sent().await;
+    assert_eq!(sent.matches("made ").count(), 3, "{sent}");
+    for _ in 0..3 {
+        world.later().await;
+        world.works(&fails).await;
+    }
+    assert_eq!(world.sent().await, sent);
+    world.later().await;
+    world.works(&peer).await;
+    assert_eq!(world.written().await, sent);
+    // Once it was taken, the next is another.
+    let change = MemberChange {
+        name: Some("Robin".to_owned()),
+        ..MemberChange::default()
+    };
+    let changed = world
+        .store()
+        .change_person(&world.by, world.robin().membership, None, &change);
+    changed.await.unwrap();
+    world.hours(&peer).await;
+    assert_eq!(world.sent().await.matches("changed ").count(), 1);
+    let change = MemberChange {
+        name: Some("Robin V".to_owned()),
+        ..MemberChange::default()
+    };
+    let changed = world
+        .store()
+        .change_person(&world.by, world.robin().membership, None, &change);
+    changed.await.unwrap();
+    world.hours(&peer).await;
+    assert_eq!(world.sent().await.matches("changed ").count(), 2);
+}
+
 #[tokio::test]
 async fn the_log_says_closed_only_where_the_app_shows_it() {
     for (closing, did) in [
