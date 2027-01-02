@@ -16,15 +16,14 @@ use crate::app::app;
 use crate::kept::KeptRequest;
 use crate::ways::classes;
 
-/// What the attributes of an answer can take and it still surely fits, in bytes. An answer has 1 MiB, of which all else
-/// that stands in it takes far less than is left. With more, it is found out before the app counts as opened whether
-/// it fits.
+/// What groups and roles can take in an answer that surely fits, in bytes. An answer has 1 MiB, and all else in it takes
+/// less than is left, also with as many attributes as there can be and the longest names. With more, it is found out
+/// before the app counts as opened whether it fits.
 const SURELY_FIT: usize = 768 * 1024;
 /// The most that one byte of a text takes where it is written: a quotation mark.
 const OF_A_BYTE: usize = 6;
-/// The most that stands around a value, and around an attribute with one value that is no group and no role.
+/// The most that stands around a value.
 const AROUND_A_VALUE: usize = 256;
-const AROUND_AN_ATTRIBUTE: usize = 4 * 1024;
 
 /// How the standard calls a name that is new at each sign-in.
 const TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
@@ -129,13 +128,10 @@ impl Decided {
         };
         let groups = self.tells.groups.as_ref().map_or(0, takes);
         let roles = takes(&self.tells.roles);
-        let all = connection.attributes.iter().map(|one| {
-            let values = match one.from {
-                SamlSource::Groups => groups,
-                SamlSource::Roles => roles,
-                _ => 0,
-            };
-            one.name.len() * OF_A_BYTE + AROUND_AN_ATTRIBUTE + values
+        let all = connection.attributes.iter().map(|one| match one.from {
+            SamlSource::Groups => groups,
+            SamlSource::Roles => roles,
+            _ => 0,
         });
         all.sum::<usize>() > SURELY_FIT
     }
@@ -382,19 +378,23 @@ mod tests {
             answer: [0; 20],
             assertion: [1; 20],
         };
-        for (attributes, letter, length) in [
-            (1, "\"", 200),
-            (1, "a", 6),
-            (1, "\u{1f511}", 50),
-            (50, "\"", 200),
-            (50, "a", 6),
+        // The rest of the 50 attributes have a name of theirs, each as long as one can be.
+        for (of_groups, letter, length, not_measured) in [
+            (1, "\"", 200, 500),
+            (1, "a", 6, 2500),
+            (1, "\u{1f511}", 50, 500),
+            (50, "\"", 200, 10),
+            (50, "a", 6, 50),
         ] {
             let mut app = app_told_groups();
             app.connection.signed = SamlSigned::Both;
-            app.connection.attributes = (0..attributes)
+            app.connection.attributes = (0..50)
                 .map(|at| SamlAttribute {
                     name: format!("{at:\"<LONGEST_NAME$}"),
-                    from: SamlSource::Groups,
+                    from: match at < of_groups {
+                        true => SamlSource::Groups,
+                        false => SamlSource::Name,
+                    },
                 })
                 .collect();
             let told = |many: usize| {
@@ -405,7 +405,8 @@ mod tests {
             };
             let is_measured = |many: &usize| told(*many).can_be_too_much(&app.connection);
             let first = (0..10_000).find(is_measured).unwrap();
-            let what = format!("{first} groups of {length} under {attributes} names");
+            let what = format!("{first} groups of {length} under {of_groups} names");
+            assert!(first > not_measured, "{what}");
             let request = KeptRequest::begun_here(&app, NOW);
             let most = told(first - 1);
             let made = most.answer(&app, &request, (&longest, &profile), ids, &signer, NOW);
