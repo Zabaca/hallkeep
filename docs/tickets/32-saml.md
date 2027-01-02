@@ -610,10 +610,11 @@ Built 2026-12-28, after 32h. No migration.
 Built 2027-01-02. No migration. Nothing that an app was told before changes.
 
 - **Turns go round,** by the organization whose app it is and in it by who asks: a person, or a network for whoever is not signed in (a whole site of IPv6 is one). Whoever asks stands in one organization at a time, so nobody has more turns for having more organizations. The organization is the app's own and not the person's: anybody can make one of the latter by signing up, and then a crowd of them would have a turn each.
+- **In rounds:** nobody has more than two turns before everybody else who waits had one. So whoever asked once gets their turn in time, as when it was first come first served: their sign-in is saved by then, and the same request cannot be sent again. Without rounds 38 of an office of 60 were out of time beside 20 people who never stopped, each for an organization of their own.
 - **Places:** 500 for whoever is signed in and 400 for others, and 50 more of each for organizations that have few when one has the rest. That is 1,000 in all, as before, when it was 500 and 500. One person has 50 at most, and less as there is less room, so that twenty who never stop asking leave some for the next in the same organization.
 - **Quiet questions have a count of their own** (`asked_quietly`), with the numbers of a sign-in that begins. One that comes as a form is kept until the browser is back, as a sign-in is, and that still counts as one: what a network may have waiting is reckoned from that count (`core`, `waiting.rs`), and with two counts somebody's own sign-in would go after two minutes in place of six.
 - **Where there was no room for a quiet question** the app is told `NoPassive`, signed, at its registered address, read anew. It is the same whether somebody is signed in or not and whether they may open the app, so the app learns less than from an answer and nothing else. There are 50 at once and ten more in a second, for all together, they wait behind everybody else for two seconds at most, and after that it is the page (429, 503).
-- **What could be too much is found by letters:** each byte of a group or role at the most that it can take, in every attribute that has them. So 200 groups under 50 names are measured, and 300 short ones under one name no longer are.
+- **What could be too much is found by letters:** each byte of a group or role at the most that it can take, in every attribute that has them. So 200 groups under 50 names are measured, and 300 short ones under one name no longer are. Somebody with 200 or fewer was never measured before, so they are turned away only where it cannot fit whatever they are called: where it depends on that and their name is long, it is the fault after the opening, as before.
 
 **Measured** on a busy Mac (load 14 to 35), debug build, one signature at a time, three runs of each in turn. How long somebody waits who opens one app after the other while others ask quietly without a pause, each 50 at once, half of the times:
 
@@ -625,7 +626,16 @@ Built 2027-01-02. No migration. Nothing that an app was told before changes.
 
 It is the same for somebody of the organization that floods and of another. As many were signed for in all.
 
-**Left:** people wait for a connection to the database as before, in a line that does not go round by organization. Somebody who asks for much can now wait longer than before for the last of it, as others go in between. An app that asks quietly by a form takes two from what a network has to begin with for each person, one less than before.
+**Measured of the line alone,** with signatures of 15 ms and one at a time, as on a slow machine (load 24 to 35, once each):
+
+| Who never stops asking | Who comes | First come first served | In rounds |
+|---|---|---|---|
+| 20 people, each for an organization of their own, 10 at once | An office of 60, once each | All, in 4.7 s | All, in 1.4 s |
+| 8 people the same, 30 at once | 100 | All, in 6.9 s | All, in 1.9 s |
+| 20 people, 10 at once | 300 | All, in 9.4 s | All, in 7.7 s |
+| 9 people of one organization, 50 at once | One person of another, five times | 8.2 to 9.0 s each | 0.05 to 0.36 s each |
+
+**Left:** people wait for a connection to the database as before, in a line that does not go round by organization. Somebody who asks for much at once can now wait longer than before for the last of it, and be out of time with it, as others go in between. An app that asks quietly by a form takes two from what a network has to begin with for each person, one less than before.
 
 ## Result of 32g-1
 
