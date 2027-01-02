@@ -1126,6 +1126,39 @@ async fn an_export_with_a_line_from_before_a_rule_can_be_applied() {
         assert_eq!(said.status, 422, "{elsewhere}: {}", said.body);
         assert_eq!(said.json()["code"], "file_wrong", "{}", said.body);
     }
+
+    // Beside what is wrong in any case, in the order of the file, and nothing of what is there already: also
+    // not of a login of which the kind is missing.
+    let wrong = format!(
+        "[outside_logins.\"{piled}\"]\nclient_id = \"x.example.com\"\n\
+         [groups.desk]\ntitle = \"{piled}\"\nsize = 3\n\
+         [groups.people]\nrenamed_from = \"staff\"\ntitle = \"{piled}\"\n\
+         [organization]\ntitle = \"New {piled}\"\n"
+    );
+    // The same where the secret that the file refers to was not sent.
+    let secret = format!(
+        "[groups.desk]\ntitle = \"{piled}\"\n\
+         [apps.wiki]\ntitle = \"{piled}\"\nsecret = {{ variable = \"NOT_SET_HERE\" }}\n\
+         [groups.more]\ntitle = \"{piled}\"\n"
+    );
+    for (text, lines) in [(&wrong, vec![1, 4, 5, 10]), (&secret, vec![2, 5, 7])] {
+        let said = plan(&mut owner, text).await;
+        assert_eq!(said.status, 422, "{}", said.body);
+        let said = said.json();
+        let told = said["faults"].as_array().unwrap();
+        let told: Vec<_> = told.iter().map(|one| one["line"].clone()).collect();
+        assert_eq!(told, lines, "{said}");
+        let detail = said["detail"].as_str().unwrap();
+        assert!(detail.starts_with(&lines.len().to_string()), "{said}");
+    }
+    // The command sends nothing that is wrong, so it says which places it cannot judge.
+    let path = std::env::temp_dir().join(format!("{}.toml", AppId::new()));
+    std::fs::write(&path, &wrong).unwrap();
+    let (went_well, said) = run(&server.database, &["check", path.to_str().unwrap()]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!went_well && said.contains("2 things are wrong"), "{said}");
+    let places = said.split_once("refused when it is new:").unwrap().1;
+    assert!(places.contains("line 4, groups.desk.title"), "{said}");
 }
 
 /// A picture on the page where people sign in can say anything, so a person sees it and says yes.

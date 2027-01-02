@@ -25,7 +25,7 @@ use crate::{LONGEST, LONGEST_NAME};
 mod doubts;
 mod outside;
 
-pub use doubts::Doubt;
+pub use doubts::{Doubt, Doubted};
 pub(crate) mod saml;
 
 /// How many faults are told, with the first in the file before the others. The rest are counted.
@@ -85,6 +85,8 @@ pub struct Fault {
 pub struct Faults {
     pub first: Vec<Fault>,
     pub count: usize,
+    /// What is wrong beside these unless it is there already, which only whoever can look knows.
+    pub doubted: Option<Box<Doubted>>,
 }
 
 /// A file without a fault.
@@ -279,13 +281,19 @@ pub fn read_within(
     let wanted = reader.whole(table.get_ref(), name);
     if reader.effort.is_over() {
         reader.faults.clear();
+        reader.doubts.clear();
         reader.count = 0;
         let start = Spot { line: 1, column: 1 };
         let detail = "It takes too long to read all that is in the file.";
         reader.fault(start, "", Code::TooLong, detail, SPLIT);
     }
     if reader.count > 0 {
-        return Err(reader.told());
+        let doubts = std::mem::take(&mut reader.doubts);
+        let doubted = (!doubts.is_empty()).then(|| Box::new(Doubted { wanted, doubts }));
+        return Err(Faults {
+            doubted,
+            ..reader.told()
+        });
     }
     Ok(File {
         wanted,
@@ -526,6 +534,7 @@ impl<'t> Reader<'t> {
         Faults {
             first: self.faults,
             count: self.count,
+            doubted: None,
         }
     }
 

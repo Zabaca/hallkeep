@@ -437,7 +437,7 @@ pub fn of_left_to_do(tells: &Tells) -> Vec<String> {
     }
     if !tells.without_proxy_key.is_empty() {
         left.push(format!(
-            "Nobody knows the key for the proxies of these, because the file refers to none: {}. \"hallkeep front-check new-key NAME\" makes one and shows it. Where somebody did that since, the proxy may have it already.",
+            "Nobody knows the key for the proxies of these, because the file refers to none: {}. \"hallkeep front-check new-key NAME\" makes one and shows it, and every new key ends the one before.",
             first_named(&tells.without_proxy_key)
         ));
     }
