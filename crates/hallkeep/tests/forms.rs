@@ -50,6 +50,14 @@ const FORMS: &[(&str, Leads)] = &[
         "/outside/account/{id}/connect",
         On("connecting_an_account_leads_on_to_the_app"),
     ),
+    (
+        "/outside/account/{id}/instead",
+        On("either_answer_leads_on_to_the_app"),
+    ),
+    (
+        "/outside/account/{id}/stay",
+        On("either_answer_leads_on_to_the_app"),
+    ),
     ("/outside/account/{id}/new", Here),
     ("/outside/account/{id}/new/{code}", Here),
     ("/outside/account/{id}/join", Here),
