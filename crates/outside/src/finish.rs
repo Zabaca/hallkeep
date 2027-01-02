@@ -171,7 +171,12 @@ async fn github(login: &Login, sends: &impl Sends, token: Secret) -> Result<Said
     drop(answer);
     let addresses = async {
         let request = of_the_person(at(GITHUB_ADDRESSES)?, token, GITHUB_ACCEPTS);
-        let answer = ask(sends, request).await?.told()?;
+        let answer = ask(sends, request).await?;
+        // So it answers an app that has not the permission.
+        if matches!(answer.status, 403 | 404) {
+            return Err(Fault::AddressesRefused);
+        }
+        let answer = answer.told()?;
         let all = json::list(&answer.body).ok_or(Fault::Unreadable)?;
         Ok::<_, Fault>(
             all.into_iter()

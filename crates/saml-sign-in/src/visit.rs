@@ -5,6 +5,7 @@
 //! send a form to another site.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, QueryRejection};
@@ -22,6 +23,7 @@ use hallkeep_saml::outside::Ours;
 use hallkeep_saml::{AnswerAt, Asked, Ids, NoAnswer, Posted, Refusal, Sent, Signer, WhyNot};
 use hallkeep_visits::{By, Choosing, Failed, GoOn, Return, redirect, set_cookie};
 use time::OffsetDateTime;
+use tokio::time::timeout;
 use url::form_urlencoded;
 
 use crate::answer::{Decided, is_name_as_asked};
@@ -30,6 +32,9 @@ use crate::ways::is_possible;
 use crate::{
     CONTINUE, KeptRequest, Pages, Posting, Storage, Visiting, app, from_which, metadata, open,
 };
+
+/// How long an app that asked quietly waits to hear that there was no room for its question.
+const EXCUSED_WITHIN: Duration = Duration::from_secs(2);
 
 /// A request of an app, or a sign-in that began here, with nothing wrong with it.
 struct Turn {
@@ -133,7 +138,8 @@ pub async fn by_post<S: Storage, P: Pages>(
                 relay_state: fields.relay_state.as_deref(),
             });
         let turn = visiting.judge(&headers, keys, sent).await?;
-        visiting.send_on(&headers, &turn, CONTINUE).await
+        let sent_on = visiting.send_on(&headers, &turn, CONTINUE).await;
+        visiting.or_excused(&turn, sent_on).await
     };
     visiting.show(answer.await, &headers)
 }
@@ -382,8 +388,33 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         Ok(self.visits().noted(noted, reference))
     }
 
-    /// Lets the person in to the app, or sends them to what is missing.
     async fn answer(&self, headers: &HeaderMap, turn: &Turn) -> Result<Response, PageProblem> {
+        let answer = self.let_in(headers, turn).await;
+        self.or_excused(turn, answer).await
+    }
+
+    /// An app that asked quietly may have nobody there to read a page of ours. Where there was no room for its question
+    /// it is told in its own words that nobody was signed in without one, whoever is there: the same as of nobody, so it
+    /// learns nothing of them. There are only so many of these, and then it is the page.
+    async fn or_excused(
+        &self,
+        turn: &Turn,
+        answer: Result<Response, PageProblem>,
+    ) -> Result<Response, PageProblem> {
+        use PageProblem::{ManySignIn, TooManyTries};
+        let is_no_room = matches!(answer, Err(ManySignIn | TooManyTries { .. }));
+        if !is_no_room || !turn.request.quietly || !self.signing.may_excuse() {
+            return answer;
+        }
+        let excuse = self.no_answer_if_there(turn, WhyNot::NotSignedIn, None);
+        match timeout(EXCUSED_WITHIN, excuse).await {
+            Ok(Ok(excused)) => Ok(excused),
+            _ => answer,
+        }
+    }
+
+    /// Lets the person in to the app, or sends them to what is missing.
+    async fn let_in(&self, headers: &HeaderMap, turn: &Turn) -> Result<Response, PageProblem> {
         let request = &turn.request;
         let visits = self.visits();
         let Some(session) = visits.session(headers, &turn.issuer, turn.now).await? else {
@@ -486,7 +517,9 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         if turn.request.quietly {
             if person.is_none() {
                 // Anybody can ask this, and it is work.
-                self.visits().may_begin(&self.by(headers, turn)).await?;
+                self.visits()
+                    .may_ask_quietly(&self.by(headers, turn))
+                    .await?;
             }
             return self.no_answer(turn, WhyNot::NotSignedIn, person).await;
         }
@@ -541,7 +574,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             let (decided, signer) = (decided.clone(), signer.clone());
             let (app, request, now) = (turn.app.clone(), request.clone(), turn.now);
             let tried = move || decided.is_too_much(&app, &request, &signer, now);
-            let tried = self.signing.place(person)?.sign(tried).await?;
+            let place = self.signing.place(turn.app.owner, person)?;
+            let tried = place.sign(tried).await?;
             tried.map_err(Failed::new)?
         };
         if is_too_much {
@@ -585,7 +619,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
         };
         let through = granted.place().organization;
         // Before it is saved, so that nobody is told afterwards that there are too many.
-        let place = self.signing.place(person)?;
+        let place = self.signing.place(turn.app.owner, person)?;
         let opened = self.storage.open_by_saml(granted, opening, turn.now).await;
         let sign_in = match opened.map_err(Failed::stored::<S>)? {
             SamlOpened::Opened(sign_in) => sign_in,
@@ -605,7 +639,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             | SamlOpened::AddressGone
                 if request.quietly =>
             {
-                return self.no_answer_if_there(turn, person).await;
+                let why = WhyNot::Denied;
+                return self.no_answer_if_there(turn, why, Some(person)).await;
             }
             // It was changed in this moment, and is looked at again.
             SamlOpened::AddressGone => return Err(PageProblem::RequestOver),
@@ -635,7 +670,8 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     async fn no_answer_if_there(
         &self,
         turn: &Turn,
-        person: PersonId,
+        why: WhyNot,
+        person: Option<PersonId>,
     ) -> Result<Response, PageProblem> {
         let app = self.to_open(turn.app.owner, turn.app.app.id).await?;
         let turn = &Turn {
@@ -646,7 +682,7 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             now: turn.now,
             returned: None,
         };
-        self.no_answer(turn, WhyNot::Denied, Some(person)).await
+        self.no_answer(turn, why, person).await
     }
 
     fn signer(&self, turn: &Turn) -> Result<Signer, Failed> {
@@ -677,9 +713,10 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
             };
             answer.sign(&signer)
         };
+        let (signing, owner) = (&self.signing, turn.app.owner);
         let posted = match person {
-            Some(person) => self.signing.place(person)?.sign(sign).await,
-            None => self.signing.for_a_stranger(sign).await,
+            Some(person) => signing.place(owner, person)?.sign(sign).await,
+            None => signing.for_a_stranger(owner, self.from, sign).await,
         };
         let posted = posted?.map_err(Failed::new)?;
         Ok(self.post(turn, of, &posted))

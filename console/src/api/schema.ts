@@ -1680,7 +1680,7 @@ export interface paths {
         head?: never;
         /**
          * Names a mail server of the organization's own, or changes what is sent of it.
-         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` with it, or the version that you read as `If-Match`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
+         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` and `port` with it, or the version that you read as `If-Match`. New settings need no `port`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
          */
         patch: operations["change_mail"];
         trace?: never;
@@ -1905,7 +1905,7 @@ export interface paths {
         post?: never;
         /**
          * Removes an outside login, with its secret.
-         * @description The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in. Needs the permission `change_organization`.
+         * @description The answer is the login as it was. One that is made again has another return address. It is turned off first, and closed to the customers of every app. Those of yours who are connected to it lose this way in, and their accounts stay written down to them without it, so that whoever has left is known again. An account is known by the login that it was connected by last: whoever had connected theirs by another login at the same server before is not known there either, and connects it again. An agent that it let in goes on and can no longer be found by it: end it first with `turn-off` and `end_agents`. What the customers' people connected goes with it for good, also when a login like it is made again, and you are not told whether there was any. An agent waits for a person, who reads what goes, for each login at Google or GitHub, and for any other that somebody is connected to or that let an agent in. Needs the permission `change_organization`.
          */
         delete: operations["remove_outside_login"];
         options?: never;
@@ -2364,7 +2364,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the sign-in rules, and leaves the rest as it is.
-         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. An agent and its keys go on, however whoever made them had signed in: end those that nobody should have. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. Nor does an owner count by an address that they have not said to be theirs, unless they send this themselves: otherwise it would tell whether they have shown it elsewhere. The version is that of the organization. Needs the permission `change_organization`.
          */
         patch: operations["change_rules"];
         trace?: never;
@@ -5544,6 +5544,7 @@ export interface components {
          *       "host": "smtp.example.com",
          *       "login": "hallkeep",
          *       "password": "...",
+         *       "port": 465,
          *       "sender": "login@example.com",
          *       "sender_name": "Northwind Dental"
          *     }
@@ -5554,8 +5555,8 @@ export interface components {
             /** @description Null takes the login and the password away. */
             login?: string | null;
             /**
-             * @description It is kept sealed, and never shown again. A login that is new needs one. It needs `host` beside it, or
-             *     `If-Match`.
+             * @description It is kept sealed, and never shown again. A login that is new needs one. It needs `host` and `port` beside it,
+             *     or `If-Match`. New settings need no `port`.
              */
             password?: string;
             /**
@@ -22331,6 +22332,7 @@ export interface operations {
                  *       "host": "smtp.example.com",
                  *       "login": "hallkeep",
                  *       "password": "...",
+                 *       "port": 465,
                  *       "sender": "login@example.com",
                  *       "sender_name": "Northwind Dental"
                  *     }

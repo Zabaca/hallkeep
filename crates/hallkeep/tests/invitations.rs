@@ -2062,7 +2062,7 @@ async fn letters_through_a_mail_server_without_a_login_are_counted() {
     }
     // With a login there is no such limit, for as long as there is one.
     let login = json!({
-        "host": "127.0.0.1", "security": "tls",
+        "host": "127.0.0.1", "port": 2525, "security": "tls",
         "login": "northwind", "password": "correct-horse-battery",
     });
     let set = owner.patch(&mail, &login).await;
