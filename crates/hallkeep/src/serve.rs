@@ -135,6 +135,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = keep_clean(store) => {}
         () = records::keep_looking(store, &records) => {}
         () = forget_salts(store) => {}
+        () = keep_lean(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
         () = others.keep_doing() => {}
         () = letters.keep_sending() => {}
@@ -273,6 +274,16 @@ async fn forget_salts(store: &Store) {
             tracing::error!(code = error.code(), "{error}");
         }
         sleep(SALTS_EVERY).await;
+    }
+}
+
+/// How often the connections that nothing needed are closed: as long as the library lets one be idle.
+const SPARE_EVERY: Duration = Duration::from_secs(10 * 60);
+
+async fn keep_lean(store: &Store) {
+    loop {
+        sleep(SPARE_EVERY).await;
+        store.let_go_of_spare_connections().await;
     }
 }
 

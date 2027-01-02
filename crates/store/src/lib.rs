@@ -125,6 +125,8 @@ pub struct Store {
     patience: Duration,
     /// How many transactions are open, to tell a database that is busy from one that is away.
     open: Arc<AtomicU32>,
+    /// The most that were open at once since [`Store::let_go_of_spare_connections`] last looked.
+    most: Arc<AtomicU32>,
     /// When the database last began a transaction for anybody here.
     heard: Arc<Mutex<Option<Instant>>>,
     /// How long its transactions wait for what is locked, and for an answer.
@@ -222,7 +224,11 @@ struct Pages {
 struct Lane {
     pool: PgPool,
     open: Arc<AtomicU32>,
+    most: Arc<AtomicU32>,
 }
+
+/// So many connections of each kind are left open, however little is asked.
+const KEPT: u32 = 2;
 
 impl Lane {
     /// Whether a connection is neither idle nor used by a transaction: the one of someone who gave up,
@@ -231,6 +237,17 @@ impl Lane {
         let size = usize::try_from(self.pool.size()).unwrap_or(usize::MAX);
         let open = usize::try_from(self.open.load(Ordering::Relaxed)).unwrap_or(usize::MAX);
         size.saturating_sub(self.pool.num_idle()) > open
+    }
+
+    async fn let_go_of_spare(&self) {
+        let now = self.open.load(Ordering::Relaxed);
+        let kept = self.most.swap(now, Ordering::Relaxed).max(KEPT);
+        while self.pool.size() > kept
+            && let Some(spare) = self.pool.try_acquire()
+        {
+            // It is closed as far as this is concerned, whether or not the database heard of it.
+            let _ = spare.close().await;
+        }
     }
 }
 
@@ -281,6 +298,18 @@ impl Store {
         }
     }
 
+    /// Closes the connections that nothing needed at once since this was last asked, down to two of each kind.
+    ///
+    /// Each holds what Postgres keeps of every statement that it has run, which is megabytes. The pool hands
+    /// them out in turn, and what Hallkeep looks for by itself asks every second, so none is ever idle long
+    /// enough for the library to close it.
+    pub async fn let_go_of_spare_connections(&self) {
+        let own = self.own_lane();
+        for lane in [&own, &self.judging, &self.reading, &self.changing] {
+            lane.let_go_of_spare().await;
+        }
+    }
+
     /// Why someone gives up who has waited since then. The database is away only where nobody here has heard
     /// from it meanwhile. Otherwise it is there, and there is too much to do.
     fn gives_up(&self, since: Instant) -> Error {
@@ -301,12 +330,13 @@ impl Store {
         Lane {
             pool: self.pool.clone(),
             open: self.open.clone(),
+            most: self.most.clone(),
         }
     }
 
     /// The same, over the connections of another kind of work.
     fn over(&self, lane: &Lane, limits: scope::Limits) -> Self {
-        let Lane { pool, open } = lane.clone();
+        let Lane { pool, open, most } = lane.clone();
         #[cfg(any(test, feature = "testing"))]
         let limits = match self.limits {
             scope::Limits::PATIENT => scope::Limits::PATIENT,
@@ -315,6 +345,7 @@ impl Store {
         Self {
             pool,
             open,
+            most,
             limits,
             ..self.clone()
         }
