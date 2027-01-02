@@ -3958,6 +3958,13 @@ export interface components {
              * @description Which of an app's lists of accounts it was that somebody said yes to.
              */
             preview?: string;
+            /**
+             * @description From where the proxy of the front check which was ended had to ask. Not there when from anywhere.
+             * @example [
+             *       "192.0.2.0/24"
+             *     ]
+             */
+            proxy_networks?: string[];
             /** @description Why the app was refused. Of a no to an agent, why, in the words of whoever said it. */
             reason?: string;
             /**
@@ -4004,6 +4011,11 @@ export interface components {
              * @description Since when that key had stood beside the one that signed.
              */
             since?: string;
+            /**
+             * @description That the front check which was put lets through a request that brings one of Hallkeep's own headers. Not there
+             *     when it refuses one.
+             */
+            takes_sent_headers?: boolean;
             /** @description The app's own id for that customer. Left out when it has none any more. */
             their_id?: string;
             /** @description Who was given the role or the access. */

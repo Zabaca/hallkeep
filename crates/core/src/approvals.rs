@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -48,8 +49,8 @@ pub enum Risk {
     HandsLink,
     /// Another agent, or the same one, gets a key that changes what an admin can change.
     MakesKey,
-    /// Everybody signs in by other rules, or by an outside login no longer, or an app that asks for more than the rules
-    /// is not held to it any more.
+    /// Everybody signs in by other rules, or by an outside login no longer, or an app asks less of whoever comes to it:
+    /// see [`Event::asks_less`].
     ChangesSignInRules,
     /// An app of the organization is opened to another one, or is on again there, or anybody can sign up to it.
     OpensToOthers,
@@ -129,6 +130,30 @@ impl Risk {
 
 /// Where an app has people sent once they are signed in, with a space between two of them.
 const REDIRECTS: &str = "oidc.redirect_addresses";
+
+/// Whether an app has to prove that it began the sign-in itself.
+pub(crate) const PKCE: &str = "oidc.pkce_required";
+/// Whether an app's refresh token goes on working when the person signs out.
+pub(crate) const OUTLASTS: &str = "oidc.outlasts_sign_out";
+/// Whether a front check refuses a visitor who sends one of Hallkeep's own headers.
+pub(crate) const REFUSES_HEADERS: &str = "refuse_sent_headers";
+/// Where an app is told that somebody signed out. Empty when it is not told.
+pub(crate) const TOLD_OF_SIGN_OUT: &str = "oidc.tell_sign_out_address";
+/// From where a front check's proxy may ask.
+pub(crate) const NETWORKS: &str = "proxy_networks";
+
+/// Whether a proxy can ask from an address that it could not ask from. Each is a list of networks with a space between
+/// two, and none listed is from anywhere. What cannot be read counts as further.
+pub fn reaches_further(from: &str, to: &str) -> bool {
+    let read = |one: &str| one.parse::<IpNet>().ok();
+    let had: Vec<Option<IpNet>> = from.split_whitespace().map(read).collect();
+    let within = |new: IpNet| had.iter().flatten().any(|had| had.contains(&new));
+    !had.is_empty()
+        && (to.trim().is_empty()
+            || !to
+                .split_whitespace()
+                .all(|new| read(new).is_some_and(within)))
+}
 
 /// The settings of an app by which people are sent somewhere: after signing in, also by SAML, from the list
 /// of their apps, and to where its front check stands. This is how each is called where a change is written
@@ -538,10 +563,31 @@ impl Event {
         })
     }
 
-    /// Whether an app lets people in from now on who did not sign in as it asks.
+    /// Whether an app lets people in from now on who did not sign in as it asks, or less is asked at the door to it, or
+    /// it keeps somebody who has signed out.
+    ///
+    /// Whoever adds a setting to an app or its connection says here whether one of its values asks less.
     pub fn asks_less(&self) -> bool {
-        let less = |one: &Change| one.field == saml::ANSWERS_ANYWAY && one.to == "true";
-        matches!(self, Self::AppChanged { changes, .. } if changes.iter().any(less))
+        let less = |one: &Change| match one.field.as_str() {
+            saml::ANSWERS_ANYWAY | OUTLASTS => one.to == "true",
+            PKCE | saml::CHECKS_REQUESTS | REFUSES_HEADERS => one.to == "false",
+            NETWORKS => reaches_further(&one.from, &one.to),
+            // Where it was told until now, it is told no more, whether or not another address stands there.
+            TOLD_OF_SIGN_OUT => !one.from.is_empty(),
+            _ => false,
+        };
+        match self {
+            Self::AppChanged { changes, .. } | Self::FrontCheckChanged { changes, .. } => {
+                changes.iter().any(less)
+            }
+            // One that was ended can be put back, and asks then what it is told to: headers can be let through from the
+            // start, and no networks are named unless somebody names them again.
+            Self::FrontCheckAdded {
+                takes_sent_headers, ..
+            } => *takes_sent_headers,
+            Self::FrontCheckEnded { proxy_networks, .. } => !proxy_networks.is_empty(),
+            _ => false,
+        }
     }
 
     /// Whether it waits for a person also where agents do everything else at once. Somebody can open at an app what
@@ -698,7 +744,10 @@ impl Event {
             | Self::FrontCheckEnded { .. } => true,
             Self::AppChanged { changes, .. } => {
                 let held = |change: &Change| {
-                    saml::HELD.contains(&change.field.as_str())
+                    // Requests that are not looked at any more stop nobody.
+                    let checks_no_more =
+                        change.field == saml::CHECKS_REQUESTS && change.to == "false";
+                    saml::HELD.contains(&change.field.as_str()) && !checks_no_more
                         || change.field == saml::ANSWERS_ANYWAY && change.to != "true"
                 };
                 self.replaces_every_address() || changes.iter().any(held)
@@ -949,7 +998,7 @@ impl Event {
             | Self::OutsideLoginClosed { app, .. }
             | Self::CustomerChanged { app, .. }
             | Self::CustomerInvited { app, .. }
-            | Self::FrontCheckEnded { app } => Some(app),
+            | Self::FrontCheckEnded { app, .. } => Some(app),
             Self::OrganizationMade { for_app, .. } => for_app.as_ref(),
             _ => None,
         }
@@ -1056,8 +1105,12 @@ impl Did {
         // Who somebody is at an app is asked about before anybody has it, too. So is what becomes of their
         // accounts, which can be there for longer than anybody here has had the app.
         if risk == Risk::ChangesAppAccounts
-            || !matches!(event, Event::AppChanged { .. })
-                && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
+            || !matches!(
+                event,
+                Event::AppChanged { .. }
+                    | Event::FrontCheckChanged { .. }
+                    | Event::FrontCheckEnded { .. }
+            ) && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
         {
             return Some(risk);
         }
@@ -2117,7 +2170,11 @@ mod tests {
             changes: vec![change(field, "wiki.example.com", "evil.example.com")],
         };
         assert_eq!(front("host").risk(), Some(Risk::SendsElsewhere));
-        assert_eq!(front("proxy_networks").risk(), None);
+        let narrowed = Event::FrontCheckChanged {
+            app: app.clone(),
+            changes: vec![change("proxy_networks", "192.0.2.0/24", "192.0.2.0/25")],
+        };
+        assert_eq!(narrowed.risk(), None);
     }
 
     #[test]
@@ -2461,6 +2518,7 @@ mod tests {
         let guard = Event::FrontCheckAdded {
             app: app.clone(),
             host: "evil.example.com".to_owned(),
+            takes_sent_headers: false,
         };
         let did = |people, others, was_given| Did {
             reach: BTreeMap::from([(
@@ -2529,7 +2587,11 @@ mod tests {
             (moved(REDIRECTS, elsewhere, back), stops),
             (moved(REDIRECTS, back, elsewhere), sends),
             (moved("oidc.logout_addresses", back, elsewhere), None),
-            (moved("oidc.tell_sign_out_address", back, elsewhere), None),
+            // Where the app was told of a sign-out until now, it is told no more.
+            (
+                moved("oidc.tell_sign_out_address", back, elsewhere),
+                Some(Risk::ChangesSignInRules),
+            ),
         ] {
             assert_eq!(many.risk_of(&event), risk, "{event:?}");
             let asked = Asked {
@@ -2538,6 +2600,128 @@ mod tests {
             };
             assert_eq!(asked.risk_of(&event), risk, "{event:?}");
         }
+    }
+
+    /// Refusal R75. Each setting of an app that asks less of whoever comes waits once somebody was given the app, and the
+    /// same setting the other way round does not.
+    #[test]
+    fn an_app_that_asks_less_waits() {
+        let app = at(AppId::new());
+        let did = |people, was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    people,
+                    was_given,
+                    ..Reach::default()
+                },
+            )]),
+            ..Did::default()
+        };
+        let less = Some(Risk::ChangesSignInRules);
+        for (field, of_front_check, asks, asks_less) in [
+            ("oidc.pkce_required", false, "true", "false"),
+            ("oidc.outlasts_sign_out", false, "false", "true"),
+            ("refuse_sent_headers", true, "true", "false"),
+        ] {
+            let event = |from: &str, to: &str| {
+                let (app, changes) = (app.clone(), vec![change(field, from, to)]);
+                if of_front_check {
+                    Event::FrontCheckChanged { app, changes }
+                } else {
+                    Event::AppChanged { app, changes }
+                }
+            };
+            let (loosens, tightens) = (event(asks, asks_less), event(asks_less, asks));
+            assert!(loosens.asks_less() && !tightens.asks_less(), "{field}");
+            assert_eq!(did(0, false).risk_of(&loosens), None, "{field}");
+            for did in [did(1, false), did(0, true), did(11, true), Did::default()] {
+                assert_eq!(did.risk_of(&loosens), less, "{field}");
+                assert_eq!(did.risk_of(&tightens), None, "{field}");
+            }
+            let asked = Asked {
+                risks: less.into_iter().collect(),
+                ..Asked::unreadable()
+            };
+            assert_eq!(asked.risk_of(&loosens), less, "{field}");
+        }
+    }
+
+    /// Refusal R75. A front check that is put on an app lets headers through only by a person's yes, also where the app
+    /// has the host already and so sends nobody to a new one.
+    #[test]
+    fn a_front_check_that_takes_sent_headers_waits() {
+        let app = at(AppId::new());
+        let host = "door.example.com";
+        let did = |was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    was_given,
+                    hosts: BTreeSet::from([origin_of(host)]),
+                    ..Reach::default()
+                },
+            )]),
+            ..Did::default()
+        };
+        let added = |takes_sent_headers| Event::FrontCheckAdded {
+            app: app.clone(),
+            host: host.to_owned(),
+            takes_sent_headers,
+        };
+        let less = Some(Risk::ChangesSignInRules);
+        assert_eq!(did(true).risk_of(&added(true)), less);
+        assert_eq!(did(true).risk_of(&added(false)), None);
+        assert_eq!(did(false).risk_of(&added(true)), None);
+    }
+
+    /// Refusal R75. A front check that names networks is ended only by a person's yes, once somebody was given the app.
+    #[test]
+    fn the_end_of_a_front_check_that_names_networks_waits() {
+        let app = at(AppId::new());
+        let did = |was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    was_given,
+                    ..Reach::default()
+                },
+            )]),
+            ..Did::default()
+        };
+        let ended = |networks: &[&str]| Event::FrontCheckEnded {
+            app: app.clone(),
+            proxy_networks: networks.iter().map(|&one| one.to_owned()).collect(),
+        };
+        let named = ended(&["192.0.2.0/24"]);
+        assert_eq!(did(true).risk_of(&named), Some(Risk::ChangesSignInRules));
+        assert_eq!(did(false).risk_of(&named), None);
+        assert_eq!(did(true).risk_of(&ended(&[])), None);
+    }
+
+    /// Refusal R75. A proxy is believed from no more places, and an app is told of sign-outs, without a person's yes.
+    #[test]
+    fn what_reaches_further_and_what_is_told_no_more_ask_less() {
+        for (from, to, further) in [
+            ("192.0.2.0/24", "", true),
+            ("192.0.2.0/24", "192.0.2.0/24 198.51.100.0/24", true),
+            ("192.0.2.0/24", "192.0.0.0/16", true),
+            ("192.0.2.0/24", "2001:db8::/32", true),
+            ("192.0.2.0/24", "not-a-network", true),
+            ("192.0.2.0/24", "192.0.2.0/25", false),
+            ("192.0.2.0/24 198.51.100.0/24", "198.51.100.0/24", false),
+            ("", "192.0.2.0/24", false),
+        ] {
+            assert_eq!(reaches_further(from, to), further, "{from} to {to}");
+        }
+        let told = "https://door.example.com/ended";
+        let changed = |from: &str, to: &str| Event::AppChanged {
+            app: at(AppId::new()),
+            changes: vec![change("oidc.tell_sign_out_address", from, to)],
+        };
+        assert!(changed(told, "").asks_less());
+        assert!(changed(told, "https://door.example.com/nowhere").asks_less());
+        assert!(!changed("", told).asks_less());
     }
 
     /// Refusal R26.
@@ -2601,7 +2785,7 @@ mod tests {
             (one("saml.id", "wiki", "other"), None, stops),
             (one("saml.certificates", "AB", "AC"), None, stops),
             (one("saml.checks_requests", "false", "true"), None, stops),
-            (one("saml.checks_requests", "true", "false"), None, stops),
+            (one("saml.checks_requests", "true", "false"), less, less),
             (one("saml.signed", "both", "answer"), None, stops),
             (one("saml.answers_anyway", "false", "true"), less, less),
             (one("saml.answers_anyway", "true", "false"), None, stops),

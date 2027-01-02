@@ -246,6 +246,7 @@ impl Tx<InOrganization> {
             let event = Event::FrontCheckAdded {
                 app: app.clone(),
                 host: new.host.clone(),
+                takes_sent_headers: !new.refuse_sent_headers,
             };
             self.record(by.actor(), &event).await?;
         }
@@ -310,6 +311,7 @@ impl Tx<InOrganization> {
         self.delete_front_check(id).await?;
         let event = Event::FrontCheckEnded {
             app: was.app.clone(),
+            proxy_networks: was.proxy_networks.clone(),
         };
         self.record(by.actor(), &event).await?;
         Ok(was)

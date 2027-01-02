@@ -647,7 +647,7 @@ async fn a_lost_key_ring_is_given_up_and_hallkeep_goes_on_with_another() {
         "2"
     );
     assert_eq!(
-        lost.value("SELECT count(*) FROM provisioning WHERE stopped = 'token_refused'")
+        lost.value("SELECT count(*) FROM provisioning WHERE stopped = 'token_lost'")
             .await,
         "2"
     );
