@@ -403,6 +403,7 @@ impl Event {
             | Self::DepartureTicked { .. }
             | Self::DepartureUnticked { .. }
             | Self::AccountStays { .. }
+            | Self::AccountWriteSent { .. }
             | Self::AccountWritten { .. }
             | Self::SignUpTurnedOff { .. }
             | Self::CustomerMakingTurnedOff { .. }
@@ -746,8 +747,12 @@ impl Event {
             | Self::AccessDeclined { member, .. }
             | Self::AccountDeletionSent { member, .. }
             | Self::AccountStays { member, .. }
+            | Self::AccountWriteSent { member, .. }
             | Self::AccountWritten { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::AccountsAgreed { not_theirs, .. } => {
+                names.extend(not_theirs.first.iter().map(person));
+            }
             Self::AccountAnswered {
                 member,
                 had_by,
@@ -927,6 +932,7 @@ impl Event {
             | Self::AccountAnswered { app, .. }
             | Self::AccountDeletionSent { app, .. }
             | Self::AccountStays { app, .. }
+            | Self::AccountWriteSent { app, .. }
             | Self::AccountWritten { app, .. }
             | Self::SignedUp { app, .. }
             | Self::LookChanged { app: Some(app), .. }
@@ -2214,6 +2220,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         let typed = || crate::OutsideLoginNoted {
             kind: "open_id".to_owned(),
@@ -2763,6 +2770,7 @@ mod tests {
             preview: crate::PreviewId::new(),
             part: provisioning::Part::Usual,
             counts: BTreeMap::new(),
+            not_theirs: crate::SaidNotTheirs::default(),
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, agreed.clone()],
@@ -2779,6 +2787,7 @@ mod tests {
             answer: provisioning::YesTo::Theirs,
             had_by: None,
             beside: Vec::new(),
+            was_not_theirs: false,
         };
         let new = Did {
             events: vec![Event::AppAdded { app: app.clone() }, answered.clone()],
@@ -2998,6 +3007,7 @@ mod tests {
             on: false,
             connected: false,
             none_signed: false,
+            customers_of: Vec::new(),
         };
         assert_eq!(Event::OutsideLoginAdded { login, set_up }.made(), Some(id));
         let removed = Event::AppRemoved {

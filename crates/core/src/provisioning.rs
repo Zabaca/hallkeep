@@ -32,7 +32,7 @@ pub use deletions::{MayDelete, deletions_in_a_day};
 pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
 pub use not_theirs::{NotTheirs, points_to};
 pub use previews::{
-    AGREED_FOR, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
+    AGREED_FOR, Ended, Kind, Line, Look, NewPreview, Part, Preview, Previews, SHOWN_FOR, ShownLine,
     ToRead, UnderWay,
 };
 pub use settling::{AccountThere, Found, MADE_LATE, Settled, ShouldBe, Side, StillUsed, ToSettle};
@@ -402,12 +402,13 @@ pub fn forgotten(known: u32) -> Option<Change> {
 }
 
 /// How it is written down that somebody has said that the workspace at an app is the organization's alone, by which so many
-/// accounts are closed that waited for nothing else, or that nobody says so any more.
-pub fn whose_workspace(closes: Option<u32>, closing: Closing) -> Vec<Change> {
+/// accounts are closed that waited for nothing else, or that nobody says so any more. Where it was said before, it is an owner
+/// who says it on top, and it goes for owners from then on.
+pub fn whose_workspace(closes: Option<u32>, closing: Closing, was_said: bool) -> Vec<Change> {
     let is_own = closes.is_some();
     let mut changes = vec![Change {
         field: field::OWN_WORKSPACE.to_owned(),
-        from: (!is_own).to_string(),
+        from: was_said.to_string(),
         to: is_own.to_string(),
     }];
     let closes = closes.filter(|many| *many > 0);

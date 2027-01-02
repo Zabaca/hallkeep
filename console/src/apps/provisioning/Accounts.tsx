@@ -237,29 +237,42 @@ const Looked = ({
   onYes: () => void;
 }) => {
   const { title } = is.app;
-  const { under_way: reading, last } = now;
+  const { under_way: reading, last, ended } = now;
   if (reading !== null) {
     return (
       <div role="status" className="stack-tight">
         <p>{words.reading(title, moment(reading.since))}</p>
         {reading.trouble !== null && (
-          <p>
-            {words.trouble(title)} <span className="soft">{reading.trouble}</span>
-          </p>
+          <>
+            <p>
+              {words.trouble(title)} <span className="soft">{reading.trouble}</span>
+            </p>
+            <ActionButton label={words.tryNow} busyLabel={words.asking} action={ask} />
+            <p className="help">{words.tryNowHelp}</p>
+          </>
         )}
       </div>
     );
   }
   // Nothing is agreed to before one of the accounts that are known was found with another token.
   if (is.state === "new_token") return null;
+  const over = ended !== null && (
+    <p role="status">
+      {words.ended(title, moment(ended.at))} <span className="soft">{ended.why}</span>
+    </p>
+  );
   if (last !== null && isAsked(last, is.state)) {
     return (
-      <Preview is={is} last={last} look={look} ask={ask} onYes={onYes} deletions={deletions} />
+      <>
+        {over}
+        <Preview is={is} last={last} look={look} ask={ask} onYes={onYes} deletions={deletions} />
+      </>
     );
   }
   const isNew = is.state === "setting_up";
   return (
     <>
+      {over}
       {last?.agreed_at != null && (
         <>
           <p>{words.saidYes(moment(last.agreed_at))}</p>

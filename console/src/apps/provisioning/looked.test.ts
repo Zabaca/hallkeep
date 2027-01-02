@@ -58,6 +58,7 @@ test("the button says what a yes does, and nothing of what it does not cover", (
 
 test("a look that nobody asked for is no question, once there was a yes", () => {
   const last: Preview = {
+    said_not_theirs: none,
     id: "1",
     made_at: "2027-01-10T09:30:00Z",
     good_until: "2027-01-10T10:30:00Z",

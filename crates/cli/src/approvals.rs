@@ -7,7 +7,7 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use crate::place::Place;
-use crate::run::{ALL, Done, Said, does, maker, named};
+use crate::run::{ALL, Done, Said, does, maker, named, notes};
 use crate::server::{Ask, Server};
 use crate::shown::{items, pairs, quoted, table, text, time};
 
@@ -184,7 +184,7 @@ fn one(approval: &Value) -> String {
         ("Id", text(approval, "/id")),
     ]);
     let about = pairs(&about);
-    format!("{}\n{about}", says.join("\n"))
+    format!("{}\n{about}{}", says.join("\n"), notes(approval))
 }
 
 async fn agent(server: &Server, command: &AgentCommand) -> Done {

@@ -34,6 +34,7 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
   const [secret, setSecret] = useState("");
   const [keep, setKeep] = useState<readonly string[]>([]);
   const saves = useRef(0);
+  const stood = useRef(login.only_domain ?? "");
   const saving = useSaving({
     name: `outside.${login.id}`,
     read,
@@ -101,6 +102,10 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
   // While it is on, the claim is not in the form: the page says it with the rest of what is set.
   const asked = openId && !on && login.only_with !== null;
   const unusual = [login.title !== words.names[login.kind], asked].filter(Boolean).length;
+  // While it is on, this and the secret are all that there is, so nothing is put away.
+  const titled = (
+    <Field {...saving.field("title")} label={words.one.title} help={words.one.titleHelp} />
+  );
   return (
     <SavingForm
       saving={{
@@ -123,31 +128,34 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
         only_with: words.one.claim,
       }}
       advanced={
-        <Advanced count={openId && !on ? 3 : 1} unusual={unusual} open={asked}>
-          <Field {...saving.field("title")} label={words.one.title} help={words.one.titleHelp} />
-          {openId && !on && (
-            <>
-              <Field
-                name="only_with.claim"
-                value={claim}
-                onChange={(value) => claimed.onChange(claimOf(value, says))}
-                label={words.one.claim}
-                help={words.one.claimHelp}
-                mono
-              />
-              <Field
-                name="only_with.is"
-                value={says}
-                onChange={(value) => claimed.onChange(claimOf(claim, value))}
-                label={words.one.claimIs}
-                mono
-              />
-            </>
-          )}
-        </Advanced>
+        on ? undefined : (
+          <Advanced count={openId ? 3 : 1} unusual={unusual} open={asked}>
+            {titled}
+            {openId && (
+              <>
+                <Field
+                  name="only_with.claim"
+                  value={claim}
+                  onChange={(value) => claimed.onChange(claimOf(value, says))}
+                  label={words.one.claim}
+                  help={words.one.claimHelp}
+                  mono
+                />
+                <Field
+                  name="only_with.is"
+                  value={says}
+                  onChange={(value) => claimed.onChange(claimOf(claim, value))}
+                  label={words.one.claimIs}
+                  mono
+                />
+              </>
+            )}
+          </Advanced>
+        )
       }
     >
       {on && <p className="soft">{words.one.whileOn}</p>}
+      {on && titled}
       {!mayHaveSecret && <p className="soft">{words.one.ownerSecret}</p>}
       {!on && <Field {...clientId} label={words.one.clientId} mono />}
       {mayHaveSecret && (
@@ -177,8 +185,13 @@ export const Settings = ({ login, read }: { login: Login; read: Read<Login> }) =
           <Checks
             name="only_domain"
             value={everybody ? ["any"] : []}
-            // The domain that stands there goes with the tick, so that the two are not sent together unseen.
-            onChange={(ticked) => only.onChange(domainOf("", ticked.length > 0))}
+            // The domain that stands there goes with the tick, so that the two are not sent together unseen. It
+            // comes back when the tick goes again.
+            onChange={(ticked) => {
+              const any = ticked.length > 0;
+              if (any) stood.current = domainIn(only.value);
+              only.onChange(domainOf(any ? "" : stood.current, any));
+            }}
             legend={words.add.anybody}
             under
             options={[{ id: "any", label: words.one.everybody, note: words.add.everybodyNote }]}

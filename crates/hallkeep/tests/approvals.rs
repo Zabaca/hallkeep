@@ -6,6 +6,8 @@
 
 mod support;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     Acting, KeyId, Management, MembershipId, NewKey, OrganizationId, PersonId, Role, Sessions,
     SignedInBy, without_marks,
@@ -4057,4 +4059,99 @@ async fn an_outside_login_goes_by_a_file_of_an_agent_only_with_a_persons_yes() {
         assert_eq!(answers(&mut admin, &asked, "yes").await.status, 303);
         assert_eq!(database.value(is.as_str()).await, becomes);
     }
+}
+
+/// Whoever said yes and the agent that asked read at which other logins the key still is, for as long as it is there.
+#[tokio::test]
+async fn a_yes_to_a_known_key_says_at_which_other_logins_it_still_is() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let pair = || rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let (known, good) = (pair(), pair());
+    // Two certificates of one key, and one of another, of which nobody says anything.
+    let [first, other, fine] =
+        [("sso", &known), ("other", &known), ("fine", &good)].map(|(host, pair)| {
+            let host = format!("{host}.example.com");
+            let named = rcgen::CertificateParams::new(vec![host]).unwrap();
+            let der = named.self_signed(pair).unwrap();
+            let der = STANDARD.encode(der.der());
+            format!("-----BEGIN CERTIFICATE-----\n{der}\n-----END CERTIFICATE-----\n")
+        });
+    let mut ids = Vec::new();
+    for (title, certificate) in [("Northwind", first), ("Dentists", other), ("Staff", fine)] {
+        let new = json!({
+            "kind": "saml", "title": title, "issuer": format!("https://{title}.example.com"),
+            "saml": { "sign_in_address": "https://sso.example.com/in", "certificates": [certificate] },
+        });
+        let made = place.post("/outside-logins", new, &agent).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        ids.push(made.body["id"].as_str().unwrap().to_owned());
+    }
+    // Somebody is connected to it, so an agent asks.
+    let connected = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO outside_people (id, organization_id, person_id, login_id, issuer, subject, connected_at, by_saml)
+            SELECT gen_random_uuid(), organization_id, '{}', id, issuer, 'robin', now(), true
+            FROM outside_logins WHERE id = '{}'",
+        place.a.member.person.as_uuid(), ids[0]
+    );
+    place.server.database.run(connected).await;
+    let url = format!(
+        "{}/api/v1/organizations/org-a/outside-logins/{}",
+        place.server.base, ids[0]
+    );
+    let read = place
+        .get(&format!("/outside-logins/{}", ids[0]), &agent)
+        .await;
+    let version = format!("\"{}\"", read["version"]);
+    let change = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
+    let asked = place.http.patch(url).bearer_auth(&agent).json(&change);
+    let asked = asked.header("If-Match", version).send().await.unwrap();
+    let asked = Said {
+        status: asked.status().as_u16(),
+        body: asked.json().await.unwrap(),
+    };
+    let (page, id) = (asked.page(), &asked.body["approval"]["id"]);
+    let one = format!("/approvals/{}", id.as_str().unwrap());
+    let waits = place.get(&one, &agent).await;
+    assert_eq!(waits["notes"], json!([]));
+    assert!(waits.get("key_still_at").is_none(), "{waits}");
+
+    answers(&mut admin, &page, "yes").await;
+    let there = place
+        .get(&format!("/outside-logins/{}", ids[1]), &agent)
+        .await;
+    let which = there["saml"]["certificates"][0]["fingerprint"]
+        .as_str()
+        .unwrap();
+    let said = &format!(
+        "A certificate with a key that others may have is still at \"Dentists\" ({which}), where nobody comes in while it is off."
+    );
+    let shown = admin.get(&page).await;
+    let body = shown.body.replace("&#34;", "\"").replace("&quot;", "\"");
+    assert!(body.contains(said), "{body}");
+    assert!(body.contains("something is left to do by hand"), "{body}");
+    for other in [place.a.member.person, place.b.admin.person] {
+        let page = place.signed_in(other).await.get(&page).await;
+        assert!(page.status == 404 && !page.body.contains("Dentists"));
+    }
+    let still =
+        json!([{ "id": ids[1], "title": "Dentists", "enabled": false, "certificates": [which] }]);
+    let listed = place.get("/approvals", &agent).await;
+    for done in [&place.get(&one, &agent).await, &listed["items"][0]] {
+        assert_eq!(done["state"], "approved", "{done}");
+        assert_eq!(done["key_still_at"], still);
+        assert_eq!(done["notes"][0]["code"], "key_at_others");
+    }
+
+    // Once it is gone there too, nothing is left to say.
+    let gone = format!(
+        "DELETE FROM outside_certificates WHERE login_id = '{}'",
+        ids[1]
+    );
+    place.server.database.run(gone).await;
+    let done = place.get(&one, &agent).await;
+    assert_eq!(done["notes"], json!([]), "{done}");
+    assert!(admin.get(&page).await.body.contains("It is done."));
 }

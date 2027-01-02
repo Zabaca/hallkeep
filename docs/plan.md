@@ -82,8 +82,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **6. Hardening** (the owner, 2027-01-01: "lets proceed with 6") | | |
 | 50 | Attackers, one for each area | 46 | building |
 | 51 | Fuzzing, all mutants, every conformance plan, weekly | 46 | building |
-| 52 | Memory and speed beside authentik | 46 | todo |
-| 53 | Database lost and restored; upgrades | 46 | todo |
+| 52 | Memory and speed beside authentik | 46 | building |
+| 53 | Database lost and restored; upgrades | 46 | building |
 | 54 | Docs for people and agents, one-command install | 50 | todo |
 | 55 | Cold start by a fresh agent and by a browser | 54 | todo |
 | | **7. Hand over** | | |

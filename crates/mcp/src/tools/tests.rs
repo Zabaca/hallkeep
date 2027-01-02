@@ -1018,6 +1018,20 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
 }
 
 #[test]
+fn what_is_left_at_other_logins_after_a_yes_is_told() {
+    let which = ["AB"; 32].join(":");
+    let note = json!({ "code": "key_at_others", "detail": "It is at \u{fdd0}\"Dentists\"\u{fdd1}.", "fix": "Look." });
+    let other = json!({ "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "title": "Dentists", "enabled": false, "certificates": [which, "AB:CD"] });
+    let done = json!({ "state": "approved", "notes": [note], "key_still_at": [other] });
+    let said = waiting(&done);
+    assert_eq!(said["notes"][0]["code"], "key_at_others", "{said}");
+    let named = json!({ "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "title": { "text_by_others": "Dentists" }, "enabled": false, "certificates": [which, { "text_by_others": "AB:CD" }] });
+    assert_eq!(said["key_still_at"], json!([named]));
+    let plain = waiting(&json!({ "state": "approved", "notes": [] }));
+    assert!(plain.get("notes").is_none() && plain.get("key_still_at").is_none());
+}
+
+#[test]
 fn why_somebody_said_no_is_told_as_their_words() {
     let refused = json!({ "state": "refused", "reason": "Not before May." });
     assert_eq!(

@@ -1,7 +1,15 @@
-import { inASentence, theDate } from "../apps/when.ts";
+import { inASentence } from "../apps/when.ts";
 import { Breakable } from "../kit/Breakable.tsx";
 import { words as saml } from "./Saml.words.ts";
-import { type Certificate, isOfWhoLeft, type Said, type Server, toRead, whoSet } from "./saml.ts";
+import {
+  type Certificate,
+  isOfWhoLeft,
+  lastDay,
+  type Said,
+  type Server,
+  toRead,
+  whoSet,
+} from "./saml.ts";
 import "../apps/PutInto.css";
 
 const words = saml.on;
@@ -36,8 +44,13 @@ export const Believed = ({
                 : words.unsigned}
           </p>
           <p className="soft">
-            {added(server, one)} {saml.certificates.until(theDate(one.ends_at))}
+            {added(server, one)} {saml.certificates.until(lastDay(one.ends_at))}
           </p>
+          {one.key_may_be_known && (
+            <p>
+              <b>{saml.certificates.marked}</b>
+            </p>
+          )}
           {isOfWhoLeft(server, one.added_by, one.added_on_word_of) && <p>{words.keyOfLeft}</p>}
           {one.is_authority && <p>{words.authority}</p>}
           {one.in_last_try === "nothing" && (

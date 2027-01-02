@@ -5,9 +5,9 @@ use axum::http::Method;
 use hallkeep_core::{
     App, AppChange, AppId, MOST_SAML_ATTRIBUTES, MembershipId, NewSamlApp, Permission, Ref,
     SamlAddress, SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection,
-    SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom,
-    SamlNameThere, SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource,
-    SamlUnfit, Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
+    SamlDoes, SamlFailure, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom, SamlNameThere,
+    SamlNamingChange, SamlPersonId, SamlPlanned, SamlSetup, SamlSigned, SamlSource, SamlUnfit,
+    Spot, Thing, WantedSaml, saml_login_id, saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -22,7 +22,7 @@ use crate::fields::{Fields, Read, each, flag, object, text, wrong};
 use crate::plans::words::{called, quoted};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route, an_id, page};
-use crate::saml_keys::{closed, closed_for};
+use crate::saml_keys::{closed_active, closed_for};
 use crate::shown::{List, Note, Short, Who};
 use crate::{Storage, rules};
 
@@ -262,10 +262,17 @@ pub async fn settings<S: Storage>(call: &Call<S>, app: &App) -> Option<(SamlSett
                 notes.push(if stays {
                     closed_for(&quoted(&app.title))
                 } else {
-                    closed(SamlKeyState::Active)
+                    let open: Vec<_> = told.iter().map(|(id, _)| *id).collect();
+                    closed_active(keys, &open, call.organization())
                 });
             }
-            if stays {
+            if stays && !told.iter().any(|(id, _)| *id == keys.active().id) {
+                notes.push(Note::new(
+                    "saml_app_stays",
+                    "This app is still answered with the key from before. The key that signs now does not open, so its certificate is not here.",
+                    format!("Do not put the app on the key that signs. \"GET /api/v1/organizations/{}/saml\" says what to do about that key.", call.organization()),
+                ));
+            } else if stays {
                 notes.push(Note::new(
                     "saml_app_stays",
                     "This app is still answered with the key from before. The certificate of the one that signs now is the last here.",

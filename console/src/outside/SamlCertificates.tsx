@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
 import { Section } from "../app/Page.tsx";
@@ -11,16 +11,25 @@ import { moveFocus } from "../lib/focus.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
 import type { Login } from "./outside.ts";
+import { mayBeKey } from "./pasted.ts";
 import { words as saml } from "./Saml.words.ts";
-import { afterTaking, type Certificate, type Change, withOneMore, without } from "./saml.ts";
+import { type After, afterOneWent } from "./SamlAfter.tsx";
+import {
+  type Certificate,
+  type Change,
+  lastDay,
+  markedInstead,
+  type Why,
+  warningOf,
+  withOneMore,
+  without,
+} from "./saml.ts";
 import "../apps/PutInto.css";
 
 const words = saml.certificates;
 
 /** What the API says of them, in sentences that stand as they are. */
 const NOTES = ["certificate_not_used", "same_key", "certificate_ends"];
-
-type Why = "" | "replaced" | "key_may_be_known";
 
 const wrong = (title: string) => new ProblemError({ code: "value_missing", title, detail: "" });
 
@@ -33,17 +42,21 @@ export const Certificates = ({
   read,
   may,
   isInUse,
+  onAfter,
 }: {
   login: Login;
   read: Read<Login>;
   may: boolean;
   /** People sign in by it, or somebody is connected to it. */
   isInUse: boolean;
+  /** What is still to be done after one went, such as at another login with the same key. */
+  onAfter: (said: After | undefined) => void;
 }) => {
   const api = useApi();
   const organization = useOrganization();
   const [added, setAdded] = useState("");
   const [taking, setTaking] = useState<string | undefined>(undefined);
+  const [isGoing, setIsGoing] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const server = login.saml;
   if (server === null) return null;
@@ -52,33 +65,52 @@ export const Certificates = ({
     const sent = api.patch("/outside-logins/{outside_login}", at, change, {
       version: read.version,
     });
-    await sent.catch(async (thrown) => {
+    onAfter(undefined);
+    const { value } = await sent.catch(async (thrown) => {
       // Somebody else may have changed the list meanwhile, which the API says in more ways than one. So it is read
       // again whatever was said, and the next press is on what stands there now.
       await readAgain();
       throw thrown;
     });
     say(done);
+    onAfter(afterOneWent(value));
     await readAgain();
   };
   const add = async () => {
     if (added.trim() === "") throw wrong(words.none);
-    await send(withOneMore(server, added), words.addedNow);
+    const change = onlyIfCertificate(() => withOneMore(server, added));
+    await send(change, words.addedNow);
     setAdded("");
+  };
+  /** What may be a private key does not stay in the box either. */
+  const onlyIfCertificate = (made: () => Change): Change => {
+    try {
+      return made();
+    } catch (thrown) {
+      if (mayBeKey(added)) setAdded("");
+      throw thrown;
+    }
   };
   const isOnly = server.certificates.length === 1;
   const ownerAdds = isInUse && organization.role !== "owner";
-  /** What is to be known before this one goes, by why it goes. */
-  const before = (one: Certificate, why: Why): string | undefined => {
-    const after = afterTaking(login, one, why);
-    if (after.isEmpty) return ownerAdds ? words.onlyOwnerAdds : undefined;
-    if (after.isUnsigned) return words.staysUnsigned;
-    if (!after.isOlder) return undefined;
-    return why === "key_may_be_known" ? words.knownOlder : words.staysOlder;
+  // Somebody else took it away while it was asked about here, so what was asked went with its row.
+  const wentMeanwhile =
+    !isGoing &&
+    taking !== undefined &&
+    !server.certificates.some((one) => one.fingerprint === taking);
+  /** The button that was pressed stood where the question is, and stands there again after it. */
+  const keep = (fingerprint: string) => {
+    setTaking(undefined);
+    requestAnimationFrame(() => {
+      const name = words.takeSaid(fingerprint);
+      const all = box.current?.querySelectorAll("button") ?? [];
+      moveFocus([...all].find((button) => button.getAttribute("aria-label") === name));
+    });
   };
   return (
     <div ref={box}>
       <Section title={words.title}>
+        {wentMeanwhile && <p role="alert">{words.goneAlready(taking)}</p>}
         <ul className="put" aria-label={words.title}>
           {server.certificates.map((one) => (
             <li key={one.fingerprint}>
@@ -89,15 +121,21 @@ export const Certificates = ({
                 ) : taking === one.fingerprint ? (
                   <Take
                     one={one}
-                    warning={(why) => before(one, why)}
+                    warning={(why) => warningOf(login, one, why, ownerAdds)}
+                    instead={(why) => markedInstead(server, one, why)}
                     take={async (why) => {
                       // The row goes, so the focus goes to the top of the list.
                       const thing = box.current?.closest<HTMLElement>(".leaf-thing");
-                      await send(without(server, one.fingerprint, why), words.taken);
-                      setTaking(undefined);
+                      setIsGoing(true);
+                      try {
+                        await send(without(server, one.fingerprint, why), words.taken);
+                        setTaking(undefined);
+                      } finally {
+                        setIsGoing(false);
+                      }
                       moveFocus(thing);
                     }}
-                    keep={() => setTaking(undefined)}
+                    keep={() => keep(one.fingerprint)}
                   />
                 ) : (
                   <div className="buttons">
@@ -157,10 +195,17 @@ const Told = ({ one }: { one: Certificate }) => {
       <p className="soft">
         {one.last_signed_at === null
           ? words.unsigned
-          : words.signed(inASentence(one.last_signed_at))}{" "}
-        {(over ? words.ended : words.until)(theDate(one.ends_at))}
+          : (one.signs_people_in ? words.signed : words.signedTry)(
+              inASentence(one.last_signed_at),
+            )}{" "}
+        {(over ? words.ended : words.until)(lastDay(one.ends_at))}
         {one.added_at !== null && ` ${words.added(theDate(one.added_at))}`}
       </p>
+      {one.key_may_be_known && (
+        <p>
+          <b>{words.marked}</b>
+        </p>
+      )}
     </>
   );
 };
@@ -169,19 +214,25 @@ const Told = ({ one }: { one: Certificate }) => {
 const Take = ({
   one,
   warning,
+  instead,
   take,
   keep,
 }: {
   one: Certificate;
   warning: (why: Why) => string | undefined;
+  /** The fingerprints of those that may be meant instead. */
+  instead: (why: Why) => readonly string[];
   take: (why: Exclude<Why, "">) => Promise<void>;
   keep: () => void;
 }) => {
   const [why, setWhy] = useState<Why>("");
   const said = warning(why);
+  const marked = instead(why);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => moveFocus(box.current), []);
   const note = { "": undefined, replaced: words.replacedNote, key_may_be_known: words.knownNote };
   return (
-    <div className="stack-tight">
+    <div className="stack-tight" ref={box} tabIndex={-1}>
       <p>{words.takeTitle(one.fingerprint)}</p>
       <Choice<Why>
         name="saml.taken_because"
@@ -194,6 +245,11 @@ const Take = ({
           { id: "key_may_be_known", label: words.known },
         ]}
       />
+      {marked.length > 0 && (
+        <p>
+          <b>{words.notMarked(marked)}</b>
+        </p>
+      )}
       {said !== undefined && (
         <p>
           <b>{said}</b>

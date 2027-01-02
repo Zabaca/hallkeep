@@ -338,6 +338,23 @@ async fn whoever_was_ended_does_not_join_as_somebody_new() {
     assert_eq!(page.status, 409, "{}", page.body);
 }
 
+/// Refusal R60: whoever is signed in here while somebody else joins is named before the yes that signs them out.
+#[tokio::test]
+async fn the_last_page_names_whoever_is_signed_in_here() {
+    let all = start().await;
+    let admin = all.signed_in(all.fixture.a.admin.session).await;
+    for (browser, is_told) in [(admin, true), (stranger(), false)] {
+        let at = new(&all, &browser, "fresh", NEW).await;
+        let to = shows(&all, &browser, &at, NEW).await;
+        let page = all.asks(&browser, &to, None).await.body;
+        assert!(page.contains("Nobody has joined yet."), "{page}");
+        let told =
+            "<b><bdi>admin-a</bdi></b> is signed in now, and is signed out here when you join";
+        assert_eq!(page.contains(told), is_told, "{page}");
+        assert_eq!(page.contains("signed out here"), is_told, "{page}");
+    }
+}
+
 /// Refusal R60: the login and the rules are looked at again with each step, up to the last button.
 #[tokio::test]
 async fn a_login_that_changes_before_the_last_button_brings_nobody_in() {

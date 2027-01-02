@@ -162,6 +162,8 @@ crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
+crates/cli/src/provisioning.rs: hallkeep provisioning preview {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning remove {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning show {app}
 crates/cli/src/provisioning.rs: hallkeep provisioning waiting {app}
@@ -184,9 +186,12 @@ crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login let-in {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
-crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login remove-certificate {login} {fingerprint}
 crates/cli/src/run.rs: hallkeep outside-login set {0}
+crates/cli/src/run.rs: hallkeep outside-login show {0}
 crates/cli/src/run.rs: hallkeep provisioning change {}
 crates/config/src/templates.rs: hallkeep app add --template {}
 crates/hallkeep/src/ending.rs: hallkeep end-organization {}
