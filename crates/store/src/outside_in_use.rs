@@ -377,14 +377,29 @@ async fn an_agent_adds_a_certificate_on_somebodys_word() {
 #[tokio::test]
 async fn what_an_agent_put_there_with_a_yes_is_named_when_the_maker_of_its_key_leaves() {
     let mut left_out = Vec::new();
-    for what in [ONE_MORE, What::Address] {
+    let both = [false, true];
+    for (what, goes_back) in both
+        .map(|by| [(ONE_MORE, by), (What::Address, by)])
+        .into_iter()
+        .flatten()
+    {
         let tried = Tried::create().await;
         let (store, a) = (&tried.fixture.store, &tried.fixture.a);
         tried.make_owner(a, &a.member).await;
         tried.make_owner(a, &a.shared).await;
         let admin = inside(store, a, &a.admin).await;
         let owner = inside(store, a, &a.member).await;
-        let (with_key, _) = key_by(store, &admin, "watcher", [5; 32]).await;
+        let (with_key, key) = key_by(store, &admin, "watcher", [5; 32]).await;
+        if goes_back {
+            // An agent of theirs made it.
+            let by_agent = format!(
+                "SET session_replication_role = replica;
+                UPDATE keys SET made_by_agent = agent_id, goes_back_to = made_by_membership, made_by_membership = NULL
+                WHERE id = '{}'",
+                key.as_uuid()
+            );
+            tried.fixture.database.run(by_agent).await;
+        }
         tried.set(Is::On).await;
         let named = async |who: &Member| {
             let report = store.before_leaving(&owner, who.membership, now()).await;
@@ -407,15 +422,16 @@ async fn what_an_agent_put_there_with_a_yes_is_named_when_the_maker_of_its_key_l
         let later = format!(
             "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_membership)
             SELECT gen_random_uuid(), organization_id, agent_id, sha256('later'::bytea), expires_at, '{}'
-            FROM keys WHERE made_by_membership = '{}'",
-            a.shared.membership, a.admin.membership
+            FROM keys WHERE id = '{}'",
+            a.shared.membership,
+            key.as_uuid()
         );
         tried.fixture.database.run(later).await;
 
         assert_eq!(named(&a.member).await, [tried.login], "{what:?}");
         assert_eq!(named(&a.shared).await, [], "{what:?}");
         if named(&a.admin).await != [tried.login] {
-            left_out.push(what);
+            left_out.push((what, goes_back));
         }
     }
     assert_eq!(left_out, []);

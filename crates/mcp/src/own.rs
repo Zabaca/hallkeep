@@ -161,6 +161,8 @@ const WORDS: &[&str] = &[
     "brought_name_changed",
     "brought_password_ended",
     "by_hand",
+    "by_somebody_else",
+    "by_them",
     "callback",
     "certificates",
     "change",

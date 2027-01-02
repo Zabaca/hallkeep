@@ -266,7 +266,9 @@ const What = ({
     ...new Set(all.flatMap((one) => filesOf(one.report, inEffect))),
   ];
   const unknown = [...new Set(all.flatMap((one) => one.report.files_unknown))];
-  const logins = [...new Set(all.flatMap((one) => loginsOf(one.report)))];
+  const logins = (byThem: boolean) => [
+    ...new Set(all.flatMap((one) => loginsOf(one.report, byThem))),
+  ];
   const byHand = all.some((one) => leavesByHand(one.report));
   const title =
     able.length === 1 ? words.endsOne(able[0]?.person.name ?? "") : words.ends(able.length);
@@ -341,13 +343,16 @@ const What = ({
       <p className="soft">{later ? leaving.them.today : leaving.them.once.stays}</p>
       {(byHand ||
         agents.length > 0 ||
-        logins.length > 0 ||
+        logins(true).length + logins(false).length > 0 ||
         files(true).length + files(false).length > 0 ||
         unknown.length > 0) && (
         <Section title={leaving.them.hand.title}>
           {byHand && <p>{leaving.them.hand.accounts}</p>}
           {agents.length > 0 && <p>{leaving.them.hand.keys(shared.list(agents))}</p>}
-          {logins.length > 0 && <p>{leaving.them.hand.logins(shared.list(logins))}</p>}
+          {logins(true).length > 0 && <p>{leaving.them.hand.logins(shared.list(logins(true)))}</p>}
+          {logins(false).length > 0 && (
+            <p>{leaving.them.hand.loginsUnknown(shared.list(logins(false)))}</p>
+          )}
           {files(true).length > 0 && <p>{leaving.them.hand.files(shared.list(files(true)))}</p>}
           {files(false).length > 0 && <p>{leaving.them.hand.planned(shared.list(files(false)))}</p>}
           {unknown.length > 0 && <p>{leaving.them.hand.unknown(shared.list(unknown))}</p>}
