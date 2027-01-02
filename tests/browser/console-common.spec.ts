@@ -2,7 +2,7 @@
 // goes, and what a press lands on.
 
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { ask, beside, held, northwind, pressedAsSoonAs } from "./console.ts";
+import { ask, beside, comesBackTo, held, heldBack, northwind, pressedAsSoonAs } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
@@ -635,33 +635,6 @@ test("one question of who is there that gets no answer takes nothing off the pag
   await expect(secret).toHaveText(value);
 });
 
-/** Holds back the answer to a POST of `of`, which is made all the same, until it is let come. */
-async function heldBack(page: Page, of: RegExp, passed = 0) {
-  let left = passed;
-  let made = (_: Record<string, unknown>) => {};
-  const answer = new Promise<Record<string, unknown>>((resolve) => {
-    made = resolve;
-  });
-  let open = () => {};
-  const until = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  await page.route(of, async (route) => {
-    if (route.request().method() !== "POST" || left-- > 0) return route.fallback();
-    const response = await route.fetch();
-    made(await response.json());
-    await until;
-    await route.fulfill({ response });
-  });
-  const letCome = async () => {
-    const came = page.waitForResponse((one) => one.request().method() === "POST" && of.test(one.url()));
-    open();
-    await (await came).finished();
-    await page.waitForTimeout(500);
-  };
-  return { answer, letCome };
-}
-
 /** The console finds that Noor is there, and they look at the page first. */
 async function looksFirst(page: Page) {
   await expect(async () => {
@@ -775,17 +748,10 @@ async function robinAgain(context: BrowserContext, hallkeep: Hallkeep, device: D
   await tab.goto(`${hallkeep.address}/apps`);
   await tab.getByRole("button", { name: "Sign out" }).click();
   await tab.getByRole("button", { name: "Use your passkey" }).click();
-  await expect(tab.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(tab.getByRole("button", { name: "Robin Vega" })).toBeVisible();
   await tab.close();
   await page.bringToFront();
 }
-
-/** The page is come back to until it says this. */
-const comesBackTo = (page: Page, said: Locator) =>
-  expect(async () => {
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(said).toBeVisible({ timeout: 300 });
-  }).toPass();
 
 const lost = (page: Page) => page.getByText(/^Lost: nobody saw/);
 

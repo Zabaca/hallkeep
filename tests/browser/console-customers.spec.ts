@@ -1,7 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
-import { ask, beside, held, northwind, title } from "./console.ts";
+import { ask, beside, comesBackTo, held, heldBack, northwind, title } from "./console.ts";
 import { Device } from "./device.ts";
-import { expect, type Hallkeep, test } from "./hallkeep.ts";
+import { expect, Hallkeep, test } from "./hallkeep.ts";
 
 /** Makes a customer of Wiki, whose owner then joins at a device of their own. */
 async function lakeside(browser: Browser, hallkeep: Hallkeep, page: Page, app: string) {
@@ -361,4 +361,58 @@ test("a role with the title of one that a group gives is still asked about", asy
   await sam.setViewportSize({ width: 360, height: 900 });
   await sam.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await held(sam, "customer-take-twin-role", "360-dark");
+});
+
+test("a link that a customer's admin cannot be shown is not said to have gone by letter", async ({
+  device: _,
+  page,
+  browser,
+}) => {
+  // With no mail server, whoever invites is handed the link.
+  const hallkeep = await Hallkeep.start({
+    HALLKEEP_MAIL_HOST: undefined,
+    HALLKEEP_MAIL_PORT: undefined,
+    HALLKEEP_MAIL_SECURITY: undefined,
+    HALLKEEP_MAIL_SENDER: undefined,
+  });
+  try {
+    const { apps } = await northwind(hallkeep, page);
+    const { link: joins, id } = await ask(page, hallkeep, "POST", `/apps/${apps.get("wiki")}/customers`, {
+      title: "Lakeside Bakery",
+      owner: "sam.ito@example.com",
+    });
+    const context = await browser.newContext();
+    const sam = await context.newPage();
+    await Device.in(context, sam);
+    await sam.goto(joins);
+    await sam.getByLabel("Your name").fill("Sam Ito");
+    await sam.getByLabel("Your name").press("Enter");
+    await expect(sam).toHaveURL(/\/(apps|console\/customer-[0-9a-f]+)$/);
+
+    await sam.goto(`${hallkeep.address}/console/${id}`);
+    const answered = await heldBack(sam, /\/invitations$/);
+    await sam.getByLabel("Email address").fill("kim@example.com");
+    await sam.getByLabel("Email address").press("Enter");
+    const { link } = (await answered.answer) as { link: string };
+    expect(link).toContain("/invitation/");
+    // By a password only, Sam has still to show one.
+    await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["password"]}' WHERE id = ${id}`;
+    await comesBackTo(sam, sam.getByRole("alertdialog", { name: /asks for another sign-in/ }));
+    await sam.getByRole("button", { name: "Look at this page first" }).click();
+    await answered.letCome();
+    await expect(sam.locator("body")).not.toContainText(link);
+    await expect(sam.getByText("A link to join is on its way")).toHaveCount(0);
+
+    await hallkeep.database`UPDATE organizations SET rules = '{}' WHERE id = ${id}`;
+    const lost = sam.getByText("Lost: nobody saw the invitation link for kim@example.com.");
+    await comesBackTo(sam, lost);
+    await sam.unrouteAll({ behavior: "ignoreErrors" });
+    await sam.getByRole("link", { name: "Open the invitation" }).click();
+    await beside(sam).getByRole("button", { name: "Make a new link to hand on" }).click();
+    await expect(beside(sam).locator(".secret-value code")).toContainText("/invitation/");
+    await expect(lost).toHaveCount(0);
+    await context.close();
+  } finally {
+    await hallkeep.stop();
+  }
 });

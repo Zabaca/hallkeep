@@ -1,0 +1,6 @@
+/* Above whatever page they come back to. */
+.unseen {
+  margin: var(--space-3) var(--space-4) 0;
+  padding: var(--space-4) 1.125rem;
+  border-radius: var(--radius-l);
+}

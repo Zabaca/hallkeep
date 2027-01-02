@@ -11,6 +11,7 @@ import { ProblemError } from "../lib/problem.ts";
 import { say } from "../lib/say.ts";
 import { knownFree, markFree } from "../save/kept.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
+import { useForMaker } from "../save/unseen.ts";
 import { useAdding } from "../save/use-saving.ts";
 import { firstOf, Given } from "./Given.tsx";
 import { words } from "./Key.words.ts";
@@ -32,6 +33,7 @@ export default function Add() {
 const Form = () => {
   const api = useApi();
   const organization = useOrganization();
+  const forMaker = useForMaker();
   const { show, close } = useOpen();
   const settings = useRead("", {});
   const adding = useAdding({
@@ -63,7 +65,7 @@ const Form = () => {
         ...(values.may === "auditor" || values.apps.length === 0 ? {} : { apps: [...values.apps] }),
         expires_in_days: Number(values.days),
       };
-      return { value: await makeKey(api, asked, once) };
+      return { value: await makeKey(api, forMaker, asked, once) };
     },
     onMade: ({ key }: Made) => {
       show(thingId("agent", key.agent.id));
@@ -72,7 +74,7 @@ const Form = () => {
     secret: {
       label: words.label,
       of: ({ key }) => key.secret,
-      another: (lost) => anotherKey(api, lost),
+      another: (lost) => anotherKey(api, forMaker, lost),
       first: ({ key }) => firstOf(key),
       beside: ({ key }) => <Given of={key} />,
     },
