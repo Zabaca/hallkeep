@@ -522,17 +522,19 @@ pub(crate) fn openings(list: &Value, heading: &'static str, of: &str) -> String 
         .iter()
         .map(|one| {
             let opens = flag(one, "/opens");
-            let through: Vec<_> = items(one, "/access")
-                .iter()
-                .map(|access| {
-                    let group = text(access, "/group/name");
-                    if group.is_empty() {
-                        "given to them".to_owned()
-                    } else {
-                        format!("group {group}")
-                    }
-                })
-                .collect();
+            // Access is given once for each role, and the roles have a column of their own.
+            let mut through: Vec<String> = Vec::new();
+            for access in items(one, "/access") {
+                let group = text(access, "/group/name");
+                let by = if group.is_empty() {
+                    "given to them".to_owned()
+                } else {
+                    format!("group {group}")
+                };
+                if !through.contains(&by) {
+                    through.push(by);
+                }
+            }
             [
                 text(one, of),
                 if opens { "yes" } else { "no" }.to_owned(),

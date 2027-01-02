@@ -12,7 +12,7 @@ use crate::problem::Problem;
 use crate::run::{Done, Said, maker, named, notes, person_id};
 use crate::saml::in_file;
 use crate::server::{Ask, Server};
-use crate::shown::{clean, flag, items, joined, pairs, table, text, time};
+use crate::shown::{clean, flag, items, joined, pairs, quoted, table, text, time};
 
 /// No secret of any server is longer than this. A longer file is not the one that was meant.
 const LONGEST_SECRET: u64 = 4096;
@@ -680,7 +680,7 @@ fn by_whom(login: &Value, at: &str) -> Option<String> {
     Some(match text(by, "/kind").as_str() {
         "operator" => "somebody at the machine".to_owned(),
         "agent" => format!("the agent {}", text(by, "/name")),
-        _ => text(by, "/name"),
+        _ => quoted(by, "/name"),
     })
 }
 
@@ -784,7 +784,7 @@ fn who_left<'a>(saml: &'a Value, at: &Value, by: &str, word: &str) -> Option<&'a
 fn put(saml: &Value, at: &Value, by: &str, word: &str, when: &str, is_new: bool) -> String {
     let left = who_left(saml, at, by, word).map(|one| {
         let day: String = text(one, "/left_at").chars().take(10).collect();
-        let name = text(one, "/name");
+        let name = quoted(one, "/name");
         if text(one, "/address").is_empty() {
             format!("somebody who left on {day} and whose name was taken out since")
         } else {
@@ -799,7 +799,7 @@ fn put(saml: &Value, at: &Value, by: &str, word: &str, when: &str, is_new: bool)
     else {
         return "not known".to_owned();
     };
-    let word = left.unwrap_or_else(|| text(at, &format!("{word}/name")));
+    let word = left.unwrap_or_else(|| quoted(at, &format!("{word}/name")));
     let word = if word.is_empty() || !is_agents {
         String::new()
     } else {
@@ -982,10 +982,10 @@ mod tests {
         let told = believed(&login);
         for one in [
             "Certificate AB:CD\n",
-            "by the agent watcher, on the word of Vera, 2026-12-29 12:05 UTC, after the login was last turned on\n",
+            "by the agent watcher, on the word of \"Vera\", 2026-12-29 12:05 UTC, after the login was last turned on\n",
             "did not sign it: nothing shows that it is that server's\n",
             "it says that it may sign other certificates",
-            "Sign-in address https://sso.example.com/in\n  Set  by Robin Vega, 2026-12-29 10:05 UTC\n",
+            "Sign-in address https://sso.example.com/in\n  Set  by \"Robin Vega\", 2026-12-29 10:05 UTC\n",
             "by their email address",
             "Vera        vera@example.com  Vera of the server",
         ] {
@@ -1026,9 +1026,9 @@ mod tests {
         let told = believed(&login);
         for one in [
             "by the agent watcher, on the word of somebody who left on 2025-11-25 and whose name was taken out since, 2026-12-29 12:05 UTC\n",
-            "by the agent watcher, on the word of Robin, 2026-12-29 12:05 UTC\n",
-            "by Robin, 2026-12-29 12:05 UTC\n",
-            "by Mal, who left on 2026-12-30, 2026-12-29 10:05 UTC\n",
+            "by the agent watcher, on the word of \"Robin\", 2026-12-29 12:05 UTC\n",
+            "by \"Robin\", 2026-12-29 12:05 UTC\n",
+            "by \"Mal\", who left on 2026-12-30, 2026-12-29 10:05 UTC\n",
             "whoever left chose it, so see that it is still that server's",
         ] {
             assert!(told.contains(one), "{one}: {told}");
