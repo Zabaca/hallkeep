@@ -633,6 +633,18 @@ async fn an_invitation_by_the_key_brings_the_app_and_answers_alike() {
     let logged = "SELECT concat_ws(' ', actor, details -> 'by_app' ->> 'name') FROM audit_log
         WHERE organization_id = '{customer}' AND kind = 'invitation_made' AND details ->> 'address' = 'new@example.com'";
     assert_eq!(there.count(logged).await, "system wiki");
+    // The customer's own list says the same as its log.
+    let (_, theirs) = key_of(&there.api, there.id, None, Role::Admin).await;
+    let list = format!("/api/v1/organizations/{}/invitations", there.id);
+    let list = there.api.get(&list, &theirs).await.good();
+    let by = |address: &str| {
+        let mut all = list["items"].as_array().unwrap().iter();
+        let one = all.find(|one| one["address"] == address).unwrap();
+        (one["made_by"].clone(), one["by_app"]["name"].clone())
+    };
+    let nobody = |kind: &str| json!({ "kind": kind, "id": null, "name": null });
+    assert_eq!(by("new@example.com"), (nobody("system"), json!("wiki")));
+    assert_eq!(by("owner@example.com"), (nobody("operator"), json!(null)));
     let of_maker = format!(
         "SELECT concat_ws(' ', actor, key_id IS NOT NULL, details::text) FROM audit_log
         WHERE organization_id = '{}' AND kind = 'customer_invited'",
