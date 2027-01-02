@@ -3078,12 +3078,17 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
         .find(|one| *one != left[0])
         .unwrap();
     let take = format!("outside-login remove-certificate {id} {leaked} --because key-may-be-known");
-    owner.types(&take).good();
+    let taken = owner.types(&take).good();
+    assert!(
+        taken.contains(&format!("outside-login let-in {id}\"")),
+        "{taken}"
+    );
+    assert!(!taken.contains('{'), "{taken}");
     let read = owner
         .types_words(&["outside-login", "read", "--file", &both])
         .good();
     assert_eq!(
-        read.matches("so it is not taken again").count(),
+        read.matches("so no login takes it anew").count(),
         1,
         "{read}"
     );

@@ -47,7 +47,8 @@ export const words = {
         ? `It signs with one certificate, good until ${dates[0]}.`
         : `It signs with ${dates.length} certificates, good until ${dates.join(" and ")}.`,
     leftOut: (fingerprints: readonly string[]) =>
-      `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, so Hallkeep does not take that again. Have your server make a new one.`,
+      `Left out: ${fingerprints.join(" and ")}. Somebody said here that others may have ${fingerprints.length === 1 ? "its key" : "the key of each"}, so no login takes that anew.`,
+    takeOut: "Take it out at your server, and see that it signs with the other one.",
     noneLeft:
       "No other certificate is in there. Have your server make a new key, and read it again.",
     another: (issuer: string) =>
@@ -154,7 +155,7 @@ export const words = {
     known: "Somebody else may have its key",
     replacedNote: "Nobody is signed out.",
     knownNote:
-      "Every certificate with that key goes, and none with it is ever taken again. Nobody can undo that. Everybody who came by this login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again. Then see whom it let in, and end their sessions in the apps themselves.",
+      "Every certificate of this login with that key goes, and no login here ever takes one with it anew. Nobody can undo that. Another login that has one already keeps it, and is named here afterwards. Everybody who came by this login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again. Then see whom it let in, and end their sessions in the apps themselves.",
     noWhy: "Say why.",
     takeIt: "Take it away",
     taking: "Taking away…",

@@ -511,7 +511,7 @@ test("a certificate goes with the days of both said, and nobody is talked out of
   await shown(page, "saml-take-used");
   await row.getByRole("radio", { name: "Somebody else may have its key" }).check();
   await expect(row).toContainText("Take it away all the same. This one last signed today at ");
-  await expect(row).toContainText("none with it is ever taken again");
+  await expect(row).toContainText("no login here ever takes one with it anew");
   await shown(page, "saml-take-leaked");
 
   // Somebody else takes it away first: it is said, and not only gone.
@@ -545,18 +545,32 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await fill.fill(metadata(pair("a").cert));
   await page.getByRole("button", { name: "Read it" }).click();
   await expect(panel).toContainText(`It calls itself ${THEM}.`);
-  // Its server still names one whose key others may have. The one beside it is taken without that.
+  // Its server still names one whose key others may have. The one beside it is taken without that. Another login that
+  // has the same one goes on as it was, and the page names it.
   const known = pair("sso.northwind.example").cert;
   const login = await page.request.patch(`${at}/${id}`, {
     headers,
     data: { saml: { certificates: [known] } },
   });
   expect(login.ok(), await login.text()).toBe(true);
-  const gone = await page.request.patch(`${at}/${id}`, {
+  const dentists = await page.request.post(at, {
     headers,
-    data: { saml: { certificates: [], taken_because: "key_may_be_known" } },
+    data: {
+      kind: "saml",
+      title: "Dentists",
+      issuer: "https://dentists.example",
+      saml: { certificates: [known] },
+    },
   });
-  expect(gone.ok(), await gone.text()).toBe(true);
+  expect(dentists.ok(), await dentists.text()).toBe(true);
+  await page.reload();
+  await panel.getByRole("button", { name: /^Take away / }).click();
+  await page.getByRole("radio", { name: "Somebody else may have its key" }).check();
+  await expect(panel).toContainText("Another login that has one already keeps it");
+  await page.getByRole("button", { name: "Take it away" }).click();
+  await expect(panel).toContainText('still at "Dentists", so whoever has the key can come in there');
+  await expect(panel.getByText("still at \"Dentists\"")).toBeInViewport();
+  await shown(page, "saml-known-elsewhere");
   await page.reload();
   await fill.fill(metadata(known));
   await page.getByRole("button", { name: "Read it" }).click();
@@ -567,6 +581,7 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await fill.fill(one.replace(key, (good) => `${key.exec(metadata(known))?.[0]}${good}`));
   await page.getByRole("button", { name: "Read it" }).click();
   await expect(panel).toContainText("Left out: ");
+  await expect(panel).toContainText("see that it signs with the other one");
   await expect(panel).toContainText("It signs with one certificate, good until");
   await shown(page, "saml-left-out");
 
@@ -602,6 +617,7 @@ test("what somebody else saved first is named, and nothing is saved over it", as
   await expect(panel).toContainText(`now calls itself ${another}`);
   await expect(panel).toBeFocused();
   await shown(page, "saml-saved-meanwhile");
-  const [{ count }] = await hallkeep.database`SELECT count(*)::int AS count FROM outside_certificates`;
+  const [{ count }] = await hallkeep.database`SELECT count(*)::int AS count FROM outside_certificates
+    WHERE login_id = ${id}::uuid`;
   expect(count).toBe(1);
 });

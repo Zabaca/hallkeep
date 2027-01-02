@@ -352,7 +352,11 @@ async fn a_key_that_was_said_to_be_known_never_comes_back() {
             .await
             .map(drop)
     };
-    let comes_back = || failed::<Vec<u8>>(OutsideLoginFailure::KeyComesBack);
+    // Which one it is, by its fingerprint.
+    let comes_back = |of: u8| {
+        let back = certificate(of, 2).fingerprint;
+        failed::<Vec<u8>>(OutsideLoginFailure::KeyComesBack(back))
+    };
     for is in [Is::On, Is::Connected, Is::Off] {
         let fresh = "DELETE FROM outside_known_keys";
         tried.fixture.database.run(fresh).await;
@@ -363,9 +367,9 @@ async fn a_key_that_was_said_to_be_known_never_comes_back() {
         assert_eq!(tried.does(&by, &again).await, Ok(vec![1, 2]), "{is:?}");
 
         tried.does(&by, &KNOWN).await.unwrap();
-        for all in [&[1, 2][..], &[1, 2, 3]] {
+        for all in [&[1, 2][..], &[1, 2, 3], &[1, 3, 2]] {
             let again = What::Certificates(all, None);
-            assert_eq!(tried.does(&by, &again).await, comes_back(), "{is:?}");
+            assert_eq!(tried.does(&by, &again).await, comes_back(2), "{is:?}");
         }
         assert_eq!(of(&tried.is().await.kind), [1], "{is:?}");
         let another = What::Certificates(&[1, 3], None);
@@ -373,10 +377,10 @@ async fn a_key_that_was_said_to_be_known_never_comes_back() {
     }
 
     // Another certificate with that key is no other key.
-    assert_eq!(add(&by, certificate(9, 2)).await, comes_back().map(drop));
+    assert_eq!(add(&by, certificate(9, 2)).await, comes_back(9).map(drop));
     let gone = format!("DELETE FROM outside_logins WHERE id = '{}'", tried.login);
     tried.fixture.database.run(gone).await;
-    assert_eq!(add(&by, certificate(2, 2)).await, comes_back().map(drop));
+    assert_eq!(add(&by, certificate(2, 2)).await, comes_back(2).map(drop));
     add(&by, certificate(9, 1)).await.unwrap();
     // What one organization says of a key counts there alone.
     let b = &tried.fixture.b;

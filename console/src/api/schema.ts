@@ -6299,7 +6299,7 @@ export interface components {
         /** @description A certificate in the metadata of another login server. */
         OutsideLoginMetadataCertificate: components["schemas"]["SamlCertificate"] & {
             /**
-             * @description Somebody said here that others may have its key. No login of the organization takes it again, so leave it out of
+             * @description Somebody said here that others may have its key. No login of the organization takes it anew, so leave it out of
              *     what you send: with it, the others are refused too.
              * @example false
              */

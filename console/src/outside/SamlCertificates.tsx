@@ -40,12 +40,15 @@ export const Certificates = ({
   read,
   may,
   isInUse,
+  onAfter,
 }: {
   login: Login;
   read: Read<Login>;
   may: boolean;
   /** People sign in by it, or somebody is connected to it. */
   isInUse: boolean;
+  /** What is still to be done after one went, such as at another login with the same key. */
+  onAfter: (said: string | undefined) => void;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -60,13 +63,15 @@ export const Certificates = ({
     const sent = api.patch("/outside-logins/{outside_login}", at, change, {
       version: read.version,
     });
-    await sent.catch(async (thrown) => {
+    onAfter(undefined);
+    const { value } = await sent.catch(async (thrown) => {
       // Somebody else may have changed the list meanwhile, which the API says in more ways than one. So it is read
       // again whatever was said, and the next press is on what stands there now.
       await readAgain();
       throw thrown;
     });
     say(done);
+    onAfter(value.notes.find((note) => note.code === "key_was_known")?.detail);
     await readAgain();
   };
   const add = async () => {

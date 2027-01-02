@@ -245,8 +245,22 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         .all(|one| one["signs_people_in"] == !one["last_signed_at"].is_null());
     let signing = two.iter().filter(|one| one["signs_people_in"] == true);
     assert!(by_time && signing.count() == 1, "{two:?}");
+    // Another login of the same organization has one with that key, and goes on as it was: it is named.
+    let other = json!({
+        "kind": "saml", "title": "Dentists", "issuer": "https://other.example.com",
+        "saml": { "certificates": [said["certificates"][0]["pem"]] },
+    });
+    let other = api.post(LOGINS, other, &admin).await.good();
     let known = json!({ "saml": { "certificates": [], "taken_because": "key_may_be_known" } });
     let gone = api.patch(&at, known, &admin).await.good();
+    let mut notes = gone["notes"].as_array().unwrap().iter();
+    let told = notes.find(|one| one["code"] == "key_was_known").unwrap();
+    let detail = told["detail"].as_str().unwrap();
+    assert!(detail.contains("is still at \"Dentists\", so"), "{detail}");
+    assert!(!detail.contains("Northwind account"), "{detail}");
+    let other = format!("{LOGINS}/{}", other["id"].as_str().unwrap());
+    let other = api.get(&other, &admin).await.good();
+    assert_eq!(other["saml"]["certificates"].as_array().unwrap().len(), 1);
     assert_eq!(gone["saml"]["certificates"], json!([]));
     assert!(note(&gone, "key_was_known") && note(&gone, "server_missing"));
 
@@ -264,7 +278,10 @@ async fn a_certificate_of_a_login_in_use_goes_with_a_word_of_why() {
         refused.text
     );
     assert!(
-        refused.text.contains("make another key"),
+        refused.text.contains("make another key")
+            && refused
+                .text
+                .contains(said["certificates"][0]["fingerprint"].as_str().unwrap()),
         "{}",
         refused.text
     );

@@ -7630,7 +7630,7 @@
           {
             "properties": {
               "key_may_be_known": {
-                "description": "Somebody said here that others may have its key. No login of the organization takes it again, so leave it out of\nwhat you send: with it, the others are refused too.",
+                "description": "Somebody said here that others may have its key. No login of the organization takes it anew, so leave it out of\nwhat you send: with it, the others are refused too.",
                 "example": false,
                 "type": "boolean"
               }

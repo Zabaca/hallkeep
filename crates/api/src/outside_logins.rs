@@ -490,7 +490,7 @@ struct TheirMetadataShown {
 struct InMetadataShown {
     #[serde(flatten)]
     certificate: CertificateShown,
-    /// Somebody said here that others may have its key. No login of the organization takes it again, so leave it out of
+    /// Somebody said here that others may have its key. No login of the organization takes it anew, so leave it out of
     /// what you send: with it, the others are refused too.
     #[schema(example = false)]
     key_may_be_known: bool,
@@ -622,7 +622,8 @@ enum TakenBecauseSent {
     /// on.
     Replaced,
     /// Somebody else may have its key. Each certificate with that key goes with it, and no login of the organization
-    /// takes one with that key again: nobody can take that back. Whoever came in by the login has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.
+    /// takes one with that key anew: nobody can take that back. Another login that has one already keeps it, and is
+    /// named in the answer. Whoever came in by the login has to sign in again. Apps are told nothing: somebody who is in one stays there until it asks again.
     KeyMayBeKnown,
 }
 
@@ -1058,7 +1059,7 @@ fn by_saml(
 }
 
 const TAKEN_BECAUSE: &str = "taken_because";
-const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes and none with it is taken again, and whoever came in by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
+const WHICH_REASON: &str = "Give \"replaced\" when the server uses another one now: nobody is signed out. Give \"key_may_be_known\" when somebody else may have the key: each certificate with that key goes and no login takes one with it anew, and whoever came in by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.";
 
 /// Says of each field that only another kind of login has it.
 fn not_of_this_kind(body: &mut Fields, kind: &OutsideKind) {
@@ -1380,18 +1381,58 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let login = done.await.map_err(failed)?;
     let version = login.version;
     let after = because.zip(kind.saml().zip(login.kind.saml()));
-    let after = after.map(|(because, (was, is))| after_one_went(because, was, is, login.on));
+    let others = match &after {
+        Some((TakenBecause::KeyMayBeKnown, (was, is))) => {
+            with_keys_of(&call, id, gone_from(was, is)).await
+        }
+        _ => Some(Vec::new()),
+    };
+    let after = after
+        .map(|(because, (was, is))| after_one_went(because, was, is, login.on, others.as_deref()));
     let mut shown = shown(&call, login);
     shown.notes.extend(after.unwrap_or_default());
     Ok(Answer::of(&shown).at_version(version))
 }
 
-/// What is left to do once a certificate is gone.
+fn gone_from<'a>(was: &'a TheirSaml, is: &TheirSaml) -> Vec<&'a TheirCertificate> {
+    let is_there = |one: &TheirCertificate| {
+        let mut all = is.certificates.iter();
+        all.any(|other| other.fingerprint == one.fingerprint)
+    };
+    let all = was.certificates.iter();
+    all.filter(|one| !is_there(one)).collect()
+}
+
+/// The titles of the other logins that have a certificate with one of these keys. None when they cannot be read: the
+/// change is made all the same.
+async fn with_keys_of<S: Storage>(
+    call: &Call<S>,
+    id: OutsideLoginId,
+    gone: Vec<&TheirCertificate>,
+) -> Option<Vec<String>> {
+    let logins = match call.storage.outside_logins(&call.by).await {
+        Ok(logins) => logins,
+        Err(error) => {
+            tracing::warn!(code = "outside_logins_not_read", %error, "Which other logins have a certificate with a key that may be known could not be read.");
+            return None;
+        }
+    };
+    let has = |login: &OutsideLoginSettings| {
+        let server = login.kind.saml();
+        let mut all = server.iter().flat_map(|server| &server.certificates);
+        all.any(|one| gone.iter().any(|gone| gone.key == one.key))
+    };
+    let others = logins.iter().filter(|one| one.id != id && has(one));
+    Some(others.map(|one| one.title.clone()).collect())
+}
+
+/// What is left to do once a certificate is gone. `others` are the logins that still have its key.
 fn after_one_went(
     because: TakenBecause,
     was: &TheirSaml,
     is: &TheirSaml,
     is_on: bool,
+    others: Option<&[String]>,
 ) -> Vec<Note> {
     if because == TakenBecause::KeyMayBeKnown {
         let signs_in = if is_on {
@@ -1399,20 +1440,23 @@ fn after_one_went(
         } else {
             "Nobody comes in by the login while it is off."
         };
+        let others = match others {
+            Some([]) => String::new(),
+            Some(others) => {
+                let others: Vec<_> = others.iter().map(|title| quoted(title)).collect();
+                format!(" It is not gone everywhere: a certificate with that key is still at {}, so whoever has the key can come in there as before. Take it away there too, for the same reason.", others.join(" and "))
+            }
+            None => " Whether another login here has a certificate with that key could not be read, so look at each.".to_owned(),
+        };
         return vec![Note::new(
             "key_was_known",
             format!(
-                "Each certificate with that key is gone, and none with it is taken here again. {signs_in} The agents that it let in go on. Apps are told nothing: somebody who is in one stays there until it asks again."
+                "Each certificate of this login with that key is gone, and no login here takes one with it anew.{others} {signs_in} The agents that it let in go on. Apps are told nothing: somebody who is in one stays there until it asks again."
             ),
             "Look at whom it let in: \"GET /api/v1/organizations/{organization}/outside-logins/{outside_login}/let-in\". Whoever had the key may have come in as any of them, so end their sessions in the apps themselves.",
         )];
     }
-    let is_there = |one: &TheirCertificate| {
-        let mut all = is.certificates.iter();
-        all.any(|other| other.fingerprint == one.fingerprint)
-    };
-    let gone = was.certificates.iter().filter(|one| !is_there(one));
-    let twins = gone.flat_map(|gone| {
+    let twins = gone_from(was, is).into_iter().flat_map(|gone| {
         let stay = is.certificates.iter();
         let twins = stay.filter(|one| one.key == gone.key);
         twins.map(move |one| [gone, one].map(|one| shown_fingerprint(&one.fingerprint)))
@@ -1730,10 +1774,10 @@ impl From<OutsideLoginFailure> for Problem {
                 "Leave the one that is to go out of \"certificates\", and name the others there by their fingerprints. Or leave this out.",
             )
             .into(),
-            OutsideLoginFailure::KeyComesBack => Fault::new(
+            OutsideLoginFailure::KeyComesBack(back) => Fault::new(
                 "saml.certificates",
                 Code::ValueWrong,
-                "A new certificate in the list has a key that somebody else may have. Somebody said so here when a certificate with it was taken away.",
+                format!("The new certificate {} has a key that somebody else may have. Somebody said so here when a certificate with it was taken away.", shown_fingerprint(&back)),
                 "Have the other server make another key, and give the certificate of that one. Its metadata can name the old one for a while: \"POST /api/v1/organizations/{organization}/outside-logins/metadata\" marks that one with \"key_may_be_known\", so send the others without it.",
             )
             .into(),
@@ -2011,8 +2055,9 @@ mod tests {
     fn what_a_certificate_leaves_behind_is_told() {
         let was = sso(vec![one(1, 1), one(2, 2), one(3, 1)]);
         let left = sso(vec![one(2, 2), one(3, 1)]);
-        let after =
-            |because, is: &TheirSaml, is_on| as_told(after_one_went(because, &was, is, is_on));
+        let after = |because, is: &TheirSaml, is_on| {
+            as_told(after_one_went(because, &was, is, is_on, Some(&[])))
+        };
         let still = after(TakenBecause::Replaced, &left, true);
         assert_eq!(codes(&still), ["key_still_there"]);
         let [gone, twin] = [1, 3].map(|of| shown_fingerprint(&[of; 32]));
@@ -2030,7 +2075,23 @@ mod tests {
             assert!(detail.contains("Apps are told nothing"), "{detail}");
             let fix = known[0]["fix"].as_str().unwrap();
             assert!(fix.ends_with("in the apps themselves."), "{fix}");
+            assert!(!detail.contains("everywhere"), "{detail}");
         }
+        let with = |others: Option<&[String]>| {
+            let left = sso(Vec::new());
+            let because = TakenBecause::KeyMayBeKnown;
+            let said = as_told(after_one_went(because, &was, &left, true, others));
+            // What others chose is marked in the words, for whoever shows them to an agent.
+            let detail = said[0]["detail"].as_str().unwrap();
+            assert_eq!(detail.contains('\u{fdd0}'), others.is_some(), "{detail}");
+            detail.replace(['\u{fdd0}', '\u{fdd1}'], "")
+        };
+        let said = with(Some(&["Staff".to_owned(), "Dentists".to_owned()]));
+        assert!(
+            said.contains("still at \"Staff\" and \"Dentists\", so"),
+            "{said}"
+        );
+        assert!(with(None).contains("could not be read, so look at each"));
     }
 
     /// Refusal R69: before a certificate ends somebody is told, and of a new one that nobody can try it yet.

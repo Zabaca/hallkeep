@@ -187,6 +187,10 @@ pub(crate) fn notes(answer: &Value) -> String {
                 "That is usual when a server makes its certificate anew. When somebody else may have the key, \"hallkeep outside-login remove-certificate {} FINGERPRINT --because key-may-be-known\" takes both.",
                 text(answer, "/id")
             ),
+            "key_was_known" => format!(
+                "Look at whom it let in with \"hallkeep outside-login let-in {}\". Whoever had the key may have come in as any of them, so end their sessions in the apps themselves.",
+                text(answer, "/id")
+            ),
             "link_not_shown" => format!(
                 "If it is lost, make a new one with \"hallkeep invitation send-again {}\".",
                 text(answer, "/id")

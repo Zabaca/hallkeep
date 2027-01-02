@@ -251,7 +251,7 @@ Built 2026-12-29, migration 0079. 45g grew past 1,500 lines, so it is two parts.
 
 **Not done, or not checked**
 
-- ~~That a key was known to somebody is not kept.~~ It is since migration 0096: the fingerprint of the key and nothing more, for the whole organization. No login of it takes a certificate with that key anew. Metadata that still names one has it marked `key_may_be_known`, and the console and the command leave it out and take the others.
+- ~~That a key was known to somebody is not kept.~~ It is since migration 0096: the fingerprint of the key and nothing more, for the whole organization. No login of it takes a certificate with that key anew. One that has such a certificate already keeps it, and the note after the removal names it. Metadata that still names one has it marked `key_may_be_known`, and the console and the command leave it out and take the others.
 - How long an answer takes beside a flood was not measured again after the last of these.
 - No real server changed its certificate against this.
 

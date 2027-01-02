@@ -125,6 +125,41 @@ test("a key that stands in metadata, or after it, goes nowhere", () => {
   }
 });
 
+/** Of openssl's, for sso.example.com, the key thrown away. In lines of 64 or of 76 one line of it reads like a key. */
+const REAL = [
+  "MIIBozCCAUqgAwIBAgIUbQ5tq5V5FSiaKgKqdzbr8q3Kpt8wCgYIKoZIzj0EAwIwODEcMBoGA1UECgwTYWFhYWFhYWFhYWFhYWFhYWFhYTEYMBYGA1UEAwwPc3NvLmV4YW1wbGUuY29tMB4XDTI3MDEwMjEyMjk0OVoXDTI3MTIwOTEyMjk0OVowODEcMBoGA1UECgwTYWFhYWFhYWFhYWFhYWFhYWFhYTEYMBYGA1UEAwwPc3NvLmV4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtor04Idr9AJwDWinmi95qgwEzzQtPSpjSKqq4JBPncN44sUE/ELaHypDEtk6gorVf0lhcUbF7nZGmUqoYg3OnaMyMDAwHQYDVR0OBBYEFFU0ZCbfjDOyOB8f7nltT4nt49OzMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgIRcSGfaWO84LYJfu223PxDw0uIOtq0Bc68kf7TCqLr4CIAbWGSyuDyHiL5o5pk1T5NaYmVXv/GHJHd8HeuyhYVGL",
+  "MIIBizCCATKgAwIBAgIUPDFrrNBMuUzD22JfSNTU59Duz9YwCgYIKoZIzj0EAwIwLDEQMA4GA1UECgwHYWFhYWFhYTEYMBYGA1UEAwwPc3NvLmV4YW1wbGUuY29tMB4XDTI3MDEwMjEyMjk1NVoXDTI4MDIyNzEyMjk1NVowLDEQMA4GA1UECgwHYWFhYWFhYTEYMBYGA1UEAwwPc3NvLmV4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDUihfuxzV8BxGai6eLfFz+8W4LJg9AnC+4Yivxp1XcMGMV/IItKxcXelNoUpVJvPv27NqrvlWhNtRiodDo49UKMyMDAwHQYDVR0OBBYEFMDfsaFsTzRgGGOO76vzERp+VJ75MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIfT+v93FqYdLc+mOzo+Q/0K5d+nq5N+bwAwBvkl45ACQIhAK50eWhyQDhJqDFDk3li/L0KjJCCyRgZ6ZVt1i+AS+GT",
+];
+
+test("a real certificate in metadata is taken however its lines are broken", () => {
+  const xml = (letters: string) => `<a><ds:X509Certificate>${letters}</ds:X509Certificate></a>`;
+  for (const real of REAL) {
+    for (const width of [64, 76, 10_000]) {
+      const lines = real.match(new RegExp(`.{1,${width}}`, "g")) ?? [];
+      for (const letters of [
+        `\n${lines.join("\n")}\n`,
+        lines.join("\r\n            "),
+        lines.join("&#13;\n"),
+        lines.join("&#xD;\n"),
+        `<![CDATA[${lines.join("\n")}]]>`,
+      ]) {
+        expect(metadataIn(xml(letters))).toEqual({ text: xml(letters) });
+      }
+      // A key that is set off in the same ways is told all the same.
+      for (const key of keys) {
+        for (const form of [
+          xml(`<![CDATA[${bare(key)}]]>`),
+          xml(bare(key).replaceAll("\n", "&#13;\n")),
+          `<a><![CDATA[${bare(key)}]]></a>`,
+          xml(`${lines.join("\n")}\n${bare(key)}`),
+        ]) {
+          expect(refused(() => metadataIn(form))).toBeDefined();
+        }
+      }
+    }
+  }
+});
+
 test("a key that says nothing of what it is gets into no field of one line", () => {
   const openssh = `b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ${"AAAA".repeat(20)}`;
   const sealed = "xK8+1/Zb".repeat(20);
@@ -132,6 +167,7 @@ test("a key that says nothing of what it is gets into no field of one line", () 
     openssh,
     `Proc-Type: 4,ENCRYPTEDDEK-Info: AES-256-CBC,0A1B${sealed}`,
     sealed,
+    `-----BEGIN CERTIFICATE-----${bare(keys[1] ?? "").replaceAll("\n", "")}-----END CERTIFICATE-----`,
     `${sealed}==`,
     bare(keys[0] ?? "")
       .split("\n")
@@ -155,6 +191,9 @@ test("a key that says nothing of what it is gets into no field of one line", () 
     "https://sso.example.com/app/template/exk1fcia6d6EMsf331d8/sso/saml/and/more/after/it/yes",
     "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
     "urn:oid:0.9.2342.19200300.100.1.3",
+    "https://sso.example.com:8443/realms/northwinddental/protocol/saml",
+    "https://sso/realms/northwinddental/protocol/saml/and/so/on",
+    "3f786850e387550fdab836ed7e6dc881de23001b",
   ]) {
     expect(mayBeKey(name)).toBe(false);
   }

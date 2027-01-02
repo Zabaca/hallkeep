@@ -637,12 +637,16 @@ impl Tx<InOrganization> {
             .kind
             .saml()
             .map_or(&[][..], |server| &server.certificates);
-        let new = all.iter().filter(|one| one.added_at.is_none());
-        let new: Vec<_> = new.map(|one| one.key).collect();
-        if !new.is_empty() && !self.known_keys(&new).await?.is_empty() {
-            return Err(OutsideLoginFailure::KeyComesBack.into());
+        let new: Vec<_> = all.iter().filter(|one| one.added_at.is_none()).collect();
+        if new.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let keys: Vec<_> = new.iter().map(|one| one.key).collect();
+        let known = self.known_keys(&keys).await?;
+        match new.iter().find(|one| known.contains(&one.key)) {
+            Some(back) => Err(OutsideLoginFailure::KeyComesBack(back.fingerprint).into()),
+            None => Ok(()),
+        }
     }
 
     async fn known_keys(&mut self, keys: &[[u8; 32]]) -> Result<Vec<[u8; 32]>> {

@@ -139,7 +139,12 @@ export const Theirs = ({
               {certificates.length > 0 && (
                 <p>{words.signs(certificates.map((one) => lastDay(one.ends_at)))}</p>
               )}
-              {out.length > 0 && <p>{words.leftOut(out.map((one) => one.fingerprint))}</p>}
+              {out.length > 0 && (
+                <p>
+                  {words.leftOut(out.map((one) => one.fingerprint))}
+                  {certificates.length > 0 && ` ${words.takeOut}`}
+                </p>
+              )}
               {certificates.length === 0 && <p>{words.noneLeft}</p>}
             </>
           )}

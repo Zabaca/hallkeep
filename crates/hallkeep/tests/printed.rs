@@ -184,6 +184,7 @@ crates/cli/src/run.rs: hallkeep invitation send-again {}
 crates/cli/src/run.rs: hallkeep invitation show {}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login add-certificate {}
+crates/cli/src/run.rs: hallkeep outside-login let-in {}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {0}
 crates/cli/src/run.rs: hallkeep outside-login remove-certificate {}
 crates/cli/src/run.rs: hallkeep outside-login set {0}

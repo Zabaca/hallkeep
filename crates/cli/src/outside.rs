@@ -120,8 +120,8 @@ pub enum OutsideCommand {
         login: String,
         /// The certificate's fingerprint, from "show"
         fingerprint: String,
-        /// replaced signs nobody out. key-may-be-known takes each certificate with that key and never takes one with
-        /// it again, and everybody who came by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.
+        /// replaced signs nobody out. key-may-be-known takes each certificate of this login with that key, and
+        /// no login here takes one with it anew: another one that has it already keeps it, and is named. Everybody who came by the login signs in again. Apps are told nothing: somebody who is in one stays there until it asks again.
         /// "hallkeep outside-login let-in" says whom it let in: end their sessions in the apps themselves
         #[arg(long, value_name = "WHY")]
         because: Because,
@@ -502,7 +502,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
                 if each.is_empty() {
                     return Err(Problem::usage(
                         "value_wrong",
-                        "Somebody said here that others may have the key of each certificate in that metadata, so none of them is taken again. Nothing was sent.",
+                        "Somebody said here that others may have the key of each certificate in that metadata, so none of them is taken anew. Nothing was sent.",
                         "Have that server make a new key, and read its metadata again.",
                     ));
                 }
@@ -545,7 +545,7 @@ pub(crate) async fn run(server: &Server, command: &Outside) -> Done {
             return Ok(Said::new(set, |login| {
                 let went = gone.iter().map(|one| format!("\n\nTaken away: {one}"));
                 let out = left_out.iter().map(|one| {
-                    format!("\n\nLeft out: {one}. Somebody said here that others may have its key. Take it out of that server too.")
+                    format!("\n\nLeft out: {one}. Somebody said here that others may have its key. Take it out at that server too, and see that it signs with another one.")
                 });
                 shown(login) + &went.chain(out).collect::<String>()
             }));
@@ -669,7 +669,7 @@ fn metadata(said: &Value) -> String {
         ]);
         shown.push_str(&format!("\n\nIt signs with\n{about}"));
         if flag(one, "/key_may_be_known") {
-            shown.push_str("\nSomebody said here that others may have its key, so it is not taken again. Have that server use another one.");
+            shown.push_str("\nSomebody said here that others may have its key, so no login takes it anew. Have that server use another one.");
         }
     }
     let host = text(said, "/sign_in_host");

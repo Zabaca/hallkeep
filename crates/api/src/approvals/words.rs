@@ -2235,7 +2235,7 @@ fn to_one_in_use(
         ),
         (
             hallkeep_core::takes_a_known_key(changes),
-            "No login here ever takes a certificate with that key again, and nobody can undo that.",
+            "No login here ever takes a certificate with that key anew, and nobody can undo that. Another login that has one already keeps it until it is taken away there too.",
         ),
         (
             does.is_some() && set_up.none_signed,
@@ -3384,7 +3384,7 @@ mod tests {
                 *how == none_signed
             );
             assert_eq!(
-                whole.contains("ever takes a certificate with that key again"),
+                whole.contains("ever takes a certificate with that key anew"),
                 changes == &known[..]
             );
         }

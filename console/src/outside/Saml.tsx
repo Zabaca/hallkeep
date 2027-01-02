@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, useRead } from "../api/read.ts";
 import { Section } from "../app/Page.tsx";
@@ -24,12 +24,24 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
   const came = useRead("/outside-logins/{outside_login}/let-in", { outside_login: login.id });
   const connected = came.load.state === "ready" ? came.load.value.people.connected : 0;
   const [wasMeanwhile, setWasMeanwhile] = useState(false);
+  // What the answer to taking a certificate away said, which no later reading says again.
+  const [after, setAfter] = useState<string | undefined>(undefined);
+  const told = useRef<HTMLParagraphElement>(null);
+  // It stands at the top, and whoever pressed is further down.
+  useEffect(() => {
+    if (after !== undefined) told.current?.scrollIntoView({ block: "center" });
+  }, [after]);
   const isInUse = login.enabled || connected > 0;
   return (
     <>
       {wasMeanwhile && stage !== "missing" && (
         <p role="alert">
           <b>{saml.theirs.meanwhile(login.issuer ?? "", login.saml?.sign_in_address ?? "")}</b>
+        </p>
+      )}
+      {after !== undefined && (
+        <p role="alert" ref={told}>
+          {after}
         </p>
       )}
       {may && stage === "missing" && (
@@ -62,7 +74,7 @@ export default function Saml({ login, read }: { login: Login; read: Read<Login> 
       {may && stage === "ready" && <TurnOn login={login} read={read} />}
       {may && <LetIn login={login} />}
       {login.saml !== null && login.saml.certificates.length > 0 && (
-        <Certificates login={login} read={read} may={may} isInUse={isInUse} />
+        <Certificates login={login} read={read} may={may} isInUse={isInUse} onAfter={setAfter} />
       )}
       <Section title={words.one.settings}>
         {may ? (

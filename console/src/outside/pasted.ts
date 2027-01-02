@@ -17,12 +17,24 @@ const KEY =
 /** DER in base64: a certificate and a private key both begin with M, and no link or name is like it. */
 const BARE = /(?:^|[\s:"'>])M[A-Za-z0-9+/_-]{40,}/;
 
-/** Letters without an end, as the middle of a key is, or one under a password. A link has a dot or a dash in it. */
+/** Letters without an end, as the middle of a key is, or one under a password. */
 const LONG = /(?:^|[\s:"',>])[A-Za-z0-9+/]{40,}={0,2}(?=$|[\s"',<])/;
+
+/** Whatever the lines of dashes call it, a key can be between them. */
+const DASHES = /-----(?:BEGIN|END)/;
+
+/** What some servers call themselves. No key is written in these letters alone. */
+const HASH = /^\s*[0-9a-f]{32,128}\s*$/i;
+
+/** The path of a link can be as long, and its slashes are letters of base64 too. */
+const withoutLink = (pasted: string) => pasted.replace(/^\s*https?:\/\/[^\s?#]*/i, "");
 
 /** Whether what stands in a field for a link or a name may be a private key, in whole or in part. */
 export const mayBeKey = (pasted: string): boolean =>
-  KEY.test(pasted) || BARE.test(pasted) || LONG.test(pasted);
+  KEY.test(pasted) ||
+  DASHES.test(pasted) ||
+  BARE.test(pasted) ||
+  (!HASH.test(pasted) && LONG.test(withoutLink(pasted)));
 
 const wrong = (title: string, fix: string) =>
   new ProblemError({ code: "value_wrong", title, detail: "", fix });
@@ -73,11 +85,24 @@ const beginsAsKey = (letters: string): boolean => {
 const STARTS = /(?<![A-Za-z0-9+/])M[A-Za-z0-9+/]{23,}/g;
 const IN_XML = /<(?:[\w.-]+:)?X509Certificate\b[^>]*>([^<]*)</g;
 
+/** As a reader of XML has it: the ends of lines that were written as numbers, and text that is set off. */
+const readAs = (xml: string): string =>
+  xml
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#(?:9|1[03]|32|x0*(?:9|[ad]|20));/gi, " ");
+
 /** Whether a file of metadata has a key in it that no line names: in the place of a certificate, or beside it. */
-const hasKey = (xml: string): boolean =>
-  !xml.endsWith(">") ||
-  [...xml.matchAll(STARTS)].some(([letters]) => beginsAsKey(letters)) ||
-  [...xml.matchAll(IN_XML)].some(([, letters = ""]) => !isCertificate(letters));
+const hasKey = (written: string): boolean => {
+  const xml = readAs(written);
+  // A line of a good certificate can begin as a key does: its own public key stands in it. So a certificate is looked
+  // at as a whole, and for the beginning of a key only what is beside it.
+  const beside = xml.replace(IN_XML, "<>").matchAll(STARTS);
+  return (
+    !written.endsWith(">") ||
+    [...beside].some(([letters]) => beginsAsKey(letters)) ||
+    [...xml.matchAll(IN_XML)].some(([, letters = ""]) => !isCertificate(letters))
+  );
+};
 
 const BLOCK = /-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([\s\S]*?)-----END \1-----/g;
 

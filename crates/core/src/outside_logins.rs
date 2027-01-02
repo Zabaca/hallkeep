@@ -300,11 +300,9 @@ impl TheirSaml {
             (false, Some(TakenBecause::KeyMayBeKnown)) => {
                 let is_known = |one: &TheirCertificate| gone.iter().any(|gone| gone.key == one.key);
                 let mut becomes = certificates.unwrap_or_default();
-                if becomes
-                    .iter()
-                    .any(|one| one.added_at.is_none() && is_known(one))
-                {
-                    return Err(OutsideLoginFailure::KeyComesBack);
+                let mut new = becomes.iter().filter(|one| one.added_at.is_none());
+                if let Some(back) = new.find(|one| is_known(one)) {
+                    return Err(OutsideLoginFailure::KeyComesBack(back.fingerprint));
                 }
                 becomes.retain(|one| !is_known(one));
                 Some(becomes)
@@ -858,7 +856,7 @@ pub enum OutsideLoginFailure {
     /// It says why, and takes none away.
     NoneTaken,
     /// Another certificate is to come with the key that somebody else may have.
-    KeyComesBack,
+    KeyComesBack([u8; 32]),
     /// It is on, and would take no answers any more.
     LastCertificate,
     /// Without it no owner could come in any more.
@@ -1296,7 +1294,7 @@ mod tests {
             (
                 vec![&two, &same_key],
                 Some(KeyMayBeKnown),
-                Err(KeyComesBack),
+                Err(KeyComesBack([5; 32])),
             ),
             (vec![&two, &same_key], Some(Replaced), Ok(vec![3, 5])),
             (vec![&new], Some(KeyMayBeKnown), Ok(vec![4])),
