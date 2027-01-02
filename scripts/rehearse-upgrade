@@ -14,7 +14,7 @@
 #                                           themselves, such as the one that lists them
 #   scripts/rehearse-upgrade --old          says which commit the first is, and runs nothing
 #
-# HALLKEEP_REHEARSE_ENTRIES is how many entries the audit log has before, 100,000 when it is not said. Needs Docker and
+# HALLKEEP_REHEARSE_ENTRIES is how many entries the audit log has before, 100,000 when it is not said, and a million do not fit into its Postgres. Needs Docker and
 # Rust. What it built stays in target/upgrade, by commit, and nothing else is left.
 set -euo pipefail
 cd "$(dirname "$0")/.."

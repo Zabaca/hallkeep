@@ -58,12 +58,14 @@ Nobody is kept from signing in, if you go in this order. The front is whatever s
 
 ## What people notice
 
-Measured with two copies, 100,000 entries in the audit log and some hundred requests a second, by `scripts/rehearse-upgrade` in Hallkeep's repository, which does the steps above while people sign in and apps ask for tokens:
+Measured with two copies, 100,000 entries in the audit log and more than a hundred requests a second, by `scripts/rehearse-upgrade` in Hallkeep's repository, which does the steps above while people sign in and apps ask for tokens:
 
-- **A wait of up to a second, once.** While the tables are changed nobody is answered, and then everybody is. It is longer where the audit log is longer, if the update has to read that.
+- **A wait of up to a second, once.** While the tables are changed nobody is answered, and then everybody is. Where the update has to read the whole audit log, it is longer with a longer one: 1.5 seconds with 400,000 entries.
 - **For some seconds before it, answers can take a tenth of a second longer,** while the newer version tries to have all tables to itself. Each time it gives way to whoever is signing in.
-- **Letters can come some seconds later.**
+- Letters come as fast as before.
 - Nobody is signed out.
+
+An update from an old version can do more: [the list at the end](#updates-from-older-versions).
 
 ## Going back
 
