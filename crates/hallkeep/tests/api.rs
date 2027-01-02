@@ -1993,6 +1993,10 @@ async fn the_description_is_true() {
         ),
         ("organization_ended", json!({ "organization": wiki })),
         ("organization_brought_back", json!({ "organization": wiki })),
+        (
+            "database_restored",
+            json!({ "known_until": now, "sign_ins": 4, "keys": 3, "invitations": 2, "approvals": 1 }),
+        ),
         ("signed_up", json!({ "member": robin, "app": wiki })),
         (
             "joined_by_outside_login",

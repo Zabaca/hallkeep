@@ -14,6 +14,7 @@ use sqlx::{
 };
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
+use uuid::Uuid;
 
 use crate::error::Error;
 use crate::scope::{Limits, Settings, System, limits};
@@ -21,7 +22,7 @@ use crate::turns::Turns;
 use crate::{Lane, Store};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
-const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
+pub(crate) const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How many connections one copy of the program opens at most, when nobody says.
 pub const USUAL_CONNECTIONS: u32 = 20;
@@ -341,7 +342,13 @@ pub(crate) fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
     {
         return Err(SetupError::Address);
     }
-    PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)
+    let options = PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)?;
+    // Each copy has a name of its own among those who are connected, so that [`Store::restored`] tells its own
+    // connections from those of another.
+    let called = options.get_application_name().unwrap_or("hallkeep");
+    let called: String = called.chars().take(30).collect();
+    let copy = Uuid::now_v7().simple();
+    Ok(options.application_name(&format!("{called} {copy}")))
 }
 
 /// Connects, and waits a while for a database that is starting.
@@ -457,6 +464,7 @@ async fn prepare<E: From<SetupError>>(
     if !may_use(&mut tx, role).await.map_err(refused)? {
         give_rights(&mut tx, role).await.map_err(refused)?;
     }
+    close_to_others(&mut tx).await.map_err(refused)?;
     if guarded && !may_use(&mut tx, role).await.map_err(refused)? {
         return Err(login.no_rights().into());
     }
@@ -474,6 +482,24 @@ async fn give_rights(connection: &mut PgConnection, role: Role) -> Result<(), sq
     if role == Role::App {
         connection.execute(include_str!("rights.sql")).await?;
     }
+    Ok(())
+}
+
+/// Postgres lets everybody on the server run a new function. One that works with the rights of its owner would let a
+/// role write that can only read, as the one that makes backups. Whoever owns none of them can do nothing about it.
+async fn close_to_others(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    connection
+        .execute(
+            "DO $$ DECLARE one regprocedure; BEGIN
+                FOR one IN SELECT p.oid FROM pg_proc p
+                    WHERE p.pronamespace = 'hallkeep'::regnamespace AND p.prosecdef
+                        AND pg_has_role(p.proowner, 'USAGE')
+                        AND EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
+                            WHERE grantee = 0)
+                LOOP EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', one); END LOOP;
+            END $$",
+        )
+        .await?;
     Ok(())
 }
 
@@ -1367,6 +1393,36 @@ mod tests {
         .await;
         let store = open(&database.url()).await.unwrap();
         assert_eq!(works_as(&store).await, "hallkeep_app");
+    }
+
+    /// Refusal R76: who can only read, as the role that makes backups, changes nothing by a function that works with the
+    /// rights of its owner. Each such function there is, also in a database that was set up before or restored.
+    #[tokio::test]
+    async fn nobody_else_runs_a_function_with_its_owners_rights() {
+        let database = TestDatabase::create().await;
+        open(&database.url()).await.unwrap();
+        let count = |more: &str| {
+            format!(
+                "SELECT count(*) FROM pg_proc p WHERE pronamespace = 'hallkeep'::regnamespace AND prosecdef {more}"
+            )
+        };
+        assert_ne!(database.value(count("")).await, "0");
+        let open_to_all = count(
+            "AND EXISTS (SELECT FROM aclexplode(coalesce(proacl, acldefault('f', proowner))) WHERE grantee = 0)",
+        );
+        assert_eq!(database.value(&open_to_all).await, "0");
+
+        superuser(
+            &database,
+            "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA hallkeep TO PUBLIC".to_owned(),
+        )
+        .await;
+        assert_ne!(database.value(&open_to_all).await, "0");
+        let store = open(&database.url()).await.unwrap();
+        assert_eq!(works_as(&store).await, "hallkeep_app");
+        assert_eq!(database.value(&open_to_all).await, "0");
+        let ours = count("AND NOT has_function_privilege('hallkeep_app', p.oid, 'EXECUTE')");
+        assert_eq!(database.value(ours).await, "0");
     }
 
     /// Brings an empty database to where it was before one of the migrations.

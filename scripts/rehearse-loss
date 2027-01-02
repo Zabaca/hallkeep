@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The worst days, done for real, each with a Postgres of its own: the database is lost and restored with the commands
+# of docs/backups.md, a copy of Hallkeep is killed as it writes, a clock is wrong by five minutes, and the disk is full.
+# It prints what somebody sees, and is red when that is not what it should be. Needs Docker and Rust. Nothing of it is
+# left afterwards. Names, such as `killed`, do only those.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+[ "$#" -gt 0 ] || set -- lost killed ahead behind full
+# The same as compose.yaml has.
+image="$(sed -n 's/^    image: \(postgres:.*\)$/\1/p' compose.yaml)"
+container="hallkeep-rehearse-$$"
+folder="$(mktemp -d)"
+trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true; rm -rf "$folder"' EXIT
+
+# The size of its disk, and how far its clock is off, in seconds.
+postgres() {
+  local size="$1" off="$2" start=(docker-entrypoint.sh postgres)
+  docker rm --force --volumes "$container" >/dev/null 2>&1 || true
+  if [ "$off" != 0 ]; then
+    # Only the time of day, as where a machine's clock is wrong: how long something takes stays as it is.
+    start=(sh -c "apk add --no-cache libfaketime >/dev/null && export FAKETIME='$off' FAKETIME_DONT_FAKE_MONOTONIC=1 FAKETIME_DISABLE_SHM=1 \
+      LD_PRELOAD=/usr/lib/faketime/libfaketimeMT.so.1 && exec docker-entrypoint.sh postgres")
+  fi
+  docker run --detach --name "$container" --memory 1g --publish 127.0.0.1::5432 \
+    --tmpfs "/var/lib/postgresql:size=$size" --env POSTGRES_HOST_AUTH_METHOD=trust \
+    --entrypoint "${start[0]}" "$image" "${start[@]:1}" >/dev/null
+  local tries=0
+  until docker exec "$container" pg_isready --quiet --host 127.0.0.1 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 120 ] || [ "$(docker container inspect --format '{{.State.Running}}' "$container")" != true ]; then
+      docker logs "$container" >&2
+      echo "scripts/rehearse-loss: Postgres did not start." >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
+}
+
+rehearse() {
+  HALLKEEP_TEST_DATABASE_URL="postgres://postgres@$(docker port "$container" 5432/tcp | head -1)/postgres" \
+    HALLKEEP_REHEARSE_POSTGRES="$container" HALLKEEP_REHEARSE_FOLDER="$folder" \
+    cargo test --quiet --locked --package hallkeep --test rehearse_loss -- --ignored --nocapture --exact "$1"
+}
+
+for one in "$@"; do
+  case "$one" in
+    lost) postgres 1g 0 && rehearse lost_and_restored ;;
+    killed) postgres 1g 0 && rehearse killed_as_it_writes ;;
+    ahead) postgres 1g +300 && HALLKEEP_REHEARSE_CLOCK=300 rehearse a_clock_is_wrong ;;
+    behind) postgres 1g -300 && HALLKEEP_REHEARSE_CLOCK=-300 rehearse a_clock_is_wrong ;;
+    full) postgres 200m 0 && rehearse the_disk_is_full ;;
+    *)
+      echo "scripts/rehearse-loss: there is no \"$one\". It knows lost, killed, ahead, behind and full." >&2
+      exit 2
+      ;;
+  esac
+done
