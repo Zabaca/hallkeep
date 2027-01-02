@@ -56,7 +56,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<MailShown>(),
             change,
         )
-        .more("New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`.")
+        .more("New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A password says which mail server it is for: send `host` with it, or the version that you read as `If-Match`. Otherwise it could go to one that somebody else named meanwhile. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`.")
         .takes::<MailToChange>()
         .versioned()
         .tells_version(),
@@ -96,7 +96,7 @@ pub struct MailShown {
     server: Option<MailServerShown>,
     /// Goes up with each change, and is 0 when there is no server of its own. Send it as `If-Match` with
     /// a change that rests on what you read.
-    #[schema(example = 1)]
+    #[schema(example = 3)]
     version: i64,
     /// What else to know. Often there is nothing.
     notes: Vec<Note>,
@@ -171,7 +171,8 @@ pub struct MailToChange {
     /// Null takes the login and the password away.
     #[schema(max_length = 320)]
     login: Option<String>,
-    /// It is kept sealed, and never shown again. A login that is new needs one.
+    /// It is kept sealed, and never shown again. A login that is new needs one. It needs `host` beside it, or
+    /// `If-Match`.
     #[schema(max_length = 500, nullable = false)]
     password: Option<String>,
     /// The mail server has to let its login send as this address.
@@ -322,6 +323,7 @@ fn unseen(most: usize) -> Read<String> {
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
+    let says_which = body.has("host") || call.version.is_some();
     let login = body.may_end("login", login_name);
     let password = body.may("password", |value| credential(value, PASSWORD));
     let mut change = MailChange {
@@ -346,6 +348,11 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         _ => {}
     }
     body.done(Some(()))?;
+    // It would go to the server that is kept by then, whoever has named that one meanwhile.
+    if password.is_some() && !says_which {
+        let is = call.storage.mail_settings(&call.by).await.map_err(failed)?;
+        return Err(names_no_server(is.as_ref()).into());
+    }
     let login = match (login, password) {
         (None, None) => None,
         (Some(login), Some(password)) => Some(login.zip(Some(password))),
@@ -379,6 +386,26 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .change_mail_settings(&call.by, call.version, &change);
     let done = done.await.map_err(failed)?;
     Ok(shown(&call, Some(done)))
+}
+
+fn names_no_server(is: Option<&MailSettings>) -> Fault {
+    let (detail, fix) = match is {
+        Some(is) => (
+            format!(
+                "A password without \"host\" goes to the mail server that is kept, {}, and this does not say that it is the one you mean. Nothing was sent there or saved.",
+                is.server.host
+            ),
+            format!(
+                "Send \"host\" with the password, or say what you have read with If-Match: \"{}\".",
+                is.version
+            ),
+        ),
+        None => (
+            "The organization has no mail server yet, and this does not say which one the password is for. Nothing was saved.".to_owned(),
+            "Add \"host\", such as \"smtp.example.com\".".to_owned(),
+        ),
+    };
+    Fault::new("host", Code::FieldMissing, detail, fix)
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
