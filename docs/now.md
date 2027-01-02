@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 789, 777, 295 | hk-mend-1 | PR 280 at a1f784a07, cleared by both; its `library` check was red by chance (a port) and runs again; merge when green |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
-| Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284 at 32ea26457, with hk-r284 |
+| Piece 6 (148, 241, 364, 428, 493 at f8e2696b, 733 in part, 104 was gone; and the three rows that PR 282 left) | hk-piece-6: done | PR 284: the reader said no; one fix round with hk-piece-6, then hk-r284 looks again |
 | Piece 8 | hk-piece-8 | branch `later-8-agents-log-settings` |
 | Piece 5 (40, 108, 326, 511 but for SAML's answer and an admin's try, 539, 666 at f8e2696b; 384 was gone) | hk-piece-5: done | PR 285 at 69ef67f03, with hk-r285-a and hk-r285-b |
 | Piece 11 | hk-piece-11 | branch `later-11-words-of-the-command`; piece 9 after it and PR 285, piece 7 after PR 280 and 285 |
