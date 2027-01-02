@@ -1064,6 +1064,7 @@ impl Tx<InOrganization> {
             role: Role::Owner,
             groups: Vec::new(),
             app: Some(app.app.clone()),
+            app_role: None,
             by_hand: new.link.letter.is_none(),
             handed: new.link.handed,
             by_app: None,

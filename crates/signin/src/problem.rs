@@ -203,12 +203,14 @@ struct ProblemPage<'a> {
 }
 
 impl ProblemPage<'_> {
-    /// Whether nothing of Hallkeep's helps them on. Whoever could not sign up has no apps here yet, most likely.
+    /// Whether nothing of Hallkeep's helps them on. Whoever could not sign up, or
+    /// not join yet, has no apps here, most likely.
     fn leads_nowhere(&self) -> bool {
         matches!(
             self.shown.code,
             "not_set_up"
                 | "link_over"
+                | "invitation_not_ready"
                 | "sign_up_not_open"
                 | "sign_up_not_there"
                 | "sign_up_throwaway_address"

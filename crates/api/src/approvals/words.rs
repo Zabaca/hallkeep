@@ -1619,6 +1619,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             role,
             groups,
             app,
+            app_role,
             ..
         } => {
             let groups: Vec<_> = groups.iter().map(of).collect();
@@ -1628,10 +1629,16 @@ fn will(event: &Event, known: &[Known]) -> String {
                 format!(" They join the groups {}.", listed(&groups))
             };
             let opens = app.as_ref().map_or_else(String::new, |app| {
-                format!(" They can open the app {} once they join.", of(app))
+                let role = with(app_role.as_ref());
+                format!(" They can open the app {}{role} once they join.", of(app))
             });
+            let nothing = if groups.is_empty() && app.is_none() {
+                " They are put in no group, so no app is open to them at first."
+            } else {
+                ""
+            };
             format!(
-                "Invite {} as {}, who can {}.{into}{opens}",
+                "Invite {} as {}, who can {}.{into}{opens}{nothing}",
                 quoted(address),
                 a(*role),
                 can(*role)
@@ -3782,6 +3789,7 @@ mod tests {
             role: Role::Owner,
             groups: Vec::new(),
             app: None,
+            app_role: None,
             by_hand: false,
             handed: false,
             by_app: None,
