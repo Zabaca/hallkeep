@@ -48,3 +48,11 @@ The lead adds a line here for each thing that somebody notices while an older co
 - **The marks of ring keys** go with them, and the new one gets its mark in the same change: from then on the old key ring is the wrong one.
 - **No migration:** the walls that were there reach everything. The commands do not bring a database up to date either, since it may be the wrong one. They say so and stop.
 - **Organizations that have ended** are gone through as well, since they can be brought back.
+
+## Result of 53b, the second half: changing them under load
+
+`hallkeep` `changing_keys` runs two copies over one database, with something in front that sends each request to the next one that is there. Six people at a time get a code by mail, type it, open an app, and the app checks its token with the published keys. Each step goes to the other copy than the one before. Meanwhile each copy is restarted in turn.
+
+- **A newer ring key**, added above the last line in both copies and then moved to the end: nobody fails. Put at the end at once, people get an error page, which is how the test shows that it would notice.
+- **The signing keys** through a change: the next one is published, signs, and the one before is retired. Nobody fails, and what an app was given before still checks at both copies. The days between the steps are not waited for: the times in the database are moved.
+- Nothing in the program had to change. The guide has the order of the steps now, which only `hallkeep key-ring new` said before.

@@ -257,7 +257,7 @@ impl Running {
         self.server.database.value(sql).await
     }
 
-    /// Everybody who is on the way gets there, and every letter went out at its first try.
+    /// Everybody who is on the way gets there, and no letter was given up.
     async fn ends(mut self) {
         self.load.is_over.store(true, Ordering::Relaxed);
         while let Some(ended) = self.work.join_next().await {
@@ -265,8 +265,8 @@ impl Running {
         }
         let waits = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND sealed IS NOT NULL";
         until("no letter waits", async || self.value(waits).await == "0").await;
-        let failed = "SELECT count(*) FROM jobs WHERE last_error IS NOT NULL";
-        assert_eq!(self.value(failed).await, "0");
+        let given_up = "SELECT count(*) FROM jobs WHERE last_error IS NOT NULL";
+        assert_eq!(self.value(given_up).await, "0");
     }
 }
 

@@ -89,6 +89,20 @@ This is for one organization whose key was changed in the database, with a key r
 
 The console does these three with one button: Settings, "The certificate that apps trust". It says first which apps let nobody in until they have the new one.
 
+## A newer ring key, while people sign in
+
+With several copies of Hallkeep and something in front that sends requests to those that are there, nobody notices it:
+
+1. Make one with `hallkeep key-ring new <new file>`, and take its line.
+2. Add the line **above the last one** in the key ring of every copy, and restart them one after the other. They all open with it now, and none seals with it yet.
+3. When every copy has restarted, move the line to the end in every copy, and restart them one after the other again. From then on it seals.
+
+If it is put at the end at once, a copy that has not restarted cannot open what the others seal, and people who sign in there get an error. With one copy, put it at the end and restart.
+
+Keep every older line. What was sealed with it stays sealed with it, and Hallkeep does not start without it.
+
+The signing keys need nothing: Hallkeep makes a new one every three months and publishes it a week before it signs.
+
 ## After a backup was restored: the key for SAML
 
 This is for organizations with apps that use SAML. Each organization signs for those with a key of its own, which is in the database too. If it went over to another key after the backup was made, **the key from before signs again**. Neither Hallkeep's pages nor its audit log can know that, since both come from the backup.
