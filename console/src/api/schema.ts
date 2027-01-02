@@ -792,7 +792,7 @@ export interface paths {
         put?: never;
         /**
          * Has the list of accounts in an app read, to see what would be done.
-         * @description Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.
+         * @description Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. When the list could not be read, it is tried again by itself for a day, more and more seldom. Asked for again meanwhile, it is tried now, about once a minute at most. Needs the permission `manage_apps`.
          */
         post: operations["preview_accounts"];
         delete?: never;
@@ -2746,6 +2746,7 @@ export interface components {
         };
         /** @description The last look at the accounts in an app. */
         AccountsLook: {
+            ended: components["schemas"]["LookEnded"] | null;
             last: components["schemas"]["AccountsPreview"] | null;
             under_way: components["schemas"]["LookUnderWay"] | null;
         };
@@ -2793,6 +2794,11 @@ export interface components {
              * @example 2027-01-10T09:30:00Z
              */
             made_at: string;
+            /**
+             * @description Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes
+             *     to them takes that back. Among the lines of a kind they come first.
+             */
+            said_not_theirs: components["schemas"]["PreviewCounts"];
             /**
              * Format: int32
              * @description Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may
@@ -4030,7 +4036,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -5390,6 +5396,18 @@ export interface components {
              * @example 2
              */
             version: number;
+        };
+        LookEnded: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            at: string;
+            /**
+             * @description Why it did not come to anything the last time.
+             * @example The app does not answer.
+             */
+            why: string;
         };
         /** @description The parts of a look. Each is null where it is not set. */
         LookParts: {
@@ -8615,6 +8633,11 @@ export interface components {
              * @example n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg
              */
             read: string;
+            /**
+             * @description Whether somebody had said before that an account in it is not this person's. A yes takes that back.
+             * @example false
+             */
+            said_not_theirs: boolean;
             /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
@@ -15430,6 +15453,10 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "ended": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "why": "The app does not answer."
+                     *       },
                      *       "last": {
                      *         "agreed_at": null,
                      *         "asked_for": true,
@@ -15453,6 +15480,21 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
                      *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "said_not_theirs": {
+                     *           "address_taken": 0,
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
                      *         "unread": 0
                      *       },
                      *       "under_way": {
@@ -15489,6 +15531,10 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "ended": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "why": "The app does not answer."
+                     *       },
                      *       "last": {
                      *         "agreed_at": null,
                      *         "asked_for": true,
@@ -15512,6 +15558,21 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
                      *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "said_not_theirs": {
+                     *           "address_taken": 0,
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
                      *         "unread": 0
                      *       },
                      *       "under_way": {
@@ -15739,6 +15800,10 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "ended": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "why": "The app does not answer."
+                     *       },
                      *       "last": {
                      *         "agreed_at": null,
                      *         "asked_for": true,
@@ -15762,6 +15827,21 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "left_out": 0,
                      *         "made_at": "2027-01-10T09:30:00Z",
+                     *         "said_not_theirs": {
+                     *           "address_taken": 0,
+                     *           "asks": 6,
+                     *           "change": 2,
+                     *           "delete": 0,
+                     *           "delete_at_once": 0,
+                     *           "fits": 0,
+                     *           "make": 3,
+                     *           "match": 41,
+                     *           "not_told": 0,
+                     *           "of_nobody": 12,
+                     *           "of_others": 0,
+                     *           "stays": 0,
+                     *           "turn_off": 1
+                     *         },
                      *         "unread": 0
                      *       },
                      *       "under_way": {
@@ -15916,6 +15996,7 @@ export interface operations {
                      *             "name": "Robin Vega"
                      *           },
                      *           "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+                     *           "said_not_theirs": false,
                      *           "since": "2027-01-10T09:30:00Z",
                      *           "step": {
                      *             "account": {
@@ -18010,7 +18091,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -18111,7 +18192,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "leave_date_set" | "leave_date_taken_back" | "leave_date_held" | "domain_added" | "domain_proven" | "domain_lost" | "domain_removed" | "domain_joins_changed" | "name_removed" | "departure_ticked" | "departure_unticked" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_app_key_changed" | "saml_key_ended" | "saml_person_id_changed" | "move_agreed" | "member_brought" | "brought_password_ended" | "brought_name_changed" | "app_person_id_kept" | "saml_name_refused" | "saml_answer_too_long" | "saml_id_shared" | "accounts_agreed" | "account_answered" | "account_deletion_sent" | "account_stays" | "account_write_sent" | "account_written" | "signed_up" | "joined_by_outside_login" | "look_changed" | "organization_ended" | "organization_brought_back" | "outside_login_added" | "outside_login_changed" | "outside_login_tried" | "outside_login_removed" | "outside_login_opened" | "outside_login_closed" | "outside_account_removed" | "outside_login_turned_on" | "outside_login_turned_off" | "outside_login_connected" | "outside_login_used" | "outside_login_disconnected" | "outside_login_refused" | "outside_login_failed" | "sign_up_turned_on" | "sign_up_changed" | "sign_up_turned_off" | "customer_changed" | "customer_invited" | "customer_making_turned_on" | "customer_making_turned_off";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e

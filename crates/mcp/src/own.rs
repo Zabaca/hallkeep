@@ -60,6 +60,7 @@ const WORDS: &[&str] = &[
     "account_deletion_sent",
     "account_stays",
     "account_still_open",
+    "account_write_sent",
     "account_written",
     "accounts",
     "accounts_agreed",

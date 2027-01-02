@@ -49,6 +49,8 @@ Then make a new key ring with `hallkeep key-ring new <file>`, give it to every c
 2. `hallkeep saml new-key` makes the next one and prints its certificate. Give that to each app.
 3. `hallkeep saml sign-with <id>` goes over to it, and `hallkeep saml end-key <id>` ends the one that does not open.
 
+The console does these three with one button: Settings, "The certificate that apps trust". It says first which apps let nobody in until they have the new one.
+
 The audit log says that a new signing key was added. It does not say that the old ones were taken out, so write that down where you keep such things.
 
 ## After a backup was restored: the key for SAML

@@ -169,7 +169,7 @@ Numbers first, each a line that opens. Only lines with a number are there, in th
 | 1 account is closed | who, and why |
 | 1 account would be deleted for good | names, and a yes of its own |
 | 12 accounts in Notion are not known here | listed. "Hallkeep never touches them." |
-| 2 get none yet | they have not shown that their address is theirs, and how they do |
+| 2 have yet to show their address | none is made for them, one that they have stays as it was, and how they show it |
 | Notion counts 42 accounts and shows 41 | "Until it shows all, nobody new gets one." |
 
 - **One button: "Yes, look after these accounts".** Where it closes accounts, a tick first: "1 person loses their account in Notion". Deleting is never in it: after the first yes, "Delete 1 account for good" with the names.
@@ -885,9 +885,33 @@ Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of 
 
 **Known**
 
-- The log entry is written after the app has answered. A program that is stopped between the two leaves the change without one, and so does a closing after which the app could not be read: the reading that shows it later writes nothing.
+- The log entry is written after the app has answered. A program that is stopped between the two leaves the change without one, and so does a closing after which the app could not be read: the reading that shows it later writes nothing. Since "Looks, and what the log says" (below) the log has what was asked for, written before it goes out.
 - The API's sentence for whoever waits names a request (`GET .../provisioning/waiting`), which the command has no words for until 33e-2's commands and this are in one.
 
 ### Joining the report on leaving with what came after it
 
 The report before a membership ends says that somebody is asked also of an owner where somebody else than an owner has said whose the workspace is. The command has `provisioning again`, names `waiting` where a note names the request, says of a line that somebody had said the account is not theirs, and offers an owner the word on a workspace for as long as only theirs is missing. It has no command for saying that an account is not theirs.
+
+## Result of "Looks, and what the log says"
+
+**There is**
+
+- **Before accounts are deleted, whatever somebody had said is not theirs stands first** in each list of a preview, and the numbers of them come from the API (`said_not_theirs`): the question names up to ten and counts the rest, also where the page has read only the first 200 lines. The command says both, and the list of who waits marks them.
+- **A look that was given up says when and why** (`ended` beside `last`), for seven days or until a newer one. The page has it above what it showed before, and the command says it.
+- **Who asks again is looked after within a minute:** a look that waits to be tried again has its next try brought forward, also where the app does not answer and everything for it waits.
+- **Whoever allows an agent's yes reads of whom somebody had said that the account is not theirs,** for a preview (ten by name, the rest counted) and for one account, on the page and in the answer that the agent gets for them. It is in the log entry of the yes too. A request from before this that covers such an account is shown anew before it takes a yes.
+- **An owner's word on top of an admin's has a sentence of its own** in the log and where it waits for an approval: from then on it counts for the accounts of owners as well. The entry is the same change, from `true` to `true`.
+- **The note `accounts_deleted` of a plan says its condition:** where nobody has said that an app's workspace is this organization's alone, somebody is asked about each account first.
+- **The log has what goes out before it goes** (`account_write_sent`: made, changed, turned off), and `account_written` after as before. A deletion has had its own since 33d.
+- **Somebody whose address is not shown any more keeps the account as it was,** and it stands in their line of the preview. It was listed as an account that is not theirs.
+
+**Decided here**
+
+- **Asking again brings one try forward and resets nothing:** at most once a minute, which is how often an app that is silent is asked anything new. The pauses after it are as long as they would have been, and its tries count towards giving up. A look asked for right after one that was given up waits for what is left of that minute. One that is due within three minutes is left alone, since it may be under way, and the time that an app asked to be left alone for goes by first; until then the page goes on saying why it waits.
+- **What is asked for again and was not taken is one entry in a day,** and not one for each try. Once the app has taken something, the next is another.
+- **An entry that cannot be written stops the request,** as with deletions. It is written before it is noted that an account may have been made, so nobody's is said to come where nothing went out.
+
+**Known**
+
+- A preview from before this is not put in order; its numbers are right. It takes a yes for an hour at most.
+- Each change in an app is two entries in the log now.

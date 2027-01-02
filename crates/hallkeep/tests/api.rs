@@ -2073,7 +2073,9 @@ async fn the_description_is_true() {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovered",
-        // Only a job writes it, when an app has taken something (`provisioning/tests/report.rs`).
+        // Only a job writes these, before an app is asked for something and when it has taken it
+        // (`provisioning/tests/report.rs`).
+        "account_write_sent",
         "account_written",
         // Only an app's key writes it, whose routes are tried in `at_customer`.
         "customer_invited",
@@ -6174,6 +6176,78 @@ async fn an_agent_reads_nothing_that_an_app_says_of_an_account() {
         let wrong = api.get(&format!("{lines}?after={after}"), &person).await;
         assert_eq!(wrong.problem(), "request_wrong", "{after}");
     }
+}
+
+/// Refusals R26 and R40. Of how many somebody had said that the account is not theirs is counted by the API, and told of
+/// whoever waits. Where an agent asks for the yes, the person who allows it reads it on the page, with their names.
+#[tokio::test]
+async fn what_is_not_theirs_is_counted_and_told_to_whoever_allows_a_yes() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let (person, agent) = (api.console(a.admin.person).await, api.admin(a).await);
+    let path = format!("{HERE}/apps/wiki/provisioning");
+    let robin = a.member.membership;
+    let account = json!({ "id": "7", "user_name": "robin", "addresses": [], "is_open": true });
+    let close =
+        json!({ "close": { "account": account, "by": "account", "strange": [], "how": "delete" } });
+    let denied = json!([{ "id": "7", "pointed": [] }]);
+    let line =
+        json!({ "kind": "delete", "should": "have_none", "step": close, "not_theirs": denied });
+    let waits = json!({ "step": close });
+    api.fixture
+        .database
+        .run(format!(
+            "SET session_replication_role = replica;
+            UPDATE provisioning SET own_workspace = true, said_by_owner = true;
+            UPDATE provisioning_steps SET step = '{line}' WHERE membership_id = '{robin}';
+            UPDATE provisioning_previews SET counts = '{{ \"delete\": 1, \"match\": 2 }}', agreed_at = now(),
+                agreed_by = '{}';
+            UPDATE app_accounts SET not_theirs = '{denied}', waits = '{waits}', waits_since = now(),
+                seen = '{{ \"should\": \"have_none\" }}', seen_at = now() WHERE membership_id = '{robin}'",
+            a.admin.membership
+        ))
+        .await;
+
+    for who in [&person, &agent] {
+        let last = api.get(&format!("{path}/preview"), who).await.good()["last"].clone();
+        let (counts, not_theirs) = (&last["counts"], &last["said_not_theirs"]);
+        assert_eq!(
+            (&counts["delete"], &counts["match"]),
+            (&json!(1), &json!(2))
+        );
+        assert_eq!(
+            (&not_theirs["delete"], &not_theirs["match"]),
+            (&json!(1), &json!(0))
+        );
+        let one = api.get(&format!("{path}/waiting"), who).await.good()["items"][0].clone();
+        assert_eq!(one["person"]["id"], json!(robin.to_string()));
+        assert_eq!(one["said_not_theirs"], true);
+    }
+    let read = api.get(&format!("{path}/waiting"), &agent).await.good()["items"][0]["read"].clone();
+
+    let preview = format!("{path}/preview/{}/yes", ids["preview"]);
+    let accounts = json!({ "accounts": [{ "person": robin, "read": read }] });
+    for (at, body, words) in [
+        (
+            preview,
+            json!({ "part": "deletions" }),
+            "1 is deleted for good. Nothing brings them back. Somebody had said of \\\"member\\\"",
+        ),
+        (
+            format!("{path}/waiting/yes"),
+            accounts,
+            "Nothing brings it back. Somebody had said that it is not that of \\\"member\\\"",
+        ),
+    ] {
+        let waits = api.post(&at, body, &agent).await;
+        assert_eq!(waits.status, 202, "{}", waits.text);
+        assert!(waits.text.contains(words), "{}", waits.text);
+    }
+    let none = format!("UPDATE app_accounts SET not_theirs = '[]' WHERE membership_id = '{robin}'");
+    api.fixture.database.run(none).await;
+    let one = api.get(&format!("{path}/waiting"), &person).await.good()["items"][0].clone();
+    assert_eq!(one["said_not_theirs"], false);
 }
 
 /// Refusals R26 and R40. Whoever says whose the workspace at an app is has read how many accounts that closes, and what

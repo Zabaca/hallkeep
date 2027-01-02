@@ -241,7 +241,9 @@ const Trusted = ({ of, organization }: { of: Owed; organization: string }) => (
         ? certificate.owed.ends(theDate(of.at), of.over, of.apps)
         : of.what === "left"
           ? certificate.owed.left(of.apps)
-          : certificate.owed.closed(of.apps)}
+          : of.what === "one closed"
+            ? certificate.owed.oneClosed
+            : certificate.owed.closed(of.apps)}
     </p>
     <p>
       <a href={addressIn(organization, "settings?open=setting.certificate")}>

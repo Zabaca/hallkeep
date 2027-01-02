@@ -1681,6 +1681,19 @@ pub fn did(event: &Event) -> String {
                 member.name
             )
         }
+        Event::AccountWriteSent {
+            app: one,
+            member,
+            did,
+        } => {
+            let does = match did {
+                AccountDid::Made => "make an account for",
+                AccountDid::Changed => "change the account of",
+                AccountDid::TurnedOff => "turn off the account of",
+                AccountDid::Deleted => "delete the account of",
+            };
+            format!("asks {} to {does} {}", app(one), member.name)
+        }
         Event::AccountWritten {
             app: one,
             member,

@@ -505,6 +505,17 @@
       "AccountsLook": {
         "description": "The last look at the accounts in an app.",
         "properties": {
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LookEnded",
+                "description": "A list that somebody asked for and that could not be read for a day, so that it is tried no more. Null once another\none is asked for or was read, and after a week."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last": {
             "oneOf": [
               {
@@ -530,6 +541,7 @@
         },
         "required": [
           "under_way",
+          "ended",
           "last"
         ],
         "type": "object"
@@ -587,6 +599,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "said_not_theirs": {
+            "$ref": "#/components/schemas/PreviewCounts",
+            "description": "Of how many of each kind somebody had said, before this was read, that the account in it is not this person's. A yes\nto them takes that back. Among the lines of a kind they come first."
+          },
           "unread": {
             "description": "Accounts that the app counts and does not show. While there are any, nobody new gets an account, since they may\nhave one already.",
             "example": 0,
@@ -601,6 +617,7 @@
           "good_until",
           "asked_for",
           "counts",
+          "said_not_theirs",
           "unread",
           "left_out",
           "agreed_at",
@@ -2957,6 +2974,7 @@
               "account_answered",
               "account_deletion_sent",
               "account_stays",
+              "account_write_sent",
               "account_written",
               "signed_up",
               "joined_by_outside_login",
@@ -5913,6 +5931,25 @@
           "shown",
           "notes",
           "version"
+        ],
+        "type": "object"
+      },
+      "LookEnded": {
+        "properties": {
+          "at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why it did not come to anything the last time.",
+            "example": "The app does not answer.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "why"
         ],
         "type": "object"
       },
@@ -11782,6 +11819,11 @@
             "example": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
             "type": "string"
           },
+          "said_not_theirs": {
+            "description": "Whether somebody had said before that an account in it is not this person's. A yes takes that back.",
+            "example": false,
+            "type": "boolean"
+          },
           "since": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -11806,6 +11848,7 @@
           "answer",
           "alone",
           "may_answer",
+          "said_not_theirs",
           "may_say_not_theirs",
           "needs_role",
           "had_by",
@@ -19756,6 +19799,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19779,6 +19826,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -19801,7 +19863,7 @@
         "summary": "Shows what would be done with the accounts in an app, in numbers, as it was read last."
       },
       "post": {
-        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. Needs the permission `manage_apps`.",
+        "description": "Nothing is changed in the app. It takes from seconds to minutes: ask with `GET .../provisioning/preview` until `under_way` is null. When the list could not be read, it is tried again by itself for a day, more and more seldom. Asked for again meanwhile, it is tried now, about once a minute at most. Needs the permission `manage_apps`.",
         "operationId": "preview_accounts",
         "parameters": [
           {
@@ -19828,6 +19890,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -19851,6 +19917,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -20156,6 +20237,10 @@
             "content": {
               "application/json": {
                 "example": {
+                  "ended": {
+                    "at": "2027-01-10T09:30:00Z",
+                    "why": "The app does not answer."
+                  },
                   "last": {
                     "agreed_at": null,
                     "asked_for": true,
@@ -20179,6 +20264,21 @@
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "left_out": 0,
                     "made_at": "2027-01-10T09:30:00Z",
+                    "said_not_theirs": {
+                      "address_taken": 0,
+                      "asks": 6,
+                      "change": 2,
+                      "delete": 0,
+                      "delete_at_once": 0,
+                      "fits": 0,
+                      "make": 3,
+                      "match": 41,
+                      "not_told": 0,
+                      "of_nobody": 12,
+                      "of_others": 0,
+                      "stays": 0,
+                      "turn_off": 1
+                    },
                     "unread": 0
                   },
                   "under_way": {
@@ -20358,6 +20458,7 @@
                         "name": "Robin Vega"
                       },
                       "read": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+                      "said_not_theirs": false,
                       "since": "2027-01-10T09:30:00Z",
                       "step": {
                         "account": {
@@ -22950,6 +23051,7 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_write_sent",
                 "account_written",
                 "signed_up",
                 "joined_by_outside_login",
@@ -23240,6 +23342,7 @@
                 "account_answered",
                 "account_deletion_sent",
                 "account_stays",
+                "account_write_sent",
                 "account_written",
                 "signed_up",
                 "joined_by_outside_login",

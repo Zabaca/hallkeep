@@ -221,6 +221,11 @@ const Question = ({
           {why.detail} {why.fix}
         </p>
       )}
+      {one.said_not_theirs && why?.code !== "not_theirs" && (
+        <p>
+          {words.saidNotTheirs(one.person.name)} {yes !== undefined && words.takesBack}
+        </p>
+      )}
       {forGood && <p>{words.forGood}</p>}
       {one.others.length > 0 && <p>{words.others(one.others.map((who) => who.name))}</p>}
       <p className="soft">{words.since(moment(one.since))}</p>
