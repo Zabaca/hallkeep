@@ -18,12 +18,12 @@
 | 50, area 2: OpenID Connect (done; not driven: what an app insists on by `claims`, `packages/js`, `examples/app`) | hk-attack-2: resting | `attack/2-*.md` |
 | 50, area 3: walls, API, keys, agents, MCP (one pass; its claims not checked yet) | hk-attack-3: resting | `attack/3-*.md` |
 | 50, area 6: provisioning, outgoing requests, outside logins, sign-up (one pass; its claims not checked yet) | hk-attack-6b: resting | `attack/6b-*.md` |
-| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at b300a13b4: mended, with hk-r281 again; one short run by hand, 53254829442 |
+| 51a: the nights of mutants, what decides first | hk-long-1 | PR 281 at b300a13b4, cleared, and its trial on GitHub counts (58 caught); `store 1 of 2` was red by chance and runs again; merge when green |
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Piece 8 (37, 140, 142, 144, 779 at f8e2696b, 143 in part) | hk-piece-8: done | PR 286: the reader said no; one fix round with hk-piece-8, then hk-r286 looks again |
 | The report on leaving names an OpenID Connect login that the leaver set up (`later.md`, "Next after PR 280", first half) | hk-mend-1 | branch `leaver-openid-logins`; two readers; migration 0094 if it needs one |
-| Piece 11 (178, 186, 204, 209, 221, 317, 457, 584 at f8e2696b, 792 for the command) | hk-piece-11: done | PR 287 at 1d0739948, with hk-r287; piece 9 after it; piece 2 once PR 279 is decided |
+| Piece 11 (178, 186, 204, 209, 221, 317, 457, 584 at f8e2696b, 792 for the command) | hk-piece-11: done | PR 287 at 1d0739948, cleared; `store 1 of 2` was red by chance and runs again; merge when green; piece 9 after it; piece 2 once PR 279 is decided |
 | Piece 25, and the two that were red by chance on 2 January | hk-piece-25 | branch `later-25-tests-by-chance` |
 | Pieces 12 (without 659) and 13 | hk-piece-12, hk-piece-13 | branches `later-12-people-and-customers`, `later-13-api` |
 | Piece 7, and `later.md`'s row on earlier addresses | hk-piece-7 | branch `later-7-invitations`; migration 0095; two readers |
