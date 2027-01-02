@@ -1,4 +1,5 @@
-import { ask, beside, northwind, pictures } from "./console.ts";
+import type { Browser, Page } from "@playwright/test";
+import { ask, beside, held, northwind, pictures } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 // 90 by 240.
@@ -25,14 +26,14 @@ test("an admin sets the look of the organization and of one app", async ({
   await row.click();
   const panel = beside(page);
   // The sign-in page itself, as the server draws it, which nobody can get into.
-  const view = panel.getByRole("img", { name: "The sign-in page as it looks, on a phone" });
-  const drawn = panel.frameLocator("iframe");
+  const view = panel.getByRole("img", { name: /^The sign-in page as it looks, on a phone/ });
+  const drawn = panel.frameLocator(".look-preview iframe");
   await expect(drawn.getByText("Use your passkey")).toBeVisible();
   await expect(drawn.locator("script")).toHaveCount(0);
   await expect(drawn.getByText("Passkeys need JavaScript.")).toHaveCount(0);
   await expect(view).toBeVisible();
   // No script runs in it and no form is sent, and nothing in it is the console's.
-  const frame = panel.locator("iframe");
+  const frame = panel.locator(".look-preview iframe");
   await expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
   await expect(frame).toHaveAttribute("inert", "");
   // Nothing in it would run either: no script, no handler and no address that is one.
@@ -105,7 +106,7 @@ test("an admin sets the look of the organization and of one app", async ({
   await expect(panel).toContainText("Left empty, the organization's is used: #1a7f64");
   // The app's view has no script, no handler and no address that is one either.
   await expect(drawn.getByText("Use your passkey")).toBeVisible();
-  expect(await panel.locator("iframe").getAttribute("srcdoc")).not.toMatch(/<script|javascript:|<[^>]*\son[a-z]+=/i);
+  expect(await panel.locator(".look-preview iframe").getAttribute("srcdoc")).not.toMatch(/<script|javascript:|<[^>]*\son[a-z]+=/i);
   await panel.getByLabel("Colour", { exact: true }).fill("#7a1f5c");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect
@@ -117,6 +118,137 @@ test("an admin sets the look of the organization and of one app", async ({
   expect((await read()).set.colour).toBe("#1a7f64");
   await panel.getByRole("button", { name: "Back to Wiki" }).click();
   await expect(panel).toContainText("With a colour");
+});
+
+/** A word in one ink, as a logo that is made for one shade of screen. */
+async function word(browser: Browser, ink: string): Promise<Buffer> {
+  const page = await browser.newPage({ viewport: { width: 240, height: 72 } });
+  await page.setContent(`<body style="margin:0;color:${ink};font:700 34px/72px system-ui">Northwind</body>`);
+  const picture = await page.screenshot({ omitBackground: true });
+  await page.close();
+  return picture;
+}
+
+/** The picture that the full view shows, by the address that the browser took for it, or none. */
+const pictured = (page: Page) =>
+  beside(page)
+    .locator(".look-preview iframe")
+    .evaluate((frame: HTMLIFrameElement) => {
+      const img = frame.contentDocument?.querySelector<HTMLImageElement>("img.look-picture");
+      return img?.checkVisibility() ? new URL(img.currentSrc).pathname : "none";
+    });
+
+/** How light the ground of the page in the full view is, from 0 to 1. */
+const ground = (page: Page) =>
+  beside(page)
+    .frameLocator(".look-preview iframe")
+    .locator("body")
+    .evaluate((body) => Number(/oklch\(([\d.]+)/.exec(getComputedStyle(body).backgroundColor)?.[1]));
+
+test("the view is seen as on a light screen and as on a dark one, which changes nothing else", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const { home } = await northwind(hallkeep, page);
+  const put = async (part: string, ink: string) => {
+    const answer = await page.request.put(
+      `${hallkeep.address}/api/v1/organizations/northwind-dental/look/${part}`,
+      {
+        headers: { "content-type": "image/png", origin: hallkeep.address },
+        data: await word(browser, ink),
+      },
+    );
+    expect(answer.ok(), await answer.text()).toBe(true);
+    return ((await answer.json()) as { set: Record<string, { address: string } | null> }).set;
+  };
+  const dark = (await put("picture-dark", "#e8f4ef")).picture_dark?.address ?? "";
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(`${home}/settings?open=setting.look`);
+  const panel = beside(page);
+  const shade = (name: string) => panel.getByRole("radio", { name });
+  await expect(panel.getByRole("group", { name: "Show the view in" })).toBeVisible();
+  // It starts as this screen is. A picture for dark screens alone is on no light one.
+  await expect(shade("Light")).toBeChecked();
+  await expect(panel.getByRole("img", { name: /with a light screen$/ })).toBeVisible();
+  await expect.poll(() => ground(page)).toBeGreaterThan(0.8);
+  await expect.poll(() => pictured(page)).toBe("none");
+  await shade("Dark").check();
+  await expect(panel.getByRole("img", { name: /with a dark screen$/ })).toBeVisible();
+  await expect.poll(() => ground(page)).toBeLessThan(0.3);
+  await expect.poll(() => pictured(page)).toBe(dark);
+
+  const light = (await put("picture", "#10231d")).picture?.address ?? "";
+  // The console's own screen is dark, and nothing is chosen yet: the view is dark.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await expect(shade("Dark")).toBeChecked();
+  await expect.poll(() => pictured(page)).toBe(dark);
+  await shade("Light").check();
+  await expect.poll(() => ground(page)).toBeGreaterThan(0.8);
+  await expect.poll(() => pictured(page)).toBe(light);
+  // Nothing of it is a change of the form, and nothing is kept of it.
+  await expect(panel).not.toContainText("Not saved");
+  await held(page, "look-shade", "dark-console-light-view");
+  await page.reload();
+  await expect(shade("Dark")).toBeChecked();
+});
+
+test("on a phone the colour is seen to change beside its field, also over a keyboard", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto(`${home}/settings?open=setting.look`);
+  const panel = beside(page);
+  const field = panel.getByLabel("Colour", { exact: true });
+  const small = panel.locator(".look-small");
+  await expect(panel.frameLocator(".look-small iframe").getByText("Use your passkey")).toBeAttached();
+  // For the eye alone: the full view under the form is the one that is read out.
+  await expect(small).toHaveAttribute("aria-hidden", "true");
+  await expect(panel.getByRole("img", { name: /^The sign-in page/ })).toHaveCount(1);
+  // What is left of the screen over a keyboard.
+  await page.setViewportSize({ width: 360, height: 400 });
+  await field.fill("#7a1f5c");
+  await field.evaluate((input) => input.scrollIntoView({ block: "center" }));
+  await expect(panel.frameLocator(".look-small iframe").locator('link[href$="/look/7a1f5c.css"]')).toHaveCount(1);
+  // The part of the page that has the colour stands level with the field, all of which is on the screen.
+  const filled = await panel.locator(".look-small iframe").evaluate((frame: HTMLIFrameElement) => {
+    const answer = frame.contentDocument?.querySelector(".answer")?.getBoundingClientRect();
+    const window = frame.parentElement?.getBoundingClientRect();
+    const at = frame.getBoundingClientRect();
+    const scale = at.width / frame.offsetWidth;
+    return {
+      top: Math.max(at.top + (answer?.top ?? 0) * scale, window?.top ?? 0),
+      bottom: Math.min(at.top + (answer?.bottom ?? 0) * scale, window?.bottom ?? 0),
+    };
+  });
+  const of = await field.boundingBox();
+  const over = Math.min(filled.bottom, (of?.y ?? 0) + (of?.height ?? 0)) - Math.max(filled.top, of?.y ?? 0);
+  expect(over, JSON.stringify({ filled, of })).toBeGreaterThan(30);
+  expect(filled.top).toBeGreaterThan(0);
+  expect(filled.bottom).toBeLessThan(400);
+  // And it lies over no field and no button of the form, closed or open.
+  await panel.getByText("Advanced").click();
+  const covered = await panel.locator(".look-form").evaluate((form) => {
+    const view = form.querySelector(".look-small")?.getBoundingClientRect();
+    if (view === undefined) return ["no view"];
+    return [...form.querySelectorAll("input, textarea, button, summary")]
+      .filter((one) => {
+        const at = one.getBoundingClientRect();
+        return at.left < view.right && at.right > view.left && at.top < view.bottom && at.bottom > view.top;
+      })
+      .map((one) => one.outerHTML.slice(0, 80));
+  });
+  expect(covered).toEqual([]);
+  await held(page, "look-phone-typing", "360-light");
+  // With room beside the form, the full view is there and the small one is not.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(small).toBeHidden();
 });
 
 pictures(async ({ look, apps, page, hallkeep }) => {

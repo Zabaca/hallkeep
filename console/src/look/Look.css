@@ -24,6 +24,12 @@
 }
 .look-colour {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-4);
+}
+.look-colour-fields {
+  display: grid;
   gap: var(--space-3);
 }
 .look-pick {
@@ -80,10 +86,32 @@
 .look-preview figcaption {
   max-width: 15.75rem;
 }
+.look-preview .choices {
+  grid-auto-flow: column;
+  justify-content: center;
+  gap: var(--space-5);
+}
+/*
+ * Where the full view stands under the form, this one beside the colour shows it change. Preview.tsx moves
+ * the page up in it, so that the part that a colour fills is level with the field.
+ */
+.look-small .look-window {
+  width: 6.55rem;
+  height: 7.95rem;
+}
+.look-small iframe {
+  scale: 0.28;
+}
 @container (min-width: 40rem) {
   .look {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
+  }
+  .look-colour {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .look-small {
+    display: none;
   }
   .look-preview {
     position: sticky;
