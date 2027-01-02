@@ -794,10 +794,14 @@ impl Tx<System> {
 
     /// A look that somebody asked for waits for the same app as that of the night, and one of the two is tried for both. So
     /// whoever reads about theirs reads why that one came to nothing.
+    ///
+    /// Where the asked one is failing at this very moment it is passed over, since that says why by itself, and the two would
+    /// wait for each other: each holds its own job and wants the line next.
     async fn say_why_it_waits(&mut self, line: &Line, why: &str) -> Result<()> {
         sqlx::query(
-            "UPDATE jobs SET last_error = $2 WHERE line = $1 AND key = line AND done_at IS NULL
-                AND attempts > 0 AND last_error IS NULL",
+            "UPDATE jobs SET last_error = $2 WHERE id = ANY (ARRAY(
+                SELECT id FROM jobs WHERE line = $1 AND key = line AND done_at IS NULL
+                    AND attempts > 0 FOR NO KEY UPDATE SKIP LOCKED))",
         )
         .bind(&line.name)
         .bind(why)
