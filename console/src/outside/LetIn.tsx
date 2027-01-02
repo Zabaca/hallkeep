@@ -11,7 +11,7 @@ import { ProblemView } from "../kit/ProblemView.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Outside.words.ts";
-import { type Login, notCounted } from "./outside.ts";
+import { customersOf, type Login, notCounted } from "./outside.ts";
 
 type Said = components["schemas"]["OutsideLoginLetIn"];
 
@@ -37,7 +37,7 @@ export const LetIn = ({ login }: { login: Login }) => {
     rules.load.value.methods.includes("outside_login");
   const box = useRef<HTMLDivElement>(null);
   const some = said !== undefined && (said.people.connected > 0 || said.agents.length > 0);
-  if (!login.enabled && !some) return null;
+  if (!login.enabled && !some && read.load.state !== "failed") return null;
   const agents = said?.agents ?? [];
   const log = addressIn(organization.name, "audit-log");
   // One that is off already stays so, and the agents end all the same.
@@ -54,8 +54,13 @@ export const LetIn = ({ login }: { login: Login }) => {
     <div ref={box}>
       <Section title={login.enabled ? words.off.title : words.off.letIn}>
         {login.enabled && <p>{words.off.does}</p>}
+        {login.enabled && login.customers_of.length > 0 && (
+          <p>{words.customers.off(customersOf(login))}</p>
+        )}
         {last && <p>{words.off.lastOne}</p>}
-        {read.load.state === "failed" && <ProblemView problem={read.load.problem} />}
+        {read.load.state === "failed" && (
+          <ProblemView problem={read.load.problem} onRetry={read.load.retry} />
+        )}
         {said !== undefined && <Counts said={said} />}
         {organization.may("manage_agents") && agents.length > 0 && (
           <Checks

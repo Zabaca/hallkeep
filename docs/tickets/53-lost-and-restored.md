@@ -14,6 +14,16 @@
 
 - **From 40-3, an organization that was ended:** a copy from before its end has it open again. A copy from between its end and its way back has it ended, and `serve` removes it at the start when 30 days are over by then, which may be just what somebody restored the copy for. The rehearsal says how to look at an old copy without that.
 
+## Three parts, each a pull request of its own (the lead, 2 January 2027)
+
+| Part | What | Owns | Numbers |
+|---|---|---|---|
+| **53a** | Backup and restore by Postgres's own commands, as a guide (`docs/backups.md`): the role that reads every organization's rows, kept apart from the program's; the key ring apart. After a restore the program is told so by a command: sessions, codes, links and refresh tokens end, and what it cannot know (who was offboarded since, which key was replaced since, an organization near its end) is asked or shown, before anybody is let in. `scripts/rehearse-loss` does it all with a real database: gone and restored from an hour ago, a copy of the program killed as it writes, a clock that is wrong by five minutes, a disk that is full | `docs/backups.md`, the script, a new file each in `store`, `cli` and `hallkeep` | migration 0098 if it needs one; R76 |
+| **53b** | The commands for a signing key that does not open and for a key ring that is lost for good (from 03 and `docs/signing-key.md`), which work while `serve` does not start; and changing the key ring and the signing keys under load | `keys`, `docs/signing-key.md`, a new file each in `store`, `cli` and `hallkeep` | migration 0099 if it needs one; R77 |
+| **53c** | Upgrades: each migration runs while the old version serves, and the old version still runs after it, one version back, with load on | a script and the notes on updating | none |
+
+No command of our own that copies the database: Postgres has good ones, and ours would be one more thing that can be wrong on the worst day. 53a and 53b go side by side, 53c after them.
+
 ## Done when
 
 Each rehearsal is a script with its result, and a fresh agent did the restore from the docs alone.

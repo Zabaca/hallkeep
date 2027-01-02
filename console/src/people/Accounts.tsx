@@ -5,6 +5,7 @@ import { addressIn } from "../app/areas.ts";
 import { Section } from "../app/Page.tsx";
 import { theDate } from "../apps/when.ts";
 import { Confirm } from "../kit/Confirm.tsx";
+import { ProblemView } from "../kit/ProblemView.tsx";
 import { moveFocus } from "../lib/focus.ts";
 import { say } from "../lib/say.ts";
 import { words } from "./Accounts.words.ts";
@@ -22,6 +23,14 @@ export const Accounts = ({ person }: { person: Person }) => {
   const read = useRead("/people/{person}/outside-accounts", { person: person.id });
   const logins = useRead("/outside-logins", {});
   const accounts = read.load.state === "ready" ? read.load.value.accounts : [];
+  // Whoever may not see them is told nothing, as where there is none.
+  if (read.load.state === "failed" && read.load.problem.code !== "not_permitted") {
+    return (
+      <Section title={words.title}>
+        <ProblemView problem={read.load.problem} onRetry={read.load.retry} />
+      </Section>
+    );
+  }
   if (accounts.length === 0) return null;
   // Your own is on your own page.
   const may = inReach(organization.role, person.roles) && organization.caller.id !== person.id;

@@ -96,6 +96,7 @@ organizations     | su   | s    |      |      | setup si, operator si, new_custo
 outside_begun     | i    |      |      |      | sign_in sd
 outside_certificates | siud |      |      |      |
 outside_editions  | sid  | s    |      |      | sign_in s
+outside_known_keys | si   |      |      |      |
 outside_logins    | siud |      |      |      |
 outside_people    |      | siu  | s    | d    | find_person s
 outside_secrets   | siud |      |      |      |

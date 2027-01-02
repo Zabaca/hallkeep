@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::outside_people::begun;
 use crate::scope::System;
 
-/// How often it is written down that a certificate signed something.
+/// How often it is written down that a certificate signed something. What shows more than a try did is written at once.
 const NOTED_AFTER: Duration = Duration::HOUR;
 
 impl OutsideSaml for Store {
@@ -220,7 +220,7 @@ impl OutsideSaml for Store {
                 sqlx::query(
                     "UPDATE outside_certificates SET last_signed_at = $4, last_tried_by = $6
                     WHERE organization_id = $1 AND login_id = $2 AND fingerprint::bytea = $3
-                        AND ($6 IS NOT NULL OR last_signed_at IS NULL OR last_signed_at < $5)",
+                        AND ($6 IS NOT NULL OR last_tried_by IS NOT NULL OR last_signed_at IS NULL OR last_signed_at < $5)",
                 )
                 .bind(tx.organization())
                 .bind(login)
@@ -603,7 +603,7 @@ mod tests {
 
     /// Refusal R69: an admin who tries the login signs with their own certificate, and the time alone would speak for it.
     #[tokio::test]
-    async fn a_try_says_whose_it_was_until_somebody_signs_in_an_hour_later() {
+    async fn a_try_says_whose_it_was_until_somebody_signs_in() {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let of = format!("WHERE organization_id = '{}'", a.organization);
@@ -614,8 +614,8 @@ mod tests {
             (1, None, 0, String::new()),
             // Somebody signed in a moment ago, and it is written down all the same.
             (2, Some(admin), 0, admin.to_string()),
-            (3, None, 59, admin.to_string()),
-            (4, None, 61, String::new()),
+            // And so is whoever signs in right after a try, which shows more than the try does.
+            (3, None, 0, String::new()),
         ] {
             let ago = format!(
                 "UPDATE outside_certificates SET last_signed_at = now() - interval '{minutes} minutes' {of}"

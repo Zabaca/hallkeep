@@ -6197,6 +6197,13 @@ export interface components {
              * @example []
              */
             same_key_as: string[];
+            /**
+             * @description Whether that shows that it is the server's: somebody came in by it, or an owner tried it. False when it never
+             *     signed, or when it was last an admin's own try. When a certificate is `replaced`, one of these has to stay that
+             *     signed after it, where the owners would have no other way in.
+             * @example false
+             */
+            signs_people_in: boolean;
         };
         /**
          * @description Why a certificate is taken away.
@@ -6293,7 +6300,7 @@ export interface components {
         /** @description What the metadata of another login server says that a login by SAML needs. */
         OutsideLoginMetadata: {
             /** @description Those that it says it signs with. */
-            certificates: components["schemas"]["SamlCertificate"][];
+            certificates: components["schemas"]["OutsideLoginMetadataCertificate"][];
             /**
              * @description What it calls itself.
              * @example https://sso.northwind.example/metadata
@@ -6306,6 +6313,15 @@ export interface components {
              * @example sso.northwind.example
              */
             sign_in_host: string;
+        };
+        /** @description A certificate in the metadata of another login server. */
+        OutsideLoginMetadataCertificate: components["schemas"]["SamlCertificate"] & {
+            /**
+             * @description Somebody said here that others may have its key. No login of the organization takes it anew, so leave it out of
+             *     what you send: with it, the others are refused too.
+             * @example false
+             */
+            key_may_be_known: boolean;
         };
         /** @description A claim that the other server has to have signed, with this text, or nobody comes in. */
         OutsideLoginOnlyWith: {
@@ -6445,6 +6461,8 @@ export interface components {
              *     let in.
              */
             connected?: boolean;
+            /** @description The titles of the apps to whose customers it was open. Absent when there were none. */
+            customers_of?: string[];
             /**
              * @description Of `open_id` and `saml` alone: the other server by its own name for itself. Absent while that is not known.
              * @example https://login.northwind.example
@@ -23231,7 +23249,8 @@ export interface operations {
                      *                 "is_authority": false,
                      *                 "is_new": false,
                      *                 "last_signed_at": null,
-                     *                 "same_key_as": []
+                     *                 "same_key_as": [],
+                     *                 "signs_people_in": false
                      *               }
                      *             ],
                      *             "last_try": {
@@ -23388,7 +23407,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23507,7 +23527,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23671,6 +23692,7 @@ export interface operations {
                      *         {
                      *           "ends_at": "2032-01-09T12:00:00Z",
                      *           "fingerprint": "AB:CD:EF",
+                     *           "key_may_be_known": false,
                      *           "pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                      *         }
                      *       ],
@@ -23828,7 +23850,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -23965,7 +23988,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24186,7 +24210,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24388,7 +24413,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24590,7 +24616,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -24893,7 +24920,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {
@@ -25109,7 +25137,8 @@ export interface operations {
                      *             "is_authority": false,
                      *             "is_new": false,
                      *             "last_signed_at": null,
-                     *             "same_key_as": []
+                     *             "same_key_as": [],
+                     *             "signs_people_in": false
                      *           }
                      *         ],
                      *         "last_try": {

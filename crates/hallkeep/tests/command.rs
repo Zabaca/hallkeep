@@ -3028,16 +3028,127 @@ async fn a_login_by_saml_is_set_up_with_the_command() {
             .collect::<Vec<_>>()
     };
     let [old] = fingerprints().try_into().unwrap();
+    // The same metadata takes nothing away, and then there is no reason to say.
+    let again = ["outside-login", "set", &id, "--metadata-file", &metadata];
+    let why = ["--because", "replaced"];
+    owner
+        .types_words(&[again.as_slice(), &why].concat())
+        .bad(2, "value_wrong");
     owner
         .types_words(&["outside-login", "add-certificate", &id, &next])
         .good();
     assert_eq!(fingerprints().len(), 2);
+    // That metadata does not have the new one, which goes with a word alone, on a login that is off too.
+    let new = fingerprints().into_iter().find(|one| *one != old).unwrap();
+    let refused = owner.types_words(&again).bad(2, "value_missing");
+    assert!(refused.contains(&new), "{refused}");
+    assert_eq!(fingerprints().len(), 2);
+    let taken = owner.types_words(&[again.as_slice(), &why].concat()).good();
+    assert!(taken.contains(&format!("Taken away: {new}")), "{taken}");
+    assert_eq!(fingerprints(), std::slice::from_ref(&old));
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
     let take = format!("outside-login remove-certificate {id} AB:CD --because replaced");
     owner.types(&take).bad(2, "value_wrong");
     let take = format!("outside-login remove-certificate {id} {old} --because replaced");
     owner.types(&take).good();
     let left = fingerprints();
     assert!(left.len() == 1 && left[0] != old, "{left:?}");
+
+    // One whose key others may have is not taken again, and its server still names it: the one beside it is taken.
+    let leaked = certificate();
+    let in_xml: String = leaked.lines().filter(|one| !one.starts_with('-')).collect();
+    let of_first = format!(
+        "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data><ds:X509Certificate>{bare}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+    );
+    let of_leaked = of_first.replace(&bare, &in_xml);
+    let whole = std::fs::read_to_string(&metadata).unwrap();
+    let both = file(
+        "both.xml",
+        &whole.replace(&of_first, &format!("{of_leaked}{of_first}")),
+    );
+    let alone = file("alone.xml", &whole.replace(&of_first, &of_leaked));
+    let leaked_file = file("leaked.pem", &leaked);
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &leaked_file])
+        .good();
+    let leaked = fingerprints()
+        .into_iter()
+        .find(|one| *one != left[0])
+        .unwrap();
+    // Another login has it too, and is off.
+    owner
+        .types("outside-login add saml --title Dentists")
+        .good();
+    let listed = owner.types("outside-login list --json").good();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let mut logins = listed["logins"].as_array().unwrap().iter();
+    let other = logins.find(|one| one["title"] == "Dentists").unwrap();
+    let other = other["id"].as_str().unwrap().to_owned();
+    owner
+        .types_words(&["outside-login", "add-certificate", &other, &leaked_file])
+        .good();
+    let take = format!("outside-login remove-certificate {id} {leaked} --because key-may-be-known");
+    let taken = owner.types(&take).good();
+    assert!(
+        taken.contains(&format!("outside-login let-in {id}\"")),
+        "{taken}"
+    );
+    assert!(!taken.contains('{'), "{taken}");
+    assert!(taken.contains("is still at \"Dentists\", so"), "{taken}");
+    // There it stays when the metadata that names it is read, and that is said. It goes only when somebody takes it.
+    let its = std::fs::read_to_string(&both).unwrap();
+    let its = its.replace("northwind.example/metadata", "dentists.example/metadata");
+    let its = file("dentists.xml", &its);
+    let set_other = ["outside-login", "set", &other, "--metadata-file", &its];
+    let said = owner.types_words(&set_other).good();
+    assert!(said.contains(&format!("Still there: {leaked}.")), "{said}");
+    let take = format!("remove-certificate {other} {leaked} --because key-may-be-known\"");
+    assert!(said.contains(&take), "{said}");
+    assert!(!said.contains("Left out: "), "{said}");
+    let shown = owner
+        .types(&format!("outside-login show {other} --json"))
+        .good();
+    let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    let there = shown["saml"]["certificates"].as_array().unwrap();
+    assert_eq!(there.len(), 2, "{shown}");
+    assert!(
+        there.iter().any(|one| one["fingerprint"] == leaked),
+        "{shown}"
+    );
+    let read = owner
+        .types_words(&["outside-login", "read", "--file", &both])
+        .good();
+    assert_eq!(
+        read.matches("so no login takes it anew").count(),
+        1,
+        "{read}"
+    );
+    let set = [
+        "outside-login",
+        "set",
+        &id,
+        "--because",
+        "replaced",
+        "--metadata-file",
+    ];
+    let refused = owner.types_words(&[set.as_slice(), &[&alone]].concat());
+    refused.bad(2, "value_wrong");
+    assert_eq!(fingerprints(), left);
+    let set = owner
+        .types_words(&[set.as_slice(), &[&both]].concat())
+        .good();
+    assert!(set.contains(&format!("Left out: {leaked}.")), "{set}");
+    assert!(!set.contains("Still there: "), "{set}");
+    assert_eq!(fingerprints(), std::slice::from_ref(&old));
+    // As it was before, for what follows.
+    owner
+        .types_words(&["outside-login", "add-certificate", &id, &next])
+        .good();
+    let take = format!("outside-login remove-certificate {id} {old} --because replaced");
+    owner.types(&take).good();
+    assert_eq!(fingerprints(), left);
 
     // Whoever turns it on reads first who set what, and says what they answer for.
     owner

@@ -181,7 +181,8 @@ pub enum MailCommand {
         /// Its name, such as smtp.example.com
         #[arg(long)]
         host: Option<String>,
-        /// 25, 465, 587 or 2525. Without it, the usual one
+        /// 25, 465, 587 or 2525. Without it, the usual one where no mail server was named before, and otherwise the
+        /// one that is there
         #[arg(long)]
         port: Option<u16>,
         /// tls, starttls or none. Without it, tls
@@ -190,8 +191,8 @@ pub enum MailCommand {
         /// What the mail server knows Hallkeep by. Empty text takes the login and its password away
         #[arg(long, value_name = "NAME")]
         login: Option<String>,
-        /// A file with the password in it, or - to read it from standard input. It needs --host beside it, or
-        /// --if-version, which say for which mail server it is
+        /// A file with the password in it, or - to read it from standard input. It needs --host and --port beside
+        /// it, or --if-version, which say for which mail server it is
         #[arg(long, value_name = "FILE")]
         password_file: Option<String>,
         /// The address that letters come from

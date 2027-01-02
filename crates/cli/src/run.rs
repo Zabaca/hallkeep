@@ -176,7 +176,7 @@ pub(crate) fn notes(answer: &Value) -> String {
                 text(answer, "/id")
             ),
             "certificate_not_used" => format!(
-                "Compare it with what the other server shows. Once it has signed, take the one from before away with \"hallkeep outside-login remove-certificate {} FINGERPRINT --because replaced\".",
+                "Compare it with what the other server shows. Once \"hallkeep outside-login show {0}\" says that somebody came in by it, take the one from before away with \"hallkeep outside-login remove-certificate {0} FINGERPRINT --because replaced\".",
                 text(answer, "/id")
             ),
             "certificate_ends" => format!(
@@ -185,6 +185,10 @@ pub(crate) fn notes(answer: &Value) -> String {
             ),
             "same_key" => format!(
                 "That is usual when a server makes its certificate anew. When somebody else may have the key, \"hallkeep outside-login remove-certificate {} FINGERPRINT --because key-may-be-known\" takes both.",
+                text(answer, "/id")
+            ),
+            "key_was_known" => format!(
+                "Look at whom it let in with \"hallkeep outside-login let-in {}\". Whoever had the key may have come in as any of them, so end their sessions in the apps themselves.",
                 text(answer, "/id")
             ),
             "link_not_shown" => format!(
