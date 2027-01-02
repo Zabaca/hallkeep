@@ -650,20 +650,74 @@ impl Looks<'_> {
         self.run("DELETE FROM jobs; DELETE FROM silent_lines").await;
         self.tries = 0;
         self.asks().await;
+        self.is_due().await;
+    }
+
+    async fn has_one_of_the_night(&self) {
+        let a = self.setup.a();
+        self.run(&format!(
+            "INSERT INTO jobs (id, organization_id, kind, app_id, key)
+            VALUES (gen_random_uuid(), '{0}', 'read_accounts', '{1}', 'read_accounts {1} each night')",
+            a.organization, a.app
+        ))
+        .await;
+        self.is_due().await;
+    }
+
+    /// The clock of Postgres can be ahead of ours, and what begins by it is not due yet then.
+    async fn is_due(&self) {
+        self.goes_by(Duration::SECOND).await;
+    }
+
+    /// Both are begun anew and under way at once, as where the app answered until now: the asked one and that of the night.
+    async fn both_under_way(&mut self) -> [Job; 2] {
+        self.begins().await;
+        self.has_one_of_the_night().await;
+        let store = &self.setup.fixture.store;
+        let all = store.take_jobs(&Doing::default(), now()).await.unwrap();
+        let of_the_night = self.of_the_night().await;
+        let (night, asked): (Vec<_>, Vec<_>) = all
+            .into_iter()
+            .partition(|job| job.id.as_uuid().to_string() == of_the_night);
+        let both: Vec<_> = asked.into_iter().chain(night).collect();
+        both.try_into().ok().expect("both are under way")
+    }
+
+    async fn of_the_night(&self) -> String {
+        let id = "SELECT id FROM jobs WHERE key LIKE '% each night'";
+        self.setup.value(id).await
+    }
+
+    async fn fails(&self, job: &Job, met: hallkeep_core::Met, why: &str) {
+        let failed = self.setup.fixture.store.job_failed(job, met, why, now());
+        failed.await.unwrap();
+    }
+
+    /// What the page says of the asked one.
+    async fn trouble(&self) -> Option<String> {
+        let (store, setup) = (&self.setup.fixture.store, self.setup);
+        let look = store.last_look(&setup.by, &setup.app).await.unwrap();
+        look.under_way.unwrap().trouble
     }
 
     /// Over this time, with somebody who presses every ten seconds or nobody.
     async fn tries_in(&mut self, time: Duration, met: hallkeep_core::Met, presses: bool) -> u32 {
         let before = self.tries;
-        let step = Duration::seconds(10);
-        let mut left = time;
-        while left > Duration::ZERO {
+        // What the steps themselves take has gone by as well, or a slow machine would come out behind the end.
+        let begun = std::time::Instant::now();
+        let mut gone = Duration::ZERO;
+        loop {
+            let left = time - gone - begun.elapsed();
+            let step = left.min(Duration::seconds(10));
+            if step < Duration::SECOND {
+                break;
+            }
             if presses {
                 self.asks().await;
             }
             self.tries(met).await;
             self.goes_by(step).await;
-            left -= step;
+            gone += Duration::seconds(step.whole_seconds());
         }
         self.tries - before
     }
@@ -698,6 +752,156 @@ async fn asking_again_has_a_look_that_waits_tried_within_a_minute() {
             "{met:?}"
         );
     }
+}
+
+/// The look of the night waits for the same app, and a silent one is tried for one of the two at a time. Whoever asks has
+/// it tried all the same, no more than once a minute, reads afterwards why nothing came, and leaves the other as it is.
+#[tokio::test]
+async fn asking_again_has_an_app_tried_where_the_look_of_the_night_waits_too() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    looks.begins().await;
+    looks.has_one_of_the_night().await;
+    looks
+        .tries_in(Duration::minutes(30), Met::Silence, false)
+        .await;
+    for ask in 1..=6 {
+        let tries = looks
+            .tries_in(Duration::minutes(2), Met::Silence, true)
+            .await;
+        assert!((1..=3).contains(&tries), "{ask}: {tries}");
+        // Once nobody asks any more and it was tried, the page says why it waits.
+        looks.goes_by(Duration::minutes(1)).await;
+        looks.tries(Met::Silence).await;
+        assert_eq!(looks.trouble().await.as_deref(), Some("No list."), "{ask}");
+    }
+    let tries = looks.tries_in(Duration::HOUR, Met::Silence, true).await;
+    assert!((50..=64).contains(&tries), "{tries}");
+}
+
+/// The page says what came of the last try, whichever of the two it was for, and that of the night keeps its own reason.
+#[tokio::test]
+async fn why_an_app_is_not_tried_is_said_of_the_last_try() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    let [asked, night] = looks.both_under_way().await;
+    looks.fails(&asked, Met::Silence, "No answer.").await;
+    assert_eq!(looks.trouble().await.as_deref(), Some("No answer."));
+    let busy = Met::Busy(Duration::HOUR);
+    looks.fails(&night, busy, "It asked for time.").await;
+    assert_eq!(looks.trouble().await.as_deref(), Some("It asked for time."));
+
+    let [asked, night] = looks.both_under_way().await;
+    looks.fails(&night, Met::Silence, "No answer.").await;
+    looks.fails(&asked, busy, "It asked for time.").await;
+    let of_the_night = "SELECT last_error FROM jobs WHERE key LIKE '% each night'";
+    assert_eq!(setup.value(of_the_night).await, "No answer.");
+}
+
+/// Two that fail at the same moment do not wait for each other.
+#[tokio::test]
+async fn both_looks_at_an_app_can_fail_at_once() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    for _ in 0..40 {
+        let [asked, night] = looks.both_under_way().await;
+        tokio::join!(
+            looks.fails(&asked, Met::Silence, "No answer."),
+            looks.fails(&night, Met::Silence, "No answer."),
+        );
+    }
+    // Only when its connections are closed are the counts sure to be there.
+    let store = &setup.fixture.store;
+    store.pool.close().await;
+    store.changing.pool.close().await;
+    let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+    assert_eq!(setup.value(deadlocks).await, "0");
+}
+
+/// Where somebody else has the asked one in hand, that of the night fails without it and without waiting. The next ask has
+/// the app tried all the same.
+#[tokio::test]
+async fn whoever_asks_again_is_heard_where_no_reason_could_be_written() {
+    use hallkeep_core::Met;
+    use sqlx::Connection;
+    let setup = Setup::new().await;
+    let store = &setup.fixture.store;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    looks.begins().await;
+    looks.has_one_of_the_night().await;
+    looks
+        .tries_in(Duration::minutes(30), Met::Silence, false)
+        .await;
+    // The two take turns, so by the second ask at the latest it is tried for that of the night.
+    let of_the_night = looks.of_the_night().await;
+    let mut night = None;
+    for _ in 0..2 {
+        looks.asks().await;
+        looks.goes_by(Duration::MINUTE).await;
+        let mut taken = store.take_jobs(&Doing::default(), now()).await.unwrap();
+        let job = taken.pop().unwrap();
+        if job.id.as_uuid().to_string() == of_the_night {
+            night = Some(job);
+            break;
+        }
+        looks.fails(&job, Met::Silence, "No answer.").await;
+        looks.goes_by(Duration::MINUTE).await;
+    }
+    let night = night.unwrap();
+    let mut other = setup.fixture.database.superuser().await;
+    let mut holds = other.begin().await.unwrap();
+    let asked = "SELECT FROM jobs WHERE key = line AND done_at IS NULL FOR NO KEY UPDATE";
+    sqlx::query(asked).execute(&mut *holds).await.unwrap();
+    looks.fails(&night, Met::Silence, "No answer.").await;
+    holds.rollback().await.unwrap();
+    assert_eq!(looks.trouble().await, None);
+
+    looks.goes_by(Duration::MINUTE).await;
+    assert!(!looks.tries(Met::Silence).await);
+    looks.asks().await;
+    assert!(looks.tries(Met::Silence).await);
+}
+
+/// Nothing of the look of the night is changed by whoever asks.
+#[tokio::test]
+async fn whoever_asks_again_leaves_the_look_of_the_night_alone() {
+    use hallkeep_core::Met;
+    let setup = Setup::new().await;
+    let mut looks = Looks {
+        setup: &setup,
+        tries: 0,
+    };
+    looks.run("DELETE FROM jobs").await;
+    looks.has_one_of_the_night().await;
+    // It failed by itself, so its next try is far away.
+    looks
+        .tries_in(Duration::minutes(22), Met::Doubt, false)
+        .await;
+    let of_the_night = "SELECT concat_ws(' ', attempts, next_at, last_error, data) FROM jobs
+        WHERE key LIKE '% each night'";
+    let before = setup.value(of_the_night).await;
+    assert!(before.contains("No list."), "{before}");
+    looks.asks().await;
+    assert!(looks.tries(Met::Doubt).await);
+    // The second of these finds that of the night alone, since the other was asked for right now.
+    looks.asks().await;
+    looks.asks().await;
+    assert_eq!(setup.value(of_the_night).await, before);
 }
 
 /// However often somebody asks, the app is asked about once a minute at most.
