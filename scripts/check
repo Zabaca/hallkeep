@@ -2,7 +2,8 @@
 # How each part of the checks is run, the same here and in CI. What a change needs of it: scripts/touched.
 #
 #   scripts/check                                   all of the parts, on this machine: most of an hour
-#   scripts/check source                            format, lints, the tests that read the whole source, the API's types
+#   scripts/check source [fuzz]                     format, lints, the tests that read the whole source, the API's types;
+#                                                   with `fuzz`, also that the targets of fuzz/ compile
 #   scripts/check tests <store|others> <i/n> <filterset>
 #                                                   tests of the store or of all other crates, those that nextest
 #                                                   finds by it, and of these the i-th of n shares
@@ -41,6 +42,8 @@ has_bun() {
 part_source() {
   step cargo fmt --all --check
   step cargo clippy --quiet --locked --all-targets --workspace -- -D warnings
+  # A workspace of their own, which the line above does not see. Beside what it has built.
+  [ -z "${1:-}" ] || step cargo check --quiet --locked --manifest-path fuzz/Cargo.toml --target-dir target
   # `printed` reads the console's source too, which no change of the console runs it for.
   step cargo test --quiet --locked --workspace --test forms --test dependencies --test printed
   step cargo test --quiet --locked --workspace --bin hallkeep -- every_address_there_is_is_among_them
@@ -136,7 +139,11 @@ case "$part" in
     part_browser 1/1
     part_library
     ;;
-  source | dependencies | busy | console | library)
+  source)
+    [ $# -eq 1 ] || [ "${*:2}" = fuzz ] || fail "'source' takes nothing more than 'fuzz'"
+    part_source "${2:-}"
+    ;;
+  dependencies | busy | console | library)
     [ $# -eq 1 ] || fail "'$part' takes nothing more"
     "part_$part"
     ;;
