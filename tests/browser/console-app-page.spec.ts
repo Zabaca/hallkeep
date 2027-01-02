@@ -88,30 +88,54 @@ test("what a template says first stands on the page of the app that was added by
   }
 });
 
-test("what stands under who may open an app comes once that is all there", async ({ hallkeep, device: _, page }) => {
+/** Stops the page's own clock, so that no wait of its own ends by itself: `runFor` lets one pass. */
+async function stopClock(page: Page) {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1_000);
+}
+
+test("what stands under who may open an app comes once that is all there, or after a moment", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
   const { home } = await northwind(hallkeep, page);
-  const app = await ask(page, hallkeep, "POST", "/apps", {
-    name: "rota",
-    title: "Rota",
-    oidc: { redirect_addresses: ["https://rota.example.com/callback"] },
-  });
+  for (const name of ["Desk", "Rota"]) {
+    await ask(page, hallkeep, "POST", "/apps", {
+      name: name.toLowerCase(),
+      title: name,
+      oidc: { redirect_addresses: [`https://${name.toLowerCase()}.example.com/callback`] },
+    });
+  }
   let come = () => {};
   const gate = new Promise<void>((resolve) => (come = resolve));
   // The groups that are offered come last of all, and take the most room.
-  await page.route(/\/organizations\/[^/]+\/groups\?/, async (route) => {
+  await page.route(OFFERED, async (route) => {
     await gate;
     await route.fallback();
   });
-  await page.goto(`${home}/apps?open=app.${app.id}`);
-  const who = beside(page).getByRole("heading", { name: /Who can use it/ });
-  await expect(who).toBeVisible();
+  await page.goto(`${home}/apps`);
+  const open = (name: string) =>
+    page.getByRole("list", { name: "Apps", exact: true }).getByRole("button", { name }).click();
+  await expect(page.getByRole("list", { name: "Apps", exact: true })).toContainText("Rota");
+  await stopClock(page);
+
+  // One that does not come holds what stands below for a moment only.
+  await open("Rota");
   await expect(beside(page).getByLabel("Let someone in")).toBeVisible();
-  const under = beside(page).getByRole("heading", { name: /Paste these into Rota/ });
-  await expect(under).toHaveCount(0);
+  await expect(beside(page).locator("details.advanced")).toHaveCount(0);
+  await page.clock.runFor(1_500);
+  await expect(beside(page).getByRole("heading", { name: "Paste these into Rota" })).toBeVisible();
+  await expect(beside(page).locator("details.advanced").first()).toBeVisible();
+
+  // Nor is the moment waited for once it has come: the page's clock stands still here.
+  await open("Desk");
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Desk");
   await expect(beside(page).locator("details.advanced")).toHaveCount(0);
   come();
-  await expect(under).toBeVisible();
   await expect(beside(page).locator("details.advanced").first()).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("an app that only another organization can open says whose nobody can", async ({ hallkeep, device: _, page }) => {
@@ -211,9 +235,12 @@ for (const [setting, shown] of [
     await page.getByLabel("Its address").fill("rota.example.com");
     await page.getByLabel(setting, { exact: true }).check();
     await page.getByRole("group", { name: /Who can use it/ }).getByRole("checkbox").first().uncheck();
+    // Stopped, the moment for which the page waits never passes: this step waits for nothing.
+    await stopClock(page);
     await page.getByRole("button", { name: "Add the app" }).click();
     await expect(beside(page).getByRole("heading", { name: /Who can use it/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: shown })).toBeVisible();
+    await expect(beside(page).locator("details.advanced")).toHaveCount(0);
     await page.reload();
     expect(asked).toContain("beforeunload");
     await page.unrouteAll({ behavior: "ignoreErrors" });

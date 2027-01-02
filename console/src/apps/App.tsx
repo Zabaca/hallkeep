@@ -275,7 +275,7 @@ const All = ({ read, app, front }: Parts) => {
       {(isWhoHere || hadSecret ? shown : shown.slice(0, shown.indexOf("who") + 1)).map(
         (part) => parts[part],
       )}
-      {/* What stands under who may open it comes once that is all here, so that nothing moves. */}
+      {/* What stands under who may open it comes once that is all here, so that nothing moves, or after a moment. */}
       {isWhoHere && (
         <>
           <SignUpLine app={app.id} />
