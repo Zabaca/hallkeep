@@ -22,7 +22,7 @@
 | `later.md`, sorted by area | hk-later: done | `lists/later-by-area.md` |
 | Mending 687, 755 (first half) | nobody | PR 279, **held**: both readers said no; waits on the owner |
 | Tests that are red by chance | hk-piece-25 | PR 311 (branch `tests-by-chance`): one point in its first round, then hk-r297-b |
-| The first weighted night of mutants | hk-piece-25 | branch `mutants-night-1`, tests alone; one reader |
+| What the night of 2 January's mutants found in `store`, tests alone | hk-piece-25: done | PR 319 at 1d4c17913, with hk-r297-b; no guard was broken |
 | 53a: backup, restore and what comes after one | hk-53a | PR 316 at 7949714bb after its round, with hk-r305-a again; PR 318 (Home says what is left), on PR 316: hk-r316-b says yes to 9b529f817; five sentences and links in one round (letter `53a-home.md`), then a short look |
 | 53b: a lost key ring or signing key, by commands | hk-piece-17: done | PR 314 at 1162bee90 after its round: hk-r306-b says yes, hk-r303-a looks again. Goes in after PR 316 |
 | 53b, second half: changing keys under load | hk-piece-17: done | PR 315 at 08b898075, on PR 314, with hk-r306-a for a short look |
