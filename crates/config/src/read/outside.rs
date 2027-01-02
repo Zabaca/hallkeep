@@ -8,6 +8,7 @@ use hallkeep_core::{
     OutsideLoginId, TITLE_LENGTH, WantedOutsideLogin, WantedTheirSaml,
 };
 
+use super::doubts::CALLED;
 use super::{Code, Part, Reader, Spot, within};
 use crate::shape::LONGEST_OF_A_SERVER;
 use crate::values::{self, Read, Wrong};
@@ -108,7 +109,7 @@ impl Reader<'_> {
         }
         match values::title_kept(text) {
             Ok(title) => {
-                let title = self.doubted((spot, "title"), at, spot, title);
+                let title = self.doubted((spot, CALLED), at, spot, title);
                 Some(LoginCalled::Title(title))
             }
             Err(_) => self.wrong(
