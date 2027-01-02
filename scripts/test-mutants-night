@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Does scripts/mutants-night take its time from when it begins, and say so when it judged nothing? In a
-# history of its own, with something in place of scripts/mutants that judges nothing. Part of `scripts/check source`.
+# Does scripts/mutants-night judge first what decides who gets in, keep to its time, and say what it did and did not
+# do? Is it red only for what nobody has told yet, and for what could not be judged? Does scripts/mutants count nothing
+# where the code as it is fails too? In a history of its own, with something in place of cargo. Part of
+# `scripts/check source`.
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/mutants-night"
 
@@ -15,59 +17,187 @@ wrong() {
   bad=yes
 }
 
-mkdir -p bin scripts crates/one/src target/night/state
+mkdir -p bin scripts crates/store/src crates/scim/src target/night/state
 cp "$script" scripts/mutants-night
-# Whoever it is, it says for how long it was let run, and gives no verdict.
-printf '#!/usr/bin/env bash\necho "$2" >target/night/given\n' >bin/timeout
-printf '#!/usr/bin/env bash\n' >scripts/mutants
-chmod +x bin/timeout scripts/mutants
-echo 'fn one() {}' >crates/one/src/lib.rs
+# It says with what it was called, and its verdicts are those in the file `says`.
+cat >scripts/mutants <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = --verdicts ]; then cat says; else echo "$4 $(head -1 "$3")" >>target/night/given; fi
+FAKE
+printf '#!/usr/bin/env bash\ncat there-are\n' >bin/cargo
+chmod +x bin/cargo scripts/mutants
+echo 'fn one() {}' >crates/store/src/access.rs
+echo 'fn two() {}' >crates/store/src/unheard_of.rs
+echo 'fn three() {}' >crates/scim/src/app.rs
 git init -q
 git add crates
-git -c user.name=test -c user.email=test@example.com commit -q -m one
+commit() { git -c user.name=test -c user.email=test@example.com commit -q -m "$1"; }
+commit one
+before="$(git rev-parse HEAD)"
+echo >>crates/store/src/access.rs
+git add crates
+commit two
 export PATH="$there/bin:$PATH"
+unset GITHUB_STEP_SUMMARY
+export EVERY=0.1
 
 night=target/night
-one='crates/one/src/lib.rs:1:1: replace one with ()'
-two='crates/one/src/lib.rs:2:1: replace two with ()'
-version="$(git rev-parse HEAD:crates/one/src/lib.rs)"
-printf '%s\n' "$one" "$two" >"$night/todo"
-cp "$night/todo" "$night/names"
-git rev-parse HEAD >"$night/head"
-echo "the commit before" >"$night/state/base"
-: >"$night/still"
-: >"$night/state/judged"
+state="$night/state"
+one='crates/store/src/access.rs:2:1: replace one with ()'
+two='crates/store/src/unheard_of.rs:2:1: replace two with ()'
+version="$(git rev-parse HEAD:crates/store/src/access.rs)"
+{
+  echo "$two"
+  echo "$one"
+  for line in $(seq 100); do echo "crates/scim/src/app.rs:$line:$line: replace three with ()"; done
+} >there-are
+# begin: nothing is judged, and everything since the first commit is to judge.
+begin() {
+  rm -rf "$night"
+  mkdir -p "$state"
+  echo "$before" >"$state/base"
+}
+# tonight <verdict>...: a whole night on one machine. What it is red for is in `red`.
+tonight() {
+  red=
+  scripts/mutants-night plan 4 >"$night.plan" 2>"$night.forecast" || wrong "no plan: $(cat "$night.forecast")"
+  printf '%s\n' "$@" | sed '/^$/d' >says
+  rm -f "$night"/verdicts.*
+  MINUTES=180 scripts/mutants-night share 0 1 2>/dev/null || wrong "the machine failed"
+  scripts/mutants-night end >/dev/null || red=yes
+}
+says() { grep -qF -- "$1" "$night/told" || wrong "$2. It says: $(cat "$night/told")"; }
 
-# Three hours are three hours, whatever the clock says and whenever GitHub begins.
-MINUTES=180 scripts/mutants-night share 0 2 2>/dev/null
-[ "$(cat "$night/given")" = 10800 ] || wrong "three hours are 10800 seconds, and it was given $(cat "$night/given")"
+# The order, and the sample.
+begin
+tonight "caught $one"
+[ "$(head -2 "$night/todo")" = "$one"$'\n'"$two" ] || wrong "what decides who gets in is not first: $(head -2 "$night/todo")"
+sample="$(grep -c scim "$night/todo")"
+{ [ "$sample" -gt 0 ] && [ "$sample" -lt 30 ]; } || wrong "one in ten of the last tier is asked about, and it is $sample of 100"
+cp "$night/todo" first
+grep -q '^| 1 | 1 | ' "$night.forecast" || wrong "the forecast does not count the first tier: $(cat "$night.forecast")"
+[ "$(cat "$night/given")" = "--near $one" ] || wrong "the tests nearby are not asked first: $(cat "$night/given")"
 
-# Nothing judged: red, the first line says so, and no name reads as if it had survived.
-if scripts/mutants-night end >/dev/null; then wrong "a night that judged nothing is not green"; fi
-[[ "$(head -1 "$night/told")" == "## Nothing could be judged: 2 mutants "* ]] ||
-  wrong "the first line does not say that nothing was judged: $(head -1 "$night/told")"
-if grep -q "replace" "$night/told"; then wrong "it lists what nobody judged"; fi
-[ "$(cat "$night/state/base")" = "the commit before" ] || wrong "the next night would pass over what is left"
+# One of them judged: green, not finished, the others counted and not named, and the next night goes on.
+[ -z "$red" ] || wrong "a night that found nothing and is not finished is red"
+says "## Not finished" "the first line does not say that it is not finished"
+if grep -qF "$two" "$night/told"; then wrong "what is left reads as if it had survived"; fi
+says "| 4 | 100 | 0 | $sample | $((100 - sample)) |" "it does not count what the sample leaves out"
+[ "$(cat "$state/judged")" = "caught $version $one" ] || wrong "the verdict is lost: $(cat "$state/judged")"
+[ "$(cat "$state/base")" = "$before" ] || wrong "the next night would pass over the others"
 
-# One of two judged: green, the other is named as left, and the next night begins where this one did.
-echo "caught $one" >"$night/verdicts.0"
-scripts/mutants-night end >/dev/null || wrong "a night that got through a part of it is green"
-grep -qF "$two" "$night/told" || wrong "it does not name what is left"
-[ "$(cat "$night/state/judged")" = "caught $version $one" ] || wrong "the verdict is lost: $(cat "$night/state/judged")"
-[ "$(cat "$night/state/base")" = "the commit before" ] || wrong "the next night would pass over the other"
+# A night after it that judges nothing is red, and takes away no verdict of the one before.
+tonight ""
+[ -n "$red" ] || wrong "a night that judged nothing is green"
+says "## Nothing could be judged" "the first line does not say that nothing was judged"
+[ "$(cat "$state/judged")" = "caught $version $one" ] || wrong "it took away what was judged before"
+[ "$(sed 1d first)" = "$(cat "$night/todo")" ] || wrong "what is judged is judged again, or the sample is another one"
 
-# A night after it that judges nothing takes away no verdict of the one before.
-cp "$night/state/judged" "$night/still"
-echo "$two" >"$night/todo"
-rm "$night/verdicts.0"
-if scripts/mutants-night end >/dev/null; then wrong "that night is not green either"; fi
-[ "$(cat "$night/state/judged")" = "caught $version $one" ] || wrong "it took away what was judged before"
+# A survivor is told once, and is red that once: also when its line has moved and its file is another.
+tonight "near $two"
+[ -n "$red" ] || wrong "a survivor that nobody has told yet is green"
+says "New: no test nearby notices them" "it does not say on which tests that rests"
+echo >>crates/store/src/unheard_of.rs
+git add crates
+commit three
+sed -i.old 's/unheard_of.rs:2:/unheard_of.rs:3:/' there-are
+two="${two/:2:/:3:}"
+tonight "near $two"
+[ -z "$red" ] || wrong "what was told is told again"
+says "Known: no test nearby notices them" "a survivor that stands is not named"
 
-# Both judged: the next night begins at this commit.
-echo "missed $two" >"$night/verdicts.1"
-scripts/mutants-night end >/dev/null || wrong "a survivor is told, and makes nothing red"
-grep -q "Survivors that are new: 1" "$night/told" || wrong "the survivor is not told"
-[ "$(cat "$night/state/base")" = "$(git rev-parse HEAD)" ] || wrong "the next night does not begin here"
+# It goes to all other tests once the tests nearby are done with everything.
+tonight "$(sed 's/^/caught /' "$night/todo" | grep scim)"
+[ "$(cat "$night/far")" = "$two" ] || wrong "the tests further off are not asked about it: $(cat "$night/far")"
+tail -1 "$night/given" | grep -qF -- "--far $two" || wrong "the other tests are not asked last: $(cat "$night/given")"
+[ "$(cat "$state/base")" = "$before" ] || wrong "the next night would pass over what was not asked of all tests"
+tonight "missed $two"
+[ -z "$red" ] || wrong "what was told as not noticed nearby is told again"
+says "## Finished" "the first line does not say that it is finished"
+[ "$(cat "$state/base")" = "$(git rev-parse HEAD)" ] || wrong "the next night does not begin here"
+[ "$(cat "$state/passed")" = "$((100 - sample))" ] || wrong "how many were left out is forgotten: $(cat "$state/passed")"
+
+# In the last tier the other tests are never asked, and that is what it says.
+begin
+last="$(grep scim first | head -1)"
+tonight "near $last"
+says "New, in the last tier: no test nearby notices them, and the others are never asked: 1" "it promises what never comes"
+
+# When its time is over nothing of it goes on, or that would break the code while it is tried as it is.
+cp scripts/mutants judges
+cat >scripts/mutants <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = --verdicts ]; then exit; fi
+echo broken >>crates/store/src/access.rs
+set -m
+bash -c 'sleep 3; echo broken >>crates/store/src/access.rs' &
+wait
+FAKE
+RESERVE=180 MINUTES=180 EVERY=1 scripts/mutants-night share 0 1 2>/dev/null || wrong "a machine whose time is over is red"
+sleep 3
+git diff --quiet || wrong "what was cut off goes on, and breaks the code"
+mv judges scripts/mutants
+
+# --- scripts/mutants itself, with something in place of cargo. Each mutant is caught, and two tests were under way.
+cp "$(dirname "$script")/mutants" scripts/mutants
+mkdir -p .config .cargo world
+printf '[profile.mutants]\n' >.config/nextest.toml
+echo 'minimum_test_timeout = 600' >.cargo/mutants.toml
+cat >bin/cargo <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  *--list*) cat there-are; exit ;;
+  mutants*)
+    out="$3/mutants.out"
+    mkdir -p "$out/log"
+    touch "$out"/{unviable,missed,timeout}.txt
+    LC_ALL=C sort there-are | LC_ALL=C comm -23 - "$out/caught.txt" >mine
+    if [ -e world/does-not-build ] || [ -e world/no-mutant-builds ]; then cp mine "$out/unviable.txt"; exit 0; fi
+    cat mine >>"$out/caught.txt"
+    while read -r name; do
+      printf '*** %s\n       START [      ] (1/2) hallkeep-store access::one\n       START [      ] (2/2) hallkeep-store access::two\n  TRY 2 FAIL [  0.1s] (2/2) hallkeep-store access::two\n' "$name" >"$out/log/$((n += 1)).log"
+    done <mine ;;
+  *--no-run*--no-fail-fast* | *--no-fail-fast*--no-run*) exit 2 ;; # As the real one.
+  nextest*)
+    [ ! -e world/does-not-build ] || { echo "error: could not compile"; exit 101; }
+    # Both want the same port, so the second fails, and alone it does not.
+    asked="$*"
+    for word in "$@"; do case "$word" in --config-file=*) asked="$asked $(cat "${word#*=}")" ;; esac; done
+    if [ -e world/one-port ] && [[ "$asked" == *access::one* && "$asked" == *access::two* ]]; then
+      echo "  TRY 2 FAIL [  0.1s] (2/2) hallkeep-store access::two"
+      exit 100
+    fi ;;
+esac
+FAKE
+touch bin/cargo-mutants bin/cargo-nextest
+chmod +x bin/*
+echo "$one" >there-are
+export HALLKEEP_TEST_DATABASE_URL=none
+# judged: what scripts/mutants says of the one mutant, and its code.
+judged() {
+  code=0
+  scripts/mutants "$before" --near --in-place >out 2>&1 || code=$?
+  scripts/mutants --verdicts 2>/dev/null || true
+}
+[ "$(judged)" = "caught $one" ] || wrong "a mutant that a test caught is not caught: $(cat out)"
+touch world/no-mutant-builds
+[ "$(judged)" = "unviable $one" ] || wrong "a mutant that does not compile, where the code as it is does, is not judged: $(cat out)"
+rm world/no-mutant-builds
+for fault in does-not-build one-port; do
+  touch "world/$fault"
+  [ -z "$(judged)" ] || wrong "$fault: the code as it is fails too, and the mutant counts as judged"
+  judged >/dev/null
+  [ "$code" -eq 4 ] || wrong "$fault: it ends with $code, as if it had judged"
+  # The whole night: red, it says why, and the next one asks again.
+  begin
+  scripts/mutants-night plan 1 >/dev/null 2>&1
+  if MINUTES=180 scripts/mutants-night share 0 1 >/dev/null 2>&1; then wrong "$fault: the machine is green"; fi
+  if scripts/mutants-night end >/dev/null; then wrong "$fault: the night is green"; fi
+  says "code as it is fails too" "$fault: it does not say that nothing counts"
+  scripts/mutants-night plan 1 >/dev/null 2>&1
+  [ "$(cat "$night/todo")" = "$one" ] || wrong "$fault: the next night passes over it"
+  rm "world/$fault"
+done
 
 [ -z "$bad" ] || exit 1
-echo "The night keeps its time and says what it did."
+echo "The night keeps its order and its time, and says what it did."
