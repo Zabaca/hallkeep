@@ -1,0 +1,617 @@
+//! A key ring, one of its keys or a signing key that is lost for good, by the commands (refusal R77).
+
+#![cfg(test)]
+
+mod support;
+
+use hallkeep_core::SamlLogins;
+use hallkeep_keys::{KeyRing, Place, Purpose, Sealed};
+use hallkeep_saml_sign_in::new_key;
+use hallkeep_store::testing::{Fixture, TestDatabase};
+use support::{Server, command, run};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// Each column with something sealed: its table, the column, whose it is, its row and which rows.
+const SEALED: [(&str, &str, &str, &str, &str, Purpose); 10] = [
+    (
+        "signing_keys",
+        "private_key",
+        "issuer_id",
+        "id",
+        "state <> 'past'",
+        Purpose::SigningKey,
+    ),
+    (
+        "second_steps",
+        "sealed",
+        "person_id",
+        "id",
+        "kind = 'totp'",
+        Purpose::SecondStep,
+    ),
+    (
+        "jobs",
+        "sealed",
+        "coalesce(organization_id, person_id, id)",
+        "id",
+        "done_at IS NULL",
+        Purpose::Job,
+    ),
+    (
+        "email_codes",
+        "sealed",
+        "id",
+        "id",
+        "used_at IS NULL",
+        Purpose::EmailCode,
+    ),
+    (
+        "mail_settings",
+        "password",
+        "organization_id",
+        "organization_id",
+        "true",
+        Purpose::MailPassword,
+    ),
+    (
+        "approvals",
+        "request",
+        "organization_id",
+        "id",
+        "true",
+        Purpose::Approval,
+    ),
+    (
+        "saml_keys",
+        "private_key",
+        "organization_id",
+        "id",
+        "true",
+        Purpose::SamlKey,
+    ),
+    (
+        "provisioning",
+        "token",
+        "organization_id",
+        "app_id",
+        "true",
+        Purpose::AppToken,
+    ),
+    (
+        "outside_secrets",
+        "sealed",
+        "organization_id",
+        "login_id",
+        "true",
+        Purpose::OutsideSecret,
+    ),
+    (
+        "outside_begun",
+        "sealed",
+        "login_id",
+        "id",
+        "true",
+        Purpose::OutsideBegun,
+    ),
+];
+/// What is sealed stands in no message and no log.
+const SECRET: &str = "a-secret-nobody-may-read";
+
+/// A fixture with something in every one of those columns that `of` gives a ring for, and its program stopped.
+struct Lost {
+    server: Server,
+    a: Uuid,
+    b: Uuid,
+}
+
+fn line() -> String {
+    KeyRing::new_line().unwrap().to_string()
+}
+
+fn ring(lines: &str) -> KeyRing {
+    KeyRing::parse(lines).unwrap()
+}
+
+/// What its line is called in messages.
+fn name(line: &str) -> String {
+    ring(line).names().pop().unwrap()
+}
+
+impl Lost {
+    /// With `b`'s rows sealed by another ring key, when there is one. Those of nobody in `a` go with `b`.
+    async fn with(first: &str, second: Option<&str>) -> Self {
+        let Fixture {
+            database,
+            store,
+            a,
+            b,
+            ..
+        } = Fixture::create().await;
+        let (a, b) = (a.organization, b.organization);
+        database
+            .run(
+                "DELETE FROM signing_keys; DELETE FROM key_ring_checks;
+                DELETE FROM saml_apps_staying; DELETE FROM saml_keys",
+            )
+            .await;
+        let mut server = Server::over(database, store);
+        server.stop();
+        // Hallkeep has used both, and each has its mark.
+        let all = format!("{first}\n{}", second.unwrap_or_default());
+        server
+            .database
+            .run("DELETE FROM signing_keys; DELETE FROM key_ring_checks")
+            .await;
+        for lines in [first, &all] {
+            server.give_ring(lines);
+            server.start_again();
+            server.stop();
+        }
+        let now = OffsetDateTime::now_utc();
+        for id in [a, b] {
+            let by = hallkeep_core::Acting::operator(id);
+            let new = new_key(&ring(first), id, now).unwrap();
+            server.store.begin_saml(&by, &new, now).await.unwrap();
+        }
+        server
+            .database
+            .run(
+                "UPDATE mail_settings SET login = 'letters', password = '';
+                INSERT INTO jobs (id, organization_id, kind, key, sealed)
+                    SELECT gen_random_uuid(), id, 'test_mail', 'letter', '' FROM organizations",
+            )
+            .await;
+        let lost = Self {
+            server,
+            a: a.as_uuid(),
+            b: b.as_uuid(),
+        };
+        let (first, second) = (ring(first), second.map(ring));
+        for (table, column, owner, row, which, purpose) in SEALED {
+            if matches!(purpose, Purpose::SigningKey | Purpose::SamlKey) {
+                continue;
+            }
+            let rows = format!(
+                "SELECT coalesce(string_agg({owner} || ' ' || {row}, ','), '') FROM {table}
+                WHERE {which} AND {column} IS NOT NULL"
+            );
+            for one in lost.value(rows).await.split(',') {
+                let (owner_id, row_id) = one
+                    .split_once(' ')
+                    .unwrap_or_else(|| panic!("nothing in {table}"));
+                let place = Place {
+                    purpose,
+                    owner: owner_id.parse().unwrap(),
+                    row: row_id.parse().unwrap(),
+                };
+                let ring = match &second {
+                    Some(second) if place.owner == lost.b => second,
+                    _ => &first,
+                };
+                let sealed = hex(ring.seal(&place, SECRET.as_bytes()).unwrap().as_bytes());
+                lost.run(format!(
+                    "UPDATE {table} SET {column} = decode('{sealed}', 'hex') WHERE {owner} = '{owner_id}' AND {row} = '{row_id}'"
+                ))
+                .await;
+            }
+        }
+        lost
+    }
+
+    async fn run(&self, sql: impl Into<String>) {
+        self.server.database.run(sql).await;
+    }
+
+    async fn value(&self, sql: impl Into<String>) -> String {
+        self.server.database.value(sql).await
+    }
+
+    /// Every row of what the commands may touch.
+    async fn all(&self) -> String {
+        let mut all = String::new();
+        let tables = SEALED.map(|one| one.0);
+        for table in tables
+            .into_iter()
+            .chain(["key_ring_checks", "saml_apps_staying", "audit_log"])
+        {
+            let rows = format!(
+                "SELECT coalesce(string_agg(t::text, ';' ORDER BY t::text), '') FROM {table} t"
+            );
+            all += &format!("{table}: {}\n", self.value(rows).await);
+        }
+        all
+    }
+
+    /// How many values in every column open with this ring, and how many are there.
+    async fn opening(&self, ring: &KeyRing, of: Option<Uuid>) -> Vec<(&'static str, usize, usize)> {
+        let mut all = Vec::new();
+        for (table, column, owner, row, which, purpose) in SEALED {
+            let of = of.map_or_else(String::new, |of| format!("AND {owner} = '{of}'"));
+            let rows = format!(
+                "SELECT coalesce(string_agg({owner} || ' ' || {row} || ' ' || encode({column}, 'hex'), ','), '')
+                FROM {table} WHERE {which} AND {column} IS NOT NULL {of}"
+            );
+            let rows = self.value(rows).await;
+            let rows: Vec<_> = rows.split(',').filter(|row| !row.is_empty()).collect();
+            let opens = rows.iter().filter(|one| {
+                let parts: Vec<_> = one.split(' ').collect();
+                let place = Place {
+                    purpose,
+                    owner: parts[0].parse().unwrap(),
+                    row: parts[1].parse().unwrap(),
+                };
+                ring.open(&place, &Sealed::from_bytes(bytes(parts[2])))
+                    .is_ok()
+            });
+            all.push((table, opens.count(), rows.len()));
+        }
+        all
+    }
+
+    fn says(&self, ring: &str, arguments: &[&str]) -> (bool, String) {
+        says(&self.server.database, ring, arguments)
+    }
+}
+
+fn says(database: &TestDatabase, ring: &str, arguments: &[&str]) -> (bool, String) {
+    let mut command = command(database, arguments);
+    let out = command.env(KeyRing::VARIABLE, ring).output().unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    for line in ring.lines() {
+        assert!(!said.contains(line), "the key ring is on the screen");
+    }
+    assert!(!said.contains(SECRET));
+    (out.status.success(), said)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let pairs = hex.as_bytes().chunks(2);
+    pairs
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+/// Refusal R77. Until somebody names what is lost, a key ring that is the wrong one costs nothing.
+#[tokio::test]
+async fn a_wrong_key_ring_takes_nothing_out() {
+    let (right, wrong) = (line(), line());
+    let mut lost = Lost::with(&right, None).await;
+    let before = lost.all().await;
+    let (right_name, other_name) = (name(&right), name(&wrong));
+
+    let (good, said) = lost.says(&wrong, &["key-ring", "lost"]);
+    assert!(!good && said.contains("[not_sure]"), "{said}");
+    for part in [
+        "Nothing in this database opens with this key ring",
+        "wrong file",
+        &format!("hk_ring_{right_name}"),
+        &format!("This one has {other_name}"),
+        "Authenticator apps of people: ",
+        "Mail servers of organizations: 2",
+        "Outside logins: ",
+        "Apps in which Hallkeep looks after the accounts: 2",
+        "The certificate that apps trust",
+    ] {
+        assert!(said.contains(part), "{part} is not in: {said}");
+    }
+    let whole = wrong.trim();
+    for (named, code) in [
+        (vec![other_name.as_str()], "[ring_key_not_named]"),
+        (
+            vec![right_name.as_str(), other_name.as_str()],
+            "[ring_key_not_named]",
+        ),
+        (vec![whole], "[value_wrong]"),
+    ] {
+        let arguments = [&["key-ring", "lost"][..], &named, &["--yes"]].concat();
+        let (good, said) = lost.says(&wrong, &arguments);
+        assert!(!good && said.contains(code), "{said}");
+        assert!(!said.contains(whole));
+    }
+    // A yes names what is lost.
+    assert!(!lost.says(&wrong, &["key-ring", "lost", "--yes"]).0);
+    let (good, said) = lost.says(&right, &["key-ring", "lost"]);
+    assert!(good && said.contains("No ring key is missing"), "{said}");
+    assert_eq!(lost.all().await, before);
+
+    // One that serves has the right one.
+    lost.server.start_again();
+    lost.server.stop();
+    lost.run("DELETE FROM audit_log WHERE kind = 'never'").await;
+    let _serves = lost.server.copy();
+    let sure = ["key-ring", "lost", &right_name, "--yes"];
+    let before = lost.opening(&ring(&right), None).await;
+    let (good, said) = lost.says(&wrong, &sure);
+    assert!(!good && said.contains("[hallkeep_serves]"), "{said}");
+    assert!(said.contains("HALLKEEP_KEY_RING_FILE"), "{said}");
+    assert!(
+        lost.says(&wrong, &["key-ring", "lost"])
+            .1
+            .contains("is at work on this database")
+    );
+    assert_eq!(lost.opening(&ring(&right), None).await, before);
+}
+
+/// Refusal R77. A look brings no database up to date, and an empty one stays empty.
+#[tokio::test]
+async fn a_database_that_is_not_up_to_date_is_left_as_it_is() {
+    let database = TestDatabase::create().await;
+    for arguments in [&["key-ring", "lost"][..], &["signing-key", "new"]] {
+        let (good, said) = says(&database, &line(), arguments);
+        assert!(!good && said.contains("[database_schema_older]"), "{said}");
+    }
+    let there = "SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'hallkeep'";
+    assert_eq!(database.value(there).await, "0");
+}
+
+#[tokio::test]
+async fn a_lost_key_ring_is_given_up_and_hallkeep_goes_on_with_another() {
+    let (old, new) = (line(), line());
+    let mut lost = Lost::with(&old, None).await;
+    let (a, b) = (lost.a, lost.b);
+    // Also what an organization has that has ended and can be brought back.
+    lost.run(format!(
+        "INSERT INTO organization_ends (organization_id, ended_at) VALUES ('{b}', now())"
+    ))
+    .await;
+    // One of them was only setting it up.
+    lost.run("UPDATE second_steps SET confirmed_at = now() WHERE id <> (SELECT min(id::text)::uuid FROM second_steps)")
+        .await;
+    let steps: usize = lost
+        .value("SELECT count(*) FROM second_steps")
+        .await
+        .parse()
+        .unwrap();
+    let old_name = name(&old);
+
+    // It is stopped half way, at its last step.
+    lost.run(
+        "CREATE FUNCTION public.stops() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            IF NEW.kind = 'ring_key_lost' AND NEW.organization_id IS NULL THEN RAISE EXCEPTION 'stopped'; END IF;
+            RETURN NEW; END $$;
+        CREATE TRIGGER stops BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION public.stops()",
+    )
+    .await;
+    let before = lost.all().await;
+    let sure = ["key-ring", "lost", &old_name, "--yes"];
+    assert!(!lost.says(&new, &sure).0);
+    assert_eq!(lost.all().await, before);
+    lost.run("DROP TRIGGER stops ON audit_log").await;
+
+    let (good, said) = lost.says(&new, &sure);
+    assert!(good && said.starts_with("Done."), "{said}");
+    // Whatever is left opens with the new one, and nobody gets in with less than before.
+    let left = lost.opening(&ring(&new), None).await;
+    for (table, opens, there) in &left {
+        assert_eq!(opens, there, "{table}");
+    }
+    let of = |table| left.iter().find(|one| one.0 == table).unwrap().2;
+    assert_eq!(of("second_steps"), steps - 1);
+    assert_eq!(of("provisioning"), 2);
+    assert_eq!(of("saml_keys"), 2);
+    for table in [
+        "signing_keys",
+        "jobs",
+        "email_codes",
+        "mail_settings",
+        "approvals",
+        "outside_secrets",
+        "outside_begun",
+    ] {
+        assert_eq!(of(table), 0, "{table}");
+    }
+    assert_eq!(
+        lost.value(
+            "SELECT count(*) FROM mail_settings WHERE host = 'mail.example.com' AND login IS NULL"
+        )
+        .await,
+        "2"
+    );
+    assert_eq!(
+        lost.value("SELECT count(*) FROM provisioning WHERE stopped = 'token_refused'")
+            .await,
+        "2"
+    );
+    assert_eq!(
+        lost.value("SELECT count(*) FROM approvals WHERE outdated_at IS NULL")
+            .await,
+        "0"
+    );
+    assert_eq!(
+        lost.value("SELECT count(*) FROM key_ring_checks").await,
+        "1"
+    );
+
+    let logged = "SELECT coalesce(string_agg(t::text, ';'), '') FROM audit_log t WHERE kind IN ('ring_key_lost', 'ring_key_added', 'saml_key_added', 'saml_key_ended')";
+    let logged = lost.value(logged).await;
+    assert!(logged.contains(&old_name));
+    for secret in [SECRET, old.trim(), new.trim()] {
+        assert!(!logged.contains(secret));
+    }
+    for id in [a, b] {
+        let own = format!(
+            "SELECT count(*) FROM audit_log WHERE kind = 'ring_key_lost' AND organization_id = '{id}'"
+        );
+        assert_eq!(lost.value(own).await, "1");
+    }
+    let (good, said) = lost.says(&new, &["key-ring", "lost"]);
+    assert!(good && said.contains("No ring key is missing"), "{said}");
+
+    // From now on the old one is the wrong one.
+    assert!(lost.server.try_to_start().contains("key_ring_wrong"));
+    lost.server.give_ring(&new);
+    lost.server.start_again();
+    assert_eq!(
+        lost.value("SELECT count(*) FROM signing_keys WHERE state <> 'past'")
+            .await,
+        "1"
+    );
+}
+
+/// One line is missing in the key ring, and what was sealed with the others goes on as it was.
+#[tokio::test]
+async fn only_what_was_sealed_with_the_lost_key_goes() {
+    let (gone, kept) = (line(), line());
+    let lost = Lost::with(&gone, Some(&kept)).await;
+    let (a, b) = (lost.a, lost.b);
+    let rows = async |table: &str, of: Uuid| {
+        let rows = format!(
+            "SELECT coalesce(string_agg(t::text, ';' ORDER BY t::text), '') FROM {table} t WHERE organization_id = '{of}'"
+        );
+        lost.value(rows).await
+    };
+    let tables = [
+        "mail_settings",
+        "approvals",
+        "provisioning",
+        "outside_secrets",
+        "jobs",
+    ];
+    let mut before = Vec::new();
+    for table in tables {
+        before.push((rows(table, a).await, rows(table, b).await));
+    }
+    let gone_name = name(&gone);
+    let (_, said) = lost.says(&kept, &["key-ring", "lost"]);
+    assert!(said.contains("a line is missing in it"), "{said}");
+    assert!(said.contains("Mail servers of organizations: 1"), "{said}");
+    assert!(!said.contains(&name(&kept)), "{said}");
+
+    let (good, said) = lost.says(&kept, &["key-ring", "lost", &gone_name, "--yes", "--json"]);
+    assert!(good, "{said}");
+    let told: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(told["ring_keys"], serde_json::json!([gone_name]));
+    assert_eq!(told["lost"]["mail_password"], 1);
+    for (table, (of_a, of_b)) in tables.into_iter().zip(before) {
+        assert_ne!(rows(table, a).await, of_a, "{table}");
+        assert_eq!(rows(table, b).await, of_b, "{table}");
+    }
+    for (table, opens, there) in lost.opening(&ring(&kept), None).await {
+        assert_eq!(opens, there, "{table}");
+    }
+}
+
+/// What a key beside the one that signs is good for, when either is lost.
+#[tokio::test]
+async fn a_key_for_saml_that_opens_takes_the_place_of_a_lost_one() {
+    let (gone, kept) = (line(), line());
+    let lost = Lost::with(&gone, Some(&kept)).await;
+    let now = OffsetDateTime::now_utc();
+    let signs = async |of: Uuid| {
+        lost.value(format!("SELECT string_agg(id::text, ',') FROM saml_keys WHERE organization_id = '{of}' AND signs")).await
+    };
+    // In `a` the next one opens. In `b` the one that signs does, and the one beside it is lost.
+    let (of_a, of_b) = (
+        hallkeep_core::OrganizationId::from_uuid(lost.a),
+        hallkeep_core::OrganizationId::from_uuid(lost.b),
+    );
+    let next = new_key(&ring(&kept), of_a, now).unwrap();
+    let by = hallkeep_core::Acting::operator(of_a);
+    lost.server
+        .store
+        .add_next_saml_key(&by, &next, now)
+        .await
+        .unwrap();
+    let by = hallkeep_core::Acting::operator(of_b);
+    let stays = new_key(&ring(&kept), of_b, now).unwrap();
+    lost.server
+        .store
+        .add_next_saml_key(&by, &stays, now)
+        .await
+        .unwrap();
+    lost.server
+        .store
+        .sign_with_saml_key(&by, stays.id, &hallkeep_core::SamlSignsFor::Every, now)
+        .await
+        .unwrap();
+
+    let (_, said) = lost.says(&kept, &["key-ring", "lost"]);
+    assert!(
+        said.contains("signs with its other certificate for SAML"),
+        "{said}"
+    );
+    assert!(!said.contains("gets a new certificate"), "{said}");
+    let (good, said) = lost.says(&kept, &["key-ring", "lost", &name(&gone), "--yes"]);
+    assert!(good, "{said}");
+    assert_eq!(signs(lost.a).await, next.id.to_string());
+    assert_eq!(signs(lost.b).await, stays.id.to_string());
+    assert_eq!(lost.value("SELECT count(*) FROM saml_keys").await, "2");
+}
+
+/// A signing key whose row was changed goes, and no other. Hallkeep may be at work meanwhile.
+#[tokio::test]
+async fn a_signing_key_that_does_not_open_gives_way_to_a_new_one() {
+    let right = line();
+    let mut lost = Lost::with(&right, None).await;
+    let keys = "SELECT coalesce(string_agg(id::text, ',' ORDER BY id), '') FROM signing_keys";
+    let first = lost.value(keys).await;
+    let (good, said) = lost.says(&right, &["signing-key", "new", "--yes"]);
+    assert!(good && said.contains("nothing was changed"), "{said}");
+    let (good, said) = lost.says(&line(), &["signing-key", "new", "--yes"]);
+    assert!(!good && said.contains("[key_ring_wrong]"), "{said}");
+    assert!(said.contains("hallkeep key-ring lost"), "{said}");
+    assert_eq!(lost.value(keys).await, first);
+
+    lost.server.start_again();
+    lost.run("UPDATE signing_keys SET private_key = set_byte(private_key, length(private_key) - 1, get_byte(private_key, length(private_key) - 1) # 1)")
+        .await;
+    let (good, said) = lost.says(&right, &["signing-key", "new"]);
+    assert!(!good && said.contains("[not_sure]"), "{said}");
+    assert_eq!(lost.value(keys).await, first);
+    let (good, said) = lost.says(&right, &["signing-key", "new", "--yes"]);
+    assert!(good && said.starts_with("Done."), "{said}");
+    assert!(!lost.value(keys).await.contains(&first));
+    let removed = format!(
+        "SELECT count(*) FROM audit_log WHERE kind = 'signing_key_removed' AND details::text LIKE '%{first}%'"
+    );
+    assert_eq!(lost.value(removed).await, "1");
+    // The one that runs is not in the way of the next, which makes one at once.
+    let _next = lost.server.copy();
+    let second = lost.value(keys).await;
+    assert!(!second.is_empty() && second != first);
+    assert_eq!(lost.server.browser().get("/readyz").await.status, 200);
+}
+
+/// A column of bytes that is new is named here: among what the command goes through, or as nothing sealed.
+#[tokio::test]
+async fn every_sealed_column_is_gone_through() {
+    let database = TestDatabase::ready().await;
+    let columns =
+        "SELECT string_agg(table_name || '.' || column_name, ' ' ORDER BY table_name, column_name)
+        FROM information_schema.columns WHERE table_schema = 'hallkeep' AND data_type = 'bytea'";
+    let there = database.value(columns).await;
+    let open: Vec<_> = there
+        .split(' ')
+        .filter(|column| *column != "key_ring_checks.sealed")
+        .filter(|column| {
+            !SEALED
+                .iter()
+                .any(|one| *column == format!("{}.{}", one.0, one.1))
+        })
+        .collect();
+    assert_eq!(open, NOT_SEALED.split_whitespace().collect::<Vec<_>>());
+    let (good, said) = run(&database, &["key-ring", "lost", "--help"]);
+    assert!(good && said.contains("--yes"));
+}
+
+/// Hashes, pictures, certificates and the like.
+const NOT_SEALED: &str = "
+    _sqlx_migrations.checksum agent_sign_ins.access agent_sign_ins.code agent_sign_ins.refresh
+    agent_sign_ins.refresh_before agent_sign_ins.salt approvals.link_hash approvals.request_hash auth_codes.hash
+    created_once.request_hash customer_letters.address_mark customers_by_sign_up.address_hash
+    email_codes.browser_hash first_steps.browser_hash front_checks.proxy_key_hash front_sessions.cookie_hash
+    invitations.token_hash jobs.came_from keys.hash last_turns.came_from looks.picture looks.picture_dark
+    moves.print oidc_connections.client_secret_hash outside_begun.browser_hash outside_begun.share
+    outside_begun.state_hash outside_certificates.certificate outside_certificates.fingerprint
+    outside_certificates.key_hash outside_known_keys.key_hash outside_logins.tried_with
+    passkey_steps.browser_hash passkey_steps.share passkeys.credential_id pending_requests.browser_hash
+    pending_requests.share pictures.hash pictures.png provisioning_previews.print recovery_links.browser_hash
+    recovery_links.token_hash refresh_tokens.hash refresh_tokens.salt saml_keys.certificate saml_names.name
+    saml_requests.hash saml_seen.assertion_hash second_steps.code_hash sessions.cookie_hash
+    setup_links.token_hash told_addresses.address tries.what
+";

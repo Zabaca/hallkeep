@@ -300,7 +300,7 @@ impl Tx<InOrganization> {
         }
     }
 
-    async fn nobody_stays(&mut self) -> Result<()> {
+    pub(crate) async fn nobody_stays(&mut self) -> Result<()> {
         sqlx::query("DELETE FROM saml_apps_staying WHERE organization_id = $1")
             .bind(self.organization())
             .execute(self.connection())
@@ -393,7 +393,7 @@ impl Tx<InOrganization> {
         self.saml_keys_there().await
     }
 
-    async fn add_saml_key(
+    pub(crate) async fn add_saml_key(
         &mut self,
         by: &Acting,
         new: &NewSamlKey,
@@ -430,7 +430,7 @@ impl Tx<InOrganization> {
 
     /// All of it in one statement, and so from one moment. The issuer is the one that apps are added to.
     /// With the private halves, since a certificate is worth nothing until it was held against its own.
-    async fn saml_keys(&mut self) -> Result<Option<SamlKeys>> {
+    pub(crate) async fn saml_keys(&mut self) -> Result<Option<SamlKeys>> {
         let rows = sqlx::query(
             "SELECT id, signs, has_signed, since, certificate, ends_at, private_key,
                 (SELECT origin FROM issuers ORDER BY id LIMIT 1) AS origin,
@@ -462,6 +462,10 @@ impl Tx<InOrganization> {
         let keys = SamlKeys::new(origin, organization, active, beside);
         Ok(Some(keys.with_staying(staying)))
     }
+}
+
+pub(crate) fn print_of(certificate: &[u8]) -> Vec<u8> {
+    digest(&SHA256, certificate).as_ref().to_vec()
 }
 
 /// The apps that stay with this key.

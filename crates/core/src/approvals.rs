@@ -424,6 +424,7 @@ impl Event {
             | Self::AgentAdded { .. }
             | Self::KeyEnded { .. }
             | Self::RingKeyAdded
+            | Self::RingKeyLost { .. }
             | Self::SigningKeyAdded { .. }
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }

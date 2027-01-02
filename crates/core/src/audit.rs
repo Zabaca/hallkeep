@@ -482,6 +482,12 @@ pub enum Event {
 
     /// The database was used with a ring key for the first time.
     RingKeyAdded,
+    /// What was sealed with these ring keys was taken out, since whoever runs Hallkeep has them no more. `lost` has
+    /// how many of each kind there were, such as `mail_password`. In the log of an organization they are its own.
+    RingKeyLost {
+        ring_keys: Vec<String>,
+        lost: BTreeMap<String, u32>,
+    },
     SigningKeyAdded {
         key: Uuid,
     },
@@ -1304,6 +1310,7 @@ impl Event {
             | Self::AgentAdded { .. }
             | Self::KeyMade { .. }
             | Self::RingKeyAdded
+            | Self::RingKeyLost { .. }
             | Self::SigningKeyAdded { .. }
             | Self::SigningKeyActivated { .. }
             | Self::SigningKeyRetired { .. }
@@ -1418,6 +1425,7 @@ impl Event {
         "key_made",
         "key_ended",
         "ring_key_added",
+        "ring_key_lost",
         "signing_key_added",
         "signing_key_activated",
         "signing_key_retired",
@@ -2059,6 +2067,14 @@ mod tests {
                 json!({ "kind": "key_ended", "agent": ops, "key": id }),
             ),
             (Event::RingKeyAdded, json!({ "kind": "ring_key_added" })),
+            (
+                Event::RingKeyLost {
+                    ring_keys: vec!["0123456789abcdef".to_owned()],
+                    lost: [("app_token".to_owned(), 2)].into(),
+                },
+                json!({ "kind": "ring_key_lost", "ring_keys": ["0123456789abcdef"],
+                    "lost": { "app_token": 2 } }),
+            ),
             (
                 Event::SigningKeyAdded { key: id },
                 json!({ "kind": "signing_key_added", "key": id }),

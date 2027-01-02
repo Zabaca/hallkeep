@@ -281,23 +281,24 @@ impl Opened {
 }
 
 fn read(rows: &[SigningKeyRow]) -> Result<Vec<SigningKey>, KeysError> {
-    let read = |row: &SigningKeyRow| {
-        Some(SigningKey {
-            id: row.id,
-            issuer: row.issuer,
-            algorithm: Algorithm::from_name(&row.algorithm)?,
-            state: State::from_name(&row.state)?,
-            since: row.since,
-            private_key: Sealed::from_bytes(row.private_key.clone()),
-            public_key: serde_json::from_value(row.public_key.clone()).ok()?,
-        })
-    };
     rows.iter()
-        .map(|row| read(row).ok_or(KeysError::Unknown { id: row.id }))
+        .map(|row| read_one(row).ok_or(KeysError::Unknown { id: row.id }))
         .collect()
 }
 
-fn read_past(row: &PastKeyRow) -> Result<PastKey, KeysError> {
+pub(crate) fn read_one(row: &SigningKeyRow) -> Option<SigningKey> {
+    Some(SigningKey {
+        id: row.id,
+        issuer: row.issuer,
+        algorithm: Algorithm::from_name(&row.algorithm)?,
+        state: State::from_name(&row.state)?,
+        since: row.since,
+        private_key: Sealed::from_bytes(row.private_key.clone()),
+        public_key: serde_json::from_value(row.public_key.clone()).ok()?,
+    })
+}
+
+pub(crate) fn read_past(row: &PastKeyRow) -> Result<PastKey, KeysError> {
     let read = || {
         Some(PastKey {
             id: row.id,

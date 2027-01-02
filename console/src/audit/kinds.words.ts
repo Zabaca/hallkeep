@@ -183,6 +183,7 @@ export const kinds: Record<string, Kind> = {
   recovery_link_made: told("A recovery link was made"),
   app_request_refused: told("An app asked wrongly"),
   ring_key_added: told("A ring key was added"),
+  ring_key_lost: told("Secrets were lost with a ring key"),
   signing_key_added: told("A signing key was added"),
   signing_key_activated: told("A signing key began to sign"),
   signing_key_retired: told("A signing key was retired"),

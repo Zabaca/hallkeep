@@ -1114,6 +1114,8 @@ fn few_go_into_an_organization_that_may_have_ended() {
             "jobs::end_sign_ins_to_app",
             "jobs::job_failed",
             "jobs::note_given_up",
+            // What no key ring opens any more, since it can be brought back.
+            "lost_keys::go",
             // Who was refused, in the log.
             "oidc::app_request_refused",
             "oidc::app_worked",
