@@ -553,14 +553,12 @@ pub(crate) async fn told<S: Storage>(
 
 /// What is left for a person to do after this was applied. Nothing is said of a plan that cannot be read, as
 /// one that is kept no longer.
-pub(crate) async fn left_to_do<S: Storage>(
-    app: &App<S>,
-    by: &Acting,
-    id: PlanId,
-) -> Option<String> {
-    let _place = app.desks.making.place(by).await.ok()?;
+pub(crate) async fn left_to_do<S: Storage>(app: &App<S>, by: &Acting, id: PlanId) -> Vec<String> {
+    let Ok(_place) = app.desks.making.place(by).await else {
+        return Vec::new();
+    };
     let plan = app.storage.plan(by, id, OffsetDateTime::now_utc()).await;
-    words::of_left_to_do(&plan.ok()?.tells)
+    plan.map_or_else(|_| Vec::new(), |plan| words::of_left_to_do(&plan.tells))
 }
 
 async fn export<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

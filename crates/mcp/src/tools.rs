@@ -928,14 +928,14 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             let mut changes = Vec::new();
             for one in items(&all, "/items") {
                 let mut change = waiting(one);
-                if let Some(left) = left_in_new_apps(asks, one).await {
+                if let Some(left) = left_to_do(asks, one).await {
                     put(&mut change, BY_HAND, left);
                 }
                 changes.push(change);
             }
             answer = json!({
                 "changes": changes,
-                "next": "Only a person can allow one, on its page. approved: Hallkeep has done it. Where that made an app, a person still sets the app up in its own settings: left_to_do_by_hand says so for a day after it was asked for. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
+                "next": "Only a person can allow one, on its page. approved: Hallkeep has done it. Where that made an app or a front check, a person still sets up the app, or the proxy before it: left_to_do_by_hand says so for a day after it was asked for. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
             });
             with_more(&mut answer, &all);
         }
@@ -2419,8 +2419,8 @@ fn new_apps(done: &Value) -> Option<Value> {
 
 const SAML_TO_BE_TOLD: &str = "saml_app_to_be_told";
 
-fn is_to_be_told(done: &Value) -> bool {
-    items(done, "/notes").any(|note| text(note, "/code") == SAML_TO_BE_TOLD)
+fn has_note(done: &Value, code: &str) -> bool {
+    items(done, "/notes").any(|note| text(note, "/code") == code)
 }
 
 /// The notes of a plan that was applied. What an app with SAML that no template made has to be told is in no
@@ -2447,9 +2447,43 @@ fn notes_when_done(done: &Value) -> Value {
     notes(&done)
 }
 
-/// What a person still has to do in the apps that a file made, once somebody allowed it. None where it made
-/// none, and where it is not known any more.
-async fn left_in_new_apps<A: Asks>(asks: &A, approval: &Value) -> Option<Value> {
+/// The apps that a plan gave a front check.
+fn new_front_checks(done: &Value) -> Option<Value> {
+    let new = items(done, "/changes")
+        .filter(|one| (text(one, "/does"), text(one, "/kind")) == ("add", "front_check"));
+    let new: Vec<_> = new.map(|one| theirs(text(one, "/name"))).collect();
+    (!new.is_empty()).then(|| new.into())
+}
+
+/// Puts what a person still has to do into the answer about a plan that was applied, and says it. None where
+/// nothing is left: each kind that a file can make has its own sentence, since one file can make them all.
+fn left_by_hand(done: &Value, answer: &mut Value) -> Option<String> {
+    let mut left = Vec::new();
+    if let Some(new) = new_apps(done) {
+        put(answer, "enter_in_the_new_apps", new);
+        left.push("Of the new apps with OpenID Connect, nobody gets in to one until a person has put what enter_in_the_new_apps says into its settings, with its secret.");
+    }
+    if has_note(done, SAML_TO_BE_TOLD) {
+        left.push("Of the new apps with SAML, nobody gets in to one until a person has set it up, as the note saml_app_to_be_told says. What an app that no template made has to be told, the person reads on its page in the console or with \"hallkeep app show NAME\".");
+    }
+    if let Some(new) = new_front_checks(done) {
+        put(answer, "new_front_checks", new);
+        left.push("The new front checks close nothing until the proxy before each app in new_front_checks asks Hallkeep, with its key.");
+    }
+    if has_note(done, "proxy_key_unknown") {
+        left.push("Nobody knows the key of those that the note proxy_key_unknown names: a person makes one with \"hallkeep front-check new-key NAME\", which shows it, and gives it to the proxy.");
+    }
+    (!left.is_empty()).then(|| {
+        format!(
+            "{} No tool changes the settings of another app or of a proxy.",
+            left.join(" ")
+        )
+    })
+}
+
+/// What a person still has to do after a file that somebody allowed. None where nothing is left, and where it
+/// is not known any more.
+async fn left_to_do<A: Asks>(asks: &A, approval: &Value) -> Option<Value> {
     let id = text(approval, "/plan");
     let is_kept = OffsetDateTime::parse(text(approval, "/expires_at"), &Rfc3339)
         .is_ok_and(|until| until > OffsetDateTime::now_utc());
@@ -2457,17 +2491,12 @@ async fn left_in_new_apps<A: Asks>(asks: &A, approval: &Value) -> Option<Value> 
         return None;
     }
     let done = ask(asks, Ask::get(["plans", id])).await.ok()?;
-    let new = new_apps(&done);
-    if new.is_none() && !is_to_be_told(&done) {
-        return None;
-    }
-    let mut left = json!({
-        "says": "Nobody gets in to the new apps until a person has set up each of them in its own settings. Hallkeep does not see whether somebody did so since: ask the one you act for. No tool changes the settings of another app.",
-        "notes": notes_when_done(&done),
-    });
-    if let Some(new) = new {
-        put(&mut left, "enter_in_the_new_apps", new);
-    }
+    let mut left = json!({ "notes": notes_when_done(&done) });
+    let says = left_by_hand(&done, &mut left)?;
+    let says = format!(
+        "{says} Hallkeep does not see whether somebody did so since: ask the one you act for."
+    );
+    put(&mut left, "says", says.into());
     Some(left)
 }
 
@@ -2476,18 +2505,10 @@ async fn apply_plan<A: Asks>(asks: &A, sent: ApplyPlan) -> Done {
     let mut answer = plan(&done);
     put(&mut answer, "notes", notes_when_done(&done));
     put(&mut answer, "done", true.into());
-    let new = new_apps(&done);
-    let has_new = new.is_some();
-    if let Some(new) = new {
-        put(&mut answer, "enter_in_the_new_apps", new);
-    }
-    let next = if is_to_be_told(&done) {
-        "All of this is done, and nobody gets in to the new apps with SAML yet: a person has to set each of them up first, as the note saml_app_to_be_told says. No tool changes the settings of another app. What an app that no template made has to be told, the person reads on its page in the console or with \"hallkeep app show NAME\"."
-    } else if has_new {
-        "Hallkeep has done all of this, and nobody gets in to the new apps yet: a person has to put what enter_in_the_new_apps says into the settings of each, with its secret. No tool changes the settings of another app."
-    } else {
-        "All of this is done. search_log shows it with who did it."
-    };
+    let next = left_by_hand(&done, &mut answer).map_or_else(
+        || "All of this is done. search_log shows it with who did it.".to_owned(),
+        |left| format!("Hallkeep did its part, and the rest is for a person. {left}"),
+    );
     put(&mut answer, "next", next.into());
     Ok(answer)
 }

@@ -18,7 +18,7 @@
     {
       "name": "entity_id",
       "title": "Entity ID in Zoom's metadata",
-      "find": "Once Hallkeep's values are saved, open /saml/metadata/sp at your vanity address: it is the entityID there. Zoom's own page with these settings calls it Service Provider (SP) Entity ID.",
+      "find": "Once Hallkeep's values are saved, open /saml/metadata/sp at your vanity address: it is the entityID there.",
       "example": "northwind-dental.zoom.us",
       "pattern": "^[!-~]{1,1024}$"
     },

@@ -408,21 +408,40 @@ fn what_to_tell(tells: &Tells, new: &[String]) -> String {
     }
 }
 
-/// The new apps in which a person still has work once this was applied, for whoever said yes to it. None
-/// where it made no app that signs people in itself.
-pub fn of_left_to_do(tells: &Tells) -> Option<String> {
-    let by_saml = tells.changes.iter();
-    let by_saml =
-        by_saml.filter(|one| (one.does, one.kind, one.by_saml) == (Does::Add, Kind::App, true));
+/// What a person still has to do once this was applied, for whoever said yes to it: in the new apps, and at
+/// the proxies of new front checks. Empty where it made neither.
+pub fn of_left_to_do(tells: &Tells) -> Vec<String> {
+    let added = |kind| {
+        let all = tells.changes.iter();
+        all.filter(move |one| (one.does, one.kind) == (Does::Add, kind))
+    };
+    let by_saml = added(Kind::App).filter(|one| one.by_saml);
     let new = by_saml.map(|one| &one.name);
-    let new: Vec<_> = new.chain(tells.made.iter().map(|one| &one.name)).collect();
-    let new: Vec<_> = new.into_iter().cloned().collect();
-    (!new.is_empty()).then(|| {
-        format!(
-            "Hallkeep did its part. Nobody gets in to these new apps until somebody has set them up in their own settings too: {}. What to enter there stands on the page of each app in the console. Hallkeep does not see whether that was done since.",
+    let new = new.chain(tells.made.iter().map(|one| &one.name));
+    let new: Vec<_> = new.cloned().collect();
+    let checks: Vec<_> = added(Kind::FrontCheck)
+        .map(|one| one.name.clone())
+        .collect();
+    let mut left = Vec::new();
+    if !new.is_empty() {
+        left.push(format!(
+            "Nobody gets in to these new apps until somebody has set them up in their own settings too: {}. What to enter there stands on the page of each app in the console. Hallkeep does not see whether that was done since.",
             first_named(&new)
-        )
-    })
+        ));
+    }
+    if !checks.is_empty() {
+        left.push(format!(
+            "The new front checks of these apps close nothing until the proxy before each asks Hallkeep, with its key: {}.",
+            first_named(&checks)
+        ));
+    }
+    if !tells.without_proxy_key.is_empty() {
+        left.push(format!(
+            "Nobody knows the key for the proxies of these, because the file refers to none: {}. \"hallkeep front-check new-key NAME\" makes one and shows it. Where somebody did that since, the proxy may have it already.",
+            first_named(&tells.without_proxy_key)
+        ));
+    }
+    left
 }
 
 /// Before a new app has the secret that Hallkeep has of it.

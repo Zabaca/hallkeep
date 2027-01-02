@@ -612,9 +612,47 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         next.contains("nobody gets in") && next.contains("enter_in_the_new_apps"),
         "{applied}"
     );
+
+    // One file can make all three, and none of them hides another.
+    let front = |name: &str| {
+        format!(
+            "[apps.{name}]\ntitle = \"{name}\"\n[apps.{name}.front_check]\nhost = \"{name}.example.com\"\n"
+        )
+    };
+    let file = format!(
+        "[apps.charts]\ntemplate = \"grafana\"\nblanks = {{ app_url = \"https://charts.example.com\" }}\n[apps.code.saml]\nid = \"https://code.example.com\"\naddresses = [{{ address = \"https://code.example.com/acs\" }}]\n{}",
+        front("status")
+    );
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    for part in [
+        "enter_in_the_new_apps",
+        "saml_app_to_be_told",
+        "new_front_checks",
+        "hallkeep front-check new-key NAME",
+    ] {
+        assert!(next.contains(part), "{part}: {applied}");
+    }
+    assert!(!next.contains("All of this is done"), "{applied}");
+    assert_eq!(
+        applied["enter_in_the_new_apps"][0]["name"],
+        theirs("charts")
+    );
+    assert_eq!(applied["new_front_checks"], json!([theirs("status")]));
+
+    // A front check alone is not done either.
+    let plan = agent.does("plan_changes", json!({ "text": front("door") }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    assert!(next.contains("front-check new-key NAME"), "{applied}");
+    assert!(
+        !next.contains("is done") && !next.contains("nobody gets in"),
+        "{applied}"
+    );
 }
 
-/// What a person said yes to is done in Hallkeep alone where it made apps, and both the page and the agent's
+/// What a person said yes to is done in Hallkeep alone where it made apps or front checks, and both the page and the agent's
 /// list say so. Of any other file there is nothing left to do.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_yes_to_a_file_with_new_apps_says_what_is_left_to_do_in_them() {
@@ -625,9 +663,16 @@ async fn a_yes_to_a_file_with_new_apps_says_what_is_left_to_do_in_them() {
     let (member, was) = (place.a.member.membership, place.a.admin.membership);
     let admins = format!("[roles]\nadmin = [\"{member}\", \"{was}\"]\n");
     let apps = "[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n[apps.board]\nredirect_addresses = [\"https://board.example.com/in\"]\n";
-    for (file, has_apps) in [
-        (format!("{admins}{apps}"), true),
-        (format!("[roles]\nadmin = [\"{was}\"]\n"), false),
+    let check = "[apps.status]\ntitle = \"Status\"\n[apps.status.front_check]\nhost = \"status.example.com\"\n";
+    let alone = format!("[roles]\nadmin = [\"{was}\"]\n");
+    for (file, has_apps, has_check) in [
+        (format!("{admins}{apps}{check}"), true, true),
+        (alone, false, false),
+        (
+            format!("{admins}{}", check.replace("status", "door")),
+            false,
+            true,
+        ),
     ] {
         let plan = agent.does(
             "plan_changes",
@@ -653,13 +698,24 @@ async fn a_yes_to_a_file_with_new_apps_says_what_is_left_to_do_in_them() {
         assert_eq!(change["state"], "approved", "{list}");
         assert_eq!(
             page.body.contains("It is done."),
-            !has_apps,
+            !has_apps && !has_check,
             "{}",
             page.body
         );
         let left = change.get("left_to_do_by_hand");
-        assert_eq!(left.is_some(), has_apps, "{list}");
-        if let Some(left) = left {
+        assert_eq!(left.is_some(), has_apps || has_check, "{list}");
+        assert_eq!(page.body.contains("front-check new-key NAME"), has_check);
+        if let Some(left) = left.filter(|_| has_check) {
+            assert!(page.body.contains("close nothing until"), "{}", page.body);
+            assert_eq!(
+                left["new_front_checks"],
+                json!([theirs(if has_apps { "status" } else { "door" })])
+            );
+            let says = left["says"].as_str().unwrap();
+            assert!(says.contains("front-check new-key NAME"), "{left}");
+            assert_eq!(says.contains("nobody gets in"), has_apps, "{left}");
+        }
+        if let Some(left) = left.filter(|_| has_apps) {
             for part in ["Nobody gets in to these new apps until", "old", "board"] {
                 assert!(page.body.contains(part), "{part}: {}", page.body);
             }

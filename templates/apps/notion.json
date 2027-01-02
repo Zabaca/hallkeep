@@ -11,7 +11,7 @@
     {
       "name": "entity_id",
       "title": "Entity ID",
-      "find": "On Business it is https://notion.com/sso/saml. On Enterprise, copy what the SAML configuration shows as SAML SSO Entity ID.",
+      "find": "It is https://notion.com/sso/saml unless Notion's page shows another. On Enterprise, copy what the SAML configuration shows as SAML SSO Entity ID.",
       "example": "https://app.example.com/saml/notion",
       "usual": "https://notion.com/sso/saml",
       "pattern": "^[!-~]{1,1024}$"
