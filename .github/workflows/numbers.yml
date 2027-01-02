@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       # The image from the cache of main, so that the hours go into measuring. The script builds it itself when
       # it is not given one.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -33,10 +34,19 @@ jobs:
           load: true
           tags: hallkeep-numbers:here
           cache-from: type=gha,scope=image-${{ runner.arch }}
+      # Before and after on one machine: what main has without the mends, then this branch.
+      - run: |
+          git worktree add "$RUNNER_TEMP/before" 7f5e75030
+          docker buildx build --load --tag hallkeep-numbers:before "$RUNNER_TEMP/before"
+      - run: scripts/numbers hallkeep
+        env:
+          HALLKEEP_IMAGE: hallkeep-numbers:before
+          OUT: target/numbers/before
       - run: scripts/numbers hallkeep
         env:
           HALLKEEP_IMAGE: hallkeep-numbers:here
-      - run: cat target/numbers/table.md >> "$GITHUB_STEP_SUMMARY"
+          OUT: target/numbers/after
+      - run: cat target/numbers/before/table.md target/numbers/after/table.md >> "$GITHUB_STEP_SUMMARY"
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
