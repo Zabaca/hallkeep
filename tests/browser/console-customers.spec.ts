@@ -103,6 +103,7 @@ test("the admin of a customer has three places, and sees who can open the app", 
   await sam.getByRole("link", { name: "Download the log" }).click();
   await taken;
   await expect(sam.getByText("ask Northwind Dental about that.")).toBeVisible();
+  await expect(sam.getByText("it can still be brought back: ask Northwind Dental for that.")).toBeVisible();
   await sam.getByRole("button", { name: "End Lakeside Breads" }).click();
   await expect(sam.getByText("whoever is in it now stays in until it ends that itself.")).toBeVisible();
   await sam.getByRole("button", { name: "Yes, end Lakeside Breads" }).click();
@@ -130,6 +131,103 @@ test("the app is taken from a person and given back where they are open", async 
   await held(sam, "customer-person", "1440");
   await beside(sam).getByRole("button", { name: "Let them open Wiki" }).click();
   await expect(beside(sam).getByRole("button", { name: "Take Wiki away" })).toBeVisible();
+});
+
+/** Taking the app takes the role in it with it, which is asked about; a role is given on the app's page. */
+test("a role in the app is taken only after a question", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { apps } = await northwind(hallkeep, page);
+  const wiki = apps.get("wiki") ?? "";
+  const role = await ask(page, hallkeep, "POST", `/apps/${wiki}/roles`, { name: "editor", title: "Editor" });
+  const { sam, id, home } = await lakeside(browser, hallkeep, page, wiki);
+  const mine = await sam.request.get(`${hallkeep.address}/api/v1/organizations/${id}/people`);
+  const { items } = (await mine.json()) as { items: { id: string }[] };
+  const person = items[0]?.id ?? "";
+  const given = await sam.request.post(`${hallkeep.address}/api/v1/organizations/${id}/access`, {
+    headers: { origin: hallkeep.address },
+    data: { app: wiki, person, role: role.id },
+  });
+  expect(given.ok()).toBe(true);
+
+  await sam.goto(`${home}/people?open=person.${person}`);
+  const take = beside(sam).getByRole("button", { name: "Take Wiki away" });
+  await take.click();
+  const asked = sam.getByRole("alertdialog");
+  await expect(asked).toContainText("Their role in Wiki, Editor, goes with it. Letting them open Wiki again here gives no role.");
+  await expect(asked).toContainText("whoever is in it now stays in until it ends that itself.");
+  await expect(asked.getByRole("button", { name: "Leave it" })).toBeFocused();
+  for (const [width, colorScheme] of [
+    [360, "dark"],
+    [1440, "light"],
+  ] as const) {
+    await sam.setViewportSize({ width, height: 900 });
+    await sam.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await held(sam, "customer-take-role", `${width}-${colorScheme}`);
+  }
+  await asked.getByRole("button", { name: "Leave it" }).click();
+  await expect(take).toBeVisible();
+  await take.click();
+  const yes = asked.getByRole("button", { name: "Yes, take Wiki away" });
+  await expect(yes).not.toHaveAttribute("aria-disabled", "true");
+  await yes.click();
+  await expect(asked).toHaveCount(0);
+  await expect(beside(sam).getByRole("button", { name: "Let them open Wiki" })).toBeFocused();
+});
+
+/** They have no Home, so the first page says it. */
+test("what waits for a yes is said on the first page of a customer", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { apps } = await northwind(hallkeep, page);
+  const { sam, id, home } = await lakeside(browser, hallkeep, page, apps.get("wiki") ?? "");
+  const api = `${hallkeep.address}/api/v1/organizations/${id}`;
+  const made = await sam.request.post(`${api}/keys`, {
+    headers: { origin: hallkeep.address },
+    data: { agent: "helper-bot", role: "admin" },
+  });
+  const { secret } = (await made.json()) as { secret: string };
+  const asks = async (address: string) => {
+    const answer = await fetch(`${api}/invitations`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({ address, role: "admin" }),
+    });
+    expect(answer.status).toBe(202);
+  };
+  await sam.goto(home);
+  await expect(sam.getByRole("main").getByRole("button", { name: /Sam Ito/ })).toBeVisible();
+  await expect(sam.getByRole("link", { name: "Read and answer" })).toHaveCount(0);
+
+  await asks("kim@example.com");
+  await sam.reload();
+  const line = sam.locator(".waiting.asked");
+  await expect(line).toContainText("The agent “helper-bot” waits for a yes.");
+  const answer = line.getByRole("link", { name: "Read and answer" });
+  await expect(answer).toHaveAttribute("href", /\/approvals\/[^/]+\/[^/]+$/);
+  for (const [width, colorScheme] of [
+    [360, "dark"],
+    [360, "light"],
+    [1440, "dark"],
+    [1440, "light"],
+  ] as const) {
+    await sam.setViewportSize({ width, height: 900 });
+    await sam.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await held(sam, "customer-asked", `${width}-${colorScheme}`);
+  }
+
+  await asks("lee@example.com");
+  await sam.reload();
+  await expect(line).toContainText("2 things wait for a yes.");
+  await expect(answer).toHaveAttribute("href", "/approvals");
+  await answer.click();
+  await expect(sam).toHaveURL(`${hallkeep.address}/approvals`);
 });
 
 test("an app's own key is let make customers, and the words about a key for it say so", async ({

@@ -1,15 +1,13 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
-import { type ReadList, readAgain, useList, useRead } from "../api/read.ts";
+import { readAgain, useAll, useRead } from "../api/read.ts";
 import { Lines } from "../app/Lines.tsx";
 import { Handle, Section, Thing } from "../app/Page.tsx";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { Checks } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { moveFocus } from "../lib/focus.ts";
-import type { Load } from "../lib/load.ts";
-import { More } from "../log/Happened.tsx";
 import { onDay, until } from "./moment.ts";
 import { words } from "./NotCome.words.ts";
 import "./people.css";
@@ -18,11 +16,11 @@ type Counts = Answer<"get", "/not-come/counts">;
 type Waits = Answer<"get", "/not-come">["items"][number];
 type Written = Answer<"post", "/not-come/letters">;
 
+/** How many of a list are shown at a time. */
 const PAGE = 100;
 
 /** After "until". */
 const day = (at: string) => onDay(at).replace(/^on /, "");
-const items = (load: Load<Waits[]>) => (load.state === "ready" ? load.value : []);
 
 /** Whoever a move from another login brought and who has not come, and a letter to several of them. */
 export default function NotCome() {
@@ -35,10 +33,11 @@ export default function NotCome() {
 }
 
 const Who = ({ counts }: { counts: Counts }) => {
-  // Those who need a letter stand first.
-  const need = useList("/not-come", {}, { needs_letter: true }, PAGE);
-  const others = useList("/not-come", {}, { needs_letter: false }, PAGE);
+  // All of them: who was written to and who still waits can only be said when each was looked at.
+  const { load } = useAll("/not-come", {});
   const owners = counts.owners_who_wait ?? [];
+  const written =
+    load.state === "ready" ? load.value.filter((one) => one.recovery !== null).length : 0;
   return (
     <>
       <div className="stack-tight">
@@ -47,6 +46,9 @@ const Who = ({ counts }: { counts: Counts }) => {
           <p>{words.ends(onDay(counts.first_password_ends_at))}</p>
         )}
         {counts.need_letter > 0 && <p>{words.needLetter(counts.need_letter)}</p>}
+        {written > 0 && load.state === "ready" && (
+          <p>{words.under.count(written, load.value.length - written)}</p>
+        )}
       </div>
       {owners.length > 0 && (
         <Section title={words.owners.title}>
@@ -62,37 +64,40 @@ const Who = ({ counts }: { counts: Counts }) => {
           </Lines>
         </Section>
       )}
-      <Loaded of={need.load} what={words.all}>
-        {() => (
-          <Loaded of={others.load} what={words.all}>
-            {() =>
-              counts.letters === null ? (
-                <All need={need} others={others} />
-              ) : (
-                <Write letters={counts.letters} need={need} others={others} />
-              )
-            }
-          </Loaded>
-        )}
+      <Loaded of={load} what={words.all}>
+        {(all) => {
+          // By name, and those who need a letter stand first.
+          const need = all.filter((one) => one.password_until === null);
+          const who = [...need, ...all.filter((one) => one.password_until !== null)];
+          return counts.letters === null ? (
+            <Section title={words.all}>
+              <Paged of={who}>{(shown) => <Those label={words.all} who={shown} />}</Paged>
+            </Section>
+          ) : (
+            <Write letters={counts.letters} all={who} />
+          );
+        }}
       </Loaded>
       <p className="soft">{words.mistake}</p>
     </>
   );
 };
 
-/** The next of a list, which goes by name. */
-const Next = ({ of }: { of: ReadList<Waits> }) => (
-  <More of={of} label={words.next(Math.min(PAGE, (of.total ?? 0) - items(of.load).length))} />
-);
-
-/** For whoever may only read. */
-const All = ({ need, others }: { need: ReadList<Waits>; others: ReadList<Waits> }) => (
-  <Section title={words.all}>
-    <Those label={words.all} who={[...items(need.load), ...items(others.load)]} />
-    <Next of={need} />
-    <Next of={others} />
-  </Section>
-);
+/** So many of them at a time, with a way to the next. */
+const Paged = ({ of, children }: { of: Waits[]; children: (shown: Waits[]) => ReactNode }) => {
+  const [pages, setPages] = useState(1);
+  const left = of.length - pages * PAGE;
+  return (
+    <>
+      {children(of.slice(0, pages * PAGE))}
+      {left > 0 && (
+        <div className="buttons">
+          <Button onClick={() => setPages(pages + 1)}>{words.next(Math.min(PAGE, left))}</Button>
+        </div>
+      )}
+    </>
+  );
+};
 
 const Those = ({ label, who }: { label: string; who: Waits[] }) => (
   <Lines label={label}>
@@ -111,24 +116,16 @@ const Those = ({ label, who }: { label: string; who: Waits[] }) => (
   </Lines>
 );
 
-const Write = ({
-  letters,
-  need,
-  others,
-}: {
-  letters: NonNullable<Counts["letters"]>;
-  need: ReadList<Waits>;
-  others: ReadList<Waits>;
-}) => {
+const Write = ({ letters, all }: { letters: NonNullable<Counts["letters"]>; all: Waits[] }) => {
   const api = useApi();
   const mail = useRead("/mail", {});
   const [chosen, setChosen] = useState<readonly string[]>();
   const [written, setWritten] = useState<Written>();
 
-  const all = [...items(need.load), ...items(others.load)];
   const free = (one: Waits) => one.can_be_written_to && one.recovery === null;
-  const needy = items(need.load).filter(free);
-  const able = items(others.load).filter(free);
+  // Whoever was written to stands apart, so those who were not come first.
+  const needy = all.filter((one) => one.password_until === null && free(one));
+  const able = all.filter((one) => one.password_until !== null && free(one));
   const under = all.filter((one) => one.recovery !== null);
   const roles = all.filter((one) => !one.can_be_written_to && one.recovery === null);
   // Whoever needs one is marked to begin with, as many as can be written to at once.
@@ -163,38 +160,46 @@ const Write = ({
         />
       ) : noMail ? (
         <p>{words.write.noMail}</p>
-      ) : needy.length + able.length > 0 || need.more !== undefined || others.more !== undefined ? (
+      ) : needy.length + able.length > 0 ? (
         <Section title={words.write.title}>
           <p>{words.write.detail}</p>
-          {needy.length === 0 && need.more !== undefined && <p>{words.write.allWritten}</p>}
+          <div className="buttons">
+            <Button onClick={() => setChosen([])}>{words.write.none}</Button>
+          </div>
           {needy.length > 0 && (
-            <Checks
-              name="need"
-              legend={words.write.needs}
-              under
-              options={needy.map(option)}
-              value={marked}
-              onChange={(now) =>
-                mark(needy)(now.filter((id) => needy.some((one) => one.id === id)))
-              }
-            />
+            <Paged of={needy}>
+              {(shown) => (
+                <Checks
+                  name="need"
+                  legend={words.write.needs}
+                  under
+                  options={shown.map(option)}
+                  value={marked}
+                  onChange={(now) =>
+                    mark(shown)(now.filter((id) => shown.some((one) => one.id === id)))
+                  }
+                />
+              )}
+            </Paged>
           )}
-          <Next of={need} />
-          {(able.length > 0 || others.more !== undefined) && (
+          {able.length > 0 && (
             <details className="more">
-              <summary>{words.write.password(others.total ?? able.length)}</summary>
-              <Checks
-                name="password"
-                legend={words.write.works}
-                help={words.write.worksHelp}
-                under
-                options={able.map(option)}
-                value={marked}
-                onChange={(now) =>
-                  mark(able)(now.filter((id) => able.some((one) => one.id === id)))
-                }
-              />
-              <Next of={others} />
+              <summary>{words.write.password(able.length)}</summary>
+              <Paged of={able}>
+                {(shown) => (
+                  <Checks
+                    name="password"
+                    legend={words.write.works}
+                    help={words.write.worksHelp}
+                    under
+                    options={shown.map(option)}
+                    value={marked}
+                    onChange={(now) =>
+                      mark(shown)(now.filter((id) => shown.some((one) => one.id === id)))
+                    }
+                  />
+                )}
+              </Paged>
             </details>
           )}
           <p role="status">
@@ -221,13 +226,13 @@ const Write = ({
       {under.length > 0 && (
         <Section title={words.under.title}>
           <p>{words.under.detail}</p>
-          <Those label={words.under.title} who={under} />
+          <Paged of={under}>{(shown) => <Those label={words.under.title} who={shown} />}</Paged>
         </Section>
       )}
       {roles.length > 0 && (
         <Section title={words.roles.title}>
           <p>{words.roles.detail}</p>
-          <Those label={words.roles.title} who={roles} />
+          <Paged of={roles}>{(shown) => <Those label={words.roles.title} who={shown} />}</Paged>
         </Section>
       )}
     </>

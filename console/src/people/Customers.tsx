@@ -1,7 +1,7 @@
 import { type ComponentType, type ReactNode, useState } from "react";
 import type { Answer, MyOrganization } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
-import { useAll } from "../api/read.ts";
+import { useAll, useList } from "../api/read.ts";
 import { useRoles } from "../apps/Role.tsx";
 import { Tick } from "../apps/Tick.tsx";
 import { CopyButton } from "../kit/CopyButton.tsx";
@@ -9,6 +9,8 @@ import { Field } from "../kit/Form.tsx";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./Customers.words.ts";
+import "../kit/Waiting.css";
+import "./people.css";
 
 type Made = Answer<"post", "/invitations">;
 
@@ -41,7 +43,36 @@ export const CustomerPeople = ({
     );
     return words.can(app.title, called.join(", "));
   };
-  return <List said={said} invite={<Invite app={app} />} alone={words.alone} />;
+  const invite = (
+    <>
+      <Asks />
+      <Invite app={app} />
+    </>
+  );
+  return <List said={said} invite={invite} alone={words.alone} />;
+};
+
+/** They have no Home, so what waits for a person's yes is said here, and listed on the server's page. */
+const Asks = () => {
+  const asks = useList("/approvals", {}, { waiting: true });
+  if (asks.load.state !== "ready") return null;
+  const [first, ...others] = asks.load.value;
+  if (first === undefined) return null;
+  const one = others.length === 0;
+  return (
+    <p className="waiting asked">
+      {one ? (
+        <>
+          {words.agent} “<bdi>{first.agent.name}</bdi>” {words.waits}
+        </>
+      ) : (
+        words.asksMany(asks.load.value.length, asks.more !== undefined)
+      )}{" "}
+      <a className="link-button" href={one ? first.page : "/approvals"}>
+        {words.answer}
+      </a>
+    </p>
+  );
 };
 
 /** One field and one button: whoever is invited comes as a member, with the app unless that is unticked. */
