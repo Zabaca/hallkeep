@@ -8,8 +8,12 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_store::Store;
 use hallkeep_store::testing::{TestDatabase, open, until};
 use serde_json::{Value, json};
@@ -173,8 +177,7 @@ async fn lost_and_restored() {
     assert!(!good && said.contains("row-level security"), "{said}");
     let (good, _) = machine.types(&by_itself.replace("--format", "--enable-row-security --format"));
     assert!(good);
-    let rows =
-        "pg_restore --data-only --table=person_emails --file=- <hallkeep.dump | grep -c @example.com || true";
+    let rows = "pg_restore --data-only --table=person_emails --file=- <hallkeep.dump | grep -c @example.com || true";
     assert_eq!(
         machine.good(rows).trim(),
         "0",
@@ -275,18 +278,19 @@ fn code_of(page: &Page) -> String {
 }
 
 /// Makes groups, one after the other, until there is no answer. Gives those that it was told are there.
-async fn makes_groups(mut browser: Browser, who: usize) -> Vec<String> {
+async fn makes_groups(mut browser: Browser, who: usize, made: Arc<AtomicUsize>) -> Vec<String> {
     let mut told = Vec::new();
     for at in 0..10_000 {
         let name = format!("group-{who}-{at}");
         let body = json!({ "name": name, "title": "Made while it ends" });
         // `Browser` takes no answer for a fault of the test, and here it is what happens.
         let asked = tokio::spawn(async move {
-            let made = browser.post(&format!("{HERE}/groups"), &body).await;
-            (browser, made.status)
+            let page = browser.post(&format!("{HERE}/groups"), &body).await;
+            (browser, page.status)
         });
         match asked.await {
             Ok((back, 201)) => {
+                made.fetch_add(1, Ordering::SeqCst);
                 told.push(name);
                 browser = back;
             }
@@ -304,19 +308,24 @@ async fn killed_as_it_writes() {
     let server = start().await;
     let (mut owner, _) = server.set_up().await;
     let copy = server.copy();
+    let made = Arc::<AtomicUsize>::default();
     let writers = (0..8).map(|who| {
         let mut browser = owner.clone();
         browser.base.clone_from(&copy.base);
-        tokio::spawn(makes_groups(browser, who))
+        tokio::spawn(makes_groups(browser, who, made.clone()))
     });
     let writers: Vec<_> = writers.collect();
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // One person may change something 120 times a minute.
+    until("it writes", async || made.load(Ordering::SeqCst) >= 60).await;
+    // Each writer is cut off in the middle, which is no fault of the test.
+    std::panic::set_hook(Box::new(|_| {}));
     // By SIGKILL.
     drop(copy);
     let mut told = BTreeSet::new();
     for writer in writers {
         told.extend(writer.await.unwrap());
     }
+    let _ = std::panic::take_hook();
     assert!(told.len() > 20, "it wrote only {} groups", told.len());
 
     // What was under way ends with its connection, which Postgres notices at once.
@@ -333,7 +342,7 @@ async fn killed_as_it_writes() {
     };
     let there = list("SELECT name::text FROM hallkeep.groups WHERE name LIKE 'group-%'").await;
     let logged =
-        "SELECT details #>> '{group,name}' FROM hallkeep.audit_log WHERE kind = 'group_created'";
+        "SELECT details #>> '{group,name}' FROM hallkeep.audit_log WHERE kind = 'group_added'";
     let logged = list(logged).await;
     let lost: Vec<_> = told.difference(&there).collect();
     assert!(
@@ -374,29 +383,55 @@ async fn a_clock_is_wrong() {
     let app = connect(&server).await;
     let mut again = server.browser();
     let page = again.sign_in("/sign-in", &mut passkey).await;
-    println!(
-        "  signing in with a passkey: {} {}",
-        page.status,
-        page.onward()
-    );
-    println!("  the console after that: {}", again.get(HERE).await.status);
-    let asked = code(&mut again, &app).await;
-    println!("  opening an app: {}", asked.status);
-    let tokens = exchange(&server, &app, &code_in(&asked)).await;
-    println!("  the app's code: {} {}", tokens.status, code_of(&tokens));
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(again.get(HERE).await.status, 200);
+    println!("  signing in with a passkey works, and so does the console after it");
+    let old = code_in(&code(&mut again, &app).await);
+    let tokens = exchange(&server, &app, &code_in(&code(&mut again, &app).await)).await;
+    assert_eq!(tokens.status, 200, "{}", tokens.body);
+    let tokens = tokens.json();
+    let refreshes = tokens["refresh_token"].as_str().unwrap();
+    assert_eq!(refresh(&server, &app, refreshes).await.status, 200);
     let invited = json!({ "address": "pat@example.com" });
     let invited = owner.post(&format!("{HERE}/invitations"), &invited).await;
-    println!("  an invitation: {}", invited.status);
-    let refreshed = match tokens.json()["refresh_token"].as_str() {
-        Some(token) => refresh(&server, &app, token).await.status,
-        None => 0,
-    };
-    println!("  a refresh token: {refreshed}");
+    let link = invited.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(ISSUER).unwrap();
+    assert_eq!(server.browser().get(link).await.status, 200);
     let recovery = link_in(&run(&server.database, &["recover-owner"]).1).unwrap();
-    println!(
-        "  a link for recovery: {}",
-        server.browser().get(&recovery).await.status
+    assert_eq!(server.browser().get(&recovery).await.status, 200);
+    println!("  codes, refresh tokens, invitations and links for recovery are good at once");
+
+    // By the right clock, if Hallkeep's is the wrong one.
+    let token = tokens["id_token"].as_str().unwrap();
+    let claims = URL_SAFE_NO_PAD
+        .decode(token.split('.').nth(1).unwrap())
+        .unwrap();
+    let claims: Value = serde_json::from_slice(&claims).unwrap();
+    let right = time::OffsetDateTime::now_utc().unix_timestamp() + off;
+    let (from, until) = (
+        claims["iat"].as_i64().unwrap(),
+        claims["exp"].as_i64().unwrap(),
     );
+    if by > 0 {
+        assert!(until <= right + 5, "{claims}");
+        println!(
+            "  where Hallkeep's clock is behind, its tokens have run out when an app gets them: nobody gets into the app"
+        );
+    } else {
+        assert!(from >= right + 200, "{claims}");
+        println!(
+            "  where Hallkeep's clock is ahead, its tokens are from the future: an app that looks at that refuses them"
+        );
+    }
+
+    // Refusal: a code is good for a minute, and not for five more.
+    tokio::time::sleep(Duration::from_secs(62)).await;
+    let late = exchange(&server, &app, &old).await;
+    assert_eq!(
+        (late.status, code_of(&late)),
+        (400, "invalid_grant".to_owned())
+    );
+    println!("  a code that is older than a minute is refused, as ever");
 }
 
 #[tokio::test]
@@ -413,20 +448,50 @@ async fn the_disk_is_full() {
     let server = start().await;
     let (mut owner, mut passkey) = server.set_up().await;
     inside("cat /dev/zero >/var/lib/postgresql/filler");
-    println!("{}", inside("df -h /var/lib/postgresql"));
+    let mut group = async |at: usize| {
+        let body = json!({ "name": format!("group-{at}"), "title": "Made on a full disk" });
+        owner.post(&format!("{HERE}/groups"), &body).await
+    };
     let mut told = BTreeSet::new();
-    for at in 0..400 {
-        let body = json!({ "name": format!("group-{at}"), "title": "x".repeat(60) });
-        let made = owner.post(&format!("{HERE}/groups"), &body).await;
-        if made.status == 201 {
-            told.insert(format!("group-{at}"));
-        } else {
-            println!("  group {at}: {} {}", made.status, made.body);
+    let mut refused = None;
+    // What fits into pages that are there already is still saved.
+    for at in 0..100 {
+        let made = group(at).await;
+        if made.status != 201 {
+            refused = Some(made);
             break;
         }
+        told.insert(format!("group-{at}"));
     }
-    println!("  reading: {}", owner.get(HERE).await.status);
-    let page = server.browser().sign_in("/sign-in", &mut passkey).await;
-    println!("  signing in: {} {}", page.status, page.body);
+    let refused = refused.expect("the disk is full, and everything was saved");
+    println!("  a change: {} {}", refused.status, code_of(&refused));
+    assert_eq!(
+        (refused.status, code_of(&refused)),
+        (503, "database_unavailable".to_owned())
+    );
+    let log = server.logged().await;
+    assert!(log.contains("the disk of the database is full"), "{log}");
+    println!("  the log of Hallkeep says that the disk of the database is full");
+    let names =
+        "SELECT coalesce(json_agg(name), '[]') FROM hallkeep.groups WHERE name LIKE 'group-%'";
+    let there: BTreeSet<String> =
+        serde_json::from_str(&server.database.value(names).await).unwrap();
+    assert_eq!(
+        there, told,
+        "what was refused is there, or what was said to be done is not"
+    );
+
     inside("rm /var/lib/postgresql/filler");
+    let since = Instant::now();
+    loop {
+        let made = group(1000).await;
+        if made.status == 201 {
+            break;
+        }
+        assert!(since.elapsed() < Duration::from_secs(60), "{}", made.body);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    println!("  there is room again: the same change is done, and nobody started anything again");
+    let page = server.browser().sign_in("/sign-in", &mut passkey).await;
+    assert_eq!(page.status, 200, "{}", page.body);
 }

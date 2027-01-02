@@ -343,12 +343,14 @@ impl Tx<InOrganization> {
         found: &mut CameBack,
     ) -> Result<(Option<OffsetDateTime>, Vec<String>)> {
         let own = self.organization();
+        // A key that ran out is left as it is, but not one of the last hour: this clock can be ahead of Hallkeep's.
         // The trigger of sign-ins ends their codes and refresh tokens, and has each app told.
         let mut counts = [0; 7];
         for (sql, count) in [
             "UPDATE app_sessions SET ended_at = now() WHERE organization_id = $1 AND ended_at IS NULL",
             "UPDATE keys SET ended_at = now()
-                WHERE organization_id = $1 AND ended_at IS NULL AND expires_at > now()",
+                WHERE organization_id = $1 AND ended_at IS NULL
+                    AND expires_at > now() - interval '1 hour'",
             "UPDATE invitations SET revoked_at = now()
                 WHERE organization_id = $1 AND used_at IS NULL AND revoked_at IS NULL",
             "UPDATE approvals SET outdated_at = now(), request = NULL

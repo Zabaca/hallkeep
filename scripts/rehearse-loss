@@ -19,18 +19,18 @@ postgres() {
   docker rm --force --volumes "$container" >/dev/null 2>&1 || true
   if [ "$off" != 0 ]; then
     # Only the time of day, as where a machine's clock is wrong: how long something takes stays as it is.
-    start=(sh -c "apk add --no-cache libfaketime >/dev/null && export FAKETIME='$off' FAKETIME_DONT_FAKE_MONOTONIC=1 \
+    start=(sh -c "apk add --no-cache libfaketime >/dev/null && export FAKETIME='$off' FAKETIME_DONT_FAKE_MONOTONIC=1 FAKETIME_DISABLE_SHM=1 \
       LD_PRELOAD=/usr/lib/faketime/libfaketimeMT.so.1 && exec docker-entrypoint.sh postgres")
   fi
   docker run --detach --name "$container" --memory 1g --publish 127.0.0.1::5432 \
     --tmpfs "/var/lib/postgresql:size=$size" --env POSTGRES_HOST_AUTH_METHOD=trust \
     --entrypoint "${start[0]}" "$image" "${start[@]:1}" >/dev/null
   local tries=0
-  until docker exec "$container" pg_isready --quiet --host 127.0.0.1; do
+  until docker exec "$container" pg_isready --quiet --host 127.0.0.1 2>/dev/null; do
     tries=$((tries + 1))
-    if [ "$tries" -ge 120 ]; then
+    if [ "$tries" -ge 120 ] || [ "$(docker container inspect --format '{{.State.Running}}' "$container")" != true ]; then
       docker logs "$container" >&2
-      echo "scripts/rehearse-loss: Postgres did not start in a minute." >&2
+      echo "scripts/rehearse-loss: Postgres did not start." >&2
       exit 1
     fi
     sleep 0.5
