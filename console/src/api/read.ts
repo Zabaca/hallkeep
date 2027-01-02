@@ -80,6 +80,11 @@ class Reading<T> {
     return this.listeners.size > 0;
   }
 
+  /** Whoever comes to the page has before them what is on it, wherever it was taken from. */
+  readonly onScreen = (): void => {
+    this.isRemembered = false;
+  };
+
   private set(load: Load<Got<T>>, outOfDate = false): void {
     this.load = load;
     this.outOfDate = outOfDate;
@@ -187,7 +192,11 @@ export const useOutOfDate = (): boolean =>
 if (typeof document !== "undefined") {
   const look = () => {
     if (document.visibilityState !== "visible") return;
-    for (const reading of readings.values()) if (reading.watched) reading.look();
+    for (const reading of readings.values()) {
+      if (!reading.watched) continue;
+      reading.onScreen();
+      reading.look();
+    }
   };
   document.addEventListener("visibilitychange", look);
   window.addEventListener("focus", look);

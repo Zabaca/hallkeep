@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { moveFocus } from "../lib/focus.ts";
-import { hold } from "../lib/holding.ts";
+import { hold, left } from "../lib/holding.ts";
 import { say } from "../lib/say.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { MeantButton } from "./MeantButton.tsx";
@@ -113,6 +113,7 @@ export const SecretOnce = ({
                 tone="danger"
                 onClick={() => {
                   release.current();
+                  left();
                   setGoing(undefined);
                   going?.go();
                 }}

@@ -527,3 +527,110 @@ test("several invited in part when somebody else signed in: the rest waits for w
   await expect(field).toHaveValue(/new6@/);
   await expect(field).not.toHaveValue(/new5@/);
 });
+
+test("a form that was opened from the page before it stays when somebody else signs in", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const made = await ask<{ agent: { id: string } }>(page, hallkeep, "POST", "/keys", { agent: "deploy", role: "admin" });
+  await page.goto(`${home}/agents?open=agent.${made.agent.id}`);
+  await beside(page).getByRole("button", { name: "Make a new key" }).click();
+  const end = beside(page).getByRole("checkbox", { name: /^End the old key/ });
+  await end.check();
+  await somebodyElse(context, hallkeep, page, "member");
+  await page.waitForTimeout(5100);
+  const refused = page.waitForResponse((answer) => answer.status() === 403 && /\/agents\//.test(answer.url()));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refused;
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await expect(end).toBeChecked();
+});
+
+test("a secret that was left without saving it is not shown to who signs in next", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await dialog(page).getByRole("button", { name: "Yes, make a new secret" }).click();
+  const secret = page.getByRole("heading", { name: "Copy the client secret now" });
+  await expect(secret).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await nav.getByRole("link", { name: "People" }).click();
+  await dialog(page).getByRole("button", { name: "Go on without it" }).click();
+  await expect(page).toHaveURL(`${home}/people`);
+  await somebodyElse(context, hallkeep, page, "auditor");
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  await nav.getByRole("link", { name: "Apps" }).click();
+  await page.getByText("Wiki").first().click();
+  await expect(beside(page).getByText("Client ID").first()).toBeVisible();
+  await expect(secret).toHaveCount(0);
+});
+
+test("a proxy key that was left by going back in the browser is nowhere afterwards", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people`);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Apps" }).click();
+  await page.getByRole("button", { name: "Add an app" }).or(page.getByRole("link", { name: "Add an app" })).click();
+  await page.getByText("Any app with OpenID Connect").click();
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("No, it has none", { exact: true }).check();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  const shown = page.getByRole("heading", { name: "Copy the proxy key now" });
+  await expect(shown).toBeVisible();
+  const key = await beside(page).locator(".secret-value code").first().innerText();
+  await page.goBack();
+  await dialog(page).getByRole("button", { name: "Go on without it" }).click();
+  await expect(shown).toHaveCount(0);
+  await page.goForward();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Rota");
+  await expect(beside(page).getByRole("group", { name: /^Which/ })).toBeVisible();
+  await expect(shown).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(key);
+});
+
+test("one question of who is there that gets no answer takes nothing off the page", async ({
+  hallkeep,
+  context,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=new-app.any`);
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("Yes", { exact: true }).check();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+  const secret = beside(page).locator(".secret-value code").first();
+  const value = await secret.innerText();
+  await somebodyElse(context, hallkeep, page, "member");
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog(page)).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await dialog(page).getByRole("button", { name: "Look at this page first" }).click();
+  // From here on who is there gets no answer, and every read is still refused.
+  await page.route("**/api/v1/me", (route) => route.abort());
+  await page.waitForTimeout(5100);
+  const refused = page.waitForResponse((answer) => answer.status() === 403);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refused;
+  await page.waitForTimeout(1000);
+  await expect(secret).toHaveText(value);
+});

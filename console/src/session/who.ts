@@ -59,7 +59,7 @@ keptWhile(async () => {
   try {
     nowSignedIn((await whoAmI()).value.organizations);
   } catch {
-    return false;
+    // It could not be asked once more. That somebody else was there when it last could still holds.
   }
   return other !== undefined;
 });
