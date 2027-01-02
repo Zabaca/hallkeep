@@ -9,7 +9,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::{
     Acting, AgentId, AppId, ApprovalId, Given, GroupId, InvitationId, KeyId, KeyLowered, Maker,
-    MembershipId, Mention, Named, Role, Storage,
+    MembershipId, Mention, Named, OutsideLoginId, Role, Storage,
 };
 
 /// How long the tokens work that an app is given. One that checks them by itself takes the last of somebody
@@ -43,6 +43,9 @@ pub struct Departure {
     pub requests: Vec<RequestLeft>,
     /// Open ones that they sent. They do nothing until somebody sends them again.
     pub invitations: Vec<InvitationLeft>,
+    /// Logins that are on and rest on something that they put there. What is taken out of one since is here no more.
+    #[serde(skip)]
+    pub logins: Vec<LoginLeft>,
     /// Files that name them, in what was applied last or in a text that was only planned.
     #[serde(skip)]
     pub files: Vec<FileNames>,
@@ -71,21 +74,25 @@ impl Departure {
         let apps = self.apps.iter().filter(|app| app.needs_a_person(blind));
         let keys = self.keys.iter().map(|key| ReportLine::Key(key.id));
         let invitations = self.invitations.iter();
+        let logins = self.logins.iter();
         let files = self.files.iter();
         apps.map(|app| ReportLine::App(app.app.id))
             .chain(keys)
             .chain(invitations.map(|one| ReportLine::Invitation(one.id)))
+            .chain(logins.map(|one| ReportLine::Login(one.login.id)))
             .chain(files.map(|one| ReportLine::File(one.file.clone())))
             .collect()
     }
 }
 
-/// A line of a report, by which it is ticked: `app:`, `key:`, `invitation:` or `file:` and which one.
+/// A line of a report, by which it is ticked: `app:`, `key:`, `invitation:`, `login:` or `file:` and
+/// which one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReportLine {
     App(AppId),
     Key(KeyId),
     Invitation(InvitationId),
+    Login(OutsideLoginId),
     File(String),
 }
 
@@ -95,6 +102,7 @@ impl fmt::Display for ReportLine {
             Self::App(id) => write!(f, "app:{}", id.as_uuid()),
             Self::Key(id) => write!(f, "key:{}", id.as_uuid()),
             Self::Invitation(id) => write!(f, "invitation:{}", id.as_uuid()),
+            Self::Login(id) => write!(f, "login:{}", id.as_uuid()),
             Self::File(file) => write!(f, "file:{file}"),
         }
     }
@@ -115,6 +123,7 @@ impl ReportLine {
             "app" => id().map(|id| Self::App(AppId::from_uuid(id))),
             "key" => id().map(|id| Self::Key(KeyId::from_uuid(id))),
             "invitation" => id().map(|id| Self::Invitation(InvitationId::from_uuid(id))),
+            "login" => id().map(|id| Self::Login(OutsideLoginId::from_uuid(id))),
             "file" if !which.is_empty() => Some(Self::File(which.to_owned())),
             _ => None,
         }
@@ -318,6 +327,17 @@ pub struct InvitationLeft {
     pub address: String,
 }
 
+/// A login by SAML that is on, and whom it believes by something that they put there, or an agent on their word.
+/// **Whoever has the key to one of its certificates comes in as anybody who is known by it,** and may have left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginLeft {
+    pub login: Named<OutsideLoginId>,
+    /// Where people sign in, if they chose that.
+    pub sign_in_address: Option<String>,
+    /// The fingerprints of the certificates that they added.
+    pub certificates: Vec<String>,
+}
+
 /// A part of the report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -330,6 +350,8 @@ pub enum Part {
     Keys,
     Requests,
     Invitations,
+    /// Which logins rest on something that they put there.
+    Logins,
     Files,
     /// Which apps they keep as a customer of them.
     Customers,
@@ -338,13 +360,14 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::AppsOpened,
         Self::Access,
         Self::SignIns,
         Self::Keys,
         Self::Requests,
         Self::Invitations,
+        Self::Logins,
         Self::Files,
         Self::Customers,
         Self::Accounts,

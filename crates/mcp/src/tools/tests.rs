@@ -140,6 +140,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
             "keys": [{ "agent": who, "line": format!("key:{ID}"), "ticked": null }],
             "invitations": [{ "address": ORDERS }],
             "files": [{ "file": ORDERS, "line": format!("file:{ORDERS}"), "ticked": ticked }],
+            "logins": [{ "id": ID, "title": ORDERS, "sign_in_address": ORDERS, "certificates": [ORDERS] }],
             "files_unknown": [ORDERS], "unread": [ORDERS], "requests": [{ "id": ORDERS, "agent": who }],
         }),
         (Method::Get, ["people", _]) => {
@@ -479,6 +480,7 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         "keys": [{ "agent": { "name": "ops" } }, { "agent": { "name": "ops" } }], "stops_your_key": true,
         "invitations": [{ "address": "sam@example.com" }], "files": [{ "file": "main.toml", "in_effect": true }],
         "requests": [{ "id": ID, "agent": { "name": "ops" } }],
+        "logins": [{ "title": "Northwind", "sign_in_address": null, "certificates": ["3F:0A"] }],
         "files_unknown": ["old.toml"], "log_since": "2026-01-10T00:00:00Z", "unread": ["files"],
     });
     for waits in [false, true] {
@@ -546,6 +548,13 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         ] {
             assert_eq!(left[at], said, "{at}");
         }
+        let login = &left["logins_to_look_at"][0];
+        assert_eq!(login["login"], json!({ THEIRS: "Northwind" }));
+        assert_eq!(login["sign_in_address_they_chose"], Value::Null);
+        assert_eq!(
+            login["certificates_they_added"],
+            json!([{ THEIRS: "3F:0A" }])
+        );
         assert!(first["your_own_key"].is_string());
 
         let ended = call(sent("robin@example.com", true)).await.unwrap();

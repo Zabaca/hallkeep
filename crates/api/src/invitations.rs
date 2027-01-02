@@ -682,9 +682,9 @@ fn made(
             "begins_again",
             format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.name)),
             if is_by_hand {
-                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
+                "If it is the same person, tell them to sign in as they did then. Otherwise close the old account in each app that knows people by their address before they join: it may give it to them. Other apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
             } else {
-                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new."
+                "If it is the same person, tell them to sign in as they did then. Otherwise close the old account in each app that knows people by their address before they join: it may give it to them. Other apps take them for somebody new."
             },
         )
     });
