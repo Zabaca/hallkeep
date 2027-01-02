@@ -811,7 +811,22 @@ mod tests {
         assert!(of(true, json!([])).contains(left_out));
         let one =
             json!([{ "pem": "AAAA", "fingerprint": "AB", "ends_at": "2027-01-10T12:00:00Z" }]);
-        assert!(of(false, one).contains(left_out));
+        assert!(of(false, one.clone()).contains(left_out));
+        // So it is for an app that is here, whose certificates stay as they are by it.
+        let here = |signs: bool, certificates: Value| {
+            let said = json!({
+                "id": "notes", "signs_requests": signs, "certificates": certificates,
+                "addresses": [{ "address": "https://notes.example.com/saml", "number": null }],
+            });
+            metadata(&said, Some("notes"))
+        };
+        assert!(!here(false, json!([])).contains(left_out));
+        assert!(here(true, json!([])).contains(left_out));
+        let said = here(false, one);
+        assert!(
+            said.contains(left_out) && said.contains("hallkeep saml change notes --look"),
+            "{said}"
+        );
     }
 
     #[test]

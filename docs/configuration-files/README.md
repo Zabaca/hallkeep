@@ -44,7 +44,7 @@ host = "status.example.com"
 proxy_key = { variable = "STATUS_PROXY_KEY" }
 ```
 
-- **An app that Hallkeep knows** takes a template and what it asks for, and the template says the rest: `template = "grafana"` and `blanks = { app_url = "https://grafana.example.com" }` under `[apps.grafana]`. `hallkeep app templates` lists them. What the file says beside it counts before the template, and a plan shows the app as it will be. **A template counts when the app is made and never after.** For an app that is there, `template` and `blanks` change nothing and the plan says so: the file manages what it says itself. So write into the file what is to be kept, or take `hallkeep export`, which writes the app out in full.
+- **An app that Hallkeep knows** takes a template and what it asks for, and the template says the rest: `template = "grafana"` and `blanks = { app_url = "https://grafana.example.com" }` under `[apps.grafana]`. `hallkeep app templates` lists them, and `hallkeep app templates grafana` says what to put where in the app itself, which a file does not do. What the file says beside it counts before the template, and a plan shows the app as it will be. **A template counts when the app is made and never after.** For an app that is there, `template` and `blanks` change nothing and the plan says so: the file manages what it says itself. So write into the file what is to be kept, or take `hallkeep export`, which writes the app out in full.
 - **An app that uses SAML** has a table for that, and nothing of OpenID Connect and no front check beside it:
 
   ```toml

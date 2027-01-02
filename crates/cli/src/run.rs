@@ -321,8 +321,9 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let mut template = server.ask(Ask::get(&["templates", named(name)?])).await?;
             if text(&template, "/connects_with") == "oidc"
                 && let Some(told) = in_the_app_of(&text(&template, "/name"))
+                && let Some(template) = template.as_object_mut()
             {
-                template["in_the_app"] = told;
+                template.insert("in_the_app".to_owned(), told);
             }
             Ok(Said::new(template, template_shown))
         }
@@ -936,9 +937,9 @@ fn in_braces(template: &Value) -> String {
     if settings.is_empty() {
         return String::new();
     }
-    let mut said = "\n\nWhat stands in braces is another one for each app. \"hallkeep app show APP\" says what Hallkeep has for it, once the app is here.".to_owned();
+    let mut said = "\n\nIn the place of each name in braces goes what \"hallkeep app show APP\" says once the app is here, and for what it asks for, what you give.".to_owned();
     if settings.iter().any(|one| flag(one, "/secret")) {
-        said.push_str(" The client secret is shown only when \"hallkeep app add\" makes the app. An app from a file has the one that the file refers to. Where it refers to none, \"hallkeep app new-secret APP\" makes one and shows it.");
+        said.push_str(" The client secret is shown only when \"hallkeep app add\" makes the app. An app from a file has the one that the file refers to. Where it refers to none, \"hallkeep app new-secret APP\" makes one and shows it, and the one before stops working.");
     }
     said
 }

@@ -492,11 +492,42 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         "{wrong}{shown}"
     );
 
-    // One with OpenID Connect says what has to be so there too, and has nothing to enter yet.
+    // One with OpenID Connect says what has to be so there too, and what to put where.
     let (ok, google, wrong) = command(&["app", "templates", "google-workspace"]);
     assert!(
         ok && google.contains("Before you start:\n  - "),
         "{wrong}{google}"
+    );
+    let (ok, grafana, wrong) = command(&["app", "templates", "grafana"]);
+    assert!(ok, "{wrong}");
+    for part in [
+        "{client_id}",
+        "{client_secret}",
+        "In the place of each name in braces goes what",
+        "hallkeep app new-secret APP",
+        "It asks for:\n  app_url: ",
+    ] {
+        assert!(grafana.contains(part), "{part}: {grafana}");
+    }
+    let (_, told, _) = command(&["app", "templates", "grafana", "--json"]);
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert!(
+        told["in_the_app"]["settings"][0]["field"].is_string(),
+        "{told}"
+    );
+
+    // Once it is added from a file, the command that did it names the one that says so.
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("apps.toml");
+    let text = "[apps.graphs]\ntemplate = \"grafana\"\nblanks = { app_url = \"https://graphs.example.com\" }\n[apps.own]\nredirect_addresses = [\"https://own.example.com/in\"]\n";
+    std::fs::write(&file, text).unwrap();
+    let (ok, plan, wrong) = command(&["plan", file.to_str().unwrap(), "--json"]);
+    assert!(ok, "{wrong}");
+    let plan: Value = serde_json::from_str(&plan).unwrap();
+    let (ok, done, wrong) = command(&["apply", plan["id"].as_str().unwrap()]);
+    assert!(
+        ok && done.contains("put where in it:\n  hallkeep app templates grafana\n"),
+        "{wrong}{done}"
     );
 
     let mut agent = place.agent(&key);
@@ -560,6 +591,87 @@ async fn an_app_with_saml_is_added_from_a_template_by_the_command_and_by_an_agen
         notes.contains("what_is_here with what=templates") && notes.contains("search=notion"),
         "{applied}"
     );
+
+    // One that no template made sends to no part of an answer that has none.
+    let file = "[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n[apps.files]\ntemplate = \"slack\"\nblanks = { workspace = \"northwind-dental\" }\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let notes = applied["notes"].to_string();
+    assert!(notes.contains("search=slack"), "{applied}");
+    assert!(
+        notes.contains("hallkeep app show NAME") && !notes.contains("saml_settings"),
+        "{applied}"
+    );
+
+    // One with OpenID Connect is not done either before somebody has set it up.
+    let file = "[apps.board]\nredirect_addresses = [\"https://board.example.com/in\"]\n";
+    let plan = agent.does("plan_changes", json!({ "text": file }));
+    let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+    let next = applied["next"].as_str().unwrap();
+    assert!(
+        next.contains("nobody gets in") && next.contains("enter_in_the_new_apps"),
+        "{applied}"
+    );
+}
+
+/// What a person said yes to is done in Hallkeep alone where it made apps, and both the page and the agent's
+/// list say so. Of any other file there is nothing left to do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_to_a_file_with_new_apps_says_what_is_left_to_do_in_them() {
+    let place = Place::new().await;
+    let key = place.key("ops", Role::Admin).await;
+    let mut agent = place.agent(&key);
+    let mut admin = place.admin().await;
+    let (member, was) = (place.a.member.membership, place.a.admin.membership);
+    let admins = format!("[roles]\nadmin = [\"{member}\", \"{was}\"]\n");
+    let apps = "[apps.old.saml]\nid = \"https://old.example.com\"\naddresses = [{ address = \"https://old.example.com/acs\" }]\n[apps.board]\nredirect_addresses = [\"https://board.example.com/in\"]\n";
+    for (file, has_apps) in [
+        (format!("{admins}{apps}"), true),
+        (format!("[roles]\nadmin = [\"{was}\"]\n"), false),
+    ] {
+        let plan = agent.does(
+            "plan_changes",
+            json!({ "text": file, "allow_remove": true }),
+        );
+        let waits = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+        assert_eq!(waits["waits"], true, "{waits}");
+        let list = agent.does("what_is_here", json!({ "what": "waiting" }));
+        assert!(list["changes"][0].get("left_to_do_by_hand").is_none());
+
+        let path = waits["page"].as_str().unwrap();
+        let path = path.strip_prefix(ISSUER).unwrap();
+        let page = admin.get(path).await;
+        let sent = format!(
+            "form={}&seen={}&answer=yes",
+            page.form_token(),
+            field(&page.body, "seen")
+        );
+        assert_eq!(admin.submit(path, sent).await.status, 303);
+        let page = admin.get(path).await;
+        let list = agent.does("what_is_here", json!({ "what": "waiting" }));
+        let change = &list["changes"][0];
+        assert_eq!(change["state"], "approved", "{list}");
+        assert_eq!(
+            page.body.contains("It is done."),
+            !has_apps,
+            "{}",
+            page.body
+        );
+        let left = change.get("left_to_do_by_hand");
+        assert_eq!(left.is_some(), has_apps, "{list}");
+        if let Some(left) = left {
+            for part in ["Nobody gets in to these new apps until", "old", "board"] {
+                assert!(page.body.contains(part), "{part}: {}", page.body);
+            }
+            let new = &left["enter_in_the_new_apps"];
+            assert_eq!(new[0]["name"], theirs("board"), "{left}");
+            let notes = left["notes"].to_string();
+            assert!(
+                notes.contains("saml_app_to_be_told") && !notes.contains("saml_settings"),
+                "{left}"
+            );
+        }
+    }
 }
 
 /// One app of one template, added all four ways: as the console asks the API, by the command, by an
